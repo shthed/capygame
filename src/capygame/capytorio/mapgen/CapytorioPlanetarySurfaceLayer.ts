@@ -677,7 +677,18 @@ uniform float uMicroGrainStrength;`
     altitudeRadius: number,
     lod: CapytorioAltitudeLodState,
     fpsHealthy: boolean = true,
-    cliffPrefetchBounds?: { minGx: number; maxGx: number; minGz: number; maxGz: number } | null
+    cliffPrefetchBounds?: {
+      minGx: number;
+      maxGx: number;
+      minGz: number;
+      maxGz: number;
+      centerGx?: number;
+      centerGz?: number;
+      velDirX?: number;
+      velDirZ?: number;
+      leadChunksX?: number;
+      leadChunksZ?: number;
+    } | null
   ): void {
     this.syncTileOverlayDecals(engine, altitudeRadius);
     const camTileX = (camX - CAPYTORIO_WORLD_ORIGIN_X) / CAPYTORIO_TILE_SIZE;
@@ -691,19 +702,31 @@ uniform float uMicroGrainStrength;`
       this.terrainWorker.prefetchGameplayChunksAround(camTileX, camTileZ, 2);
     }
     if (cliffPrefetchBounds) {
-      const centerCx = Math.floor(camTileX / CHUNK_SIZE);
-      const centerCz = Math.floor(camTileZ / CHUNK_SIZE);
-      const minCx = Math.floor(cliffPrefetchBounds.minGx / CHUNK_SIZE) - 1;
-      const maxCx = Math.floor(cliffPrefetchBounds.maxGx / CHUNK_SIZE) + 1;
-      const minCz = Math.floor(cliffPrefetchBounds.minGz / CHUNK_SIZE) - 1;
-      const maxCz = Math.floor(cliffPrefetchBounds.maxGz / CHUNK_SIZE) + 1;
+      const prefCenterX =
+        typeof cliffPrefetchBounds.centerGx === 'number'
+          ? cliffPrefetchBounds.centerGx
+          : camTileX;
+      const prefCenterZ =
+        typeof cliffPrefetchBounds.centerGz === 'number'
+          ? cliffPrefetchBounds.centerGz
+          : camTileZ;
+      const leadX = cliffPrefetchBounds.leadChunksX ?? 0;
+      const leadZ = cliffPrefetchBounds.leadChunksZ ?? 0;
+      const centerCx = Math.floor(prefCenterX / CHUNK_SIZE);
+      const centerCz = Math.floor(prefCenterZ / CHUNK_SIZE);
+      const minCx = Math.floor(cliffPrefetchBounds.minGx / CHUNK_SIZE) - 1 + Math.min(0, leadX);
+      const maxCx = Math.floor(cliffPrefetchBounds.maxGx / CHUNK_SIZE) + 1 + Math.max(0, leadX);
+      const minCz = Math.floor(cliffPrefetchBounds.minGz / CHUNK_SIZE) - 1 + Math.min(0, leadZ);
+      const maxCz = Math.floor(cliffPrefetchBounds.maxGz / CHUNK_SIZE) + 1 + Math.max(0, leadZ);
       this.terrainWorker.prefetchGameplayChunksInBounds(
         minCx,
         maxCx,
         minCz,
         maxCz,
         centerCx,
-        centerCz
+        centerCz,
+        cliffPrefetchBounds.velDirX ?? 0,
+        cliffPrefetchBounds.velDirZ ?? 0
       );
     }
 

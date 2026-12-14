@@ -80,7 +80,6 @@ import {
   type CapytorioMiningAreaBounds,
 } from '../mapgen/CapytorioTerrainRelief';
 import {
-  CAPYTORIO_CLIFF_MAX_ALTITUDE_M,
   CAPYTORIO_MAX_ORANGE_BUDGET,
   CAPYTORIO_MAX_ORE_BUDGET,
   CAPYTORIO_MAX_TREE_BUDGET,
@@ -267,9 +266,9 @@ const MAX_DYNAMIC_DROP_ARROW_CAPACITY = 8192;
 const PROP_RESCAN_HYSTERESIS_TILES = 4;
 const PROP_CHUNK_SIZE = 16;
 const PROP_CHUNK_TILES = PROP_CHUNK_SIZE * PROP_CHUNK_SIZE;
-const MAX_CACHED_PROP_CHUNKS = 256;
-const PROP_BAKE_MAX_CHUNKS_PER_FRAME = 2;
-const PROP_BAKE_BUDGET_MS = 1.5;
+const MAX_CACHED_PROP_CHUNKS = 1024;
+const PROP_BAKE_MAX_CHUNKS_PER_FRAME = 8;
+const PROP_BAKE_BUDGET_MS = 3.0;
 
 const _EMPTY_I32 = new Int32Array(0);
 const _EMPTY_F32 = new Float32Array(0);
@@ -349,6 +348,18 @@ const _dummy = new THREE.Object3D();
 const _color = new THREE.Color();
 const _growWhiteColor = new THREE.Color(0xffffff);
 const _cliffViewBoundsScratch: CapytorioTileWindowBounds = { minGx: 0, maxGx: 0, minGz: 0, maxGz: 0 };
+const _cliffPrefetchReqScratch = {
+  minGx: 0,
+  maxGx: 0,
+  minGz: 0,
+  maxGz: 0,
+  centerGx: 0,
+  centerGz: 0,
+  velDirX: 0,
+  velDirZ: 0,
+  leadChunksX: 0,
+  leadChunksZ: 0,
+};
 const _viewFrustumScratch = new THREE.Frustum();
 const _frustumProjMatrixScratch = new THREE.Matrix4();
 const _invCamMatrixScratch = new THREE.Matrix4();
@@ -549,8 +560,13 @@ export class Capytorio3DRenderer {
   private lastTerrainFruitsEnabled = true;
   private lastTreeTrunkTaper = 1;
   private lastTreeCanopyTaper = 1;
+  private lastOrePlateTaper = 1;
   private lastOreCrystalTaper = 1;
   private lastCliffHeightTaper = 1;
+  private lastSyncCamX = Number.NaN;
+  private lastSyncCamZ = Number.NaN;
+  private smoothCamVelX = 0;
+  private smoothCamVelZ = 0;
   private readonly deckRimFeatherUniform = { value: 0.0 };
   private readonly waterRimFeatherUniform = { value: 1.0 };
   private terrainHwCaps: CapytorioTerrainHardwareCaps | undefined = undefined;
@@ -1517,6 +1533,9 @@ export class Capytorio3DRenderer {
       roughness: 0.82,
       metalness: 0.14,
       envMapIntensity: 0.35,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -2,
     });
     this.orePlateInstanced = new THREE.InstancedMesh(orePlateGeo, orePlateMat, MAX_ORE_INSTANCES);
     this.orePlateInstanced.frustumCulled = false;
@@ -3967,7 +3986,7 @@ export class Capytorio3DRenderer {
           } else if (isUranium) {
             plateHex = 0x15803d;
           } else {
-            _color.setHex(meta.colorHex).multiplyScalar(0.55);
+            _color.setHex(meta.colorHex).multiplyScalar(0.74);
             plateHex = _color.getHex();
           }
           const crystalHex = isOil ? 0x4c1d95 : isUranium ? 0x4ade80 : meta.colorHex;
@@ -4111,6 +4130,10 @@ export class Capytorio3DRenderer {
       this.lastCircuitTopoRev = -1;
       this.lastCircuitWireCount = -1;
       this.lastProxyTopoRev = -1;
+      this.lastSyncCamX = Number.NaN;
+      this.lastSyncCamZ = Number.NaN;
+      this.smoothCamVelX = 0;
+      this.smoothCamVelZ = 0;
     }
     this.syncWaterMaterialForSurface(engine.surfaceId);
     const isSpacePlatform = engine.surfaceId.startsWith('space_platform');
@@ -4152,18 +4175,67 @@ export class Capytorio3DRenderer {
       this.applyLandingPadDeployTransform(this.landingPadRoot?.visible ?? true);
     }
 
-    // Precompute cliff frustum bounds using the true live camera eye so both off-thread chunk
-    // prefetching and viewport-wide cliff instancing stay aligned across walk, Remote View & UFO flight.
-    const maxCliffAltM = Math.max(CAPYTORIO_CLIFF_MAX_ALTITUDE_M, lod.maxTerrainPropAltitudeM);
+    // Track smoothed horizontal camera velocity (m/s) for velocity-predictive off-thread chunk prefetch
+    if (Number.isFinite(this.lastSyncCamX) && Number.isFinite(this.lastSyncCamZ) && dt > 0.001) {
+      const moveDx = camX - this.lastSyncCamX;
+      const moveDz = camZ - this.lastSyncCamZ;
+      if (Math.abs(moveDx) + Math.abs(moveDz) > 600) {
+        this.smoothCamVelX = 0;
+        this.smoothCamVelZ = 0;
+      } else {
+        const invDt = 1 / Math.max(0.004, Math.min(0.1, dt));
+        this.smoothCamVelX = this.smoothCamVelX * 0.72 + moveDx * invDt * 0.28;
+        this.smoothCamVelZ = this.smoothCamVelZ * 0.72 + moveDz * invDt * 0.28;
+      }
+    } else if (!Number.isFinite(this.lastSyncCamX)) {
+      this.smoothCamVelX = 0;
+      this.smoothCamVelZ = 0;
+    }
+    this.lastSyncCamX = camX;
+    this.lastSyncCamZ = camZ;
+
+    // Compute true viewport ground center (ray-intersecting camera forward axis onto y = 0) so
+    // oblique portrait views and UFO flight center 3D props, cliffs, and prefetch on the visible horizon
+    // rather than leaving the bottom-of-screen UFO at the center while the top half starves.
+    let viewCenterX = camX;
+    let viewCenterZ = camZ;
+    if (camera?.position && cameraQuat && Number.isFinite(camera.position.y) && camera.position.y > 2) {
+      const qx = cameraQuat.x;
+      const qy = cameraQuat.y;
+      const qz = cameraQuat.z;
+      const qw = cameraQuat.w;
+      const fx = -2 * (qx * qz + qw * qy);
+      const fy = -2 * (qy * qz - qw * qx);
+      const fz = -(1 - 2 * (qx * qx + qy * qy));
+      if (fy < -0.15) {
+        const hitT = camera.position.y / -fy;
+        const maxLeadM = Math.max(160, altitudeRadius * 1.15);
+        const rawOffX = camera.position.x + fx * hitT - camX;
+        const rawOffZ = camera.position.z + fz * hitT - camZ;
+        if (Number.isFinite(rawOffX) && Number.isFinite(rawOffZ)) {
+          viewCenterX = camX + Math.max(-maxLeadM, Math.min(maxLeadM, rawOffX));
+          viewCenterZ = camZ + Math.max(-maxLeadM, Math.min(maxLeadM, rawOffZ));
+        }
+      }
+    }
+    const viewCenterGx = Math.round((viewCenterX - CAPYTORIO_WORLD_ORIGIN_X) / CAPYTORIO_TILE_SIZE);
+    const viewCenterGz = Math.round((viewCenterZ - CAPYTORIO_WORLD_ORIGIN_Z) / CAPYTORIO_TILE_SIZE);
+
+    // Unified mid-altitude handoff for 3D cliffs & frustum prefetch into directional-shaded Ring 0-2
+    const showAny3dPropsEarly =
+      !isSpacePlatform &&
+      (lod.showDetailedTrees || lod.showCanopyOnlyTrees) &&
+      lod.treeCanopyScale > 0.01;
     const showCliffs =
       !isSpacePlatform &&
       engine.surfaceId !== 'penguin_world' &&
-      altitudeRadius <= maxCliffAltM &&
+      altitudeRadius <= lod.maxCliffAltitudeM &&
       lod.cliffHeightScale > 0.01;
-    if (showCliffs) {
+    const wantFrustumPrefetch = showCliffs || showAny3dPropsEarly;
+    if (wantFrustumPrefetch) {
       computeCapytorioCliffFrustumBounds(
-        camX,
-        camZ,
+        viewCenterX,
+        viewCenterZ,
         CAPYTORIO_WORLD_ORIGIN_X,
         CAPYTORIO_WORLD_ORIGIN_Z,
         CAPYTORIO_TILE_SIZE,
@@ -4174,6 +4246,21 @@ export class Capytorio3DRenderer {
         _cliffViewBoundsScratch,
         camera?.position
       );
+      const velMag = Math.hypot(this.smoothCamVelX, this.smoothCamVelZ);
+      const velDirX = velMag > 8 ? this.smoothCamVelX / velMag : 0;
+      const velDirZ = velMag > 8 ? this.smoothCamVelZ / velMag : 0;
+      const leadChunksX = Math.max(-3, Math.min(3, Math.round((this.smoothCamVelX * 0.9) / 80)));
+      const leadChunksZ = Math.max(-3, Math.min(3, Math.round((this.smoothCamVelZ * 0.9) / 80)));
+      _cliffPrefetchReqScratch.minGx = _cliffViewBoundsScratch.minGx;
+      _cliffPrefetchReqScratch.maxGx = _cliffViewBoundsScratch.maxGx;
+      _cliffPrefetchReqScratch.minGz = _cliffViewBoundsScratch.minGz;
+      _cliffPrefetchReqScratch.maxGz = _cliffViewBoundsScratch.maxGz;
+      _cliffPrefetchReqScratch.centerGx = viewCenterGx;
+      _cliffPrefetchReqScratch.centerGz = viewCenterGz;
+      _cliffPrefetchReqScratch.velDirX = velDirX;
+      _cliffPrefetchReqScratch.velDirZ = velDirZ;
+      _cliffPrefetchReqScratch.leadChunksX = leadChunksX;
+      _cliffPrefetchReqScratch.leadChunksZ = leadChunksZ;
     }
 
     // 1b. Nested 10-ring 2x dyadic GPU clipmap (exact Capys World terrain, forests, ores, cliffs, live factory)
@@ -4188,7 +4275,7 @@ export class Capytorio3DRenderer {
         altitudeRadius,
         lod,
         this.adaptiveLod.qualityTier <= 1,
-        showCliffs ? _cliffViewBoundsScratch : null
+        wantFrustumPrefetch ? _cliffPrefetchReqScratch : null
       );
       profSubEnd('capy_sync_surface');
     }
@@ -4554,13 +4641,11 @@ export class Capytorio3DRenderer {
     const subPixelShrink = lod.proxyScale;
     const treeTrunkTaper = lod.treeTrunkScale;
     const treeCanopyTaper = lod.treeCanopyScale;
+    const orePlateTaper = lod.orePlateScale;
     const oreCrystalTaper = lod.oreCrystalScale;
 
-    // 2. Progressive 3D tree & ore visibility (trunks/crystals taper smoothly into Ring 0..3 clipmaps!)
-    const showAny3dProps =
-      !isSpacePlatform &&
-      (lod.showDetailedTrees || lod.showCanopyOnlyTrees) &&
-      treeCanopyTaper > 0.01;
+    // 2. Progressive 3D tree & ore visibility (trunks, canopies, ore plates/crystals hand off cleanly into Ring 0-2!)
+    const showAny3dProps = showAny3dPropsEarly;
 
     const wantTreeShadows = lod.showTreeShadows;
     if (this.treeTrunkInstanced.castShadow !== wantTreeShadows) {
@@ -4570,9 +4655,9 @@ export class Capytorio3DRenderer {
       this.cliffCapInstanced.castShadow = wantTreeShadows;
     }
 
-    // Determine visible tile window around camera target & dirty-cache static ore/tree instanced buffers
-    const centerGx = Math.round((camX - CAPYTORIO_WORLD_ORIGIN_X) / CAPYTORIO_TILE_SIZE);
-    const centerGz = Math.round((camZ - CAPYTORIO_WORLD_ORIGIN_Z) / CAPYTORIO_TILE_SIZE);
+    // Determine visible tile window around viewport ground center & dirty-cache static ore/tree instanced buffers
+    const centerGx = viewCenterGx;
+    const centerGz = viewCenterGz;
     const terrainTileRadius = showAny3dProps
       ? computeCapytorioVisibleTileRadius(altitudeRadius, this.adaptiveLod, lod.maxTerrainPropAltitudeM)
       : 0;
@@ -4580,7 +4665,7 @@ export class Capytorio3DRenderer {
 
     const curMapGenRevForProps = getCapytorioMapGenRevision();
     const curPropGroundHeightRev = engine.groundHeightRevision;
-    // Hysteresis: only rescan once the camera drifts >= N tiles (Chebyshev) from the last scan center;
+    // Hysteresis: only rescan once the viewport drifts >= N tiles (Chebyshev) from the last scan center;
     // the scan radius below is padded by N so no pop-in occurs. Radius/topology/mapgen/tier/pit height still force a rescan.
     const propsCenterDrifted =
       terrainTileRadius > 0 &&
@@ -4599,6 +4684,7 @@ export class Capytorio3DRenderer {
       Math.abs(subPixelShrink - this.lastTerrainSubPixel) > 0.005 ||
       Math.abs(treeTrunkTaper - this.lastTreeTrunkTaper) > 0.035 ||
       Math.abs(treeCanopyTaper - this.lastTreeCanopyTaper) > 0.035 ||
+      Math.abs(orePlateTaper - this.lastOrePlateTaper) > 0.035 ||
       Math.abs(oreCrystalTaper - this.lastOreCrystalTaper) > 0.035;
     const propHeightDirty =
       !terrainFullDirty &&
@@ -4636,10 +4722,14 @@ export class Capytorio3DRenderer {
         _dummy.position.set(wx + tileJitterX, groundY + (isOil ? 0.032 : 0.025), wz + tileJitterZ);
         _dummy.rotation.set(0, h * Math.PI * 2, 0);
         if (isOil) {
-          _dummy.scale.set(1.22 * subPixelShrink, 0.75 * subPixelShrink, 1.22 * subPixelShrink);
+          _dummy.scale.set(
+            1.22 * subPixelShrink * orePlateTaper,
+            0.75 * subPixelShrink * orePlateTaper,
+            1.22 * subPixelShrink * orePlateTaper
+          );
         } else {
-          const plateS = richnessFactor * (0.94 + h * 0.16) * subPixelShrink;
-          _dummy.scale.set(plateS, (0.7 + 0.6 * remVisual) * subPixelShrink, plateS);
+          const plateS = richnessFactor * (0.94 + h * 0.16) * subPixelShrink * orePlateTaper;
+          _dummy.scale.set(plateS, (0.7 + 0.6 * remVisual) * subPixelShrink * orePlateTaper, plateS);
         }
         _dummy.updateMatrix();
         this.orePlateInstanced.setMatrixAt(oreCount, _dummy.matrix);
@@ -4648,7 +4738,7 @@ export class Capytorio3DRenderer {
         } else if (isUranium) {
           _color.setHex(0x15803d);
         } else {
-          _color.setHex(meta.colorHex).multiplyScalar(0.55);
+          _color.setHex(meta.colorHex).multiplyScalar(0.74);
         }
         this.orePlateInstanced.setColorAt(oreCount, _color);
 
@@ -4713,6 +4803,7 @@ export class Capytorio3DRenderer {
         this.lastTerrainSubPixel = subPixelShrink;
         this.lastTreeTrunkTaper = treeTrunkTaper;
         this.lastTreeCanopyTaper = treeCanopyTaper;
+        this.lastOrePlateTaper = orePlateTaper;
         this.lastOreCrystalTaper = oreCrystalTaper;
       }
 
@@ -4849,13 +4940,13 @@ export class Capytorio3DRenderer {
               _dummy.rotation.set(0, h * Math.PI * 2, 0);
               if (isOil) {
                 _dummy.scale.set(
-                  1.22 * subPixelShrink,
-                  0.75 * subPixelShrink,
-                  1.22 * subPixelShrink
+                  1.22 * subPixelShrink * orePlateTaper,
+                  0.75 * subPixelShrink * orePlateTaper,
+                  1.22 * subPixelShrink * orePlateTaper
                 );
               } else {
-                const plateS = richnessFactor * (0.94 + h * 0.16) * subPixelShrink;
-                _dummy.scale.set(plateS, (0.7 + 0.6 * remVisual) * subPixelShrink, plateS);
+                const plateS = richnessFactor * (0.94 + h * 0.16) * subPixelShrink * orePlateTaper;
+                _dummy.scale.set(plateS, (0.7 + 0.6 * remVisual) * subPixelShrink * orePlateTaper, plateS);
               }
               _dummy.updateMatrix();
               this.orePlateInstanced.setMatrixAt(oreCount, _dummy.matrix);
@@ -4896,7 +4987,7 @@ export class Capytorio3DRenderer {
             }
           }
 
-          // Emit cached trees in chunk
+          // Emit cached trees in chunk with smooth outer-edge distance taper so trees rise gently out of Ring 0
           const cTreeCount = chunk.treeCount;
           if (cTreeCount > 0 && treeCount < maxTrees) {
             const tGx = chunk.treeGx;
@@ -4912,13 +5003,16 @@ export class Capytorio3DRenderer {
               const gx = tGx[i];
               const gz = tGz[i];
               if (gx < minTileX || gx > maxTileX || gz < minTileZ || gz > maxTileZ) continue;
+              const distFromCenter = Math.max(Math.abs(gx - activeCenterGx), Math.abs(gz - activeCenterGz));
+              const edgeMargin = scanTileRadius - distFromCenter;
+              const edgeFade = edgeMargin >= 20 ? 1.0 : edgeMargin <= 0 ? 0.0 : edgeMargin / 20;
               const tx = tX[i];
               const treeY = tY[i];
               const tz = tZ[i];
               const h = tH[i];
               const style = tStyle[i];
               const isDry = style === 5;
-              const treeScale = tScaleBase[i] * subPixelShrink;
+              const treeScale = tScaleBase[i] * subPixelShrink * edgeFade;
               const trunkScale = treeScale * treeTrunkTaper;
               const canopyScale = treeScale * treeCanopyTaper;
 
@@ -5207,14 +5301,26 @@ export class Capytorio3DRenderer {
             const cliffTopY = groundY - 0.04 + ((h * 5) % 1) * 0.12;
             const cliffSpanY = Math.max(1.95, cliffTopY - cliffBaseY);
 
+            // Smooth outer-edge distance taper across outermost 24 tiles of the cliff scan window so 3D walls
+            // rise gently out of the directional 3D-shaded Ring 0-2 clipmap contours without popping at borders.
+            const cliffEdgeDist = Math.min(
+              gx - buildMinGx,
+              buildMaxGx - gx,
+              gz - buildMinGz,
+              buildMaxGz - gz
+            );
+            const cliffEdgeFade =
+              cliffEdgeDist >= 24 ? 1.0 : cliffEdgeDist <= 0 ? 0.0 : cliffEdgeDist / 24;
+            const effCliffTaper = cliffHeightTaper * cliffEdgeFade;
+
             // Project chiseled stratified rock wall along the exposed downhill contour face
             const pushOut = CAPYTORIO_TILE_SIZE * (0.20 + h * 0.06);
-            const sx = (1.18 + h * 0.22) * subPixelShrink * (0.45 + 0.55 * cliffHeightTaper);
-            const sz = (1.08 + ((h * 3) % 1) * 0.18) * subPixelShrink * (0.45 + 0.55 * cliffHeightTaper);
+            const sx = (1.18 + h * 0.22) * subPixelShrink * (0.45 + 0.55 * effCliffTaper);
+            const sz = (1.08 + ((h * 3) % 1) * 0.18) * subPixelShrink * (0.45 + 0.55 * effCliffTaper);
 
             _dummy.position.set(wx + fnx * pushOut, cliffBaseY, wz + fnz * pushOut);
             _dummy.rotation.set(0, faceYaw, 0);
-            _dummy.scale.set(sx, cliffSpanY * subPixelShrink * cliffHeightTaper, sz);
+            _dummy.scale.set(sx, cliffSpanY * subPixelShrink * effCliffTaper, sz);
             _dummy.updateMatrix();
             this.cliffInstanced.setMatrixAt(cliffCount, _dummy.matrix);
             _color.setHex(h < 0.5 ? cliffTintBase : cliffTintAlt);
@@ -5234,7 +5340,7 @@ export class Capytorio3DRenderer {
                 );
               }
               const rimPush = CAPYTORIO_TILE_SIZE * (0.28 + ((h * 7) % 1) * 0.08);
-              const cragS = (0.58 + h * 0.28) * subPixelShrink * cliffHeightTaper;
+              const cragS = (0.58 + h * 0.28) * subPixelShrink * effCliffTaper;
               _dummy.position.set(wx + fnx * rimPush, cliffTopY - 0.34, wz + fnz * rimPush);
               _dummy.rotation.set(
                 (h - 0.5) * 0.12,
@@ -5272,7 +5378,7 @@ export class Capytorio3DRenderer {
                 gx + fnx * 0.84,
                 gz + fnz * 0.84
               );
-              const screeS = (0.80 + h * 0.42) * subPixelShrink * cliffHeightTaper;
+              const screeS = (0.80 + h * 0.42) * subPixelShrink * effCliffTaper;
               _dummy.position.set(screeWorldX, screeY - 0.05, screeWorldZ);
               _dummy.rotation.set(0, faceYaw + (h - 0.5) * 1.2, 0);
               _dummy.scale.set(screeS, screeS * (0.80 + ((h * 11) % 1) * 0.34), screeS);
@@ -5285,8 +5391,8 @@ export class Capytorio3DRenderer {
           }
         };
 
-        // Pass 1: Scan all strictly in-frustum chunks center-outward FIRST so screen-edge cliffs
-        // never wait behind off-screen hysteresis padding chunks; Pass 2 fills outer padding ring.
+        // Pass 1: Scan all strictly in-frustum chunks center-outward from viewport ground center FIRST so
+        // screen-edge cliffs never wait behind off-screen hysteresis padding chunks; Pass 2 fills outer padding ring.
         const centerChunkX = Math.max(minChunkX, Math.min(maxChunkX, Math.floor(centerGx / 32)));
         const centerChunkZ = Math.max(minChunkZ, Math.min(maxChunkZ, Math.floor(centerGz / 32)));
         const maxChunkRing = Math.max(
@@ -5343,7 +5449,8 @@ export class Capytorio3DRenderer {
     this.treeCanopyInstanced.visible = showAny3dProps && this.treeCanopyInstanced.count > 0;
     this.treeOrangeInstanced.visible = showTreeFruits && this.treeOrangeInstanced.count > 0;
     this.treeBlossomInstanced.visible = showTreeFruits && this.treeBlossomInstanced.count > 0;
-    this.orePlateInstanced.visible = showAny3dProps && this.orePlateInstanced.count > 0;
+    this.orePlateInstanced.visible =
+      showAny3dProps && orePlateTaper > 0.01 && this.orePlateInstanced.count > 0;
     this.oreCrystalInstanced.visible =
       !isSpacePlatform && lod.showOreCrystals && this.oreCrystalInstanced.count > 0;
     this.cliffInstanced.visible = showCliffs && this.cliffInstanced.count > 0;
@@ -5673,9 +5780,17 @@ export class Capytorio3DRenderer {
     const beltHalfSpanX = CAPYTORIO_TILE_SIZE * 0.88 * 0.5 - 0.055; // 1.045m from tile center
     const renderItemsAtScale = lod.renderBeltItems;
     const halfFovTan = Math.tan(((fovDeg > 5 ? fovDeg : 58) * Math.PI) / 360);
+    const ribbonDpr =
+      typeof window !== 'undefined' &&
+      Number.isFinite(window.devicePixelRatio) &&
+      window.devicePixelRatio > 0
+        ? Math.max(1, Math.min(2.0, window.devicePixelRatio))
+        : 1;
     const itemScreenPx =
-      (0.55 * viewportHeightPx) / (2 * Math.max(1, altitudeRadius) * halfFovTan);
-    const useBeltLaneRibbons = renderItemsAtScale && useDetailedBelts && itemScreenPx < 4.0;
+      (0.55 * viewportHeightPx * ribbonDpr) / (2 * Math.max(1, altitudeRadius) * halfFovTan);
+    const ribbonPxThreshold = this.adaptiveLod.qualityTier >= 2 ? 3.2 : 1.8;
+    const useBeltLaneRibbons =
+      renderItemsAtScale && useDetailedBelts && itemScreenPx < ribbonPxThreshold;
     const bioBeltItemLiftY = useBioSausageDogBelts ? BIO_DOG_BELT_ITEM_LIFT_Y : 0;
     const gpuHandledBeltLines = this.gpuBeltItemRenderer.sync(
       engine,

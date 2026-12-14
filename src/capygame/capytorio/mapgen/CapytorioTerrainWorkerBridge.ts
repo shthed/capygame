@@ -50,7 +50,7 @@ export interface WorldGenPreviewResult {
 const MAX_WORKER_CACHED_CHUNKS = 3072;
 const MAX_INFLIGHT_CHUNKS = 64;
 const MAX_INFLIGHT_CHUNKS_PER_SCALE = 24;
-const MAX_INFLIGHT_GAMEPLAY_CHUNKS = 28;
+const MAX_INFLIGHT_GAMEPLAY_CHUNKS = 48;
 const GAMEPLAY_CHUNK_SIZE = 32;
 export const DEFAULT_CAPYS_WORLD_PLANET_MAP_WIDTH = 512;
 export const DEFAULT_CAPYS_WORLD_PLANET_MAP_HEIGHT = 256;
@@ -61,7 +61,7 @@ const SOLAR_PLANET_OVERVIEW_HEIGHT = 128;
 const _prefetchOrderCx = new Int32Array(25);
 const _prefetchOrderCy = new Int32Array(25);
 const _prefetchOrderScore = new Float32Array(25);
-const FRUSTUM_PREFETCH_SCRATCH_CAP = 256;
+const FRUSTUM_PREFETCH_SCRATCH_CAP = 512;
 const _frustumPrefetchCx = new Int32Array(FRUSTUM_PREFETCH_SCRATCH_CAP);
 const _frustumPrefetchCy = new Int32Array(FRUSTUM_PREFETCH_SCRATCH_CAP);
 const _frustumPrefetchScore = new Float32Array(FRUSTUM_PREFETCH_SCRATCH_CAP);
@@ -576,7 +576,7 @@ export class CapytorioTerrainWorkerBridge {
   /**
    * Frustum-driven off-thread gameplay/cliff chunk prefetcher so cliffs and terrain props approaching
    * the screen edges are already hydrated in the main-thread chunk cache before entering the viewport.
-   * Zero per-frame heap allocations; clamps window to <= 256 chunks centered around `(centerCx, centerCz)`.
+   * Zero per-frame heap allocations; clamps window to <= 512 chunks centered around `(centerCx, centerCz)`.
    */
   public prefetchGameplayChunksInBounds(
     minCx: number,
@@ -584,7 +584,9 @@ export class CapytorioTerrainWorkerBridge {
     minCz: number,
     maxCz: number,
     centerCx: number,
-    centerCz: number
+    centerCz: number,
+    velDirX: number = 0,
+    velDirZ: number = 0
   ): number {
     if (
       !this.activeConfig ||
@@ -595,10 +597,10 @@ export class CapytorioTerrainWorkerBridge {
     ) {
       return 0;
     }
-    const cMinX = Math.max(centerCx - 7, Math.floor(minCx));
-    const cMaxX = Math.min(centerCx + 7, Math.floor(maxCx));
-    const cMinZ = Math.max(centerCz - 7, Math.floor(minCz));
-    const cMaxZ = Math.min(centerCz + 7, Math.floor(maxCz));
+    const cMinX = Math.max(centerCx - 11, Math.floor(minCx));
+    const cMaxX = Math.min(centerCx + 11, Math.floor(maxCx));
+    const cMinZ = Math.max(centerCz - 11, Math.floor(minCz));
+    const cMaxZ = Math.min(centerCz + 11, Math.floor(maxCz));
     if (cMaxX < cMinX || cMaxZ < cMinZ) return 0;
 
     if (
@@ -616,16 +618,19 @@ export class CapytorioTerrainWorkerBridge {
     const primaryWorker = this.ensureWorker();
     if (!primaryWorker) return 0;
 
+    const dirX = Math.abs(velDirX) + Math.abs(velDirZ) > 0.05 ? velDirX : this.lastPrefetchDirX;
+    const dirZ = Math.abs(velDirX) + Math.abs(velDirZ) > 0.05 ? velDirZ : this.lastPrefetchDirZ;
+
     let count = 0;
     for (let cz = cMinZ; cz <= cMaxZ && count < FRUSTUM_PREFETCH_SCRATCH_CAP; cz++) {
       const dz = cz - centerCz;
       for (let cx = cMinX; cx <= cMaxX && count < FRUSTUM_PREFETCH_SCRATCH_CAP; cx++) {
         if (hasCachedCapytorioGameplayChunk(cx, cz)) continue;
         const dx = cx - centerCx;
-        const aheadDot = dx * this.lastPrefetchDirX + dz * this.lastPrefetchDirZ;
+        const aheadDot = dx * dirX + dz * dirZ;
         _frustumPrefetchCx[count] = cx;
         _frustumPrefetchCy[count] = cz;
-        _frustumPrefetchScore[count] = dx * dx + dz * dz - aheadDot * 1.5;
+        _frustumPrefetchScore[count] = dx * dx + dz * dz - aheadDot * 3.0;
         count++;
       }
     }
@@ -639,7 +644,7 @@ export class CapytorioTerrainWorkerBridge {
 
     if (count === 0) return 0;
 
-    // Insertion sort over <= 256 candidates (zero allocations)
+    // Insertion sort over <= 512 candidates (zero allocations)
     for (let i = 1; i < count; i++) {
       const sc = _frustumPrefetchScore[i];
       const px = _frustumPrefetchCx[i];

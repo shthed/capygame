@@ -38,6 +38,7 @@ import {
   computeCapytorioBaseGroundReliefY,
   computeCapytorioTerraceElevationY,
   computeCliffTerraceSupportWeight,
+  getFactorioCliffOutwardNormal,
 } from './CapytorioTerrainRelief';
 import {
   CAPYTORIO_ORE_CLIPMAP_RGB,
@@ -896,6 +897,13 @@ const CLIFF_REGION_LATTICE_XS = new Float32Array(CLIFF_REGION_GRID_TOTAL);
 const CLIFF_REGION_LATTICE_YS = new Float32Array(CLIFF_REGION_GRID_TOTAL);
 const CLIFF_REGION_COL_DY = new Int32Array(CLIFF_REGION_GRID_TOTAL);
 const CLIFF_REGION_CORNER_WEIGHTS = new Float32Array(CLIFF_REGION_CORNER_W * CLIFF_REGION_CORNER_W);
+
+const OVERVIEW_CLIFF_GRID_W = CHUNK_SIZE + 1;
+const OVERVIEW_CLIFF_GRID_TOTAL = OVERVIEW_CLIFF_GRID_W * OVERVIEW_CLIFF_GRID_W;
+const OVERVIEW_CLIFF_XS = new Float32Array(OVERVIEW_CLIFF_GRID_TOTAL);
+const OVERVIEW_CLIFF_YS = new Float32Array(OVERVIEW_CLIFF_GRID_TOTAL);
+const OVERVIEW_CLIFF_TERRACE = new Int16Array(OVERVIEW_CLIFF_GRID_TOTAL);
+const OVERVIEW_CLIFF_ACTIVE = new Uint8Array(OVERVIEW_CLIFF_GRID_TOTAL);
 
 function buildChunkCliffTileIndices(cliffMask: Uint8Array): Uint16Array {
   let count = 0;
@@ -2641,6 +2649,34 @@ export function getOrBakeCapytorioClipmapChunkRGBA(
   const baseTileX = cx * CHUNK_SIZE * safeScale;
   const baseTileZ = cy * CHUNK_SIZE * safeScale;
 
+  const cliffRockR =
+    k.planetId === 'lava_world'
+      ? 62
+      : k.planetId === 'swamp_world'
+        ? 82
+        : k.planetId === 'zappy_world'
+          ? 152
+          : 134;
+  const cliffRockG =
+    k.planetId === 'lava_world'
+      ? 54
+      : k.planetId === 'swamp_world'
+        ? 96
+        : k.planetId === 'zappy_world'
+          ? 88
+          : 118;
+  const cliffRockB =
+    k.planetId === 'lava_world'
+      ? 56
+      : k.planetId === 'swamp_world'
+        ? 74
+        : k.planetId === 'zappy_world'
+          ? 62
+          : 98;
+  // Directional sunlight direction (south-southeast, matching Capytorio 3D sun)
+  const SUN_NX = 0.55;
+  const SUN_NZ = 0.835;
+
   if (safeScale === 1) {
     const chunk = getOrGenerateFullChunk(k, cx, cy);
     ensureChunkCliffs(k, chunk);
@@ -2648,31 +2684,8 @@ export function getOrBakeCapytorioClipmapChunkRGBA(
     const resKind = chunk.resKind;
     const treeStyle = chunk.treeStyle;
     const cliffMask = chunk.cliffMask;
-    const cliffRockR =
-      k.planetId === 'lava_world'
-        ? 56
-        : k.planetId === 'swamp_world'
-          ? 72
-          : k.planetId === 'zappy_world'
-            ? 138
-            : 114;
-    const cliffRockG =
-      k.planetId === 'lava_world'
-        ? 48
-        : k.planetId === 'swamp_world'
-          ? 84
-          : k.planetId === 'zappy_world'
-            ? 80
-            : 100;
-    const cliffRockB =
-      k.planetId === 'lava_world'
-        ? 50
-        : k.planetId === 'swamp_world'
-          ? 64
-          : k.planetId === 'zappy_world'
-            ? 56
-            : 82;
 
+    // Pass 1: Base terrain, ores, canopy-shaded forests, and directional 3D-shaded cliff rock faces
     for (let ly = 0; ly < CHUNK_SIZE; ly++) {
       const gz = baseTileZ + ly;
       const rowOff = ly * CHUNK_SIZE;
@@ -2701,12 +2714,19 @@ export function getOrBakeCapytorioClipmapChunkRGBA(
           sg = linearToSrgbByte(meta.g * CAPYTORIO_CLIPMAP_DECK_ALBEDO_G + mDelta);
           sb = linearToSrgbByte(meta.b * CAPYTORIO_CLIPMAP_DECK_ALBEDO_B + mDelta * 0.65);
 
-          // Bake subtle rock-strata cliff contour shading so 3D cliff faces taper seamlessly into Ring 0
-          if (cliffMask[idx] > 0) {
-            const cMix = 0.36;
-            sr = Math.round(sr * (1 - cMix) + cliffRockR * cMix);
-            sg = Math.round(sg * (1 - cMix) + cliffRockG * cMix);
-            sb = Math.round(sb * (1 - cMix) + cliffRockB * cMix);
+          const cliffCode = cliffMask[idx];
+          if (cliffCode > 0) {
+            // Directional 3D-shaded cliff escarpment matching 3D cliff walls & lighting
+            const [fnx, fnz] = getFactorioCliffOutwardNormal(cliffCode);
+            const ndotl = fnx * SUN_NX + fnz * SUN_NZ;
+            const lightFactor = ndotl >= 0 ? 0.96 + ndotl * 0.26 : 0.90 + ndotl * 0.34;
+            const cMix = ndotl >= 0 ? 0.64 : 0.74;
+            const litR = Math.min(255, Math.max(0, cliffRockR * lightFactor));
+            const litG = Math.min(255, Math.max(0, cliffRockG * lightFactor));
+            const litB = Math.min(255, Math.max(0, cliffRockB * lightFactor));
+            sr = Math.round(sr * (1 - cMix) + litR * cMix);
+            sg = Math.round(sg * (1 - cMix) + litG * cMix);
+            sb = Math.round(sb * (1 - cMix) + litB * cMix);
           }
 
           const rk = resKind[idx];
@@ -2722,8 +2742,8 @@ export function getOrBakeCapytorioClipmapChunkRGBA(
             if (ts > 0 && !(Math.abs(gx) <= 2 && Math.abs(gz) <= 2)) {
               const tc = CAPYTORIO_TREE_CLIPMAP_RGB[ts] ?? CAPYTORIO_TREE_CLIPMAP_RGB[1];
               const h = fastTileHash01(gx, gz);
-              const shade = 0.84 + h * 0.28;
-              const cover = ts === 5 ? 0.56 : 0.78;
+              const shade = 0.88 + h * 0.28;
+              const cover = ts === 5 ? 0.58 : 0.82;
               sr = Math.round(sr * (1 - cover) + Math.min(255, tc[0] * shade) * cover);
               sg = Math.round(sg * (1 - cover) + Math.min(255, tc[1] * shade) * cover);
               sb = Math.round(sb * (1 - cover) + Math.min(255, tc[2] * shade) * cover);
@@ -2738,6 +2758,64 @@ export function getOrBakeCapytorioClipmapChunkRGBA(
         rgba[p + 3] = 255;
       }
     }
+
+    // Pass 2: Cast subtle downhill cliff shadows, uphill plateau highlights & forest canopy shadows
+    // so Ring 0 retains crisp 3D depth relief after 3D cliffs & trees hand off at mid-altitude.
+    for (let ly = 0; ly < CHUNK_SIZE; ly++) {
+      const rowOff = ly * CHUNK_SIZE;
+      for (let lx = 0; lx < CHUNK_SIZE; lx++) {
+        const idx = rowOff + lx;
+        const cliffCode = cliffMask[idx];
+        if (cliffCode > 0) {
+          const [fnx, fnz] = getFactorioCliffOutwardNormal(cliffCode);
+          const dx = Math.round(fnx);
+          const dz = Math.round(fnz);
+          const downLx = lx + dx;
+          const downLy = ly + dz;
+          if (downLx >= 0 && downLx < CHUNK_SIZE && downLy >= 0 && downLy < CHUNK_SIZE) {
+            const dIdx = downLy * CHUNK_SIZE + downLx;
+            if (cliffMask[dIdx] === 0) {
+              const dMeta = k.tileMetaById[tileIds[dIdx] ?? 0] ?? FALLBACK_GRASS_META;
+              if (!dMeta.isWater) {
+                const dp = dIdx * 4;
+                rgba[dp] = Math.round(rgba[dp] * 0.72);
+                rgba[dp + 1] = Math.round(rgba[dp + 1] * 0.72);
+                rgba[dp + 2] = Math.round(rgba[dp + 2] * 0.74);
+              }
+            }
+          }
+          const upLx = lx - dx;
+          const upLy = ly - dz;
+          if (upLx >= 0 && upLx < CHUNK_SIZE && upLy >= 0 && upLy < CHUNK_SIZE) {
+            const uIdx = upLy * CHUNK_SIZE + upLx;
+            if (cliffMask[uIdx] === 0 && resKind[uIdx] < 0) {
+              const uMeta = k.tileMetaById[tileIds[uIdx] ?? 0] ?? FALLBACK_GRASS_META;
+              if (!uMeta.isWater) {
+                const up = uIdx * 4;
+                rgba[up] = Math.min(255, Math.round(rgba[up] * 1.07));
+                rgba[up + 1] = Math.min(255, Math.round(rgba[up + 1] * 1.07));
+                rgba[up + 2] = Math.min(255, Math.round(rgba[up + 2] * 1.05));
+              }
+            }
+          }
+        } else if (treeStyle[idx] > 0 && resKind[idx] < 0) {
+          const sLx = lx + 1;
+          const sLy = ly + 1;
+          if (sLx < CHUNK_SIZE && sLy < CHUNK_SIZE) {
+            const sIdx = sLy * CHUNK_SIZE + sLx;
+            if (treeStyle[sIdx] === 0 && cliffMask[sIdx] === 0 && resKind[sIdx] < 0) {
+              const sMeta = k.tileMetaById[tileIds[sIdx] ?? 0] ?? FALLBACK_GRASS_META;
+              if (!sMeta.isWater) {
+                const sp = sIdx * 4;
+                rgba[sp] = Math.round(rgba[sp] * 0.85);
+                rgba[sp + 1] = Math.round(rgba[sp + 1] * 0.86);
+                rgba[sp + 2] = Math.round(rgba[sp + 2] * 0.85);
+              }
+            }
+          }
+        }
+      }
+    }
   } else {
     let renderer = k.overviewRenderers.get(safeScale);
     if (!renderer) {
@@ -2750,6 +2828,42 @@ export function getOrBakeCapytorioClipmapChunkRGBA(
     const treeIdxArr = surf.treeEntityIdx;
     const treeProbArr = surf.treeProb;
     const entNames = surf.entityNames;
+
+    // For Ring 1 (scale 2) & Ring 2 (scale 4), evaluate exact Factorio cliff contour crossings
+    // via the compiled WASM cliff programs so directional cliff ridges stay visible seamlessly above Ring 0.
+    const bakeOverviewCliffs =
+      (safeScale === 2 || safeScale === 4) &&
+      k.cliffElevProg !== null &&
+      k.cliffinessProg !== null &&
+      k.planetId !== 'penguin_world' &&
+      (k.config.cliffRichness ?? 1) > 0;
+    if (bakeOverviewCliffs) {
+      const sanctuaryRadius =
+        k.planetId === 'capys_world'
+          ? CAPYTORIO_CAPYS_WORLD_CLIFF_SANCTUARY_RADIUS
+          : CAPYTORIO_PLANET_CLIFF_SANCTUARY_RADIUS;
+      const sanctuarySq = sanctuaryRadius * sanctuaryRadius;
+      for (let gy = 0; gy < OVERVIEW_CLIFF_GRID_W; gy++) {
+        const wy = baseTileZ + gy * safeScale;
+        const rowOff = gy * OVERVIEW_CLIFF_GRID_W;
+        for (let gx = 0; gx < OVERVIEW_CLIFF_GRID_W; gx++) {
+          OVERVIEW_CLIFF_XS[rowOff + gx] = baseTileX + gx * safeScale;
+          OVERVIEW_CLIFF_YS[rowOff + gx] = wy;
+        }
+      }
+      const elevOut = k.cliffElevProg!.run(OVERVIEW_CLIFF_XS, OVERVIEW_CLIFF_YS, null)[0];
+      const clOut = k.cliffinessProg!.run(OVERVIEW_CLIFF_XS, OVERVIEW_CLIFF_YS, null)[0];
+      const e0 = k.cliffElev0;
+      const invIv = 1 / Math.max(0.5, k.cliffElevInterval);
+      for (let i = 0; i < OVERVIEW_CLIFF_GRID_TOTAL; i++) {
+        const wx = OVERVIEW_CLIFF_XS[i];
+        const wy = OVERVIEW_CLIFF_YS[i];
+        const clVal = clOut ? clOut[i] : 0;
+        OVERVIEW_CLIFF_ACTIVE[i] = clVal > 0.5 && wx * wx + wy * wy >= sanctuarySq ? 1 : 0;
+        const elev = elevOut ? elevOut[i] : 0;
+        OVERVIEW_CLIFF_TERRACE[i] = elev >= e0 ? Math.floor((elev - e0) * invIv) + 1 : 0;
+      }
+    }
 
     const entResIndex = new Int8Array(entNames.length).fill(-1);
     const entTreeStyle = new Uint8Array(entNames.length);
@@ -2778,6 +2892,7 @@ export function getOrBakeCapytorioClipmapChunkRGBA(
     for (let ly = 0; ly < CHUNK_SIZE; ly++) {
       const gz = baseTileZ + ly * safeScale;
       const rowOff = ly * CHUNK_SIZE;
+      const cRowOff = ly * OVERVIEW_CLIFF_GRID_W;
       for (let lx = 0; lx < CHUNK_SIZE; lx++) {
         const idx = rowOff + lx;
         const gx = baseTileX + lx * safeScale;
@@ -2802,6 +2917,30 @@ export function getOrBakeCapytorioClipmapChunkRGBA(
           sg = linearToSrgbByte(meta.g * CAPYTORIO_CLIPMAP_DECK_ALBEDO_G + mDelta);
           sb = linearToSrgbByte(meta.b * CAPYTORIO_CLIPMAP_DECK_ALBEDO_B + mDelta * 0.65);
 
+          if (bakeOverviewCliffs) {
+            const cIdx = cRowOff + lx;
+            if (OVERVIEW_CLIFF_ACTIVE[cIdx] === 1) {
+              const tCur = OVERVIEW_CLIFF_TERRACE[cIdx];
+              const tEast = OVERVIEW_CLIFF_TERRACE[cIdx + 1];
+              const tSouth = OVERVIEW_CLIFF_TERRACE[cIdx + OVERVIEW_CLIFF_GRID_W];
+              const dX = tCur - tEast;
+              const dZ = tCur - tSouth;
+              if (dX !== 0 || dZ !== 0) {
+                // Outward downhill normal points from higher terrace to lower terrace
+                const len = Math.hypot(dX, dZ) || 1;
+                const fnx = dX / len;
+                const fnz = dZ / len;
+                const ndotl = fnx * SUN_NX + fnz * SUN_NZ;
+                const lightFactor = ndotl >= 0 ? 0.94 + ndotl * 0.24 : 0.88 + ndotl * 0.32;
+                const scaleFade = safeScale === 2 ? 1.0 : 0.68;
+                const cMix = (ndotl >= 0 ? 0.58 : 0.68) * scaleFade;
+                sr = Math.round(sr * (1 - cMix) + Math.min(255, cliffRockR * lightFactor) * cMix);
+                sg = Math.round(sg * (1 - cMix) + Math.min(255, cliffRockG * lightFactor) * cMix);
+                sb = Math.round(sb * (1 - cMix) + Math.min(255, cliffRockB * lightFactor) * cMix);
+              }
+            }
+          }
+
           const reIdx = resIdxArr[idx];
           const rk = reIdx >= 0 ? entResIndex[reIdx] : -1;
           if (rk >= 0 && rk < CAPYTORIO_ORE_CLIPMAP_RGB.length) {
@@ -2818,9 +2957,9 @@ export function getOrBakeCapytorioClipmapChunkRGBA(
               const ts = teIdx >= 0 ? entTreeStyle[teIdx] || 1 : 1;
               const tc = CAPYTORIO_TREE_CLIPMAP_RGB[ts] ?? CAPYTORIO_TREE_CLIPMAP_RGB[1];
               const h = fastTileHash01(cx * CHUNK_SIZE + lx, cy * CHUNK_SIZE + ly);
-              const density = Math.min(0.82, (tp / 255) * 0.76);
-              const speckle = density * (0.72 + h * 0.52);
-              const cover = speckle > 0.84 ? 0.84 : speckle;
+              const density = Math.min(0.84, (tp / 255) * 0.78);
+              const speckle = density * (0.74 + h * 0.52);
+              const cover = speckle > 0.86 ? 0.86 : speckle;
               sr = Math.round(sr * (1 - cover) + tc[0] * cover);
               sg = Math.round(sg * (1 - cover) + tc[1] * cover);
               sb = Math.round(sb * (1 - cover) + tc[2] * cover);

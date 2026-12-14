@@ -1291,12 +1291,14 @@ test('Zoomed-out belt lane ribbons activate cleanly at wide altitude without lea
     const cx = CAPYTORIO_WORLD_ORIGIN_X + 6 * CAPYTORIO_TILE_SIZE;
     const cz = CAPYTORIO_WORLD_ORIGIN_Z;
 
-    // Close zoom (alt = 30m): individual 3D items active, ribbons off
+    // Close & mid zoom (alt = 30m and 150m): individual 3D items stay active, ribbons off
     renderer.sync(engine, cx, cz, 1 / 60, 1.0, true, 30, undefined, 58, 900);
     assert.equal(renderer.getBeltLaneRibbonCount(), 0, 'Close zoom must render individual 3D items, not ribbons');
+    renderer.sync(engine, cx, cz, 1 / 60, 1.05, true, 150, undefined, 58, 900);
+    assert.equal(renderer.getBeltLaneRibbonCount(), 0, 'Mid zoom (150m) must keep individual 3D items crisp, not merge into bars');
 
-    // Wide zoom (alt = 150m -> itemScreenPx < 4px while renderBeltItems & useDetailedBelts remain active): ribbons ON!
-    renderer.sync(engine, cx, cz, 1 / 60, 1.1, true, 150, undefined, 58, 900);
+    // Wide sub-pixel zoom (alt = 320m -> itemScreenPx < 1.8px while renderBeltItems & useDetailedBelts remain active): ribbons ON!
+    renderer.sync(engine, cx, cz, 1 / 60, 1.1, true, 320, undefined, 58, 900);
     const ribbonCount = renderer.getBeltLaneRibbonCount();
     const expectedRibbons = engine.getBeltTransportLines().length * 2;
     assert.ok(
@@ -1590,6 +1592,22 @@ test('Capytorio3DRenderer: Auto Ultra 1024px hardware gating, close-range opaque
       rInternals.groundDeck.position.z < focusZ - 10,
       `Expected northward groundDeck bias at oblique mid-altitude (got z=${rInternals.groundDeck.position.z}, focusZ=${focusZ})`
     );
+
+    // Ore plates use polygonOffset to avoid Z-fighting and hide cleanly above groundDeck handoff (~450 m)
+    const rProps = renderer as unknown as {
+      orePlateInstanced: THREE.InstancedMesh;
+      cliffInstanced: THREE.InstancedMesh;
+      treeCanopyInstanced: THREE.InstancedMesh;
+    };
+    const orePlateMat = rProps.orePlateInstanced.material as THREE.MeshStandardMaterial;
+    assert.equal(orePlateMat.polygonOffset, true, 'orePlateMat must enable polygonOffset to prevent groundDeck Z-fighting');
+    renderer.sync(engine, focusX, focusZ, 0.016, 1.0, true, 450, undefined, 58, 1080, 0.48);
+    assert.equal(rProps.orePlateInstanced.visible, false, 'orePlateInstanced must hide by 450 m so Ring 0 renders ores cleanly');
+
+    // Above unified mid-altitude handoff (720 m), 3D cliffs & 3D trees hand off cleanly to directional Ring 0-2
+    renderer.sync(engine, focusX, focusZ, 0.016, 1.0, true, 720, undefined, 58, 1080, 0.48);
+    assert.equal(rProps.cliffInstanced.visible, false, '3D cliffs hand off to directional Ring 0-2 above 680 m');
+    assert.equal(rProps.treeCanopyInstanced.visible, false, '3D trees hand off to Ring 0-2 above 660 m');
   } finally {
     renderer.dispose();
   }

@@ -359,11 +359,13 @@ export interface CapytorioAltitudeLodState {
   treeTrunkScale: number;
   /** Smooth scale taper (`1.0 -> 0.0`) for tree canopies approaching `canopyMaxAlt` */
   treeCanopyScale: number;
-  /** True while 3D ore crystal shards should render (plates remain visible longer) */
+  /** True while 3D ore crystal shards should render */
   showOreCrystals: boolean;
+  /** Smooth scale taper (`1.0 -> 0.0`) for flat 3D ore plates handing off alongside groundDeck into Ring 0 */
+  orePlateScale: number;
   /** Smooth scale taper (`1.0 -> 0.0`) for 3D ore crystal height approaching cutoff */
   oreCrystalScale: number;
-  /** Smooth height taper (`1.0 -> 0.0`) for 3D cliff faces sinking into baked clipmap contours */
+  /** Smooth height taper (`1.0 -> 0.0`) for 3D cliff faces sinking into directional-shaded Ring 0-2 contours */
   cliffHeightScale: number;
   /** True while 3D tree shadows should be cast */
   showTreeShadows: boolean;
@@ -371,6 +373,8 @@ export interface CapytorioAltitudeLodState {
   showTreeFruits: boolean;
   /** Effective upper altitude (m) where 3D terrain props (trees/ores) remain active */
   maxTerrainPropAltitudeM: number;
+  /** Effective upper altitude (m) where 3D cliff wall meshes remain active before handing off to Ring 0-2 */
+  maxCliffAltitudeM: number;
   /** Master clipmap opacity (1.0 from ground to ~60 km, then smoothly dissolves into orbital globe by ~290 km) */
   clipmapOpacity: number;
   /** Soft Rayleigh daylight aerial perspective haze (0 near ground -> peaks ~0.34 at 18-35 km -> yields to space) */
@@ -414,11 +418,13 @@ export function createCapytorioAltitudeLodState(): CapytorioAltitudeLodState {
     treeTrunkScale: 1,
     treeCanopyScale: 1,
     showOreCrystals: true,
+    orePlateScale: 1,
     oreCrystalScale: 1,
     cliffHeightScale: 1,
     showTreeShadows: true,
     showTreeFruits: true,
-    maxTerrainPropAltitudeM: 2400,
+    maxTerrainPropAltitudeM: 660,
+    maxCliffAltitudeM: 680,
     clipmapOpacity: 1,
     hazeStrength: 0,
     cloudLayer1Opacity: 0,
@@ -496,7 +502,11 @@ export function evaluateCapytorioAltitudeLod(
   const autoBeltCeil = clampRange((2.5 / 1.45) * projK * presetMult.beltsItems, 320, 3_200);
   const autoItemCeil = clampRange((0.72 / 0.72) * projK * presetMult.beltsItems, 260, 3_000);
   const autoDogCeil = clampRange((3.5 / 1.35) * projK * presetMult.dogsRails, 420, 4_000);
-  const autoTerrainCeil = clampRange((3.2 / 2.95) * projK * presetMult.terrain, 290, 2_500);
+  // Natural 3D terrain (groundDeck, trees, ore beds/crystals, cliffs) hands off cleanly at mid-altitude
+  // (~450-680 m) into the directional 3D-shaded Ring 0-2 GPU clipmap so UFO/macro flight never thrashes
+  // main-thread prop/cliff chunk caches. Explicit Custom sliders still allow overriding higher.
+  const hasCustomTerrainCap = lodSettings?.maxTerrainAltitudeM != null;
+  const autoTerrainCeil = clampRange((3.2 / 2.95) * projK * presetMult.terrain, 290, 520);
 
   // Respect explicit Advanced per-category sliders when set, then apply FPS governor tier scale
   const baseFactoryCeil =
@@ -514,20 +524,22 @@ export function evaluateCapytorioAltitudeLod(
       ? lodSettings.maxSausageDogsAltitudeM
       : autoDogCeil;
   const baseTerrainCeil =
-    lodSettings?.maxTerrainAltitudeM != null ? lodSettings.maxTerrainAltitudeM : autoTerrainCeil;
+    hasCustomTerrainCap ? lodSettings!.maxTerrainAltitudeM! : autoTerrainCeil;
 
   const factoryMaxAlt = Math.max(280, baseFactoryCeil * machinesGovScale);
   const beltMaxAlt = Math.max(320, baseBeltCeil * beltsItemsGovScale);
   const itemMaxAlt = Math.max(260, baseItemCeil * beltsItemsGovScale);
   const dogMaxAlt = Math.max(420, baseDogCeil * dogsRailsGovScale);
   const terrainMaxAlt = Math.max(290, baseTerrainCeil * terrainGovScale);
-  const wiresMaxAlt = Math.max(340, Math.min(2_400, terrainMaxAlt * 1.12) * wiresGovScale);
+  const wiresMaxAlt = Math.max(340, Math.min(2_400, Math.max(terrainMaxAlt * 1.35, factoryMaxAlt * 0.55)) * wiresGovScale);
   const altModeMaxAlt = Math.max(280, Math.min(2_600, factoryMaxAlt * 0.65) * wiresGovScale);
 
   // 3D groundDeck & waterDeck crossfade:
   // waterDeck MUST reach alpha 0 strictly before groundDeck disables depthWrite (groundDeckAlpha < 1),
   // preventing dry-land tucked water vertices (-8 m) from ever depth-bleeding blue across continents!
-  const groundFadeEnd = clampRange(terrainMaxAlt * 0.78, 340, 1_400);
+  const groundFadeEnd = hasCustomTerrainCap
+    ? clampRange(terrainMaxAlt * 0.78, 300, 1_100)
+    : clampRange(terrainMaxAlt * 0.78, 300, 440);
   const groundFadeStart = Math.max(185, groundFadeEnd * 0.58);
   const waterFadeEnd = Math.max(175, groundFadeStart - 6);
   const waterFadeStart = Math.max(125, waterFadeEnd * 0.70);
@@ -574,29 +586,37 @@ export function evaluateCapytorioAltitudeLod(
   out.showRailsAndVehicles = alt <= dogMaxAlt;
   out.showFlyingBots = alt <= dogMaxAlt;
 
-  // 3D foliage, ore & cliff tiers with smooth continuous scale tapers (zero 1-frame binary pops!)
-  const canopyMaxAlt = clampRange(terrainMaxAlt * 2.25, 1_450, 3_600);
-  const oreCrystalMaxAlt = Math.max(340, terrainMaxAlt * 1.05);
-  const cliffMaxAlt = Math.max(CAPYTORIO_CLIFF_MAX_ALTITUDE_M, canopyMaxAlt);
+  // Unified mid-altitude handoff for 3D foliage, ore plates/crystals & cliffs into directional Ring 0-2:
+  // orePlateInstanced dissolves alongside groundDeck so flat ore discs never stamp dark squares over Ring 0.
+  const canopyMaxAlt = hasCustomTerrainCap
+    ? clampRange(terrainMaxAlt * 1.45, 480, 3_200)
+    : clampRange(terrainMaxAlt * 1.32, 460, 660);
+  const oreCrystalMaxAlt = hasCustomTerrainCap
+    ? clampRange(terrainMaxAlt * 1.05, 320, 2_600)
+    : clampRange(terrainMaxAlt * 0.98, 320, 520);
+  const cliffMaxAlt = hasCustomTerrainCap
+    ? clampRange(terrainMaxAlt * 1.5, 500, CAPYTORIO_CLIFF_MAX_ALTITUDE_M)
+    : clampRange(terrainMaxAlt * 1.36, 480, 680);
   out.showDetailedTrees = alt <= terrainMaxAlt;
   out.showCanopyOnlyTrees = alt > terrainMaxAlt && alt <= canopyMaxAlt;
   out.treeTrunkScale =
-    alt <= terrainMaxAlt * 0.76
+    alt <= terrainMaxAlt * 0.74
       ? 1.0
-      : 1.0 - smoothstep(terrainMaxAlt * 0.76, terrainMaxAlt, alt);
+      : 1.0 - smoothstep(terrainMaxAlt * 0.74, terrainMaxAlt, alt);
   out.treeCanopyScale =
-    alt <= canopyMaxAlt * 0.74
+    alt <= canopyMaxAlt * 0.70
       ? 1.0
-      : 1.0 - smoothstep(canopyMaxAlt * 0.74, canopyMaxAlt, alt);
+      : 1.0 - smoothstep(canopyMaxAlt * 0.70, canopyMaxAlt, alt);
+  out.orePlateScale = 1.0 - smoothstep(groundFadeStart * 0.85, groundFadeEnd * 0.96, alt);
   out.showOreCrystals = alt <= oreCrystalMaxAlt;
   out.oreCrystalScale =
-    alt <= oreCrystalMaxAlt * 0.76
+    alt <= oreCrystalMaxAlt * 0.72
       ? 1.0
-      : 1.0 - smoothstep(oreCrystalMaxAlt * 0.76, oreCrystalMaxAlt, alt);
+      : 1.0 - smoothstep(oreCrystalMaxAlt * 0.72, oreCrystalMaxAlt, alt);
   out.cliffHeightScale =
-    alt <= cliffMaxAlt * 0.75
+    alt <= cliffMaxAlt * 0.68
       ? 1.0
-      : 1.0 - smoothstep(cliffMaxAlt * 0.75, cliffMaxAlt, alt);
+      : 1.0 - smoothstep(cliffMaxAlt * 0.68, cliffMaxAlt, alt);
   out.showTreeShadows =
     (adaptive ? adaptive.enableTreeShadows : true) && alt <= Math.max(165, terrainMaxAlt * 0.4);
   out.showTreeFruits =
@@ -604,6 +624,7 @@ export function evaluateCapytorioAltitudeLod(
     out.showDetailedTrees &&
     alt <= Math.max(145, terrainMaxAlt * 0.28);
   out.maxTerrainPropAltitudeM = canopyMaxAlt;
+  out.maxCliffAltitudeM = cliffMaxAlt;
 
   // Nested planetary clipmap stays 100% crisp up to ~63 km (logAlt 4.80), ensuring the curved planet
   // globe underneath reaches full opacity (logAlt 4.46..4.74) before outermost ring dissolves seamlessly
