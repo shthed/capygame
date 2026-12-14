@@ -1,5 +1,9 @@
 # Changelog
 
+## [1.132.2] - 2026-12-14 ([#226](https://github.com/shthed/capygame/pull/226))
+
+- **Eliminated UFO Flight Stutter with Map Search Open:** Fixed severe `300--400 ms` frame hitches and memory spikes when flying high in the UFO with **Map Search** active over wide visible regions. Replaced repeated per-tile resource flood-fills across tens of thousands of tiles with cached per-chunk resource summaries, fast cross-chunk merging, and lightweight mined-tile depletion tracking—dropping main-thread search refresh work from hundreds of milliseconds down to ~`1 ms` with minimal memory churn. Reserved the primary terrain worker exclusively for foreground terrain streaming during flight, paced background search refreshes cleanly, and avoided redundant highlight updates so UFO flight stays smooth while distant deposits stream in (see the [Capytorio Reference](./CAPYTORIO.md)). *(Est. ~1d by hand / ~20m AI)*
+
 ## [1.132.1] - 2026-12-14 ([#225](https://github.com/shthed/capygame/pull/225))
 
 - **Complete Full-Screen Map Search Coverage & Distant Scanning:** Fixed a hidden regional scan cap (`640` tiles) and removed the 5-second search timeout so **Map Search** now continues sweeping off-thread across distant areas until the entire visible map has been searched or the maximum result limit (`128`) is reached—especially helpful when zooming far out to hunt rare Crude Oil fields or Uranium patches. Boosted background worker batch throughput and added a live scan completion percentage indicator so distant sweeps finish smoothly without stalling gameplay (see the [Capytorio Reference](./CAPYTORIO.md)). *(Est. ~3h by hand / ~10m AI)*

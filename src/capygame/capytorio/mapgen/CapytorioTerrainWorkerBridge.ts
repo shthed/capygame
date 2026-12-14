@@ -196,6 +196,7 @@ export class CapytorioTerrainWorkerBridge {
   private worker: Worker | null = null;
   private readonly workerPool: Worker[] = [];
   private nextChunkWorkerIndex = 0;
+  private nextResourceWorkerIndex = 0;
   private workerBroken = false;
   private syncedRevision = -1;
   private syncedPlanetId: CapytorioPlanetId = 'capys_world';
@@ -318,6 +319,25 @@ export class CapytorioTerrainWorkerBridge {
     if (count <= 1) return primary;
     const picked = this.workerPool[this.nextChunkWorkerIndex % count];
     this.nextChunkWorkerIndex = (this.nextChunkWorkerIndex + 1) % count;
+    return picked;
+  }
+
+  /**
+   * Routes background Map Search resource scans onto secondary workers when available so
+   * Worker 0 stays responsive for foreground terrain & high-altitude clipmap streaming during flight.
+   */
+  private pickResourceScanWorker(): Worker | null {
+    const primary = this.ensureWorker();
+    if (!primary) return null;
+    const desired = resolveDesiredTerrainWorkerPoolSize();
+    if (this.workerPool.length < desired) {
+      this.spawnWorkerInstance();
+    }
+    const count = this.workerPool.length;
+    if (count <= 1) return primary;
+    const bgCount = count - 1;
+    const picked = this.workerPool[1 + (this.nextResourceWorkerIndex % bgCount)];
+    this.nextResourceWorkerIndex = (this.nextResourceWorkerIndex + 1) % bgCount;
     return picked;
   }
 
@@ -1007,8 +1027,8 @@ export class CapytorioTerrainWorkerBridge {
     ) {
       return 0;
     }
-    const maxInFlight = 512;
-    const batchSizeChunks = 64;
+    const maxInFlight = 192;
+    const batchSizeChunks = 24;
     if (this.inFlightResourceChunkKeys.size >= maxInFlight) {
       return 0;
     }
@@ -1017,7 +1037,7 @@ export class CapytorioTerrainWorkerBridge {
 
     const flushBatch = (): void => {
       if (batchBuffer.length === 0) return;
-      const worker = this.pickChunkWorker();
+      const worker = this.pickResourceScanWorker();
       if (!worker) {
         batchBuffer.length = 0;
         return;

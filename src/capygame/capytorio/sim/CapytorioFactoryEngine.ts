@@ -8172,6 +8172,71 @@ export class CapytorioFactoryEngine {
     };
   }
 
+  private cachedOreDepletionSnapshotRev = -1;
+  private cachedOreDepletionSnapshot: Array<{
+    gx: number;
+    gz: number;
+    resource: CapytorioItemId;
+    deltaAmount: number;
+    depleted: boolean;
+  }> = [];
+
+  public getOreRichnessMult(): number {
+    return this.configOreRichnessMult;
+  }
+
+  /**
+   * Returns a cached list of ONLY player-mined/overridden resource tiles (typically 0..500 tiles),
+   * letting wide Map Search scans apply exact live depletion in O(minedTiles) instead of calling
+   * string-keyed lookups across 100k+ unmined tiles.
+   */
+  public getOreDepletionAdjustmentsSnapshot(): ReadonlyArray<{
+    gx: number;
+    gz: number;
+    resource: CapytorioItemId;
+    deltaAmount: number;
+    depleted: boolean;
+  }> {
+    if (this.oreRemainingOverrides.size === 0) {
+      this.cachedOreDepletionSnapshot.length = 0;
+      this.cachedOreDepletionSnapshotRev = this.oreDepletionRevision;
+      return this.cachedOreDepletionSnapshot;
+    }
+    if (this.cachedOreDepletionSnapshotRev === this.oreDepletionRevision) {
+      return this.cachedOreDepletionSnapshot;
+    }
+    const out: Array<{
+      gx: number;
+      gz: number;
+      resource: CapytorioItemId;
+      deltaAmount: number;
+      depleted: boolean;
+    }> = [];
+    for (const [k, rem] of this.oreRemainingOverrides) {
+      const comma = k.indexOf(',');
+      if (comma <= 0) continue;
+      const gx = Number(k.slice(0, comma));
+      const gz = Number(k.slice(comma + 1));
+      if (!Number.isFinite(gx) || !Number.isFinite(gz)) continue;
+      const base =
+        sampleCapytorioBaseResource(gx, gz) ??
+        (this.demoOreOverrides.size > 0 ? this.demoOreOverrides.get(k) : undefined);
+      if (!base) continue;
+      const baseScaled = Math.max(0, Math.round(base.initialAmount * this.configOreRichnessMult));
+      const liveRem = Math.max(0, rem);
+      out.push({
+        gx,
+        gz,
+        resource: base.resource,
+        deltaAmount: liveRem - baseScaled,
+        depleted: liveRem <= 0,
+      });
+    }
+    this.cachedOreDepletionSnapshot = out;
+    this.cachedOreDepletionSnapshotRev = this.oreDepletionRevision;
+    return out;
+  }
+
   /**
    * Fast O(1) live-remaining lookup for already-scanned resource tiles without forcing full
    * 32x32 terrain/tree chunk generation during wide Map Search scans.

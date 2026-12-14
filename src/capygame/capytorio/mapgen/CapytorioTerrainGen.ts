@@ -988,7 +988,20 @@ interface CachedNauvisChunk {
   baseHeightCacheSurfaceId: string;
 }
 
+export interface CapytorioChunkResourceSummary {
+  resource: CapytorioItemId;
+  minGx: number;
+  maxGx: number;
+  minGz: number;
+  maxGz: number;
+  sumGx: number;
+  sumGz: number;
+  tileCount: number;
+  totalBaseAmount: number;
+}
+
 const EMPTY_SPARSE_RESOURCES = new Int32Array(0);
+const EMPTY_CHUNK_SUMMARIES: ReadonlyArray<CapytorioChunkResourceSummary> = Object.freeze([]);
 const MAX_CACHED_RESOURCE_CHUNKS = 65_536;
 
 interface CompiledWorldKernel {
@@ -1007,6 +1020,8 @@ interface CompiledWorldKernel {
   fullChunks: Map<number, CachedNauvisChunk>;
   /** Lightweight sparse `[tileIdx, rIdx, amount, ...]` cache for far-ring resource scans without cliff/tree overhead. */
   resourceChunks: Map<number, Int32Array>;
+  /** Pre-clustered per-chunk resource patch summaries (computed once per 32x32 chunk for zero-GC Map Search). */
+  resourceChunkSummaries: Map<number, ReadonlyArray<CapytorioChunkResourceSummary>>;
   resourceChunkScanCount: number;
   overviewChunks: Map<string, Int16Array>;
   clipmapRgbaChunks: Map<string, Uint8Array>;
@@ -1203,6 +1218,7 @@ function compileWorldKernel(
     safeSolidTileId,
     fullChunks: new Map(),
     resourceChunks: new Map(),
+    resourceChunkSummaries: new Map(),
     resourceChunkScanCount: 0,
     overviewChunks: new Map(),
     clipmapRgbaChunks: new Map(),
@@ -2697,6 +2713,290 @@ export function scanCapytorioResourceTilesInBounds(
   return { tiles: out, pendingChunks, totalChunks, missingChunkCoords };
 }
 
+export interface CapytorioChunkSummaryBoundsScanResult {
+  summaries: CapytorioChunkResourceSummary[];
+  pendingChunks: number;
+  totalChunks: number;
+  missingChunkCoords: number[];
+}
+
+const FLUID_SUMMARY_RESOURCE_IDS = new Set<CapytorioItemId>([
+  'crude_oil',
+  'sulfuric_acid_geyser',
+  'lithium_brine',
+  'fluorine_vent',
+]);
+
+// Reusable zero-GC scratch arrays for one-time 32x32 local chunk resource summarization
+const _summaryKindScratch = new Int8Array(CHUNK_SIZE * CHUNK_SIZE).fill(-1);
+const _summaryAmtScratch = new Int32Array(CHUNK_SIZE * CHUNK_SIZE);
+const _summaryVisitedScratch = new Uint8Array(CHUNK_SIZE * CHUNK_SIZE);
+const _summaryTouchedScratch = new Int16Array(CHUNK_SIZE * CHUNK_SIZE);
+const _summaryQueueScratch = new Int16Array(CHUNK_SIZE * CHUNK_SIZE);
+
+function summarizeChunkResourcesOnce(
+  cx: number,
+  cy: number,
+  fullChunk: CachedNauvisChunk | undefined,
+  sparse: Int32Array | undefined
+): ReadonlyArray<CapytorioChunkResourceSummary> {
+  let touchedCount = 0;
+  if (fullChunk) {
+    const resKind = fullChunk.resKind;
+    const resAmount = fullChunk.resAmount;
+    for (let idx = 0; idx < CHUNK_SIZE * CHUNK_SIZE; idx++) {
+      const rk = resKind[idx];
+      if (rk < 0) continue;
+      const amt = resAmount[idx];
+      if (amt <= 0) continue;
+      _summaryKindScratch[idx] = rk;
+      _summaryAmtScratch[idx] = amt;
+      _summaryVisitedScratch[idx] = 0;
+      _summaryTouchedScratch[touchedCount++] = idx;
+    }
+  } else if (sparse && sparse.length > 0) {
+    for (let s = 0; s < sparse.length; s += 3) {
+      const idx = sparse[s];
+      const rk = sparse[s + 1];
+      const amt = sparse[s + 2];
+      if (rk < 0 || amt <= 0) continue;
+      _summaryKindScratch[idx] = rk;
+      _summaryAmtScratch[idx] = amt;
+      _summaryVisitedScratch[idx] = 0;
+      _summaryTouchedScratch[touchedCount++] = idx;
+    }
+  }
+
+  if (touchedCount === 0) {
+    return EMPTY_CHUNK_SUMMARIES;
+  }
+
+  const baseGx = cx * CHUNK_SIZE;
+  const baseGz = cy * CHUNK_SIZE;
+  const summaries: CapytorioChunkResourceSummary[] = [];
+
+  for (let t = 0; t < touchedCount; t++) {
+    const startIdx = _summaryTouchedScratch[t];
+    if (_summaryVisitedScratch[startIdx]) continue;
+    const rk = _summaryKindScratch[startIdx];
+    const resId = ALL_SPACE_AGE_RESOURCE_IDS[rk];
+    if (!resId) {
+      _summaryVisitedScratch[startIdx] = 1;
+      continue;
+    }
+
+    if (FLUID_SUMMARY_RESOURCE_IDS.has(resId)) {
+      _summaryVisitedScratch[startIdx] = 1;
+      const gx = baseGx + (startIdx & (CHUNK_SIZE - 1));
+      const gz = baseGz + (startIdx >>> 5);
+      summaries.push({
+        resource: resId,
+        minGx: gx,
+        maxGx: gx,
+        minGz: gz,
+        maxGz: gz,
+        sumGx: gx,
+        sumGz: gz,
+        tileCount: 1,
+        totalBaseAmount: _summaryAmtScratch[startIdx],
+      });
+      continue;
+    }
+
+    // Solid ore/mineral local flood-fill within 32x32 chunk (mergeRadius = 2)
+    _summaryVisitedScratch[startIdx] = 1;
+    let qHead = 0;
+    let qTail = 0;
+    _summaryQueueScratch[qTail++] = startIdx;
+
+    let minGx = 0x7fffffff;
+    let maxGx = -0x7fffffff;
+    let minGz = 0x7fffffff;
+    let maxGz = -0x7fffffff;
+    let sumGx = 0;
+    let sumGz = 0;
+    let tileCount = 0;
+    let totalBaseAmount = 0;
+
+    while (qHead < qTail) {
+      const curIdx = _summaryQueueScratch[qHead++];
+      const lx = curIdx & (CHUNK_SIZE - 1);
+      const ly = curIdx >>> 5;
+      const gx = baseGx + lx;
+      const gz = baseGz + ly;
+      if (gx < minGx) minGx = gx;
+      if (gx > maxGx) maxGx = gx;
+      if (gz < minGz) minGz = gz;
+      if (gz > maxGz) maxGz = gz;
+      sumGx += gx;
+      sumGz += gz;
+      tileCount++;
+      totalBaseAmount += _summaryAmtScratch[curIdx];
+
+      const yMin = ly > 2 ? ly - 2 : 0;
+      const yMax = ly + 2 < CHUNK_SIZE ? ly + 2 : CHUNK_SIZE - 1;
+      const xMin = lx > 2 ? lx - 2 : 0;
+      const xMax = lx + 2 < CHUNK_SIZE ? lx + 2 : CHUNK_SIZE - 1;
+      for (let ny = yMin; ny <= yMax; ny++) {
+        const rowOff = ny << 5;
+        for (let nx = xMin; nx <= xMax; nx++) {
+          const nIdx = rowOff + nx;
+          if (_summaryVisitedScratch[nIdx]) continue;
+          if (_summaryKindScratch[nIdx] === rk) {
+            _summaryVisitedScratch[nIdx] = 1;
+            _summaryQueueScratch[qTail++] = nIdx;
+          }
+        }
+      }
+    }
+
+    summaries.push({
+      resource: resId,
+      minGx,
+      maxGx,
+      minGz,
+      maxGz,
+      sumGx,
+      sumGz,
+      tileCount,
+      totalBaseAmount,
+    });
+  }
+
+  // Clean only touched scratch slots in O(touchedCount)
+  for (let t = 0; t < touchedCount; t++) {
+    const idx = _summaryTouchedScratch[t];
+    _summaryKindScratch[idx] = -1;
+    _summaryAmtScratch[idx] = 0;
+    _summaryVisitedScratch[idx] = 0;
+  }
+
+  return summaries;
+}
+
+/**
+ * Zero-GC per-chunk resource summary scanner for high-altitude Map Search.
+ * Visits `[minCx..maxCx] x [minCy..maxCy]` in expanding square rings around `(centerGx, centerGz)`
+ * with ZERO `Set` allocation and ZERO per-tile object allocations—returning cached per-chunk patch
+ * pieces computed once per scanned `32x32` chunk.
+ */
+export function scanCapytorioChunkResourceSummariesInBounds(
+  centerGx: number,
+  centerGz: number,
+  halfExtentX: number = 192,
+  halfExtentZ: number = 192,
+  maxNewChunks: number = Infinity
+): CapytorioChunkSummaryBoundsScanResult {
+  const k = ensureActiveKernel();
+  let safeHalfX = Math.max(16, Math.min(MAX_SCAN_BOUNDS_EXTENT_TILES, Math.floor(halfExtentX)));
+  let safeHalfZ = Math.max(16, Math.min(MAX_SCAN_BOUNDS_EXTENT_TILES, Math.floor(halfExtentZ)));
+
+  const estCx = Math.ceil((safeHalfX * 2) / CHUNK_SIZE) + 1;
+  const estCz = Math.ceil((safeHalfZ * 2) / CHUNK_SIZE) + 1;
+  if (estCx * estCz > MAX_SCAN_BOUNDS_CHUNKS) {
+    const scale = Math.sqrt(MAX_SCAN_BOUNDS_CHUNKS / (estCx * estCz));
+    safeHalfX = Math.max(16, Math.floor(safeHalfX * scale) - 16);
+    safeHalfZ = Math.max(16, Math.floor(safeHalfZ * scale) - 16);
+  }
+
+  const minCx = Math.floor((centerGx - safeHalfX) / CHUNK_SIZE);
+  const maxCx = Math.floor((centerGx + safeHalfX) / CHUNK_SIZE);
+  const minCy = Math.floor((centerGz - safeHalfZ) / CHUNK_SIZE);
+  const maxCy = Math.floor((centerGz + safeHalfZ) / CHUNK_SIZE);
+  const cCx = Math.floor(centerGx / CHUNK_SIZE);
+  const cCy = Math.floor(centerGz / CHUNK_SIZE);
+  const maxRing = Math.max(
+    Math.abs(cCx - minCx),
+    Math.abs(maxCx - cCx),
+    Math.abs(cCy - minCy),
+    Math.abs(maxCy - cCy)
+  );
+
+  const summaries: CapytorioChunkResourceSummary[] = [];
+  const missingChunkCoords: number[] = [];
+  const budget = Number.isFinite(maxNewChunks) ? Math.max(0, Math.floor(maxNewChunks)) : Infinity;
+  const dispatchLimitInts = 512 * 2;
+  let generatedNewChunks = 0;
+  let pendingChunks = 0;
+  let totalChunks = 0;
+
+  const visitChunk = (cx: number, cy: number): void => {
+    if (cx < minCx || cx > maxCx || cy < minCy || cy > maxCy) return;
+    totalChunks++;
+    const key = (cx + 32768) * 65536 + (cy + 32768);
+
+    const cachedSummary = k.resourceChunkSummaries.get(key);
+    if (cachedSummary !== undefined) {
+      for (let i = 0; i < cachedSummary.length; i++) {
+        summaries.push(cachedSummary[i]);
+      }
+      return;
+    }
+
+    const fullCached = k.fullChunks.get(key);
+    if (fullCached) {
+      const built = summarizeChunkResourcesOnce(cx, cy, fullCached, undefined);
+      k.resourceChunkSummaries.set(key, built);
+      if (k.resourceChunkSummaries.size > MAX_CACHED_RESOURCE_CHUNKS) {
+        const oldestKey = k.resourceChunkSummaries.keys().next().value;
+        if (oldestKey !== undefined) k.resourceChunkSummaries.delete(oldestKey);
+      }
+      for (let i = 0; i < built.length; i++) {
+        summaries.push(built[i]);
+      }
+      return;
+    }
+
+    const sparseCached = k.resourceChunks.get(key);
+    if (sparseCached !== undefined) {
+      const built = summarizeChunkResourcesOnce(cx, cy, undefined, sparseCached);
+      k.resourceChunkSummaries.set(key, built);
+      if (k.resourceChunkSummaries.size > MAX_CACHED_RESOURCE_CHUNKS) {
+        const oldestKey = k.resourceChunkSummaries.keys().next().value;
+        if (oldestKey !== undefined) k.resourceChunkSummaries.delete(oldestKey);
+      }
+      for (let i = 0; i < built.length; i++) {
+        summaries.push(built[i]);
+      }
+      return;
+    }
+
+    if (generatedNewChunks < budget) {
+      const sparse = getOrScanChunkResourcesSparse(k, cx, cy);
+      generatedNewChunks++;
+      const built = summarizeChunkResourcesOnce(cx, cy, undefined, sparse);
+      k.resourceChunkSummaries.set(key, built);
+      if (k.resourceChunkSummaries.size > MAX_CACHED_RESOURCE_CHUNKS) {
+        const oldestKey = k.resourceChunkSummaries.keys().next().value;
+        if (oldestKey !== undefined) k.resourceChunkSummaries.delete(oldestKey);
+      }
+      for (let i = 0; i < built.length; i++) {
+        summaries.push(built[i]);
+      }
+    } else {
+      pendingChunks++;
+      if (missingChunkCoords.length < dispatchLimitInts) {
+        missingChunkCoords.push(cx, cy);
+      }
+    }
+  };
+
+  // Expanding square rings visit every chunk inside [minCx..maxCx] x [minCy..maxCy] exactly once
+  visitChunk(cCx, cCy);
+  for (let r = 1; r <= maxRing; r++) {
+    for (let cx = cCx - r; cx <= cCx + r; cx++) {
+      visitChunk(cx, cCy - r);
+      visitChunk(cx, cCy + r);
+    }
+    for (let cy = cCy - r + 1; cy <= cCy + r - 1; cy++) {
+      visitChunk(cCx - r, cy);
+      visitChunk(cCx + r, cy);
+    }
+  }
+
+  return { summaries, pendingChunks, totalChunks, missingChunkCoords };
+}
+
 /**
  * Fast O(chunks) resource tile scanner for Map Resource Search (FFF-426).
  * Scans every already-cached `32x32` chunk on the active planet PLUS ensures all chunks within
@@ -3470,6 +3770,7 @@ export function renderCapytorioPlanetPreviewRgba(
       safeSolidTileId: Math.max(0, tileMetaById.findIndex((m) => !m.isWater)),
       fullChunks: new Map(),
       resourceChunks: new Map(),
+      resourceChunkSummaries: new Map(),
       resourceChunkScanCount: 0,
       overviewChunks: new Map(),
       clipmapRgbaChunks: new Map(),
