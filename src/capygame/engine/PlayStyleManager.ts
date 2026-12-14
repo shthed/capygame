@@ -2817,6 +2817,150 @@ export class PlayStyleManager {
     return this.ufoFlightState.phase === 'air_flight';
   }
 
+  public getPersistedUfoFlightState(): {
+    ufoBoarded: boolean;
+    ufoSiteId: PlayStyle | null;
+    ufoAirPosX: number | null;
+    ufoAirPosY: number | null;
+    ufoAirPosZ: number | null;
+    ufoAirYaw: number | null;
+  } {
+    const phase = this.ufoFlightState.phase;
+    const isBoarded =
+      !this.disposed &&
+      this.cosmicStage === 'playing' &&
+      !this.seamlessZoomActive &&
+      (phase === 'air_flight' || phase === 'boarding' || phase === 'liftoff');
+    if (!isBoarded) {
+      return {
+        ufoBoarded: false,
+        ufoSiteId: null,
+        ufoAirPosX: null,
+        ufoAirPosY: null,
+        ufoAirPosZ: null,
+        ufoAirYaw: null,
+      };
+    }
+    const site = this.ufoFlightState.site;
+    const isAir = phase === 'air_flight';
+    const x = isAir ? this.ufoFlightState.airPosX : site.padX;
+    const y = isAir
+      ? this.ufoFlightState.airPosY
+      : site.padSurfaceY + this.ufoFlightState.airCruiseAltitudeY;
+    const z = isAir ? this.ufoFlightState.airPosZ : site.padZ;
+    const yaw = isAir ? this.ufoFlightState.airYaw : site.padYaw;
+    return {
+      ufoBoarded: true,
+      ufoSiteId: site.id,
+      ufoAirPosX: Number.isFinite(x) ? Math.round(x * 1000) / 1000 : null,
+      ufoAirPosY: Number.isFinite(y) ? Math.round(y * 1000) / 1000 : null,
+      ufoAirPosZ: Number.isFinite(z) ? Math.round(z * 1000) / 1000 : null,
+      ufoAirYaw: Number.isFinite(yaw) ? Math.round(yaw * 1000) / 1000 : 0,
+    };
+  }
+
+  public restoreBoardedUfoFlightState(saved: {
+    siteId: PlayStyle;
+    airPosX: number;
+    airPosY: number;
+    airPosZ: number;
+    airYaw?: number | null;
+  }): boolean {
+    if (
+      this.disposed ||
+      this.cosmicStage !== 'playing' ||
+      this.seamlessZoomActive ||
+      this.currentMode !== saved.siteId
+    ) {
+      return false;
+    }
+    if (
+      !Number.isFinite(saved.airPosX) ||
+      !Number.isFinite(saved.airPosY) ||
+      !Number.isFinite(saved.airPosZ)
+    ) {
+      return false;
+    }
+    const isCapytorio = saved.siteId === 'capytorio';
+    const site = this.getActiveLandingSite(isCapytorio ? 'capytorio' : 'sanctuary');
+    const liveEval = this.evaluateUfoLandingAt(saved.airPosX, saved.airPosZ, isCapytorio);
+    const clampedWorldY = Math.max(liveEval.padSurfaceY + 6.0, saved.airPosY);
+
+    beginAirFlightFromOrbit(
+      this.ufoFlightState,
+      site,
+      saved.airPosX,
+      saved.airPosZ,
+      clampedWorldY,
+      CHRONO_VESSEL_ONE_TO_ONE_SCALE
+    );
+    this.ufoFlightState.airYaw =
+      typeof saved.airYaw === 'number' && Number.isFinite(saved.airYaw)
+        ? normalizeAngleSigned(saved.airYaw)
+        : site.padYaw;
+
+    const zone = ZONE_LOCATIONS[saved.siteId];
+    this.heroLocalPos.set(saved.airPosX - zone.x, 0, saved.airPosZ - zone.z);
+    this.heroCapy.position.set(saved.airPosX, 0, saved.airPosZ);
+    this.heroCapy.visible = false;
+    this.heroCapy.matrixWorldAutoUpdate = false;
+    this.heroVelocity.set(0, 0, 0);
+    this.moveInput.x = 0;
+    this.moveInput.z = 0;
+    this.isJumping = false;
+    this.ufoAirFlightTargetX = null;
+    this.ufoAirFlightTargetZ = null;
+    this.ufoFlyingHomeActive = false;
+    this.vesselMode = 'chase_pod';
+    this.dockedChronoVesselVisible = true;
+    this.nearParkedUfoCached = false;
+
+    const liveUfoRelY = Math.max(6.0, clampedWorldY - liveEval.padSurfaceY);
+    if (isCapytorio) {
+      const camPose = computeCameraPoseForUfoAltitude(
+        liveUfoRelY,
+        CAPYTORIO_OBLIQUE_PITCH_RAD,
+        this.ufoLiveCamPoseScratch
+      );
+      this.ufoLiveAltPoseScratch.altitudeRadius = camPose.altitudeRadius;
+      this.ufoLiveAltPoseScratch.distScale =
+        camPose.altitudeRadius / CAPYTORIO_OBLIQUE_BASE_RADIUS_M;
+      this.ufoLiveAltPoseScratch.logAlt = Math.log10(Math.max(1.0, camPose.altitudeRadius));
+      this.ufoLiveAltPoseScratch.pitchRad = camPose.pitchRad;
+      this.ufoLiveAltPoseScratch.dy = camPose.camDy;
+      this.ufoLiveAltPoseScratch.dz = camPose.camDz;
+      this.prevAirFlightAltMeters = liveUfoRelY;
+      this.capytorioObliqueZoomDist = Math.max(
+        3.0,
+        camPose.altitudeRadius / CAPYTORIO_OBLIQUE_BASE_RADIUS_M
+      );
+      this.ufoCanLandHereCached =
+        liveEval.canLand && isUfoCloseEnoughToLand(camPose.altitudeRadius);
+      this.ufoCanEnterOrbitCached = isUfoHighEnoughForOrbit(camPose.altitudeRadius);
+      const farInfo = computeEffectiveCameraFar(
+        this.settings.drawDistance ?? 650,
+        this.settings.gpuQualityPreset ?? 'high',
+        true,
+        CAPYBARA_FOREST_LOG_METERS
+      );
+      this.camera.near = Math.max(0.25, Math.min(camPose.altitudeRadius * 0.004, 4.0));
+      this.camera.far = Math.max(farInfo.cameraFar, camPose.altitudeRadius * 36.0);
+      this.camera.updateProjectionMatrix();
+    } else {
+      this.ufoCanLandHereCached = liveEval.canLand;
+      this.ufoCanEnterOrbitCached = false;
+    }
+    this.ufoAltitudeMetersCached = liveUfoRelY;
+    this.ufoLastPublishedAltLabel = formatUfoAltitudeMeters(liveUfoRelY);
+    this.lastPublishedUfoPhase = 'air_flight';
+
+    this.tickUfoAirFlight(0.001);
+    this.syncUfoDomDataset();
+    this.emitTelemetry();
+    this.callbacks.onUniverseScaleChange?.(this.getUniverseScaleTelemetry());
+    return true;
+  }
+
   public setUfoAirFlightDestination(wx: number, wz: number): boolean {
     if (this.ufoFlightState.phase !== 'air_flight') return false;
     if (!Number.isFinite(wx) || !Number.isFinite(wz)) return false;
@@ -9424,6 +9568,7 @@ export class PlayStyleManager {
       scanRadiusTiles?: number;
       maxResults?: number;
       maxNewChunksPerScan?: number;
+      timeBudgetExceeded?: boolean;
     }
   ): CapytorioMapSearchResponse | null {
     return this.capytorioController ? this.capytorioController.searchMap(query, options) : null;

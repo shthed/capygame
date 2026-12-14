@@ -405,6 +405,14 @@ export interface CapytorioHudProps {
   onMapSearchPanelModeChange?: (
     mode: import('./CapytorioMapSearchPanel').CapytorioMapSearchPanelMode
   ) => void;
+  mapSearchInitialQuery?: string;
+  mapSearchInitialCategory?: CapytorioMapSearchCategory;
+  mapSearchInitialActiveResultId?: string | null;
+  onMapSearchStateChange?: (state: {
+    query: string;
+    category: CapytorioMapSearchCategory;
+    activeResultId: string | null;
+  }) => void;
   onToggleMapSearch?: () => void;
   onCloseMapSearch?: () => void;
   graphsOpen?: boolean;
@@ -422,6 +430,7 @@ export interface CapytorioHudProps {
       scanRadiusTiles?: number;
       maxResults?: number;
       maxNewChunksPerScan?: number;
+      timeBudgetExceeded?: boolean;
     }
   ) => CapytorioMapSearchResponse | null;
   onGetMapSearchViewportInfo?: (
@@ -602,8 +611,12 @@ const CapytorioHudInner: React.FC<CapytorioHudInnerProps> = React.memo(({
   onOpenRemoteViewSurface,
   onExitRemoteView,
   mapSearchOpen = false,
-  mapSearchPanelMode = 'full',
+  mapSearchPanelMode = 'compact',
   onMapSearchPanelModeChange,
+  mapSearchInitialQuery,
+  mapSearchInitialCategory,
+  mapSearchInitialActiveResultId,
+  onMapSearchStateChange,
   onToggleMapSearch,
   onCloseMapSearch,
   graphsOpen = false,
@@ -1036,6 +1049,10 @@ const CapytorioHudInner: React.FC<CapytorioHudInnerProps> = React.memo(({
               open={mapSearchOpen}
               panelMode={mapSearchPanelMode}
               onPanelModeChange={onMapSearchPanelModeChange}
+              initialQuery={mapSearchInitialQuery}
+              initialCategory={mapSearchInitialCategory}
+              initialActiveResultId={mapSearchInitialActiveResultId}
+              onSearchStateChange={onMapSearchStateChange}
               surfaceId={activeSearchSurfaceId}
               remoteViewActive={Boolean(snap.remoteView?.active)}
               pins={activeSurfacePins}

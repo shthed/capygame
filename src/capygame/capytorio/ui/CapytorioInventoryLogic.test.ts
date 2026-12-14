@@ -1866,25 +1866,38 @@ test('Map Search Crude Oil highlights stay vivid and visible when zoomed out, an
   assert.equal(t0.ringRadiusM, t1.ringRadiusM, 'unpinned ring radius must not pulse over time');
   assert.equal(t2.ringRadiusM, t3.ringRadiusM, 'pinned ring radius must not pulse over time');
 
-  // Mid & far map zoom-out (1.5 km, 5 km, 20 km, 36 km): crisp hollow bold circle with open interior
+  // Mid & far map zoom-out (1.5 km, 5 km, 20 km, 36 km): crisp hollow bold circle with open interior,
+  // gently shrinking in screen-space angular size at far zoom while growing monotonically in world meters
+  const at600 = computeMapSearchHighlightVisualMetrics(2.5, 600, false, 0, 2.5, { ...m });
   const zoomedAltitudes = [1_500, 5_000, 20_000, CAPYTORIO_MAP_SEARCH_MAX_ALTITUDE_M];
-  let prevRadius = m.ringRadiusM;
+  let prevRadius = at600.ringRadiusM;
+  let prevAngular = at600.ringRadiusM / 600;
   for (const alt of zoomedAltitudes) {
     computeMapSearchHighlightVisualMetrics(2.5, alt, false, 0, 2.5, m);
     assert.equal(m.visible, true, `highlight must stay visible at altitude ${alt}m`);
+    const angular = m.ringRadiusM / alt;
     assert.ok(
-      m.ringRadiusM >= alt * 0.01 && m.ringRadiusM <= alt * 0.014,
-      `ringRadiusM (${m.ringRadiusM}) must stay compact and crisp at ${alt}m`
+      angular >= 0.0055 && angular <= 0.011,
+      `angular radius (${angular.toFixed(5)}) must stay compact and crisp at ${alt}m`
+    );
+    assert.ok(
+      angular <= prevAngular + 1e-6,
+      `screen-space angular size must shrink or stabilize as camera zooms far out (${alt}m)`
     );
     assert.ok(
       m.ringRadiusM > prevRadius,
-      `ringRadiusM must grow monotonically as camera zooms out (${alt}m)`
+      `ringRadiusM must grow monotonically in world meters as camera zooms out (${alt}m)`
     );
     assert.equal(m.coreRadiusM, 0, `zoomed-out hollow circle at ${alt}m must leave ore/oil visible inside`);
     assert.equal(m.beaconHeightM, 0, `zoomed-out highlight at ${alt}m must hide vertical beacon to avoid obscuring interior`);
     assert.equal(m.elevationYM, 0.35, 'depthTest:false highlight stays anchored at ground elevation to avoid parallax');
     prevRadius = m.ringRadiusM;
+    prevAngular = angular;
   }
+  assert.ok(
+    prevAngular < (at600.ringRadiusM / 600) * 0.7,
+    'far-zoom circles must be noticeably smaller on screen than mid-zoom circles'
+  );
 
   // Pinned / active highlight is slightly larger than unpinned while still staying hollow
   const unpinnedAt3k = computeMapSearchHighlightVisualMetrics(2.5, 3_000, false, 0, 2.5, { ...m });
@@ -1908,7 +1921,7 @@ test('Map Search Crude Oil highlights stay vivid and visible when zoomed out, an
   engine.setMapSearchHighlights(manyHighlights);
   assert.equal(engine.mapSearchHighlights.length, CAPYTORIO_MAP_SEARCH_MAX_HIGHLIGHTS);
 
-  // 4. Minimize/expand panel UI and un-tonemapped high-contrast hollow 3D ring contracts
+  // 4. Minimize/expand panel UI, default compact mode, removed radius button, and black-bordered hollow rings
   const panelSrc = fs.readFileSync(
     path.resolve(process.cwd(), 'src/capygame/capytorio/ui/CapytorioMapSearchPanel.tsx'),
     'utf8'
@@ -1919,7 +1932,13 @@ test('Map Search Crude Oil highlights stay vivid and visible when zoomed out, an
   assert.ok(panelSrc.includes('data-testid="capytorio-map-search-prev-btn"'));
   assert.ok(panelSrc.includes('data-testid="capytorio-map-search-next-btn"'));
   assert.ok(panelSrc.includes('onSubscribeMapSearchUpdates'));
+  assert.ok(panelSrc.includes('onSearchStateChange'));
   assert.ok(panelSrc.includes('response.backgroundWorkerActive'));
+  assert.ok(panelSrc.includes("useState<CapytorioMapSearchPanelMode>('compact')"));
+  assert.ok(
+    !panelSrc.includes('capytorio-map-search-wider-btn'),
+    'redundant manual radius toggle button (396t) must be removed'
+  );
   assert.ok(
     panelSrc.includes('if (open && response && (query.trim().length > 0 || category !== \'all\' || activeResultId))'),
     'highlights must stay synced while panel is open & minimized'
@@ -1930,6 +1949,10 @@ test('Map Search Crude Oil highlights stay vivid and visible when zoomed out, an
     'utf8'
   );
   assert.ok(meshBuilderSrc.includes('this.mapSearchHaloInstanced = new THREE.InstancedMesh('));
+  assert.ok(
+    meshBuilderSrc.includes('color: 0x000000') && meshBuilderSrc.includes('RingGeometry(0.64, 1.09'),
+    'hollow map search circles must have a crisp pure-black inner and outer border'
+  );
   assert.ok(
     !meshBuilderSrc.includes('mapSearchCoreInstanced'),
     'solid center disc instanced mesh must be removed so hollow circles leave patches visible'
@@ -1960,7 +1983,7 @@ test('Map Search Crude Oil highlights stay vivid and visible when zoomed out, an
     `grouped oil field radiusTiles must enclose both wells (halfSpan=9 + pad), got ${mergedField.radiusTiles}`
   );
 
-  // 6. Visible-map extent auto-expansion, safe chunk area clamping, worker scan/inject round-trip & 2-level minimize UI
+  // 6. Full visible-map extent coverage, result/time stop caps, worker scan/inject round-trip & 2-level minimize UI
   const {
     CAPYTORIO_MAP_SEARCH_MAX_AUTO_EXTENT_TILES,
     CAPYTORIO_MAP_SEARCH_MAX_SCAN_CHUNKS,
@@ -1993,7 +2016,7 @@ test('Map Search Crude Oil highlights stay vivid and visible when zoomed out, an
   assert.equal(portraitZoomBounds.autoExpanded, true);
   assert.equal(portraitZoomBounds.clampedToLimit, false);
   assert.ok(
-    portraitZoomBounds.halfExtentZ >= 380 && portraitZoomBounds.halfExtentZ <= 460,
+    portraitZoomBounds.halfExtentZ >= 380 && portraitZoomBounds.halfExtentZ <= 480,
     `portrait zoomed-out vertical extent should cover visible map, got ${portraitZoomBounds.halfExtentZ}`
   );
   assert.ok(
@@ -2001,9 +2024,25 @@ test('Map Search Crude Oil highlights stay vivid and visible when zoomed out, an
     'portrait scan box should stay rectangular rather than wasting chunks on off-screen width'
   );
 
+  // Wide 5 km regional zoom covers full visible map extents without prematurely chopping at 468t
+  const regionalBounds = computeVisibleMapSearchBounds(
+    5_000,
+    58,
+    0.46,
+    (82 * Math.PI) / 180,
+    192,
+    2.5
+  );
+  assert.equal(regionalBounds.autoExpanded, true);
+  assert.equal(regionalBounds.clampedToLimit, false);
+  assert.ok(
+    regionalBounds.halfExtentZ >= 1_200,
+    `5km regional map zoom must cover full vertical extent (>1200t), got ${regionalBounds.halfExtentZ}`
+  );
+
   // Extreme orbital zoom clamps safely to per-axis max and total chunk ceiling
   const extremeBounds = computeVisibleMapSearchBounds(
-    8_000,
+    36_000,
     58,
     16 / 9,
     (84 * Math.PI) / 180,
@@ -2018,9 +2057,22 @@ test('Map Search Crude Oil highlights stay vivid and visible when zoomed out, an
     (Math.ceil((extremeBounds.halfExtentX * 2) / 32) + 1) *
     (Math.ceil((extremeBounds.halfExtentZ * 2) / 32) + 1);
   assert.ok(
-    extremeChunks <= CAPYTORIO_MAP_SEARCH_MAX_SCAN_CHUNKS + 64,
+    extremeChunks <= CAPYTORIO_MAP_SEARCH_MAX_SCAN_CHUNKS + 512,
     `extreme scan area must stay within safe chunk ceiling, got ${extremeChunks}`
   );
+
+  // Stop conditions: timeBudgetExceeded stops outer scanning cleanly with stoppedReason='time_limit'
+  const timeCappedRes = searchCapytorioMap(engine, 'oil', {
+    category: 'resource',
+    centerGx: 16_000,
+    centerGz: 16_000,
+    scanHalfExtentX: 512,
+    scanHalfExtentZ: 512,
+    maxNewChunksPerScan: 0,
+    timeBudgetExceeded: true,
+  });
+  assert.equal(timeCappedRes.stoppedReason, 'time_limit');
+  assert.equal(timeCappedRes.pendingScanChunks, 0);
 
   // Rectangular sparse bounds scanner warms cleanly in budgeted passes with zero duplicate tiles
   const pass1 = scanCapytorioResourceTilesInBounds(0, 0, 96, 160, false, 8);
@@ -2033,6 +2085,21 @@ test('Map Search Crude Oil highlights stay vivid and visible when zoomed out, an
     assert.equal(seenKeys.has(k), false, `duplicate tile ${k} in scanCapytorioResourceTilesInBounds`);
     seenKeys.add(k);
   }
+
+  // Result-limit stop condition: once maxResults matches are already found, stops outer scan cleanly
+  scanCapytorioResourceTilesInBounds(0, 0, 256, 256, false, Infinity);
+  const resultCappedRes = searchCapytorioMap(engine, '', {
+    category: 'resource',
+    centerGx: 0,
+    centerGz: 0,
+    scanHalfExtentX: 1_200,
+    scanHalfExtentZ: 1_200,
+    maxNewChunksPerScan: 0,
+    maxResults: 8,
+  });
+  assert.equal(resultCappedRes.stoppedReason, 'result_limit');
+  assert.equal(resultCappedRes.pendingScanChunks, 0);
+  assert.equal(resultCappedRes.results.length, 8);
 
   // Zero-stall worker round-trip: maxNewChunks=0 reports missingChunkCoords without evaluating on main thread;
   // worker batch packing produces valid transferable buffers; main-thread injection hydrates uncached chunks cleanly.

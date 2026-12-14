@@ -2584,13 +2584,13 @@ export class Capytorio3DRenderer {
     this.blueprintTileInstanced.userData.ignoreCameraFade = true;
     this.root.add(this.blueprintTileInstanced);
 
-    // Pooled 3D Map Search Highlight Rings & Beacons (FFF-426 static hollow bold rings with thin contrast rim)
-    const searchHaloGeo = new THREE.RingGeometry(0.72, 1.05, 32);
+    // Pooled 3D Map Search Highlight Rings & Beacons (FFF-426 static hollow bold rings with crisp black border)
+    const searchHaloGeo = new THREE.RingGeometry(0.64, 1.09, 36);
     searchHaloGeo.rotateX(-Math.PI * 0.5);
     const searchHaloMat = new THREE.MeshBasicMaterial({
-      color: 0x070a12,
+      color: 0x000000,
       transparent: true,
-      opacity: 0.72,
+      opacity: 0.96,
       side: THREE.DoubleSide,
       depthWrite: false,
       depthTest: false,
@@ -2610,12 +2610,12 @@ export class Capytorio3DRenderer {
     this.mapSearchHaloInstanced.userData.ignoreCameraFade = true;
     this.root.add(this.mapSearchHaloInstanced);
 
-    const searchRingGeo = new THREE.RingGeometry(0.77, 1.0, 32);
+    const searchRingGeo = new THREE.RingGeometry(0.74, 0.99, 36);
     searchRingGeo.rotateX(-Math.PI * 0.5);
     const searchRingMat = new THREE.MeshBasicMaterial({
       color: 0xffffff,
       transparent: true,
-      opacity: 0.98,
+      opacity: 1.0,
       side: THREE.DoubleSide,
       depthWrite: false,
       depthTest: false,

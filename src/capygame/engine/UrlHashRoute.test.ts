@@ -455,6 +455,57 @@ describe('WindowUiState (Exact Game Window & Menu Persistence)', () => {
     });
     assert.equal(missingCoords?.capytorioDrawerTab, 'none');
 
+    // 3b. Map Search actions (default compact mode), Remote View, Graphs, and boarded UFO flight state persist cleanly
+    const defaultWin = createDefaultPersistedGameWindowState(300000);
+    assert.equal(defaultWin.capytorioMapSearchMode, 'compact');
+    assert.equal(defaultWin.ufoBoarded, false);
+
+    const searchAndUfoState = {
+      ...createDefaultPersistedGameWindowState(333333),
+      isCapytorioMapSearchOpen: true,
+      capytorioMapSearchMode: 'minimized' as const,
+      capytorioMapSearchQuery: 'Crude oil',
+      capytorioMapSearchCategory: 'resource' as const,
+      capytorioMapSearchActiveResultId: 'res:crude_oil:120,-84',
+      isCapytorioRemoteViewOpen: true,
+      isCapytorioGraphsOpen: true,
+      ufoBoarded: true,
+      ufoSiteId: 'capytorio' as const,
+      ufoAirPosX: 1450.25,
+      ufoAirPosY: 620.5,
+      ufoAirPosZ: -310.75,
+      ufoAirYaw: 1.25,
+    };
+    persistGameWindowState(searchAndUfoState, backend);
+    const restoredSearchUfo = readPersistedGameWindowState(backend);
+    assert.equal(restoredSearchUfo?.isCapytorioMapSearchOpen, true);
+    assert.equal(restoredSearchUfo?.capytorioMapSearchMode, 'minimized');
+    assert.equal(restoredSearchUfo?.capytorioMapSearchQuery, 'Crude oil');
+    assert.equal(restoredSearchUfo?.capytorioMapSearchCategory, 'resource');
+    assert.equal(restoredSearchUfo?.capytorioMapSearchActiveResultId, 'res:crude_oil:120,-84');
+    assert.equal(restoredSearchUfo?.isCapytorioRemoteViewOpen, true);
+    assert.equal(restoredSearchUfo?.isCapytorioGraphsOpen, true);
+    assert.equal(restoredSearchUfo?.ufoBoarded, true);
+    assert.equal(restoredSearchUfo?.ufoSiteId, 'capytorio');
+    assert.equal(restoredSearchUfo?.ufoAirPosX, 1450.25);
+    assert.equal(restoredSearchUfo?.ufoAirPosY, 620.5);
+    assert.equal(restoredSearchUfo?.ufoAirPosZ, -310.75);
+    assert.equal(restoredSearchUfo?.ufoAirYaw, 1.25);
+
+    // Corrupt or incomplete UFO state sanitizes cleanly back to unboarded
+    const corruptUfo = sanitizePersistedGameWindowState({
+      version: 1,
+      ufoBoarded: true,
+      ufoSiteId: 'capytorio',
+      ufoAirPosX: Number.NaN,
+      ufoAirPosY: 500,
+      ufoAirPosZ: 0,
+      capytorioMapSearchMode: 'bogus',
+    });
+    assert.equal(corruptUfo?.ufoBoarded, false);
+    assert.equal(corruptUfo?.ufoSiteId, null);
+    assert.equal(corruptUfo?.capytorioMapSearchMode, 'compact');
+
     // Error-simulation query flags skip persisted window restore
     assert.equal(shouldSkipPersistedWindowRestore('?simulate_error=1'), true);
     assert.equal(shouldSkipPersistedWindowRestore('?simulate_webgl_error=1'), true);

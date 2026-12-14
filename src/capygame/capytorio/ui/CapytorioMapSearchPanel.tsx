@@ -14,8 +14,8 @@ import {
   X,
 } from 'lucide-react';
 import {
-  CAPYTORIO_MAP_SEARCH_MAX_AUTO_EXTENT_TILES,
   CAPYTORIO_MAP_SEARCH_MAX_HIGHLIGHTS,
+  CAPYTORIO_MAP_SEARCH_MAX_SCAN_MS,
   type CapytorioMapSearchCategory,
   type CapytorioMapSearchHighlight,
   type CapytorioMapSearchPin,
@@ -30,6 +30,14 @@ export interface CapytorioMapSearchPanelProps {
   open: boolean;
   panelMode?: CapytorioMapSearchPanelMode;
   onPanelModeChange?: (mode: CapytorioMapSearchPanelMode) => void;
+  initialQuery?: string;
+  initialCategory?: CapytorioMapSearchCategory;
+  initialActiveResultId?: string | null;
+  onSearchStateChange?: (state: {
+    query: string;
+    category: CapytorioMapSearchCategory;
+    activeResultId: string | null;
+  }) => void;
   surfaceId: string;
   remoteViewActive: boolean;
   pins: ReadonlyArray<CapytorioMapSearchPin>;
@@ -41,6 +49,7 @@ export interface CapytorioMapSearchPanelProps {
       scanRadiusTiles?: number;
       maxResults?: number;
       maxNewChunksPerScan?: number;
+      timeBudgetExceeded?: boolean;
     }
   ) => CapytorioMapSearchResponse | null;
   onGetViewportInfo?: (minRadiusTiles?: number) => CapytorioMapSearchViewportInfo | null;
@@ -81,6 +90,10 @@ export const CapytorioMapSearchPanel: React.FC<CapytorioMapSearchPanelProps> = (
   open,
   panelMode,
   onPanelModeChange,
+  initialQuery = '',
+  initialCategory = 'all',
+  initialActiveResultId = null,
+  onSearchStateChange,
   surfaceId,
   remoteViewActive,
   pins,
@@ -97,18 +110,18 @@ export const CapytorioMapSearchPanel: React.FC<CapytorioMapSearchPanelProps> = (
   const panelBodyId = useId();
   const resultsListId = useId();
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const scanSessionStartMsRef = useRef<number>(Date.now());
   const lastScannedViewportRef = useRef<{
     centerGx: number;
     centerGz: number;
     halfExtentX: number;
     halfExtentZ: number;
   } | null>(null);
-  const [internalMode, setInternalMode] = useState<CapytorioMapSearchPanelMode>('full');
-  const [query, setQuery] = useState('');
-  const [category, setCategory] = useState<CapytorioMapSearchCategory>('all');
-  const [scanRadiusTiles, setScanRadiusTiles] = useState<number>(192);
+  const [internalMode, setInternalMode] = useState<CapytorioMapSearchPanelMode>('compact');
+  const [query, setQuery] = useState(initialQuery);
+  const [category, setCategory] = useState<CapytorioMapSearchCategory>(initialCategory);
   const [response, setResponse] = useState<CapytorioMapSearchResponse | null>(null);
-  const [activeResultId, setActiveResultId] = useState<string | null>(null);
+  const [activeResultId, setActiveResultId] = useState<string | null>(initialActiveResultId);
 
   const effectiveMode: CapytorioMapSearchPanelMode =
     panelMode !== undefined ? panelMode : internalMode;
@@ -125,25 +138,32 @@ export const CapytorioMapSearchPanel: React.FC<CapytorioMapSearchPanelProps> = (
     [panelMode, onPanelModeChange]
   );
 
-  // Reset internal panel mode when search is closed
+  // Persist current search actions (query, category, selected match) so page refresh restores them
   useEffect(() => {
-    if (!open && panelMode === undefined) {
-      setInternalMode('full');
-    }
+    onSearchStateChange?.({ query, category, activeResultId });
+  }, [query, category, activeResultId, onSearchStateChange]);
+
+  // Clear cached viewport tracking when search is closed (keep remembered mode intact)
+  useEffect(() => {
     if (!open) {
       lastScannedViewportRef.current = null;
     }
-  }, [open, panelMode]);
+  }, [open]);
 
   const pinnedIdSet = useMemo(() => new Set(pins.map((p) => p.id)), [pins]);
 
   const runSearch = useCallback(
-    (q: string, cat: CapytorioMapSearchCategory, radius: number) => {
+    (q: string, cat: CapytorioMapSearchCategory, resetBudget: boolean = false) => {
+      if (resetBudget) {
+        scanSessionStartMsRef.current = Date.now();
+      }
+      const elapsedMs = Date.now() - scanSessionStartMsRef.current;
       const res = onSearchMap(q, {
         category: cat,
-        scanRadiusTiles: radius,
-        maxResults: 96,
+        scanRadiusTiles: 192,
+        maxResults: CAPYTORIO_MAP_SEARCH_MAX_HIGHLIGHTS,
         maxNewChunksPerScan: 32,
+        timeBudgetExceeded: elapsedMs >= CAPYTORIO_MAP_SEARCH_MAX_SCAN_MS,
       });
       if (res) {
         lastScannedViewportRef.current = {
@@ -168,11 +188,11 @@ export const CapytorioMapSearchPanel: React.FC<CapytorioMapSearchPanelProps> = (
     return () => cancelAnimationFrame(raf);
   }, [open, isMinimized]);
 
-  // Re-run search when panel is open and query, category, radius, or surface changes
+  // Re-run search with a fresh scan time budget when opened or query/category/surface changes
   useEffect(() => {
     if (!open) return;
-    runSearch(query, category, scanRadiusTiles);
-  }, [open, query, category, scanRadiusTiles, surfaceId, runSearch]);
+    runSearch(query, category, true);
+  }, [open, query, category, surfaceId, runSearch]);
 
   // Refresh results smoothly as background terrain workers deliver pre-scanned resource chunks
   useEffect(() => {
@@ -182,7 +202,7 @@ export const CapytorioMapSearchPanel: React.FC<CapytorioMapSearchPanelProps> = (
       if (coalesceTimer !== null) return;
       coalesceTimer = setTimeout(() => {
         coalesceTimer = null;
-        runSearch(query, category, scanRadiusTiles);
+        runSearch(query, category, false);
       }, 180);
     });
     return () => {
@@ -192,25 +212,30 @@ export const CapytorioMapSearchPanel: React.FC<CapytorioMapSearchPanelProps> = (
         coalesceTimer = null;
       }
     };
-  }, [open, onSubscribeMapSearchUpdates, query, category, scanRadiusTiles, runSearch]);
+  }, [open, onSubscribeMapSearchUpdates, query, category, runSearch]);
 
   // Sync fallback only when terrain workers are unavailable (e.g. headless/no-Worker environments)
   useEffect(() => {
     if (!open) return;
-    if (!response || response.backgroundWorkerActive || (response.pendingScanChunks ?? 0) <= 0) {
+    if (
+      !response ||
+      response.backgroundWorkerActive ||
+      response.stoppedReason ||
+      (response.pendingScanChunks ?? 0) <= 0
+    ) {
       return;
     }
     const timer = setTimeout(() => {
-      runSearch(query, category, scanRadiusTiles);
+      runSearch(query, category, false);
     }, 48);
     return () => clearTimeout(timer);
-  }, [open, response, query, category, scanRadiusTiles, runSearch]);
+  }, [open, response, query, category, runSearch]);
 
   // Automatically expand & refresh map search when zooming out or panning across the map
   useEffect(() => {
     if (!open || !onGetViewportInfo) return;
     const interval = setInterval(() => {
-      const vp = onGetViewportInfo(scanRadiusTiles);
+      const vp = onGetViewportInfo(192);
       if (!vp) return;
       const prev = lastScannedViewportRef.current;
       if (
@@ -220,11 +245,11 @@ export const CapytorioMapSearchPanel: React.FC<CapytorioMapSearchPanelProps> = (
         Math.abs(vp.halfExtentX - prev.halfExtentX) >= 48 ||
         Math.abs(vp.halfExtentZ - prev.halfExtentZ) >= 48
       ) {
-        runSearch(query, category, scanRadiusTiles);
+        runSearch(query, category, true);
       }
     }, 500);
     return () => clearInterval(interval);
-  }, [open, onGetViewportInfo, query, category, scanRadiusTiles, runSearch]);
+  }, [open, onGetViewportInfo, query, category, runSearch]);
 
   // Sync 3D static hollow ring highlights (stays active in compact & minimized modes so map results stay visible)
   useEffect(() => {
@@ -322,17 +347,9 @@ export const CapytorioMapSearchPanel: React.FC<CapytorioMapSearchPanelProps> = (
         ? String(response.totalMatched)
         : '...';
 
-  const effectiveScanRadius = response?.scanRadiusTiles ?? scanRadiusTiles;
-  const isAutoExpanded = Boolean(response?.autoExpanded);
-  const isClampedToLimit = Boolean(response?.clampedToLimit);
-  const isWarmingChunks = (response?.pendingScanChunks ?? 0) > 0;
-  const radarButtonTitle = isAutoExpanded
-    ? `Auto-expanded to visible map (${effectiveScanRadius}t radius${
-        isClampedToLimit ? `, max ${CAPYTORIO_MAP_SEARCH_MAX_AUTO_EXTENT_TILES}t` : ''
-      }) — click to toggle minimum floor (${scanRadiusTiles >= 320 ? '320t -> 192t' : '192t -> 320t'})`
-    : scanRadiusTiles >= 320
-      ? 'Minimum scan radius 320t (auto-expands as you zoom out) — click for 192t'
-      : 'Minimum scan radius 192t (auto-expands as you zoom out) — click for 320t';
+  const effectiveScanRadius = response?.scanRadiusTiles ?? 192;
+  const stoppedReason = response?.stoppedReason;
+  const isWarmingChunks = !stoppedReason && (response?.pendingScanChunks ?? 0) > 0;
 
   return (
     <>
@@ -441,29 +458,19 @@ export const CapytorioMapSearchPanel: React.FC<CapytorioMapSearchPanelProps> = (
           {/* Header */}
           <div className="flex items-center justify-between gap-1 border-b border-[#3a3f48] bg-[#262a32] px-2 py-1.5">
             <div className="flex items-center gap-1.5 min-w-0">
-              <Search className="w-3.5 h-3.5 text-sky-300 shrink-0" aria-hidden="true" />
+              {isWarmingChunks ? (
+                <Radar
+                  className="w-3.5 h-3.5 text-sky-300 shrink-0 animate-spin"
+                  aria-hidden="true"
+                />
+              ) : (
+                <Search className="w-3.5 h-3.5 text-sky-300 shrink-0" aria-hidden="true" />
+              )}
               <span className="text-[11px] font-bold uppercase tracking-wider text-sky-300 truncate">
                 Map Search <span className="hidden sm:inline">[Ctrl+F]</span>
               </span>
             </div>
             <div className="flex items-center gap-1 shrink-0">
-              <button
-                type="button"
-                data-testid="capytorio-map-search-wider-btn"
-                onClick={() => setScanRadiusTiles((r) => (r >= 320 ? 192 : 320))}
-                title={radarButtonTitle}
-                className={`h-6 px-1.5 rounded-[2px] border text-[9px] font-mono font-semibold flex items-center gap-1 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-sky-400 ${
-                  isAutoExpanded || scanRadiusTiles >= 320
-                    ? 'border-sky-400 bg-sky-500/20 text-sky-200'
-                    : 'border-[#4a5160] bg-[#2d323d] text-slate-300 hover:border-sky-400/70'
-                }`}
-              >
-                <Radar
-                  className={`w-3 h-3 shrink-0 ${isWarmingChunks ? 'animate-spin' : ''}`}
-                  aria-hidden="true"
-                />
-                <span>{effectiveScanRadius}t</span>
-              </button>
               {isCompact ? (
                 <button
                   type="button"
@@ -642,7 +649,13 @@ export const CapytorioMapSearchPanel: React.FC<CapytorioMapSearchPanelProps> = (
               <span className="truncate">
                 {response
                   ? `${response.totalMatched} match${response.totalMatched === 1 ? '' : 'es'}${
-                      isWarmingChunks ? ' · scanning...' : ''
+                      isWarmingChunks
+                        ? ' · scanning...'
+                        : stoppedReason === 'result_limit'
+                          ? ' · max results'
+                          : stoppedReason === 'time_limit'
+                            ? ' · time limit'
+                            : ''
                     }`
                   : 'Scanning map...'}
               </span>
@@ -697,16 +710,7 @@ export const CapytorioMapSearchPanel: React.FC<CapytorioMapSearchPanelProps> = (
               >
                 {response && response.results.length === 0 ? (
                   <div className="rounded-sm border border-dashed border-[#3f4552] bg-[#16191f] px-2.5 py-3 text-center text-[10.5px] text-slate-400">
-                    No matching resources, buildings, or active recipes within {effectiveScanRadius} tiles.
-                    {scanRadiusTiles < 320 && (
-                      <button
-                        type="button"
-                        onClick={() => setScanRadiusTiles(320)}
-                        className="mt-1.5 block mx-auto rounded-[2px] border border-sky-400/60 bg-sky-500/15 px-2 py-0.5 text-[10px] font-semibold text-sky-200 hover:bg-sky-500/25 cursor-pointer"
-                      >
-                        Scan wider (320t)
-                      </button>
-                    )}
+                    No matching resources, buildings, or active recipes in the visible map area ({effectiveScanRadius}t).
                   </div>
                 ) : (
                   response?.results.map((item) => {

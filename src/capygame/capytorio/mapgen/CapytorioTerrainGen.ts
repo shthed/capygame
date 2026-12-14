@@ -989,7 +989,7 @@ interface CachedNauvisChunk {
 }
 
 const EMPTY_SPARSE_RESOURCES = new Int32Array(0);
-const MAX_CACHED_RESOURCE_CHUNKS = 8192;
+const MAX_CACHED_RESOURCE_CHUNKS = 24_576;
 
 interface CompiledWorldKernel {
   planetId: CapytorioPlanetId;
