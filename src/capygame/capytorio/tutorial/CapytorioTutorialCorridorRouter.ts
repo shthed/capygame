@@ -211,6 +211,8 @@ export interface CorridorTrackOptions {
   allowedTracks?: readonly number[];
   /** Optional world tiles hard-blocked from surface belts (e.g. Reserved Fluid Chase `t = 9..12`), hopped via undergrounds. */
   fluidChaseBlocked?: ReadonlySet<string>;
+  /** Optional water tiles scheduled to be landfilled in Phase 0 before corridor tracks are laid. */
+  virtualDryTiles?: ReadonlySet<string>;
 }
 
 /**
@@ -666,7 +668,8 @@ export function routeSlimCorridorStreams(
       `Corridor ${tr.stream.itemId} Track #${tr.trackT}`,
       tryReserved,
       false,
-      finalTrackDir
+      finalTrackDir,
+      options?.virtualDryTiles
     );
     if (!trackRes.ok || trackRes.drags.length === 0) {
       finalOverflow.push(tr.stream);
@@ -843,7 +846,8 @@ export function planCorridorMainBusTrunk(
   itemId: CapytorioItemId,
   fromS: number,
   toS: number,
-  reserved: Set<string>
+  reserved: Set<string>,
+  virtualDryTiles?: ReadonlySet<string>
 ): MainBusTrunkPlanResult {
   const laneT = getMainBusLaneTForItem(segment, itemId);
   if (laneT === null || toS < fromS) {
@@ -869,7 +873,9 @@ export function planCorridorMainBusTrunk(
     segment.spineDir,
     `Main Bus ${itemId} Trunk (t=${laneT})`,
     tryReserved,
-    true
+    true,
+    undefined,
+    virtualDryTiles
   );
   if (!res.ok) {
     return {
@@ -928,13 +934,21 @@ export function planCorridorBusTapOff(
   softAvoid?: ReadonlySet<string>,
   fluidChaseBlocked?: ReadonlySet<string>,
   usedBusSplitterKeys?: Set<string>,
-  label?: string
+  label?: string,
+  virtualDryTiles?: ReadonlySet<string>
 ): CorridorBusTapOffResult {
   const laneT = getMainBusLaneTForItem(segment, itemId);
   const spillT = getMainBusSpillT(segment, itemId);
   if (laneT === null || spillT === null || busMaxS - busMinS < 2) {
     return { ok: false, tapS: -1, laneT: -1, spillT: -1, actions: [] };
   }
+
+  const canTileFit = (gx: number, gz: number, key: string): boolean => {
+    if (engine.canFootprintFit(gx, gz, 1, 1, undefined, false, false)) return true;
+    return Boolean(
+      virtualDryTiles?.has(key) && !engine.getMachineAt(gx, gz) && !engine.hasCliffAt(gx, gz)
+    );
+  };
 
   const destLocal = worldToSpineLocal(segment, destPort.gx, destPort.gz);
   const anchorS = Math.max(busMinS + 1, Math.min(busMaxS - 1, destLocal.s));
@@ -966,7 +980,7 @@ export function planCorridorBusTapOff(
     const liveLaneM = engine.getMachineAt(laneWorld.gx, laneWorld.gz);
     if (liveLaneM) {
       if (liveLaneM.type !== 'belt' || liveLaneM.dir !== segment.spineDir) continue;
-    } else if (!engine.canFootprintFit(laneWorld.gx, laneWorld.gz, 1, 1, undefined, false, false)) {
+    } else if (!canTileFit(laneWorld.gx, laneWorld.gz, laneKey)) {
       continue;
     }
 
@@ -975,7 +989,7 @@ export function planCorridorBusTapOff(
       reserved.has(spillKey) ||
       fluidChaseBlocked?.has(spillKey) ||
       engine.getMachineAt(spillWorld.gx, spillWorld.gz) ||
-      !engine.canFootprintFit(spillWorld.gx, spillWorld.gz, 1, 1, undefined, false, false)
+      !canTileFit(spillWorld.gx, spillWorld.gz, spillKey)
     ) {
       continue;
     }
@@ -1012,7 +1026,7 @@ export function planCorridorBusTapOff(
         fluidChaseBlocked?.has(exitKey) ||
         isSolidOreTile(branchExitWorld.gx, branchExitWorld.gz) ||
         engine.getMachineAt(branchExitWorld.gx, branchExitWorld.gz) ||
-        !engine.canFootprintFit(branchExitWorld.gx, branchExitWorld.gz, 1, 1, undefined, false, false))
+        !canTileFit(branchExitWorld.gx, branchExitWorld.gz, exitKey))
     ) {
       continue;
     }

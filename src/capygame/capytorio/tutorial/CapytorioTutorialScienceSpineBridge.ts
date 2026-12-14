@@ -536,6 +536,10 @@ export function planSpineStage1ScienceForEngine(
         'Filling small water pockets inside the 16-tile spine corridor while strictly preserving offshore pump shoreline aprons.',
     });
   }
+  const virtualDryTiles: ReadonlySet<string> | undefined =
+    libCtx.landfillTiles && libCtx.landfillTiles.length > 0
+      ? new Set(libCtx.landfillTiles.map((t) => tileKey(t.gx, t.gz)))
+      : undefined;
 
   phases.push({
     id: 'science_adopt_starter',
@@ -1020,7 +1024,8 @@ export function planSpineStage1ScienceForEngine(
           itemId,
           live.maxS,
           tryMaxS,
-          tryRes
+          tryRes,
+          virtualDryTiles
         );
         if (extRes.ok) {
           reserved.clear();
@@ -1043,7 +1048,8 @@ export function planSpineStage1ScienceForEngine(
       itemId,
       desiredMinS,
       desiredMaxS,
-      tryRes
+      tryRes,
+      virtualDryTiles
     );
     if (!trunkRes.ok) {
       return { ok: false, minS: desiredMinS, maxS: desiredMaxS };
@@ -1116,7 +1122,8 @@ export function planSpineStage1ScienceForEngine(
         corridorAvoidTiles,
         fluidChaseBlocked,
         usedBusSplitterKeys,
-        bayLabel
+        bayLabel,
+        virtualDryTiles
       );
       if (tap.ok) {
         return { ok: true, actions: tap.actions };
@@ -1365,6 +1372,7 @@ export function planSpineStage1ScienceForEngine(
             {
               allowedTracks: rootSegment.corridorWidth >= 14 ? [7, 8, 4, 3] : undefined,
               fluidChaseBlocked,
+            virtualDryTiles,
             }
           );
           const gDrags = gCorr.dragsByStreamId.get('stream_gear_to_red');
@@ -1439,6 +1447,7 @@ export function planSpineStage1ScienceForEngine(
       const redCorr = routeSlimCorridorStreams(engine, rootSegment, [redStream], [], reserved, {
         allowedTracks: rootSegment.corridorWidth >= 14 ? [13, 14] : undefined,
         fluidChaseBlocked,
+            virtualDryTiles,
       });
       const redDrags = redCorr.dragsByStreamId.get('stream_red_to_labs');
       if (redDrags && redDrags.length > 0) {
@@ -1599,6 +1608,7 @@ export function planSpineStage1ScienceForEngine(
           {
             allowedTracks: rootSegment.corridorWidth >= 14 ? [14, 13] : undefined,
             fluidChaseBlocked,
+            virtualDryTiles,
           }
         );
         const gLabDrags = gLabRes.dragsByStreamId.get('stream_green_to_labs');
@@ -1644,6 +1654,7 @@ export function planSpineStage1ScienceForEngine(
           {
             allowedTracks: rootSegment.corridorWidth >= 14 ? [7, 8, 4, 3, 13, 14] : undefined,
             fluidChaseBlocked,
+            virtualDryTiles,
           }
         );
         const cDrags = circRes.dragsByStreamId.get('stream_circuit_to_ins');
@@ -1749,7 +1760,7 @@ export function planSpineStage1ScienceForEngine(
             [beltStream],
             [],
             reserved,
-            { fluidChaseBlocked }
+            { fluidChaseBlocked, virtualDryTiles }
           );
           releasePortCorridor(reserved, guardedBCoords);
           const bDrags = bRes.dragsByStreamId.get('stream_belt_to_green');
@@ -1766,7 +1777,7 @@ export function planSpineStage1ScienceForEngine(
             [insStream],
             [],
             reserved,
-            { fluidChaseBlocked }
+            { fluidChaseBlocked, virtualDryTiles }
           );
           const iDrags = iRes.dragsByStreamId.get('stream_ins_to_green');
           if (iDrags && iDrags.length > 0) insToGreenActions = iDrags;

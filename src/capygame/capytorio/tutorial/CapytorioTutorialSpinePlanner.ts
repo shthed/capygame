@@ -460,7 +460,7 @@ export interface SpineAnchorSearchOptions {
   searchCenter: GridCoord;
   /** Optional weighted anchor targets (e.g. Starter Iron & Copper plate outputs). */
   feederTargets?: readonly GridCoord[];
-  /** Width of the central logistics corridor (defaults to `DEFAULT_SPINE_CORRIDOR_WIDTH = 8`). */
+  /** Width of the central logistics corridor (defaults to `DEFAULT_SPINE_CORRIDOR_WIDTH = 16`). */
   corridorWidth?: number;
   /** Probe length along the spine to evaluate open buildable space (defaults to 40 tiles). */
   probeLengthS?: number;

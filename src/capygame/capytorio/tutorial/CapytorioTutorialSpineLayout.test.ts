@@ -976,38 +976,101 @@ test('Conditional spine landfill preserves 3-tile offshore pump water aprons whi
     engine.freeBuildMode = true;
 
     // Place an active offshore_pump on a valid shoreline tile so we can assert strict apron preservation
-    let pumpPlaced = false;
+    let pumpTile: { gx: number; gz: number } | null = null;
     outer: for (let r = 8; r <= 70; r += 2) {
       for (let gx = -r; gx <= r; gx += 2) {
         for (const gz of [-r, r]) {
           for (let d = 0 as CapytorioDirection; d < 4; d = (d + 1) as CapytorioDirection) {
             if (engine.placeMachine('offshore_pump', gx, gz, d).ok) {
-              pumpPlaced = true;
+              pumpTile = { gx, gz };
               break outer;
             }
           }
         }
       }
     }
-    assert.equal(pumpPlaced, true, 'Must place a reference offshore_pump on shoreline');
+    assert.ok(pumpTile, 'Must place a reference offshore_pump on shoreline');
     const protectedWater = collectProtectedShorelineWaterTiles(engine, 3);
     assert.ok(protectedWater.size >= 3, 'Must protect >= 3-tile water apron around offshore pump');
 
-    const resolved = resolveOrSelectRootSpineSegment(
-      engine,
-      { gx: 0, gz: 0 },
-      undefined,
-      16
+    // Locate a tight shoreline-clipped search center where dry-only 16-tile spine fails
+    // and conditional landfill unlocks the corridor with landfillTiles.length > 0!
+    const zoneMap = detectLiveFactoryZones(engine);
+    const emptyReserved = new Set<string>();
+    let dryBlockedCenter: { gx: number; gz: number } | null = null;
+    let fillCandidate: ReturnType<typeof selectOptimalSpineAnchorAndDirection> = null;
+    searchShore: for (let gz = pumpTile.gz - 24; gz <= pumpTile.gz + 24; gz += 4) {
+      for (let gx = pumpTile.gx - 24; gx <= pumpTile.gx + 24; gx += 4) {
+        const baseOpts = {
+          searchCenter: { gx, gz },
+          corridorWidth: 16,
+          probeLengthS: 36,
+          probeSideDepthT: 6,
+          searchRadius: 4,
+          oreMinerBufferTiles: 0,
+        };
+        const dryCand = selectOptimalSpineAnchorAndDirection(engine, zoneMap, emptyReserved, baseOpts);
+        if (dryCand) continue;
+        const fillCand = selectOptimalSpineAnchorAndDirection(engine, zoneMap, emptyReserved, {
+          ...baseOpts,
+          landfillOptions: {
+            enabled: true,
+            maxTiles: 96,
+            protectedWaterTiles: protectedWater,
+          },
+        });
+        if (fillCand && (fillCand.landfillTiles?.length ?? 0) > 0) {
+          dryBlockedCenter = { gx, gz };
+          fillCandidate = fillCand;
+          break searchShore;
+        }
+      }
+    }
+
+    assert.ok(
+      dryBlockedCenter && fillCandidate,
+      'Must find a water-clipped shoreline center where dry-only fails and conditional landfill succeeds'
     );
-    assert.ok(resolved.rootSegment, 'Must resolve a root spine segment with conditional landfill enabled');
-    for (const tile of resolved.landfillTiles ?? []) {
+    const landfillTiles = fillCandidate!.landfillTiles ?? [];
+    assert.ok(
+      landfillTiles.length > 0,
+      `Conditional spine landfill must emit > 0 water tiles when unlocking a water-clipped corridor, got ${landfillTiles.length}`
+    );
+
+    const virtualDryTiles = new Set<string>();
+    for (const tile of landfillTiles) {
+      const k = tileKey(tile.gx, tile.gz);
+      virtualDryTiles.add(k);
       assert.equal(
-        protectedWater.has(tileKey(tile.gx, tile.gz)),
+        engine.isTileWater(tile.gx, tile.gz),
+        true,
+        `Spine landfill tile (${tile.gx},${tile.gz}) must be an actual water tile`
+      );
+      assert.equal(
+        protectedWater.has(k),
         false,
         `Spine landfill tile (${tile.gx},${tile.gz}) violated protected offshore pump shoreline water apron`
       );
       assert.equal(isSolidOreTile(tile.gx, tile.gz), false, 'Spine landfill tile must never overlap solid ore');
     }
+
+    // Verify Main Bus trunk and tap-off planning honor virtualDryTiles across water tiles scheduled for Phase 0 landfill
+    const waterSeg = fillCandidate!.segment;
+    const waterBusReserved = new Set<string>();
+    const ironTrunk = planCorridorMainBusTrunk(
+      engine,
+      waterSeg,
+      'iron_plate',
+      0,
+      24,
+      waterBusReserved,
+      virtualDryTiles
+    );
+    assert.equal(
+      ironTrunk.ok,
+      true,
+      'planCorridorMainBusTrunk must plan cleanly over Phase 0 landfilled corridor water tiles via virtualDryTiles'
+    );
   } finally {
     resetActiveCapytorioMapGenToDefault();
   }
