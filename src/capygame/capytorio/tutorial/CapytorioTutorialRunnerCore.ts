@@ -40,10 +40,13 @@ import {
   computeMachineSizeForDir,
   tileKey,
   withTutorialFreeBuild,
+  computeAllowedOreExitTiles,
+  isSolidOreTile,
   type GridCoord,
   type PlannedBeltDrag,
   type PlannedMachineBuild,
   type PlannedPipeDrag,
+  type PlannedTilePave,
   type PlannedTunnelPair,
 } from './CapytorioTutorialSpatialCore';
 import { isCapytorioMachineSolid } from '../../engine/SurfaceCollisionMath';
@@ -1797,6 +1800,9 @@ export class TutorialSmartBeltExecutor {
         this.dragSession = null;
         const fromTile = this.activePath[this.cursor - 1];
         const goalTile = this.activePath[this.activePath.length - 1];
+        const rerouteOreAllow = isSolidOreTile(fromTile.gx, fromTile.gz)
+          ? computeAllowedOreExitTiles(fromTile, undefined, 24, this.engine)
+          : undefined;
         const rerouted = routeBeltWithTunnels(
           this.engine,
           fromTile,
@@ -1805,7 +1811,9 @@ export class TutorialSmartBeltExecutor {
           true,
           30000,
           4,
-          callbacks.softAvoidRunways
+          callbacks.softAvoidRunways,
+          14,
+          rerouteOreAllow
         );
         if (rerouted && rerouted.path.length > 1) {
           this.activePath = rerouted.path.slice(1);
@@ -2321,4 +2329,34 @@ export class TutorialBeltOrangeCleaner {
     return false;
   }
 }
+
+/**
+ * Places planned terrain/foundation overlay tiles (`landfill`, `foundation`, `ice_platform`,
+ * `concrete`) cleanly via `engine.placeTileOverlay` in scoped tutorial Free Build mode.
+ * Returns the number of newly paved tiles (skipping tiles that already satisfy the overlay).
+ */
+export function executePlannedTilePave(
+  engine: CapytorioFactoryEngine,
+  action: PlannedTilePave
+): { pavedCount: number; ok: boolean; failedTile?: GridCoord } {
+  let pavedCount = 0;
+  let failedTile: GridCoord | undefined;
+  withTutorialFreeBuild(engine, () => {
+    for (let i = 0; i < action.tiles.length; i++) {
+      const pt = action.tiles[i];
+      const existing = engine.getTileOverlayAt(pt.gx, pt.gz);
+      if (existing === action.tileId || existing === 'foundation') {
+        continue;
+      }
+      const res = engine.placeTileOverlay(action.tileId, pt.gx, pt.gz, { freeBuild: true });
+      if (res.ok) {
+        pavedCount++;
+      } else if (!failedTile) {
+        failedTile = pt;
+      }
+    }
+  });
+  return { pavedCount, ok: !failedTile, failedTile };
+}
+
 

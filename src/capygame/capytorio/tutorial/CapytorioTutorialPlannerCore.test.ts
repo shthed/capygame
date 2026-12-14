@@ -4,11 +4,15 @@ import { CapytorioFactoryEngine } from '../sim/CapytorioFactoryEngine';
 import { createCapytorioMapPreset } from '../core/CapytorioMapExchangeCodec';
 import {
   canPlaceDryRect,
+  collectProtectedShorelineWaterTiles,
+  computeAllowedOreExitTiles,
   computeMachineSizeForDir,
   createHubSymmetry,
   dirBetweenAdjacentTiles,
   isRectAvailable,
+  isSolidOreTile,
   isTileAvailable,
+  isWaterTile,
   reserveRect,
   tileKey,
   transformFrameSubRect,
@@ -18,6 +22,7 @@ import {
   transformHubPoint,
 } from './CapytorioTutorialSpatialCore';
 import {
+  compactStraightPipeRunWithUndergrounds,
   findCoveringPoleTile,
   findExistingWaterPipeTaps,
   isHeroWalkTileSolid,
@@ -27,7 +32,11 @@ import {
   routePipeWithUndergrounds,
   routeWalkableHeroPath,
 } from './CapytorioTutorialRouters';
-import { isPoleFootprintPlaceable } from './CapytorioTutorialPowerRouter';
+import {
+  createPlannedPowerNode,
+  isPoleFootprintPlaceable,
+  planMultiTierPoleBridge,
+} from './CapytorioTutorialPowerRouter';
 import {
   evaluateStampPlacement,
   instantiateTutorialStamp,
@@ -57,6 +66,7 @@ import {
   TutorialBeltOrangeCleaner,
   TutorialUndoJournal,
   clearFallenOrangesOnBeltsInReach,
+  executePlannedTilePave,
   findNearestBeltWithFallenOrange,
   syncTutorialAutopilotEngineState,
 } from './CapytorioTutorialRunnerCore';
@@ -1214,6 +1224,286 @@ test('CapytorioStarterTutorialRunner: even-sized 2x2 footprint arrival matches f
     'Hero already standing on a findSafeTutorialStandTile perimeter tile for a 2x2 footprint must arrive immediately'
   );
 });
+
+test('PR1 Zero-Ore Routing: routeBeltWithTunnels & routePipeWithUndergrounds forbid surface AND underground spans over solid ore, while computeAllowedOreExitTiles lets miners exit cleanly', () => {
+  try {
+    const engine = createTestEngine(190201735);
+    const oreZones = detectRawOrePatchZones(0, 0, 120);
+    const ironZone = oreZones.find((z) => z.id.includes('iron_ore'));
+    assert.ok(ironZone, 'Expected an iron_ore patch on seed 190201735');
+
+    // Find a dry non-ore tile West of the patch and East of the patch on the same row
+    const midZ = Math.floor(ironZone.bounds.gz + ironZone.bounds.height / 2);
+    let westPt: { gx: number; gz: number } | null = null;
+    let eastPt: { gx: number; gz: number } | null = null;
+    for (let dx = 2; dx <= 24; dx++) {
+      const gx = ironZone.bounds.gx - dx;
+      if (!isSolidOreTile(gx, midZ) && engine.canFootprintFit(gx, midZ, 1, 1, undefined, false, false)) {
+        westPt = { gx, gz: midZ };
+        break;
+      }
+    }
+    for (let dx = 2; dx <= 24; dx++) {
+      const gx = ironZone.bounds.gx + ironZone.bounds.width + dx;
+      if (!isSolidOreTile(gx, midZ) && engine.canFootprintFit(gx, midZ, 1, 1, undefined, false, false)) {
+        eastPt = { gx, gz: midZ };
+        break;
+      }
+    }
+    assert.ok(westPt && eastPt, 'Expected dry non-ore start/goal flanking iron ore patch');
+
+    const beltRoute = routeBeltWithTunnels(engine, westPt, eastPt, new Set<string>(), true, 80000, 4);
+    assert.ok(beltRoute, 'Belt router must cleanly detour around the iron ore patch');
+    for (const pt of beltRoute.path) {
+      assert.equal(
+        isSolidOreTile(pt.gx, pt.gz),
+        false,
+        `Belt surface tile (${pt.gx},${pt.gz}) must never sit on solid ore`
+      );
+    }
+    for (const t of beltRoute.tunnels) {
+      const dx = Math.sign(t.exit.gx - t.entry.gx);
+      const dz = Math.sign(t.exit.gz - t.entry.gz);
+      const span = Math.abs(t.exit.gx - t.entry.gx) + Math.abs(t.exit.gz - t.entry.gz);
+      for (let s = 0; s <= span; s++) {
+        assert.equal(
+          isSolidOreTile(t.entry.gx + dx * s, t.entry.gz + dz * s),
+          false,
+          `Underground belt span tile (${t.entry.gx + dx * s},${t.entry.gz + dz * s}) must never cross solid ore`
+        );
+      }
+    }
+
+    const pipeRoute = routePipeWithUndergrounds(engine, westPt, eastPt, new Set<string>(), 80000, 10);
+    assert.ok(pipeRoute, 'Pipe router must cleanly detour around the iron ore patch');
+    for (const pt of pipeRoute.path) {
+      assert.equal(
+        isSolidOreTile(pt.gx, pt.gz),
+        false,
+        `Pipe surface tile (${pt.gx},${pt.gz}) must never sit on solid ore`
+      );
+    }
+    for (const t of pipeRoute.tunnels) {
+      const dx = Math.sign(t.exit.gx - t.entry.gx);
+      const dz = Math.sign(t.exit.gz - t.entry.gz);
+      const span = Math.abs(t.exit.gx - t.entry.gx) + Math.abs(t.exit.gz - t.entry.gz);
+      for (let s = 0; s <= span; s++) {
+        assert.equal(
+          isSolidOreTile(t.entry.gx + dx * s, t.entry.gz + dz * s),
+          false,
+          `Underground pipe span tile (${t.entry.gx + dx * s},${t.entry.gz + dz * s}) must never cross solid ore`
+        );
+      }
+    }
+
+    // Mining exit exemption: start INSIDE the iron ore patch and exit onto eastPt
+    let oreStart: { gx: number; gz: number } | null = null;
+    for (let gx = ironZone.bounds.gx; gx < ironZone.bounds.gx + ironZone.bounds.width && !oreStart; gx++) {
+      for (let gz = ironZone.bounds.gz; gz < ironZone.bounds.gz + ironZone.bounds.height && !oreStart; gz++) {
+        if (isSolidOreTile(gx, gz) && engine.canFootprintFit(gx, gz, 1, 1, undefined, false, false)) {
+          oreStart = { gx, gz };
+        }
+      }
+    }
+    assert.ok(oreStart, 'Expected interior solid ore tile for mining exit check');
+    const allowedExit = computeAllowedOreExitTiles(oreStart, 1, 24, engine);
+    assert.ok(allowedExit.size >= 1, 'computeAllowedOreExitTiles must whitelist origin ore exit strip');
+    const mineExit = routeBeltWithTunnels(
+      engine,
+      oreStart,
+      eastPt,
+      new Set<string>(),
+      true,
+      60000,
+      4,
+      undefined,
+      14,
+      allowedExit
+    );
+    assert.ok(mineExit, 'Mining belt with computeAllowedOreExitTiles must exit cleanly off its own ore patch');
+    for (const pt of mineExit.path) {
+      if (isSolidOreTile(pt.gx, pt.gz)) {
+        assert.equal(
+          allowedExit.has(tileKey(pt.gx, pt.gz)),
+          true,
+          `Ore tile (${pt.gx},${pt.gz}) used by mining exit belt must be strictly within allowedExit`
+        );
+      }
+    }
+  } finally {
+    resetActiveCapytorioMapGenToDefault();
+  }
+});
+
+test('PR1 Underground Pipe Compaction: straight pipelines of lengths 12, 35, 70, and 120 pack into back-to-back pipe_to_ground pairs with zero multi-tile surface gaps', () => {
+  try {
+    const engine = createTestEngine(424242);
+    // Find a clean open horizontal strip of 125 dry non-ore tiles
+    let stripGx = 0;
+    let stripGz = 0;
+    let foundStrip = false;
+    for (let gz = -180; gz <= 180 && !foundStrip; gz += 4) {
+      for (let gx = -180; gx <= 50 && !foundStrip; gx += 10) {
+        let clear = true;
+        for (let dx = 0; dx <= 124; dx++) {
+          if (
+            isSolidOreTile(gx + dx, gz) ||
+            !engine.canFootprintFit(gx + dx, gz, 1, 1, undefined, false, false) ||
+            Math.abs(gx + dx) <= 3 && Math.abs(gz) <= 3
+          ) {
+            clear = false;
+            break;
+          }
+        }
+        if (clear) {
+          stripGx = gx;
+          stripGz = gz;
+          foundStrip = true;
+        }
+      }
+    }
+    assert.equal(foundStrip, true, 'Expected a 125-tile dry non-ore horizontal strip on seed 424242');
+
+    for (const len of [12, 35, 70, 120]) {
+      const res = routePipeWithUndergrounds(
+        engine,
+        { gx: stripGx, gz: stripGz },
+        { gx: stripGx + len, gz: stripGz },
+        new Set<string>(),
+        40000,
+        10
+      );
+      assert.ok(res, `Expected straight pipeline of length ${len} to succeed`);
+      const minPairs = Math.max(1, Math.floor((len - 2) / 11));
+      assert.ok(
+        res.tunnels.length >= minPairs,
+        `Straight pipeline of length ${len} should chain >= ${minPairs} pipe_to_ground pairs, got ${res.tunnels.length}`
+      );
+      const tunnelSet = new Set<string>();
+      for (const t of res.tunnels) {
+        tunnelSet.add(tileKey(t.entry.gx, t.entry.gz));
+        tunnelSet.add(tileKey(t.exit.gx, t.exit.gz));
+      }
+      // Verify zero consecutive interior surface pipes exist between chained underground pairs
+      let consecutiveInteriorSurface = 0;
+      for (let i = 1; i < res.path.length - 1; i++) {
+        const k = tileKey(res.path[i].gx, res.path[i].gz);
+        if (!tunnelSet.has(k)) {
+          consecutiveInteriorSurface++;
+          assert.ok(
+            consecutiveInteriorSurface < 2,
+            `Straight pipeline of length ${len} must not leave >= 2 consecutive interior surface pipes (found at index ${i})`
+          );
+        } else {
+          consecutiveInteriorSurface = 0;
+        }
+      }
+    }
+
+    // Direct compaction test on a synthetic 15-tile straight run (even-split into 2 pairs = 0 leftover interior surface pipes)
+    const syntheticPath = Array.from({ length: 16 }, (_, i) => ({ gx: stripGx + i, gz: stripGz }));
+    const compacted = compactStraightPipeRunWithUndergrounds(
+      engine,
+      { path: syntheticPath, tunnels: [] },
+      new Set<string>(),
+      10
+    );
+    assert.equal(compacted.tunnels.length, 2, '14 interior straight tiles should evenly split into 2 back-to-back underground pairs');
+    assert.equal(compacted.path.length, 6, 'Expected start + 2 underground pairs (4 endpoints) + goal = 6 placed tiles');
+  } finally {
+    resetActiveCapytorioMapGenToDefault();
+  }
+});
+
+test('PR1 Power Router & Conditional Landfill: relay poles never sit on solid ore, and conditional landfill bridges water while protecting offshore pump aprons', () => {
+  try {
+    const engine = createTestEngine(424242);
+    const oreZones = detectRawOrePatchZones(0, 0, 120);
+    const patch = oreZones.find((z) => z.bounds.width >= 6 && z.bounds.height >= 6);
+    assert.ok(patch, 'Expected a solid ore patch for power bridge test');
+
+    const midZ = Math.floor(patch.bounds.gz + patch.bounds.height / 2);
+    const startX = patch.bounds.gx - 8;
+    const endX = patch.bounds.gx + patch.bounds.width + 8;
+    const reserved = new Set<string>();
+    const existingNodes = [createPlannedPowerNode(startX, midZ, 'medium_electric_pole')];
+    const bridge = planMultiTierPoleBridge(
+      engine,
+      existingNodes,
+      endX,
+      midZ,
+      9,
+      reserved,
+      {
+        small_electric_pole: 0,
+        medium_electric_pole: 16,
+        big_electric_pole: 8,
+        substation: 0,
+      }
+    );
+    assert.ok(bridge, 'Expected pole bridge across ore patch to route cleanly around ore');
+    for (const pole of bridge) {
+      assert.equal(
+        isSolidOreTile(pole.gx, pole.gz),
+        false,
+        `Relay pole ${pole.toolId} at (${pole.gx},${pole.gz}) must never sit on solid ore`
+      );
+    }
+
+    // Place an offshore_pump and verify collectProtectedShorelineWaterTiles shields its 3-tile water apron
+    let pumpPos: { gx: number; gz: number } | null = null;
+    outer: for (let r = 6; r <= 120; r++) {
+      for (let dx = -r; dx <= r; dx++) {
+        for (const [gx, gz] of [
+          [dx, -r],
+          [dx, r],
+        ]) {
+          const res = engine.placeMachine('offshore_pump', gx, gz, 0);
+          if (res.ok) {
+            pumpPos = { gx, gz };
+            break outer;
+          }
+        }
+      }
+    }
+    assert.ok(pumpPos, 'Expected a shoreline offshore_pump placement');
+    const protectedWater = collectProtectedShorelineWaterTiles(engine, 3);
+    assert.ok(protectedWater.size >= 1, 'collectProtectedShorelineWaterTiles must protect water adjacent to offshore_pump');
+    for (const wk of protectedWater) {
+      const [wx, wz] = wk.split(',').map(Number);
+      assert.equal(isWaterTile(wx, wz), true, `Protected key ${wk} must be a water tile`);
+      assert.ok(
+        Math.abs(wx - pumpPos.gx) <= 3 && Math.abs(wz - pumpPos.gz) <= 3,
+        `Protected water tile ${wk} must lie within apron radius 3 of offshore_pump`
+      );
+    }
+
+    // Verify executePlannedTilePave lays landfill cleanly on a non-protected water tile
+    let openWater: { gx: number; gz: number } | null = null;
+    for (let dx = -25; dx <= 25 && !openWater; dx++) {
+      for (let dz = -25; dz <= 25 && !openWater; dz++) {
+        const gx = pumpPos.gx + dx;
+        const gz = pumpPos.gz + dz;
+        if (isWaterTile(gx, gz) && !protectedWater.has(tileKey(gx, gz))) {
+          openWater = { gx, gz };
+        }
+      }
+    }
+    assert.ok(openWater, 'Expected a non-protected water tile near shoreline');
+    const paveRes = executePlannedTilePave(engine, {
+      kind: 'pave_tiles',
+      tileId: 'landfill',
+      tiles: [openWater],
+      label: 'Test Landfill Bridge',
+    });
+    assert.equal(paveRes.ok, true, 'executePlannedTilePave must succeed');
+    assert.equal(paveRes.pavedCount, 1, 'executePlannedTilePave must lay 1 landfill tile');
+    assert.equal(engine.getTileOverlayAt(openWater.gx, openWater.gz), 'landfill');
+  } finally {
+    resetActiveCapytorioMapGenToDefault();
+  }
+});
+
 
 
 

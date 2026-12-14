@@ -472,6 +472,86 @@ export function findClearDryBuildPad(
 }
 
 /**
+ * Finds a clear `(width x height)` build pad, preferring 100% naturally dry ground first and
+ * falling back to minimal conditional `landfill` / `foundation` paving over water/marsh tiles
+ * when dry land is space-constrained (never overlapping solid ores, cliffs, or protected pump aprons).
+ */
+export function findClearBuildPadWithLandfill(
+  engine: CapytorioFactoryEngine,
+  width: number,
+  height: number,
+  centerGx: number = 0,
+  centerGz: number = 0,
+  maxRadius: number = 96,
+  options: {
+    avoidSolidOres?: boolean;
+    reservedKeys?: ReadonlySet<string>;
+    step?: number;
+    maxLandfillTiles?: number;
+    protectedWaterTiles?: ReadonlySet<string>;
+  } = {}
+): { gx: number; gz: number; paveTiles: GridCoord[] } | null {
+  const dry = findClearDryBuildPad(engine, width, height, centerGx, centerGz, maxRadius, options);
+  if (dry) return { gx: dry.gx, gz: dry.gz, paveTiles: [] };
+
+  const maxFill = Math.max(1, options.maxLandfillTiles ?? 64);
+  const cx = Math.floor(centerGx);
+  const cz = Math.floor(centerGz);
+  const w = Math.max(1, Math.floor(width));
+  const h = Math.max(1, Math.floor(height));
+  const maxR = Math.max(1, Math.min(240, Math.floor(maxRadius)));
+  const step = Math.max(1, Math.floor(options.step ?? 2));
+  const avoidSolidOres = options.avoidSolidOres !== false;
+  const reserved = options.reservedKeys ?? EMPTY_RESERVED_SET;
+  const protectedWater = options.protectedWaterTiles;
+
+  type PadCandidate = { gx: number; gz: number; paveTiles: GridCoord[]; score: number };
+  const bestHolder: { val: PadCandidate | null } = { val: null };
+
+  const evaluateCandidate = (gx: number, gz: number): void => {
+    if (!engine.canFootprintFit(gx, gz, w, h, undefined, true, false)) return;
+    if (avoidSolidOres && countSolidOreTilesInPlanetaryRect(gx, gz, w, h) > 0) return;
+
+    const paveTiles: GridCoord[] = [];
+    for (let dx = 0; dx < w; dx++) {
+      for (let dz = 0; dz < h; dz++) {
+        const tx = gx + dx;
+        const tz = gz + dz;
+        const tk = tileKey(tx, tz);
+        if (reserved.has(tk)) return;
+        if (sampleCapytorioCliffAt(tx, tz) > 0) return;
+        if (!engine.canFootprintFit(tx, tz, 1, 1, undefined, false, false)) {
+          if (protectedWater && protectedWater.has(tk)) return;
+          paveTiles.push({ gx: tx, gz: tz });
+          if (paveTiles.length > maxFill) return;
+        }
+      }
+    }
+    const dist = Math.hypot(gx - cx, gz - cz);
+    const score = dist + paveTiles.length * 6;
+    if (!bestHolder.val || score < bestHolder.val.score) {
+      bestHolder.val = { gx, gz, paveTiles, score };
+    }
+  };
+
+  evaluateCandidate(cx, cz);
+  for (let r = step; r <= maxR; r += step) {
+    if (bestHolder.val && r > bestHolder.val.score) break;
+    for (let dx = -r; dx <= r; dx += step) {
+      evaluateCandidate(cx + dx, cz - r);
+      evaluateCandidate(cx + dx, cz + r);
+    }
+    for (let dz = -r + step; dz <= r - step; dz += step) {
+      evaluateCandidate(cx - r, cz + dz);
+      evaluateCandidate(cx + r, cz + dz);
+    }
+  }
+  return bestHolder.val
+    ? { gx: bestHolder.val.gx, gz: bestHolder.val.gz, paveTiles: bestHolder.val.paveTiles }
+    : null;
+}
+
+/**
  * Idempotent adoption helper: checks exact tile first, then searches nearest existing machine
  * matching `variantItemId` within `searchRadius` tiles so re-running a planet tutorial creates
  * zero duplicate machines.

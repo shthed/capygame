@@ -16,7 +16,7 @@ import {
   doesFootprintOverlapSupplyBounds,
   type PoleSupplyBounds,
 } from '../networks/CapytorioElectricNetwork';
-import { sampleCapytorioBaseResource } from '../mapgen/CapytorioTerrainGen';
+import { isSolidOreTile } from './CapytorioTutorialSpatialCore';
 import { ObjectMinHeap } from '../core/CapytorioMinHeap';
 
 export type TutorialElectricPoleId =
@@ -127,7 +127,8 @@ export function isPoleFootprintPlaceable(
   occupiedKeys: ReadonlySet<string>,
   gx: number,
   gz: number,
-  toolId: TutorialElectricPoleId
+  toolId: TutorialElectricPoleId,
+  allowSolidOre: boolean = false
 ): boolean {
   const fp = POLE_FOOTPRINTS[toolId];
   const hasOcc = occupiedKeys.size > 0;
@@ -139,6 +140,7 @@ export function isPoleFootprintPlaceable(
         return false;
       }
       if (hasOcc && occupiedKeys.has(poleTileKey(tx, tz))) return false;
+      if (!allowSolidOre && isSolidOreTile(tx, tz)) return false;
     }
   }
   return engine.canFootprintFit(gx, gz, fp.width, fp.height, undefined, false, false);
@@ -260,12 +262,10 @@ function findDryTileNear(
         const cz = gz + halfZ;
         const dFromSq = (cx - fromCx) * (cx - fromCx) + (cz - fromCz) * (cz - fromCz);
         if (dFromSq > safeWireSq || dFromSq < 1.0) continue;
-        if (!isPoleFootprintPlaceable(engine, occupiedKeys, gx, gz, toolId)) continue;
-        const orePenalty = sampleCapytorioBaseResource(gx, gz) !== null ? 0.6 : 0;
+        if (!isPoleFootprintPlaceable(engine, occupiedKeys, gx, gz, toolId, false)) continue;
         const dDest = Math.hypot(destCx - cx, destCz - cz);
-        const score = dDest + orePenalty;
-        if (score < bestScore) {
-          bestScore = score;
+        if (dDest < bestScore) {
+          bestScore = dDest;
           bestGx = gx;
           bestGz = gz;
           bestCx = cx;
@@ -680,6 +680,15 @@ export function pickBestCoveragePole(
 ): { gx: number; gz: number; toolId: TutorialElectricPoleId; coverCount: number } | null {
   if (uncovered.length === 0) return null;
   const seedB = uncovered[0];
+  let seedOnSolidOre = false;
+  for (let dx = 0; dx < seedB.w && !seedOnSolidOre; dx++) {
+    for (let dz = 0; dz < seedB.h; dz++) {
+      if (isSolidOreTile(seedB.gx + dx, seedB.gz + dz)) {
+        seedOnSolidOre = true;
+        break;
+      }
+    }
+  }
 
   const evaluateTier = (
     toolId: TutorialElectricPoleId,
@@ -704,7 +713,7 @@ export function pickBestCoveragePole(
 
     for (let tx = minCandX; tx <= maxCandX; tx += step) {
       for (let tz = minCandZ; tz <= maxCandZ; tz += step) {
-        if (!isPoleFootprintPlaceable(engine, occupiedKeys, tx, tz, toolId)) continue;
+        if (!isPoleFootprintPlaceable(engine, occupiedKeys, tx, tz, toolId, seedOnSolidOre)) continue;
         computePoleSupplyBounds(tx, tz, fp.width, fp.height, spec.supplyAreaDistance, _boundsScratch);
         if (
           !doesFootprintOverlapSupplyBounds(
@@ -745,7 +754,8 @@ export function pickBestCoveragePole(
           spec.maxWireDistance
         );
         const connectsDirectlyBonus = near.dist <= near.effectiveReach - 0.12 ? 12 : 0;
-        const score = coverCount * 100 + connectsDirectlyBonus - near.dist * 0.5;
+        const miningOreBias = seedOnSolidOre && isSolidOreTile(tx, tz) ? -4 : 0;
+        const score = coverCount * 100 + connectsDirectlyBonus + miningOreBias - near.dist * 0.5;
         if (score > bestScore) {
           bestScore = score;
           bestGx = tx;

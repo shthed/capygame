@@ -44,6 +44,10 @@ import {
   type StarterTutorialAction,
   type StarterTutorialPlan,
 } from './CapytorioStarterTutorialPlanner';
+import {
+  computeAllowedOreExitTiles,
+  isSolidOreTile,
+} from './CapytorioTutorialSpatialCore';
 import { isCapytorioMachineSolid } from '../../engine/SurfaceCollisionMath';
 import {
   findSafeTutorialStandTile,
@@ -1938,7 +1942,21 @@ export class CapytorioStarterTutorialRunner {
       blocked.add(tileKey(this.activeBeltPath[i].gx, this.activeBeltPath[i].gz));
     }
 
-    const rerouted = routeBeltWithTunnels(this.engine, startTile, goalTile, blocked, true, 16000);
+    const rerouteOreAllow = isSolidOreTile(startTile.gx, startTile.gz)
+      ? computeAllowedOreExitTiles(startTile, undefined, 24, this.engine, blocked)
+      : undefined;
+    const rerouted = routeBeltWithTunnels(
+      this.engine,
+      startTile,
+      goalTile,
+      blocked,
+      true,
+      16000,
+      4,
+      undefined,
+      14,
+      rerouteOreAllow
+    );
     if (!rerouted || rerouted.path.length < 2) {
       return false;
     }
@@ -2337,11 +2355,19 @@ export class CapytorioStarterTutorialRunner {
       ? (this.engine.getMachineAt(chests.inserter.gx, chests.inserter.gz)?.outputBuffer.inserter ?? 0)
       : prod.inserter;
 
+    const spannedBeltLen = (pts?: readonly GridCoord[]): number => {
+      if (!pts || pts.length === 0) return 0;
+      let len = 1;
+      for (let i = 1; i < pts.length; i++) {
+        len += Math.abs(pts[i].gx - pts[i - 1].gx) + Math.abs(pts[i].gz - pts[i - 1].gz);
+      }
+      return len;
+    };
     const longestBeltRun = Math.max(
-      (this.plan?.ironOreBeltPath.length ?? 0) + (this.plan?.ironBeltPath.length ?? 0),
-      (this.plan?.copperOreBeltPath.length ?? 0) + (this.plan?.copperBeltPath.length ?? 0)
+      spannedBeltLen(this.plan?.ironOreBeltPath) + spannedBeltLen(this.plan?.ironBeltPath),
+      spannedBeltLen(this.plan?.copperOreBeltPath) + spannedBeltLen(this.plan?.copperBeltPath)
     );
-    const verifyTimeoutSec = Math.max(95, Math.min(180, Math.ceil(longestBeltRun / 1.55) + 25));
+    const verifyTimeoutSec = Math.max(95, Math.min(260, Math.ceil(longestBeltRun / 1.25) + 45));
 
     const allThreeLive =
       gearChestCount >= 1 && beltChestCount >= 1 && insChestCount >= 1;
