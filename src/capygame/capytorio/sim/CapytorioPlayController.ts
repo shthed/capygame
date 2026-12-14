@@ -719,23 +719,64 @@ export class CapytorioPlayController {
     return true;
   }
 
+  public getMapSearchViewportInfo(
+    minRadiusTiles: number = 192
+  ): import('../mapgen/CapytorioMapSearch').CapytorioMapSearchViewportInfo | null {
+    const engine = this.host.capytorioEngine;
+    if (!engine) return null;
+    const camLx = this.remoteViewActive ? this.remoteCamLocalX : this.host.heroLocalPos.x;
+    const camLz = this.remoteViewActive ? this.remoteCamLocalZ : this.host.heroLocalPos.z;
+    const pose = evaluateCapytorioAltitudePose(this.host.capytorioObliqueZoomDist);
+    const altitudeRadius =
+      this.remoteViewActive || this.host.getCapytorioCameraMode() === 'oblique'
+        ? pose.altitudeRadius
+        : 26;
+    const fovDeg = Number.isFinite(this.host.camera?.fov) ? this.host.camera.fov : 58;
+    const aspect =
+      Number.isFinite(this.host.camera?.aspect) && this.host.camera.aspect > 0
+        ? this.host.camera.aspect
+        : typeof window !== 'undefined' && window.innerHeight > 0
+          ? window.innerWidth / window.innerHeight
+          : 16 / 9;
+    const bounds = engine.computeMapSearchViewportBounds(
+      altitudeRadius,
+      fovDeg,
+      aspect,
+      pose.pitchRad,
+      minRadiusTiles
+    );
+    return {
+      centerGx: Math.round(camLx / CAPYTORIO_TILE_SIZE),
+      centerGz: Math.round(camLz / CAPYTORIO_TILE_SIZE),
+      ...bounds,
+    };
+  }
+
   public searchMap(
     query: string,
     options?: {
       category?: 'all' | 'resource' | 'building' | 'recipe';
       scanRadiusTiles?: number;
       maxResults?: number;
+      maxNewChunksPerScan?: number;
     }
   ) {
     const engine = this.host.capytorioEngine;
     if (!engine) return null;
+    const minRadius = options?.scanRadiusTiles ?? 192;
+    const vp = this.getMapSearchViewportInfo(minRadius);
     const camLx = this.remoteViewActive ? this.remoteCamLocalX : this.host.heroLocalPos.x;
     const camLz = this.remoteViewActive ? this.remoteCamLocalZ : this.host.heroLocalPos.z;
     return engine.searchMap(query, {
       category: options?.category ?? 'all',
-      centerGx: Math.round(camLx / CAPYTORIO_TILE_SIZE),
-      centerGz: Math.round(camLz / CAPYTORIO_TILE_SIZE),
-      scanRadiusTiles: options?.scanRadiusTiles ?? 192,
+      centerGx: vp ? vp.centerGx : Math.round(camLx / CAPYTORIO_TILE_SIZE),
+      centerGz: vp ? vp.centerGz : Math.round(camLz / CAPYTORIO_TILE_SIZE),
+      scanRadiusTiles: vp ? vp.effectiveRadiusTiles : minRadius,
+      scanHalfExtentX: vp ? vp.halfExtentX : minRadius,
+      scanHalfExtentZ: vp ? vp.halfExtentZ : minRadius,
+      autoExpanded: vp ? vp.autoExpanded : false,
+      clampedToLimit: vp ? vp.clampedToLimit : false,
+      maxNewChunksPerScan: options?.maxNewChunksPerScan ?? 56,
       maxResults: options?.maxResults ?? 48,
     });
   }

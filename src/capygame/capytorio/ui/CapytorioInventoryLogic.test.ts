@@ -1923,4 +1923,85 @@ test('Map Search Crude Oil highlights stay vivid and visible when zoomed out, an
   assert.ok(meshBuilderSrc.includes('this.mapSearchHaloInstanced = new THREE.InstancedMesh('));
   assert.ok(meshBuilderSrc.includes('this.mapSearchCoreInstanced = new THREE.InstancedMesh('));
   assert.ok(meshBuilderSrc.includes('computeMapSearchHighlightVisualMetrics('));
+
+  // 5. Visible-map extent auto-expansion, safe chunk area clamping, progressive sparse scan, and 2-level minimize UI
+  const {
+    CAPYTORIO_MAP_SEARCH_MAX_AUTO_EXTENT_TILES,
+    CAPYTORIO_MAP_SEARCH_MAX_SCAN_CHUNKS,
+    computeVisibleMapSearchBounds,
+  } = await import('../mapgen/CapytorioMapSearch');
+  const { scanCapytorioResourceTilesInBounds } = await import('../mapgen/CapytorioTerrainGen');
+
+  // Close-up ground view stays at minRadiusTiles without unnecessary expansion
+  const nearBounds = computeVisibleMapSearchBounds(26, 58, 16 / 9, (68 * Math.PI) / 180, 192, 2.5);
+  assert.equal(nearBounds.halfExtentX, 192);
+  assert.equal(nearBounds.halfExtentZ, 192);
+  assert.equal(nearBounds.autoExpanded, false);
+  assert.equal(nearBounds.clampedToLimit, false);
+
+  // Zoomed-out mobile portrait expands vertical extent to cover full screen while keeping horizontal lean
+  const portraitZoomBounds = computeVisibleMapSearchBounds(
+    1_600,
+    58,
+    0.45,
+    (82 * Math.PI) / 180,
+    192,
+    2.5
+  );
+  assert.equal(portraitZoomBounds.autoExpanded, true);
+  assert.equal(portraitZoomBounds.clampedToLimit, false);
+  assert.ok(
+    portraitZoomBounds.halfExtentZ >= 380 && portraitZoomBounds.halfExtentZ <= 460,
+    `portrait zoomed-out vertical extent should cover visible map, got ${portraitZoomBounds.halfExtentZ}`
+  );
+  assert.ok(
+    portraitZoomBounds.halfExtentX < portraitZoomBounds.halfExtentZ,
+    'portrait scan box should stay rectangular rather than wasting chunks on off-screen width'
+  );
+
+  // Extreme orbital zoom clamps safely to per-axis max and total chunk ceiling
+  const extremeBounds = computeVisibleMapSearchBounds(
+    8_000,
+    58,
+    16 / 9,
+    (84 * Math.PI) / 180,
+    192,
+    2.5
+  );
+  assert.equal(extremeBounds.autoExpanded, true);
+  assert.equal(extremeBounds.clampedToLimit, true);
+  assert.ok(extremeBounds.halfExtentX <= CAPYTORIO_MAP_SEARCH_MAX_AUTO_EXTENT_TILES);
+  assert.ok(extremeBounds.halfExtentZ <= CAPYTORIO_MAP_SEARCH_MAX_AUTO_EXTENT_TILES);
+  const extremeChunks =
+    (Math.ceil((extremeBounds.halfExtentX * 2) / 32) + 1) *
+    (Math.ceil((extremeBounds.halfExtentZ * 2) / 32) + 1);
+  assert.ok(
+    extremeChunks <= CAPYTORIO_MAP_SEARCH_MAX_SCAN_CHUNKS + 64,
+    `extreme scan area must stay within safe chunk ceiling, got ${extremeChunks}`
+  );
+
+  // Rectangular sparse bounds scanner warms cleanly in budgeted passes with zero duplicate tiles
+  const pass1 = scanCapytorioResourceTilesInBounds(0, 0, 96, 160, false, 8);
+  const passAll = scanCapytorioResourceTilesInBounds(0, 0, 96, 160, false, Infinity);
+  assert.equal(passAll.pendingChunks, 0);
+  assert.ok(passAll.tiles.length >= pass1.tiles.length);
+  const seenKeys = new Set<string>();
+  for (let i = 0; i < passAll.tiles.length; i++) {
+    const k = `${passAll.tiles[i].gx},${passAll.tiles[i].gz}`;
+    assert.equal(seenKeys.has(k), false, `duplicate tile ${k} in scanCapytorioResourceTilesInBounds`);
+    seenKeys.add(k);
+  }
+
+  // O(1) getScannedResourceRemaining honors richness multiplier
+  assert.equal(engine.getScannedResourceRemaining(10, 10, 1000), Math.round(1000 * engine.configOreRichnessMult));
+
+  // 2-level minimize (full / compact / minimized) & compact inventory-matched text search input
+  assert.ok(panelSrc.includes("export type CapytorioMapSearchPanelMode = 'full' | 'compact' | 'minimized'"));
+  assert.ok(panelSrc.includes('data-testid="capytorio-map-search-compact-btn"'));
+  assert.ok(panelSrc.includes('data-testid="capytorio-map-search-show-list-btn"'));
+  assert.ok(panelSrc.includes('data-testid="capytorio-map-search-expand-compact-btn"'));
+  assert.ok(panelSrc.includes('data-testid="capytorio-map-search-compact-expand-list-btn"'));
+  assert.ok(panelSrc.includes('type="text"') && panelSrc.includes('inputMode="search"'));
+  assert.ok(panelSrc.includes('w-full h-6 pl-5 pr-6'));
 });
+

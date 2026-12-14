@@ -1,5 +1,10 @@
 # Changelog
 
+## [1.130.0] - 2026-12-14 ([#216](https://github.com/shthed/capygame/pull/216))
+
+- **Auto-Expanding Map Search for Visible Map Extents:** **Map Search** (`Ctrl+F`) now automatically expands its scan area to cover everything currently visible on screen as you zoom out or pan around the planet (up to a fast regional ceiling of `640` tiles / ~`2.4 km` square, warming outer areas smoothly without freezing the frame) so distant Crude Oil, Uranium, and ore patches across your view light up automatically without needing to toggle scan ranges manually (see the [Capytorio Reference](./CAPYTORIO.md)). *(Est. ~4h by hand / ~15m AI)*
+- **Two-Level Map Search Minimize & Sleeker Search Field:** You can now collapse **Map Search** in two stages—hide just the results list while keeping the search box, category tabs (`All / Resources / Buildings / Recipes`), quick resource chips (Crude oil, Iron, Copper, Uranium), and prev/next match steppers right at your fingertips, or minimize all the way down to a single-row top-left bar. The Map Search input is also trimmed to match the compact inventory and crafting search fields and removes the duplicate mobile clear button. *(Est. ~2h by hand / ~10m AI)*
+
 ## [1.129.0] - 2026-12-14 ([#215](https://github.com/shthed/capygame/pull/215))
 
 - **Minimizable Map Search Window with Quick Match Stepping:** You can now minimize the **Map Search** window (`Ctrl+F`) into a compact single-row bar at the top-left of the screen so the map stays unobstructed while you inspect every highlighted resource patch or building—especially helpful on mobile screens. All search highlights remain live while minimized, previous/next buttons let you step straight between matching patches without reopening the full list, and tapping the pill or pressing `Ctrl+F` expands your search right back where you left off (see the [Capytorio Reference](./CAPYTORIO.md)). *(Est. ~3h by hand / ~12m AI)*

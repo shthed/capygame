@@ -1970,25 +1970,39 @@ export const CapyGameView: React.FC = () => {
   }, [showToast]);
 
   const [capytorioMapSearchOpen, setCapytorioMapSearchOpen] = useState(false);
-  const [capytorioMapSearchMinimized, setCapytorioMapSearchMinimized] = useState(false);
+  const [capytorioMapSearchPanelMode, setCapytorioMapSearchPanelMode] = useState<
+    import('../capytorio/ui/CapytorioMapSearchPanel').CapytorioMapSearchPanelMode
+  >('full');
+  const lastExpandedMapSearchModeRef = useRef<'full' | 'compact'>('full');
+
+  const handleMapSearchPanelModeChange = useCallback(
+    (mode: import('../capytorio/ui/CapytorioMapSearchPanel').CapytorioMapSearchPanelMode) => {
+      if (mode !== 'minimized') {
+        lastExpandedMapSearchModeRef.current = mode;
+      }
+      setCapytorioMapSearchPanelMode(mode);
+    },
+    []
+  );
 
   const handleToggleMapSearch = useCallback(() => {
     if (!capytorioMapSearchOpen) {
       setCapytorioMapSearchOpen(true);
-      setCapytorioMapSearchMinimized(false);
+      setCapytorioMapSearchPanelMode('full');
+      lastExpandedMapSearchModeRef.current = 'full';
       return;
     }
-    if (capytorioMapSearchMinimized) {
-      setCapytorioMapSearchMinimized(false);
+    if (capytorioMapSearchPanelMode === 'minimized') {
+      setCapytorioMapSearchPanelMode(lastExpandedMapSearchModeRef.current);
       return;
     }
     setCapytorioMapSearchOpen(false);
-    setCapytorioMapSearchMinimized(false);
-  }, [capytorioMapSearchOpen, capytorioMapSearchMinimized]);
+    setCapytorioMapSearchPanelMode('full');
+  }, [capytorioMapSearchOpen, capytorioMapSearchPanelMode]);
 
   const handleCloseMapSearch = useCallback(() => {
     setCapytorioMapSearchOpen(false);
-    setCapytorioMapSearchMinimized(false);
+    setCapytorioMapSearchPanelMode('full');
   }, []);
 
   const [capytorioGraphsOpen, setCapytorioGraphsOpen] = useState(false);
@@ -2030,12 +2044,17 @@ export const CapyGameView: React.FC = () => {
         category?: 'all' | 'resource' | 'building' | 'recipe';
         scanRadiusTiles?: number;
         maxResults?: number;
+        maxNewChunksPerScan?: number;
       }
     ) => {
       return managerRef.current?.searchCapytorioMap(query, options) ?? null;
     },
     []
   );
+
+  const handleGetMapSearchViewportInfo = useCallback((minRadiusTiles?: number) => {
+    return managerRef.current?.getCapytorioMapSearchViewportInfo(minRadiusTiles) ?? null;
+  }, []);
 
   const handleFocusMapTile = useCallback(
     (gx: number, gz: number) => {
@@ -4214,7 +4233,9 @@ export const CapyGameView: React.FC = () => {
           if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.repeat && key === 'f') {
             e.preventDefault();
             setCapytorioMapSearchOpen(true);
-            setCapytorioMapSearchMinimized(false);
+            setCapytorioMapSearchPanelMode((prev) =>
+              prev === 'minimized' ? lastExpandedMapSearchModeRef.current : prev
+            );
             return;
           }
           if (key >= '0' && key <= '9') {
@@ -9564,8 +9585,8 @@ export const CapyGameView: React.FC = () => {
               onOpenRemoteViewSurface={handleOpenRemoteViewSurface}
               onExitRemoteView={handleExitRemoteView}
               mapSearchOpen={capytorioMapSearchOpen}
-              mapSearchMinimized={capytorioMapSearchMinimized}
-              onMapSearchMinimizedChange={setCapytorioMapSearchMinimized}
+              mapSearchPanelMode={capytorioMapSearchPanelMode}
+              onMapSearchPanelModeChange={handleMapSearchPanelModeChange}
               onToggleMapSearch={handleToggleMapSearch}
               onCloseMapSearch={handleCloseMapSearch}
               graphsOpen={capytorioGraphsOpen}
@@ -9574,6 +9595,7 @@ export const CapyGameView: React.FC = () => {
               getStatsHistorySnapshot={handleGetCapytorioStatsHistorySnapshot}
               listCapytorioSurfaces={handleListCapytorioSurfaces}
               onSearchMap={handleSearchMap}
+              onGetMapSearchViewportInfo={handleGetMapSearchViewportInfo}
               onFocusMapTile={handleFocusMapTile}
               onRefreshMapPins={handleRefreshMapPins}
               onSetMapSearchHighlights={handleSetMapSearchHighlights}
