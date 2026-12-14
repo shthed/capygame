@@ -1,6 +1,6 @@
 # Changelog
 
-## [1.131.3] - 2026-12-14 ([#TBD](https://github.com/shthed/capygame/pull/TBD))
+## [1.131.3] - 2026-12-14 ([#220](https://github.com/shthed/capygame/pull/220))
 
 - **Immediate UFO Orbit Button & Removed Boost Control:** Boarding the UFO now immediately shows an **Orbit** button right beside **Land UFO** (as well as on the side rail) so you can launch straight into planetary orbit with a single tap instead of manually zooming out first, and removes the unused **Boost** hold button and `Shift` boost control to keep flight controls clean. *(Est. ~4h by hand / ~15m AI)*
 - **Fixed Planet Disappearing During Orbital Ascent & Descent:** Fixed a camera far-clipping bug where surface draw-distance culling reset the view distance to `3.5 km` right before rendering during orbital transitions, causing the planet globe and starfield to vanish into black between ~`3.5 km` and `11,180 km` altitude when launching to or returning from orbit, and added depth offset to the atmospheric limb shell to prevent horizon edge flicker. *(Est. ~6h by hand / ~20m AI)*
