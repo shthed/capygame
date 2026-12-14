@@ -922,20 +922,20 @@ export function planSpineStage1ScienceForEngine(
   const busMaxS = Math.max(20, maxBayS + 2);
 
   const fluidChaseBlocked = new Set<string>();
-  reserveCorridorFluidChase(rootSegment, -4, busMaxS + 6, fluidChaseBlocked);
+  reserveCorridorFluidChase(rootSegment, -16, busMaxS + 48, fluidChaseBlocked);
   const corridorAvoidTiles = new Set<string>(zoneMap.runwayLogisticsAvoid);
   for (const fk of fluidChaseBlocked) {
     corridorAvoidTiles.add(fk);
   }
   if (rootSegment.corridorWidth >= 12) {
-    // Keep Side B (t=0) and Side A (t=cw-1) tap margins clear of long longitudinal belts so
-    // Main Bus splitters and bay port taps always have open room while short 1-tile bay entries stay cheap!
+    // Keep Side B (t=0), Side A (t=cw-1) tap margins, and future Main Bus lanes t=5 (Steel) / t=6 (Circuits)
+    // clear of long off-bus belts so Main Bus splitters and later Steel/Circuit trunks always stay open!
     const edgeA = rootSegment.corridorWidth - 1;
     for (let s = -4; s <= busMaxS + 6; s++) {
-      const wB = spineLocalToWorld(rootSegment, s, 0);
-      const wA = spineLocalToWorld(rootSegment, s, edgeA);
-      corridorAvoidTiles.add(tileKey(wB.gx, wB.gz));
-      corridorAvoidTiles.add(tileKey(wA.gx, wA.gz));
+      for (const avoidT of [0, 5, 6, edgeA]) {
+        const w = spineLocalToWorld(rootSegment, s, avoidT);
+        corridorAvoidTiles.add(tileKey(w.gx, w.gz));
+      }
     }
   }
 
@@ -1651,6 +1651,8 @@ export function planSpineStage1ScienceForEngine(
       if (circStream && feederPlaced) {
         const fOutAGuard = reservePortCorridor(reserved, getPort(feederPlaced.instance, 'out_a'), 2);
         const fOutBGuard = reservePortCorridor(reserved, getPort(feederPlaced.instance, 'out_b'), 2);
+        const fIronGuard = reservePortCorridor(reserved, getPort(feederPlaced.instance, 'shared_in_0'), 2);
+        const fGearGuard = reservePortCorridor(reserved, getPort(feederPlaced.instance, 'shared_in_1'), 2);
         const circRes = routeSlimCorridorStreams(
           engine,
           rootSegment,
@@ -1673,6 +1675,8 @@ export function planSpineStage1ScienceForEngine(
         }
         releasePortCorridor(reserved, fOutAGuard);
         releasePortCorridor(reserved, fOutBGuard);
+        releasePortCorridor(reserved, fIronGuard);
+        releasePortCorridor(reserved, fGearGuard);
       }
 
       // 2b. When `feederPlaced` sits on Side A (across the 4-tile t=9..12 Fluid Chase from the Main Bus),
@@ -1741,6 +1745,14 @@ export function planSpineStage1ScienceForEngine(
           circuitPlaced && feederPlaced && circuitToFeederActions.length === 0
             ? reservePortCorridor(reserved, getPort(feederPlaced.instance, 'unique_b_in'), 2)
             : [];
+        const fIronGuard2 =
+          feederPlaced && preRoutedFeederIronActions.length === 0
+            ? reservePortCorridor(reserved, getPort(feederPlaced.instance, 'shared_in_0'), 2)
+            : [];
+        const fGearGuard2 =
+          feederPlaced && !preRoutedFeederInputs
+            ? reservePortCorridor(reserved, getPort(feederPlaced.instance, 'shared_in_1'), 2)
+            : [];
         const cOutGuard =
           circuitPlaced && feederPlaced && circuitToFeederActions.length === 0
             ? reservePortCorridor(reserved, getPort(circuitPlaced.instance, 'out_0'), 2)
@@ -1766,7 +1778,11 @@ export function planSpineStage1ScienceForEngine(
             [beltStream],
             [],
             reserved,
-            { fluidChaseBlocked, virtualDryTiles }
+            {
+              allowedTracks: rootSegment.corridorWidth >= 14 ? [13, 14, 7, 8, 4, 3] : undefined,
+              fluidChaseBlocked,
+              virtualDryTiles,
+            }
           );
           releasePortCorridor(reserved, guardedBCoords);
           const bDrags = bRes.dragsByStreamId.get('stream_belt_to_green');
@@ -1783,7 +1799,11 @@ export function planSpineStage1ScienceForEngine(
             [insStream],
             [],
             reserved,
-            { fluidChaseBlocked, virtualDryTiles }
+            {
+              allowedTracks: rootSegment.corridorWidth >= 14 ? [13, 14, 7, 8, 4, 3] : undefined,
+              fluidChaseBlocked,
+              virtualDryTiles,
+            }
           );
           const iDrags = iRes.dragsByStreamId.get('stream_ins_to_green');
           if (iDrags && iDrags.length > 0) insToGreenActions = iDrags;
@@ -1793,6 +1813,8 @@ export function planSpineStage1ScienceForEngine(
           corridorReusedTracks += iRes.reusedTrackCount;
         }
         releasePortCorridor(reserved, fCircGuard);
+        releasePortCorridor(reserved, fIronGuard2);
+        releasePortCorridor(reserved, fGearGuard2);
         releasePortCorridor(reserved, cOutGuard);
       }
     }
@@ -1807,6 +1829,15 @@ export function planSpineStage1ScienceForEngine(
     const needFallbackIns = Boolean(feederPlaced && insToGreenActions.length === 0);
     const needFallbackCirc = Boolean(circuitPlaced && feederPlaced && circuitToFeederActions.length === 0);
     const needFallbackLabs = greenToLabsActions.length === 0;
+
+    const feederIronLateGuard =
+      feederPlaced && preRoutedFeederIronActions.length === 0
+        ? reservePortCorridor(reserved, getPort(feederPlaced.instance, 'shared_in_0'), 2)
+        : [];
+    const feederGearLateGuard =
+      feederPlaced && !preRoutedFeederInputs
+        ? reservePortCorridor(reserved, getPort(feederPlaced.instance, 'shared_in_1'), 2)
+        : [];
 
     if (needFallbackBelt || needFallbackIns || needFallbackCirc || needFallbackLabs) {
       const tryRouteGreenFallback = (
@@ -2043,6 +2074,7 @@ export function planSpineStage1ScienceForEngine(
       );
       appendStampPowerNodes(powerNodes, fInst);
 
+      releasePortCorridor(reserved, feederIronLateGuard);
       const fIronPort = getPort(fInst, 'shared_in_0');
       const fIronActions: ScienceTutorialAction[] = [];
       if (preRoutedFeederIronActions.length > 0) {
@@ -2056,11 +2088,13 @@ export function planSpineStage1ScienceForEngine(
           feederPlaced.segmentId
         );
         if (!fIronTap.ok) {
+          releasePortCorridor(reserved, feederGearLateGuard);
           return { ok: false, plan: null, blockedReason: 'Could not route Iron plates to Belt & Inserter bay.' };
         }
         fIronActions.push(...fIronTap.actions);
       }
 
+      releasePortCorridor(reserved, feederGearLateGuard);
       const adoptedGearTapActions: ScienceTutorialAction[] = [];
       if (preRoutedFeederInputs) {
         adoptedGearTapActions.push(...preRoutedFeederGearActions);

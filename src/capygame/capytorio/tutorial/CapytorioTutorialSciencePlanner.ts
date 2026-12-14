@@ -38,6 +38,7 @@ import {
   type TutorialPoleBudget,
 } from './CapytorioTutorialPowerRouter';
 import {
+  canUseTutorialLandfill,
   computeMachineSizeForDir,
   isRectAvailable,
   isTileAvailable,
@@ -78,6 +79,26 @@ import {
   type FactoryZoneMap,
 } from './CapytorioTutorialZonePlanner';
 import { solveProductionDag } from './CapytorioRecipeDagSolver';
+import { createFactoryLibraryContext } from './CapytorioFactoryLibrary';
+import {
+  DEFAULT_INTRA_SPINE_BAY_GAP,
+  DEFAULT_SPINE_CORRIDOR_WIDTH,
+  inferLiveSpineFromEngine,
+  planDualSidedSpineLayout,
+  reserveCorridorFluidChase,
+  spineLocalToWorld,
+  worldToSpineLocal,
+  type PlacedSpineBay,
+  type SpineSegment,
+} from './CapytorioTutorialSpinePlanner';
+import {
+  planCorridorBusTapOff,
+  planCorridorMainBusTrunk,
+  routeSlimCorridorStreams,
+  type CorridorEndpoint,
+  type CorridorStreamRequest,
+} from './CapytorioTutorialCorridorRouter';
+import type { SynthesizedBayPlan } from './CapytorioTutorialBayGenerator';
 
 /** Tighter intra-wing buffer between sibling Science stamps while foreign districts keep >= 12 tiles. */
 const INTRA_SCIENCE_WING_BUFFER_TILES = 6;
@@ -1081,6 +1102,146 @@ export const MILITARY_SCIENCE_PACK_EXTENSION_STAMP: TutorialStampSpec = {
   name: 'Military Science Wing Extension',
 };
 
+/**
+ * 13x9 Corridor-Head (`lx = 0`) Spine-Native Steel & Piercing Rounds Bay:
+ * - All 5 belt ports live flush on `lx = 0` so the outward `+lx` runway stays 100% open.
+ * - Places both Steel Furnaces UPSTREAM (`lx = 0..1` Main Bus `t = 5`, `lx = 3..4` Piercing Direct)
+ *   before Firearm Magazine (`lx = 10..12`) so ammo output buffering can never starve Steel production!
+ */
+export const SPINE_MILITARY_STEEL_AMMO_STAMP: TutorialStampSpec = {
+  id: 'science_spine_military_steel_ammo',
+  name: 'Spine Steel & Piercing Rounds Bay',
+  width: 13,
+  height: 9,
+  allowMirror: true,
+  entries: [
+    ...buildBeltRowEntries(0, 12, 0, 1, 'Spine Ammo Iron Plate Belt'),
+    ...buildBeltRowEntries(0, 4, 1, 1, 'Spine Steel Furnace Coal Belt'),
+    {
+      machineType: 'furnace',
+      toolId: 'stone_furnace',
+      lx: 0,
+      lz: 3,
+      dir: 0,
+      label: 'Steel Furnace (Main Bus t=5)',
+      thought: 'Smelting surplus Steel at the front of the iron belt so Main Bus lane t=5 stays continuously stocked for Blue Engines, Purple, and Yellow Science.',
+    },
+    {
+      machineType: 'furnace',
+      toolId: 'stone_furnace',
+      lx: 3,
+      lz: 3,
+      dir: 0,
+      label: 'Steel Furnace (Piercing Direct)',
+      thought: 'Direct-inserting Steel straight into Piercing Rounds alongside the Main Bus Steel furnace.',
+    },
+    {
+      machineType: 'assembler',
+      toolId: 'assembling_machine_1',
+      lx: 6,
+      lz: 3,
+      dir: 0,
+      label: 'Piercing Rounds Assembler',
+      recipeId: 'piercing_rounds_magazine',
+    },
+    {
+      machineType: 'assembler',
+      toolId: 'assembling_machine_1',
+      lx: 10,
+      lz: 3,
+      dir: 0,
+      label: 'Firearm Magazine Assembler',
+      recipeId: 'firearm_magazine',
+    },
+    { machineType: 'inserter', toolId: 'inserter', lx: 0, lz: 2, dir: 2, label: 'Steel #2 Coal Inserter' },
+    { machineType: 'inserter', toolId: 'long_handed_inserter', lx: 1, lz: 2, dir: 2, label: 'Steel #2 Iron Inserter' },
+    { machineType: 'chest', toolId: 'small_electric_pole', lx: 2, lz: 2, dir: 0, label: 'Spine Ammo Pole NW' },
+    { machineType: 'inserter', toolId: 'inserter', lx: 3, lz: 2, dir: 2, label: 'Steel #1 Coal Inserter' },
+    { machineType: 'inserter', toolId: 'long_handed_inserter', lx: 4, lz: 2, dir: 2, label: 'Steel #1 Iron Inserter' },
+    { machineType: 'chest', toolId: 'small_electric_pole', lx: 7, lz: 2, dir: 0, label: 'Spine Ammo Pole NC' },
+    { machineType: 'inserter', toolId: 'long_handed_inserter', lx: 11, lz: 2, dir: 2, label: 'Firearm Iron Inserter' },
+    { machineType: 'chest', toolId: 'small_electric_pole', lx: 12, lz: 2, dir: 0, label: 'Spine Ammo Pole NE' },
+    { machineType: 'inserter', toolId: 'inserter', lx: 5, lz: 3, dir: 1, label: 'Steel -> Piercing Direct Inserter' },
+    { machineType: 'inserter', toolId: 'inserter', lx: 9, lz: 3, dir: 3, label: 'Firearm -> Piercing Direct Inserter' },
+    { machineType: 'inserter', toolId: 'inserter', lx: 1, lz: 5, dir: 2, label: 'Steel Bus Output Inserter' },
+    ...buildBeltRowEntries(0, 1, 6, 3, 'Spine Surplus Steel Output Belt'),
+    { machineType: 'chest', toolId: 'small_electric_pole', lx: 2, lz: 6, dir: 0, label: 'Spine Ammo Pole SW' },
+    { machineType: 'inserter', toolId: 'long_handed_inserter', lx: 6, lz: 6, dir: 0, label: 'Piercing Copper Inserter' },
+    { machineType: 'inserter', toolId: 'inserter', lx: 7, lz: 6, dir: 2, label: 'Piercing Output Inserter' },
+    { machineType: 'chest', toolId: 'small_electric_pole', lx: 8, lz: 6, dir: 0, label: 'Spine Ammo Pole SE' },
+    ...buildBeltRowEntries(0, 7, 7, 3, 'Spine Piercing Output Belt'),
+    ...buildBeltRowEntries(0, 6, 8, 1, 'Spine Piercing Copper Belt'),
+  ],
+  ports: [
+    { id: 'iron_in', kind: 'belt', flow: 'input', lx: 0, lz: 0, dir: 1, resourceTag: 'iron_plate' },
+    { id: 'coal_in', kind: 'belt', flow: 'input', lx: 0, lz: 1, dir: 1, resourceTag: 'coal' },
+    { id: 'steel_out', kind: 'belt', flow: 'output', lx: 0, lz: 6, dir: 3, resourceTag: 'steel_plate' },
+    { id: 'piercing_out', kind: 'belt', flow: 'output', lx: 0, lz: 7, dir: 3, resourceTag: 'piercing_rounds_magazine' },
+    { id: 'copper_in', kind: 'belt', flow: 'input', lx: 0, lz: 8, dir: 1, resourceTag: 'copper_plate' },
+    { id: 'power_in', kind: 'power', flow: 'bidirectional', lx: 2, lz: 2, dir: 0 },
+  ],
+  expansionRunway: { lx: 13, lz: 0, width: 8, height: 9, required: false },
+};
+
+/**
+ * 7x10 Corridor-Head (`lx = 0`) Spine-Native Grenade & Stone Wall Bay:
+ * - All 5 belt ports live flush on `lx = 0`, leaving the outward `+lx` tail completely open.
+ * - Coal stays strictly off the Main Bus (tapped locally into `coal_in` at `(0, 8)`).
+ */
+export const SPINE_MILITARY_GRENADE_WALL_STAMP: TutorialStampSpec = {
+  id: 'science_spine_military_grenade_wall',
+  name: 'Spine Grenade & Stone Wall Bay',
+  width: 7,
+  height: 10,
+  allowMirror: true,
+  entries: [
+    ...buildBeltRowEntries(0, 6, 0, 1, 'Spine Wall Stone Brick Belt'),
+    ...buildBeltRowEntries(0, 2, 1, 1, 'Spine Grenade Iron Belt'),
+    {
+      machineType: 'assembler',
+      toolId: 'assembling_machine_1',
+      lx: 0,
+      lz: 3,
+      dir: 0,
+      label: 'Grenade Assembler',
+      recipeId: 'grenade',
+      thought: 'Grenades pair off-bus Coal with Main Bus Iron Plates while Stone Walls convert Starter Stone Bricks along the same corridor head.',
+    },
+    {
+      machineType: 'assembler',
+      toolId: 'assembling_machine_1',
+      lx: 4,
+      lz: 3,
+      dir: 0,
+      label: 'Stone Wall Assembler',
+      recipeId: 'stone_wall',
+    },
+    { machineType: 'inserter', toolId: 'inserter', lx: 1, lz: 2, dir: 2, label: 'Grenade Iron Inserter' },
+    { machineType: 'chest', toolId: 'small_electric_pole', lx: 2, lz: 2, dir: 0, label: 'Spine Grenade Pole NW' },
+    { machineType: 'inserter', toolId: 'long_handed_inserter', lx: 5, lz: 2, dir: 2, label: 'Wall Brick Inserter' },
+    { machineType: 'chest', toolId: 'small_electric_pole', lx: 6, lz: 2, dir: 0, label: 'Spine Wall Pole NE' },
+    { machineType: 'inserter', toolId: 'long_handed_inserter', lx: 0, lz: 6, dir: 0, label: 'Grenade Coal Inserter' },
+    { machineType: 'inserter', toolId: 'inserter', lx: 1, lz: 6, dir: 2, label: 'Grenade Output Inserter' },
+    { machineType: 'chest', toolId: 'small_electric_pole', lx: 2, lz: 6, dir: 0, label: 'Spine Grenade Pole SW' },
+    { machineType: 'inserter', toolId: 'inserter', lx: 5, lz: 6, dir: 2, label: 'Wall Output Inserter' },
+    { machineType: 'chest', toolId: 'small_electric_pole', lx: 6, lz: 6, dir: 0, label: 'Spine Wall Pole SE' },
+    ...buildBeltRowEntries(0, 2, 7, 3, 'Spine Grenade Output Belt'),
+    { machineType: 'belt', toolId: 'transport_belt', lx: 5, lz: 7, dir: 2, label: 'Wall Output Chute #1' },
+    ...buildBeltRowEntries(0, 2, 8, 1, 'Spine Grenade Coal Belt'),
+    { machineType: 'belt', toolId: 'transport_belt', lx: 5, lz: 8, dir: 2, label: 'Wall Output Chute #2' },
+    ...buildBeltRowEntries(0, 5, 9, 3, 'Spine Wall Output Belt'),
+  ],
+  ports: [
+    { id: 'brick_in', kind: 'belt', flow: 'input', lx: 0, lz: 0, dir: 1, resourceTag: 'stone_brick' },
+    { id: 'iron_in', kind: 'belt', flow: 'input', lx: 0, lz: 1, dir: 1, resourceTag: 'iron_plate' },
+    { id: 'grenade_out', kind: 'belt', flow: 'output', lx: 0, lz: 7, dir: 3, resourceTag: 'grenade' },
+    { id: 'coal_in', kind: 'belt', flow: 'input', lx: 0, lz: 8, dir: 1, resourceTag: 'coal' },
+    { id: 'wall_out', kind: 'belt', flow: 'output', lx: 0, lz: 9, dir: 3, resourceTag: 'stone_wall' },
+    { id: 'power_in', kind: 'power', flow: 'bidirectional', lx: 2, lz: 2, dir: 0 },
+  ],
+  expansionRunway: { lx: 7, lz: 0, width: 8, height: 10, required: false },
+};
+
 // ============================================================================
 // Live Factory Inspection & Producer Tapping
 // ============================================================================
@@ -1117,19 +1278,35 @@ function doesMachineProduceItem(engine: CapytorioFactoryEngine, m: CapytorioMach
   }
   if (m.type === 'furnace') {
     if ((m.outputBuffer[itemId] ?? 0) > 0) return true;
-    for (const k in m.inputBuffer) {
-      const spec = getCapytorioSmeltSpec(k as CapytorioItemId);
-      if (spec && spec.result === itemId) return true;
+    // If the furnace already outputs a different item, it is definitively smelting that item, not itemId
+    for (const k in m.outputBuffer) {
+      if (k !== itemId && (m.outputBuffer[k as CapytorioItemId] ?? 0) > 0) return false;
     }
-    // Also detect furnace fed by an inserter picking ore/plates that smelt to itemId
+    let hasOtherSmeltInput = false;
+    for (const k in m.inputBuffer) {
+      if ((m.inputBuffer[k as CapytorioItemId] ?? 0) <= 0) continue;
+      const spec = getCapytorioSmeltSpec(k as CapytorioItemId);
+      if (spec) {
+        if (spec.result === itemId) return true;
+        hasOtherSmeltInput = true;
+      }
+    }
+    if (hasOtherSmeltInput) return false;
+    // Also detect furnace fed by an inserter that actually deposits ore/plates smelting to itemId INTO this furnace
     const fp = getMachineFootprintRect(m);
-    for (let dx = -1; dx <= fp.w; dx++) {
-      for (let dz = -1; dz <= fp.h; dz++) {
+    for (let dx = -2; dx <= fp.w + 1; dx++) {
+      for (let dz = -2; dz <= fp.h + 1; dz++) {
         if (dx >= 0 && dx < fp.w && dz >= 0 && dz < fp.h) continue;
         const nb = engine.getMachineAt(fp.gx + dx, fp.gz + dz);
         if (!nb || nb.type !== 'inserter') continue;
-        const srcGx = nb.gx - CAPYTORIO_DIR_DX[nb.dir];
-        const srcGz = nb.gz - CAPYTORIO_DIR_DZ[nb.dir];
+        const reach = nb.variantItemId === 'long_handed_inserter' ? 2 : 1;
+        const dropGx = nb.gx + CAPYTORIO_DIR_DX[nb.dir] * reach;
+        const dropGz = nb.gz + CAPYTORIO_DIR_DZ[nb.dir] * reach;
+        if (dropGx < fp.gx || dropGx >= fp.gx + fp.w || dropGz < fp.gz || dropGz >= fp.gz + fp.h) {
+          continue;
+        }
+        const srcGx = nb.gx - CAPYTORIO_DIR_DX[nb.dir] * reach;
+        const srcGz = nb.gz - CAPYTORIO_DIR_DZ[nb.dir] * reach;
         const srcM = engine.getMachineAt(srcGx, srcGz);
         if (!srcM) continue;
         if (srcM.type === 'belt' || srcM.type === 'tunnel' || srcM.type === 'splitter') {
@@ -1157,6 +1334,7 @@ function doesMachineProduceItem(engine: CapytorioFactoryEngine, m: CapytorioMach
       if (srcM.type === 'furnace') {
         if ((srcM.outputBuffer[itemId] ?? 0) > 0) return true;
         for (const k in srcM.inputBuffer) {
+          if ((srcM.inputBuffer[k as CapytorioItemId] ?? 0) <= 0) continue;
           const spec = getCapytorioSmeltSpec(k as CapytorioItemId);
           if (spec && spec.result === itemId) return true;
         }
@@ -1411,6 +1589,7 @@ function findTapCandidatesOnExistingProducer(
       isChest || m.type === 'assembler' || m.type === 'furnace' || m.type === 'drill' || isBelt;
     if (!isProducer) continue;
     if (isBelt) {
+      if (isSolidOreTile(m.gx, m.gz)) continue;
       if (m.beltItems.length === 0) continue;
       let allMatch = true;
       for (let bi = 0; bi < m.beltItems.length; bi++) {
@@ -1500,12 +1679,15 @@ function findTapCandidatesOnExistingProducer(
 
       const depthAlongDir = dir === 0 || dir === 2 ? fp.h : fp.w;
 
+      const isDrillSource = m.type === 'drill';
       for (let f = 0; f < faceTiles.length; f++) {
         const ins = faceTiles[f];
         // 1. Standard reach-1 inserter right on the face
         const bStartGx = ins.gx + dx;
         const bStartGz = ins.gz + dz;
+        const stdOnOre = isSolidOreTile(ins.gx, ins.gz) || isSolidOreTile(bStartGx, bStartGz);
         if (
+          (!stdOnOre || isDrillSource) &&
           isTileAvailable(engine, reserved, ins.gx, ins.gz) &&
           isTileAvailable(engine, reserved, bStartGx, bStartGz)
         ) {
@@ -1518,7 +1700,7 @@ function findTapCandidatesOnExistingProducer(
             inserterToolId: 'inserter',
             beltStartGx: bStartGx,
             beltStartGz: bStartGz,
-            score: basePriority + dist,
+            score: basePriority + dist + (stdOnOre ? 400 : 0),
           });
         }
 
@@ -1526,7 +1708,9 @@ function findTapCandidatesOnExistingProducer(
         if (depthAlongDir >= 2) {
           const longDropGx = ins.gx + dx * 2;
           const longDropGz = ins.gz + dz * 2;
+          const longOnOre = isSolidOreTile(ins.gx, ins.gz) || isSolidOreTile(longDropGx, longDropGz);
           if (
+            (!longOnOre || isDrillSource) &&
             isTileAvailable(engine, reserved, ins.gx, ins.gz) &&
             isTileAvailable(engine, reserved, longDropGx, longDropGz)
           ) {
@@ -1539,7 +1723,7 @@ function findTapCandidatesOnExistingProducer(
               inserterToolId: 'long_handed_inserter',
               beltStartGx: longDropGx,
               beltStartGz: longDropGz,
-              score: basePriority + 8 + dist,
+              score: basePriority + 8 + dist + (longOnOre ? 400 : 0),
             });
           }
         }
@@ -1549,7 +1733,9 @@ function findTapCandidatesOnExistingProducer(
         const farInsGz = ins.gz + dz;
         const farDropGx = farInsGx + dx * 2;
         const farDropGz = farInsGz + dz * 2;
+        const farOnOre = isSolidOreTile(farInsGx, farInsGz) || isSolidOreTile(farDropGx, farDropGz);
         if (
+          (!farOnOre || isDrillSource) &&
           isTileAvailable(engine, reserved, farInsGx, farInsGz) &&
           isTileAvailable(engine, reserved, farDropGx, farDropGz)
         ) {
@@ -1563,7 +1749,7 @@ function findTapCandidatesOnExistingProducer(
             inserterToolId: 'long_handed_inserter',
             beltStartGx: farDropGx,
             beltStartGz: farDropGz,
-            score: basePriority + 12 + longChestPenalty + dist,
+            score: basePriority + 12 + longChestPenalty + dist + (farOnOre ? 400 : 0),
           });
         }
       }
@@ -3887,6 +4073,730 @@ export function detectLabBluePortFromEngine(
   return detectLabArrayPortsFromEngine(engine, labAnchors).bluePort;
 }
 
+export function buildSynthesizedBayFromStamp(
+  id: string,
+  name: string,
+  stamp: TutorialStampSpec,
+  recipes: SynthesizedBayPlan['recipes'],
+  outputItems: SynthesizedBayPlan['outputItems']
+): SynthesizedBayPlan {
+  const inputs: SynthesizedBayPlan['inputs'] = [];
+  const outputs: SynthesizedBayPlan['outputs'] = [];
+  for (let i = 0; i < stamp.ports.length; i++) {
+    const p = stamp.ports[i];
+    if (p.kind !== 'belt' || !p.resourceTag) continue;
+    if (p.flow === 'input') {
+      inputs.push({
+        portId: p.id,
+        items: [p.resourceTag],
+        ratesPerSec: [1.0],
+        isFluid: false,
+        requiresHalfBeltMerge: false,
+      });
+    } else if (p.flow === 'output') {
+      outputs.push({
+        portId: p.id,
+        itemId: p.resourceTag,
+        ratePerSec: 1.0,
+        isFluid: false,
+      });
+    }
+  }
+  return {
+    id,
+    name,
+    archetype: 'single_row_multi_input',
+    recipes,
+    outputItems,
+    baseStamp: stamp,
+    extensionStamp: null,
+    inputs,
+    outputs,
+    machineCount: stamp.entries.filter((e) => e.machineType === 'assembler' || e.machineType === 'furnace').length,
+    expansionRunwayWidth: stamp.expansionRunway?.width ?? 8,
+  };
+}
+
+function tryPlanSpineMilitaryScienceWingForEngine(
+  engine: CapytorioFactoryEngine,
+  labMilitaryPort: ResolvedStampPort,
+  labBluePortForReserve: ResolvedStampPort | null,
+  labAnchors: readonly GridCoord[]
+): ScienceTutorialPlanResult | null {
+  const liveSpine = inferLiveSpineFromEngine(engine);
+  if (!liveSpine.rootSegment || liveSpine.rootSegment.corridorWidth < 12) {
+    return null;
+  }
+
+  const libCtx = createFactoryLibraryContext(engine, {
+    corridorWidth: DEFAULT_SPINE_CORRIDOR_WIDTH,
+  });
+  const rootSegment: SpineSegment | null = libCtx.rootSegment;
+  if (!rootSegment || rootSegment.corridorWidth < 12) {
+    return null;
+  }
+
+  const zoneMap = libCtx.supply.zoneMap;
+  const reserved = new Set<string>(libCtx.reservedTiles);
+  const powerNodes = collectExistingPowerNodes(engine);
+  const poleBudget = createTutorialPoleBudget(engine);
+  const tappedSources = new Set<string>();
+  const usedBusSplitterKeys = new Set<string>();
+
+  if (labBluePortForReserve) {
+    reservePortCorridor(reserved, labBluePortForReserve, 5);
+  }
+
+  const milPackBay = buildSynthesizedBayFromStamp(
+    'spine_military_pack',
+    'Military Science Wing',
+    MILITARY_SCIENCE_PACK_STAMP,
+    ['military_science_pack'],
+    ['military_science_pack']
+  );
+  const gwBay = buildSynthesizedBayFromStamp(
+    'spine_military_grenade_wall',
+    'Spine Grenade & Stone Wall Bay',
+    SPINE_MILITARY_GRENADE_WALL_STAMP,
+    ['grenade', 'stone_wall'],
+    ['grenade', 'stone_wall']
+  );
+  const ammoBay = buildSynthesizedBayFromStamp(
+    'spine_military_steel_ammo',
+    'Spine Steel & Piercing Rounds Bay',
+    SPINE_MILITARY_STEEL_AMMO_STAMP,
+    ['firearm_magazine', 'piercing_rounds_magazine'],
+    ['piercing_rounds_magazine', 'steel_plate']
+  );
+
+  const spinePlan = planDualSidedSpineLayout(
+    engine,
+    [milPackBay, gwBay, ammoBay],
+    [],
+    rootSegment,
+    zoneMap,
+    reserved,
+    {
+      intraSpineBayGap: DEFAULT_INTRA_SPINE_BAY_GAP,
+      foreignZoneBufferTiles: 6,
+    }
+  );
+  if (spinePlan.bays.length < 3) {
+    return null;
+  }
+
+  const milPlaced = spinePlan.bays.find((b) => b.bay.id === 'spine_military_pack') ?? null;
+  const gwPlaced = spinePlan.bays.find((b) => b.bay.id === 'spine_military_grenade_wall') ?? null;
+  const ammoPlaced = spinePlan.bays.find((b) => b.bay.id === 'spine_military_steel_ammo') ?? null;
+  if (!milPlaced || !gwPlaced || !ammoPlaced) {
+    return null;
+  }
+
+  const virtualDryTiles = new Set<string>();
+  const landfillTiles = [...(libCtx.landfillTiles ?? []), ...(spinePlan.landfillTiles ?? [])];
+  for (let i = 0; i < landfillTiles.length; i++) {
+    virtualDryTiles.add(tileKey(landfillTiles[i].gx, landfillTiles[i].gz));
+  }
+
+  for (let i = 0; i < spinePlan.bays.length; i++) {
+    const pb = spinePlan.bays[i];
+    registerStampZone(zoneMap, pb.instance, 'science_wing', reserved, {
+      id: `spine_${pb.bay.id}`,
+      preferredBufferTiles: 3,
+      reserveRunwayInHardSet: true,
+    });
+    reserveInstantiatedStamp(reserved, pb.instance, false);
+    reserveStampPortAprons(reserved, pb.instance);
+  }
+
+  let maxBayS = Math.max(rootSegment.nextSA, rootSegment.nextSB, 16);
+  for (let i = 0; i < spinePlan.bays.length; i++) {
+    const bayEndS = spinePlan.bays[i].startS + spinePlan.bays[i].spanS;
+    if (bayEndS > maxBayS) maxBayS = bayEndS;
+  }
+  const busMaxS = maxBayS + 4;
+  const fluidChaseBlocked = new Set<string>();
+  reserveCorridorFluidChase(rootSegment, -16, busMaxS + 48, fluidChaseBlocked);
+
+  const corridorAvoidTiles = new Set<string>(zoneMap.runwayLogisticsAvoid);
+  for (const fk of fluidChaseBlocked) corridorAvoidTiles.add(fk);
+  if (rootSegment.corridorWidth >= 12) {
+    for (let s = -4; s <= busMaxS + 6; s++) {
+      for (const laneT of [5, 6]) {
+        const w = spineLocalToWorld(rootSegment, s, laneT);
+        corridorAvoidTiles.add(tileKey(w.gx, w.gz));
+      }
+    }
+  }
+
+  // Extend existing live Main Bus trunks (iron_plate t=1, copper_plate t=2) down to cover Military bays
+  const mainBusActions: ScienceTutorialAction[] = [];
+  const activeBusRanges = new Map<CapytorioItemId, { minS: number; maxS: number }>();
+
+  for (const itemId of ['iron_plate', 'copper_plate'] as const) {
+    const live = liveSpine.activeBusLanes.get(itemId);
+    if (!live) continue;
+    let curMaxS = live.maxS;
+    if (busMaxS > live.maxS) {
+      for (let tryMaxS = busMaxS; tryMaxS > live.maxS; tryMaxS -= 8) {
+        const tryRes = new Set<string>(reserved);
+        const ext = planCorridorMainBusTrunk(
+          engine,
+          rootSegment,
+          itemId,
+          live.maxS,
+          tryMaxS,
+          tryRes,
+          virtualDryTiles.size > 0 ? virtualDryTiles : undefined
+        );
+        if (ext.ok) {
+          reserved.clear();
+          for (const k of tryRes) reserved.add(k);
+          mainBusActions.push(...ext.drags);
+          curMaxS = tryMaxS;
+          break;
+        }
+      }
+    }
+    activeBusRanges.set(itemId, { minS: live.minS, maxS: curMaxS });
+  }
+
+  const tapMainBusOrLive = (
+    itemId: 'iron_plate' | 'copper_plate' | 'coal' | 'stone_brick',
+    displayName: string,
+    destPort: ResolvedStampPort,
+    label: string
+  ): { ok: boolean; actions: ScienceTutorialAction[] } => {
+    const range = activeBusRanges.get(itemId);
+    if (range && (itemId === 'iron_plate' || itemId === 'copper_plate')) {
+      const tap = planCorridorBusTapOff(
+        engine,
+        rootSegment,
+        itemId,
+        range.minS,
+        range.maxS,
+        destPort,
+        reserved,
+        corridorAvoidTiles,
+        fluidChaseBlocked,
+        usedBusSplitterKeys,
+        label,
+        virtualDryTiles.size > 0 ? virtualDryTiles : undefined
+      );
+      if (tap.ok) {
+        return { ok: true, actions: tap.actions };
+      }
+    }
+    const guardRes = new Set<string>(reserved);
+    for (const fk of fluidChaseBlocked) guardRes.add(fk);
+    const fallback = buildTapAndBeltActions(
+      engine,
+      itemId,
+      displayName,
+      destPort,
+      guardRes,
+      powerNodes,
+      tappedSources,
+      corridorAvoidTiles,
+      poleBudget
+    );
+    if (fallback.ok) {
+      for (const k of guardRes) {
+        if (!fluidChaseBlocked.has(k)) reserved.add(k);
+      }
+      return fallback;
+    }
+    return { ok: false, actions: [] };
+  };
+
+  const makeStream = (
+    id: string,
+    itemId: CapytorioItemId,
+    prod: PlacedSpineBay,
+    outPortId: string,
+    destPort: ResolvedStampPort,
+    destSide: 'A' | 'B'
+  ): CorridorStreamRequest | null => {
+    if (prod.segmentId !== rootSegment.id) return null;
+    const outPort = getPort(prod.instance, outPortId);
+    const exitTile: GridCoord = {
+      gx: outPort.gx + CAPYTORIO_DIR_DX[outPort.dir],
+      gz: outPort.gz + CAPYTORIO_DIR_DZ[outPort.dir],
+    };
+    const appTile: GridCoord = {
+      gx: destPort.gx - CAPYTORIO_DIR_DX[destPort.dir],
+      gz: destPort.gz - CAPYTORIO_DIR_DZ[destPort.dir],
+    };
+    const lExit = worldToSpineLocal(rootSegment, exitTile.gx, exitTile.gz);
+    const lApp = worldToSpineLocal(rootSegment, appTile.gx, appTile.gz);
+    return {
+      id,
+      itemId,
+      source: {
+        coord: exitTile,
+        side: prod.side,
+        s: lExit.s,
+        t: lExit.t,
+        dir: outPort.dir,
+      },
+      targets: [
+        {
+          coord: appTile,
+          side: destSide,
+          s: lApp.s,
+          t: lApp.t,
+          dir: destPort.dir,
+          targetTileOccupied: false,
+        },
+      ],
+    };
+  };
+
+  const routeBayToBay = (
+    prod: PlacedSpineBay,
+    outPortId: string,
+    destPort: ResolvedStampPort,
+    destSide: 'A' | 'B',
+    itemId: CapytorioItemId,
+    label: string,
+    thought: string
+  ): ScienceTutorialAction[] | null => {
+    const stream = makeStream(`mil_${label}`, itemId, prod, outPortId, destPort, destSide);
+    if (stream && rootSegment.corridorWidth >= 14) {
+      const res = routeSlimCorridorStreams(engine, rootSegment, [stream], [], reserved, {
+        allowedTracks: [13, 14],
+        fluidChaseBlocked,
+        virtualDryTiles: virtualDryTiles.size > 0 ? virtualDryTiles : undefined,
+      });
+      const drags = res.dragsByStreamId.get(stream.id);
+      if (res.overflowStreams.length === 0 && drags && drags.length > 0) {
+        return drags;
+      }
+    }
+    const outPort = getPort(prod.instance, outPortId);
+    const start: GridCoord = {
+      gx: outPort.gx + CAPYTORIO_DIR_DX[outPort.dir],
+      gz: outPort.gz + CAPYTORIO_DIR_DZ[outPort.dir],
+    };
+    const guardRes = new Set<string>(reserved);
+    for (const fk of fluidChaseBlocked) guardRes.add(fk);
+    const belt = buildBeltDragAction(
+      engine,
+      start,
+      { gx: destPort.gx, gz: destPort.gz },
+      destPort.dir,
+      guardRes,
+      label,
+      thought,
+      true,
+      corridorAvoidTiles
+    );
+    if (!belt) return null;
+    for (const k of guardRes) {
+      if (!fluidChaseBlocked.has(k)) reserved.add(k);
+    }
+    return [belt];
+  };
+
+  // Guard every Military bay belt port's 2-tile entry/exit funnel so earlier taps or return belts
+  // never step sideways across an adjacent port (e.g. iron_in at lz=0 walling off coal_in at lz=1).
+  const portCorridors = new Map<string, GridCoord[]>();
+  const guardPort = (tag: string, port: ResolvedStampPort): ResolvedStampPort => {
+    portCorridors.set(tag, reservePortCorridor(reserved, port, 2));
+    return port;
+  };
+  const releaseGuardedPort = (tag: string): void => {
+    const corr = portCorridors.get(tag);
+    if (corr) {
+      releasePortCorridor(reserved, corr);
+      portCorridors.delete(tag);
+    }
+  };
+
+  const ammoIronPort = guardPort('ammo_iron', getPort(ammoPlaced.instance, 'iron_in'));
+  const ammoCopperPort = guardPort('ammo_copper', getPort(ammoPlaced.instance, 'copper_in'));
+  const ammoCoalPort = guardPort('ammo_coal', getPort(ammoPlaced.instance, 'coal_in'));
+  const ammoSteelOutPort = guardPort('ammo_steel', getPort(ammoPlaced.instance, 'steel_out'));
+  const ammoPiercingOutPort = guardPort('ammo_piercing', getPort(ammoPlaced.instance, 'piercing_out'));
+  const gwIronPort = guardPort('gw_iron', getPort(gwPlaced.instance, 'iron_in'));
+  const gwBrickPort = guardPort('gw_brick', getPort(gwPlaced.instance, 'brick_in'));
+  const gwCoalPort = guardPort('gw_coal', getPort(gwPlaced.instance, 'coal_in'));
+  const gwGrenadeOutPort = guardPort('gw_grenade', getPort(gwPlaced.instance, 'grenade_out'));
+  const gwWallOutPort = guardPort('gw_wall', getPort(gwPlaced.instance, 'wall_out'));
+  const milOutPort = guardPort('mil_out', getPort(milPlaced.instance, 'military_out'));
+  const milPiercingPort = guardPort('mil_piercing', getPort(milPlaced.instance, 'piercing_in'));
+  const milGrenadePort = guardPort('mil_grenade', getPort(milPlaced.instance, 'grenade_in'));
+  const milWallPort = guardPort('mil_wall', getPort(milPlaced.instance, 'wall_in'));
+  void ammoPiercingOutPort;
+  void gwGrenadeOutPort;
+  void gwWallOutPort;
+
+  // 1) Tap Main Bus t=1 Iron & t=2 Copper FIRST while t=13..14 are open so t=8 -> t=13 Fluid Chase
+  //    underground hops land cleanly without colliding with longitudinal return belts!
+  releaseGuardedPort('ammo_iron');
+  const ammoIronTap = tapMainBusOrLive(
+    'iron_plate',
+    'Iron plate',
+    ammoIronPort,
+    'Main Bus Iron -> Spine Steel & Ammo Bay'
+  );
+  if (!ammoIronTap.ok) return null;
+
+  releaseGuardedPort('ammo_copper');
+  const ammoCopperTap = tapMainBusOrLive(
+    'copper_plate',
+    'Copper plate',
+    ammoCopperPort,
+    'Main Bus Copper -> Spine Steel & Ammo Bay'
+  );
+  if (!ammoCopperTap.ok) return null;
+
+  releaseGuardedPort('gw_iron');
+  const gwIronTap = tapMainBusOrLive(
+    'iron_plate',
+    'Iron plate',
+    gwIronPort,
+    'Main Bus Iron -> Spine Grenade & Wall Bay'
+  );
+  if (!gwIronTap.ok) return null;
+
+  // 2) Route Military Science output -> Labs & bay-to-bay intermediates along tracks t=14, 13
+  //    (preferring t=14 first so longitudinal belts hop cleanly under perpendicular tap-offs!)
+  releaseGuardedPort('mil_out');
+  const labMilitaryTargets: ResolvedStampPort[] = [labMilitaryPort];
+  for (let step = 1; step <= 9; step++) {
+    const nx = labMilitaryPort.gx + CAPYTORIO_DIR_DX[labMilitaryPort.dir] * step;
+    const nz = labMilitaryPort.gz + CAPYTORIO_DIR_DZ[labMilitaryPort.dir] * step;
+    const m = engine.getMachineAt(nx, nz);
+    if (m && m.type === 'belt') {
+      labMilitaryTargets.push({ ...labMilitaryPort, gx: nx, gz: nz, dir: m.dir });
+    }
+  }
+  let milToLabsActions: ScienceTutorialAction[] | null = null;
+  const milReturnStream = makeStream(
+    'stream_military_to_labs',
+    'military_science_pack',
+    milPlaced,
+    'military_out',
+    labMilitaryPort,
+    'A'
+  );
+  if (milReturnStream && rootSegment.corridorWidth >= 14) {
+    const res = routeSlimCorridorStreams(engine, rootSegment, [milReturnStream], [], reserved, {
+      allowedTracks: [14, 13],
+      fluidChaseBlocked,
+      virtualDryTiles: virtualDryTiles.size > 0 ? virtualDryTiles : undefined,
+    });
+    const drags = res.dragsByStreamId.get(milReturnStream.id);
+    if (res.overflowStreams.length === 0 && drags && drags.length > 0) {
+      milToLabsActions = drags;
+    }
+  }
+  if (!milToLabsActions) {
+    const milStart: GridCoord = {
+      gx: milOutPort.gx + CAPYTORIO_DIR_DX[milOutPort.dir],
+      gz: milOutPort.gz + CAPYTORIO_DIR_DZ[milOutPort.dir],
+    };
+    for (let ti = 0; ti < labMilitaryTargets.length && !milToLabsActions; ti++) {
+      const targetPort = labMilitaryTargets[ti];
+      if (milStart.gx === targetPort.gx && milStart.gz === targetPort.gz) {
+        milToLabsActions = [];
+        break;
+      }
+      const guardRes = new Set<string>(reserved);
+      for (const fk of fluidChaseBlocked) guardRes.add(fk);
+      const belt = buildBeltDragAction(
+        engine,
+        milStart,
+        { gx: targetPort.gx, gz: targetPort.gz },
+        targetPort.dir,
+        guardRes,
+        'Belt Military Science to Labs',
+        'Return Military Science packs cleanly up the central corridor into the South Lab belt.',
+        true,
+        corridorAvoidTiles
+      );
+      if (belt) {
+        for (const k of guardRes) {
+          if (!fluidChaseBlocked.has(k)) reserved.add(k);
+        }
+        milToLabsActions = [belt];
+      }
+    }
+  }
+  if (!milToLabsActions) return null;
+
+  releaseGuardedPort('ammo_piercing');
+  releaseGuardedPort('mil_piercing');
+  const piercingToMil = routeBayToBay(
+    ammoPlaced,
+    'piercing_out',
+    milPiercingPort,
+    milPlaced.side,
+    'piercing_rounds_magazine',
+    'Piercing Rounds -> Military Science',
+    'Route Piercing Rounds down the corridor directly into the Military Science bay.'
+  );
+  if (!piercingToMil) return null;
+
+  releaseGuardedPort('gw_grenade');
+  releaseGuardedPort('mil_grenade');
+  const grenadeToMil = routeBayToBay(
+    gwPlaced,
+    'grenade_out',
+    milGrenadePort,
+    milPlaced.side,
+    'grenade',
+    'Grenades -> Military Science',
+    'Route Grenades along the corridor into the Military Science bay.'
+  );
+  if (!grenadeToMil) return null;
+
+  releaseGuardedPort('gw_wall');
+  releaseGuardedPort('mil_wall');
+  const wallToMil = routeBayToBay(
+    gwPlaced,
+    'wall_out',
+    milWallPort,
+    milPlaced.side,
+    'stone_wall',
+    'Stone Walls -> Military Science',
+    'Route Stone Walls along the corridor into the Military Science bay.'
+  );
+  if (!wallToMil) return null;
+
+  // 2.5) Claim Main Bus t=5 Steel trunk BEFORE off-bus Stone Brick/Coal belts so Steel owns its
+  //      dedicated Main Bus lane without blocking piercing_out (lz=7) or ammoCopperTap (lz=8)!
+  releaseGuardedPort('ammo_steel');
+  const steelBusActions: ScienceTutorialAction[] = [];
+  if (!liveSpine.activeBusLanes.has('steel_plate') && rootSegment.corridorWidth >= 12) {
+    const steelOutPort = ammoSteelOutPort;
+    const steelExit: GridCoord = {
+      gx: steelOutPort.gx + CAPYTORIO_DIR_DX[steelOutPort.dir],
+      gz: steelOutPort.gz + CAPYTORIO_DIR_DZ[steelOutPort.dir],
+    };
+    const steelLocal = worldToSpineLocal(rootSegment, steelExit.gx, steelExit.gz);
+    for (const sOff of [0, 1, 2, -1, 3, -2, 4, 5, -3, 6]) {
+      const steelFromS = Math.max(0, steelLocal.s + sOff);
+      const steelToS = Math.max(steelFromS + 6, busMaxS);
+      const tryRes = new Set<string>(reserved);
+      const steelTrunk = planCorridorMainBusTrunk(
+        engine,
+        rootSegment,
+        'steel_plate',
+        steelFromS,
+        steelToS,
+        tryRes,
+        virtualDryTiles.size > 0 ? virtualDryTiles : undefined
+      );
+      if (!steelTrunk.ok) continue;
+      const feedRes = new Set<string>(tryRes);
+      for (const fk of fluidChaseBlocked) feedRes.add(fk);
+      const steelFeed = buildBeltDragAction(
+        engine,
+        steelExit,
+        steelTrunk.headEntryTile,
+        steelTrunk.headEntryDir,
+        feedRes,
+        'Feed Surplus Steel onto Main Bus (t=5)',
+        'Route surplus Steel Plates from the twin furnace onto Main Bus lane t=5 so Blue Engines, Purple, and Yellow Science share one clean Steel trunk.',
+        true,
+        corridorAvoidTiles
+      );
+      if (steelFeed) {
+        reserved.clear();
+        for (const k of feedRes) {
+          if (!fluidChaseBlocked.has(k)) reserved.add(k);
+        }
+        steelBusActions.push(steelFeed, ...steelTrunk.drags);
+        break;
+      }
+    }
+  }
+
+  // 3) Feed off-bus Coal & Stone Brick into Ammo and Grenade/Wall bays (Coal never goes on the Main Bus)
+  releaseGuardedPort('ammo_coal');
+  let ammoCoalTap = tapMainBusOrLive(
+    'coal',
+    'Coal',
+    ammoCoalPort,
+    'Off-Bus Coal -> Spine Steel & Ammo Bay'
+  );
+  if (!ammoCoalTap.ok) {
+    const guardRes = new Set<string>(reserved);
+    for (const fk of fluidChaseBlocked) guardRes.add(fk);
+    const fb = planFallbackCoalDrillAndBelt(
+      engine,
+      ammoCoalPort,
+      guardRes,
+      powerNodes,
+      'Spine Steel Coal Drill Pole',
+      'Belt Off-Bus Coal to Steel Furnaces',
+      'Keep Coal off the Main Bus by tapping a dedicated local Coal drill directly into the Steel Furnaces.',
+      poleBudget
+    );
+    if (!fb.ok) return null;
+    for (const k of guardRes) {
+      if (!fluidChaseBlocked.has(k)) reserved.add(k);
+    }
+    ammoCoalTap = { ok: true, actions: fb.actions };
+  }
+
+  releaseGuardedPort('gw_brick');
+  const gwBrickTap = tapMainBusOrLive(
+    'stone_brick',
+    'Stone brick',
+    gwBrickPort,
+    'Stone Brick -> Spine Grenade & Wall Bay'
+  );
+  if (!gwBrickTap.ok) return null;
+
+  releaseGuardedPort('gw_coal');
+  let gwCoalTap = tapMainBusOrLive(
+    'coal',
+    'Coal',
+    gwCoalPort,
+    'Off-Bus Coal -> Spine Grenade & Wall Bay'
+  );
+  if (!gwCoalTap.ok) {
+    const guardRes = new Set<string>(reserved);
+    for (const fk of fluidChaseBlocked) guardRes.add(fk);
+    const fb = planFallbackCoalDrillAndBelt(
+      engine,
+      gwCoalPort,
+      guardRes,
+      powerNodes,
+      'Spine Grenade Coal Drill Pole',
+      'Belt Off-Bus Coal to Grenade Bay',
+      'Keep Coal off the Main Bus by piping a local Coal line directly to the Grenade assembler.',
+      poleBudget
+    );
+    if (!fb.ok) return null;
+    for (const k of guardRes) {
+      if (!fluidChaseBlocked.has(k)) reserved.add(k);
+    }
+    gwCoalTap = { ok: true, actions: fb.actions };
+  }
+
+  // 5) Power links for all 3 spine bays (after belts so poles never block belt funnels)
+  const ammoPower = planPowerLink(
+    engine,
+    powerNodes,
+    getPort(ammoPlaced.instance, 'power_in'),
+    reserved,
+    'Spine Steel & Ammo Pole',
+    poleBudget
+  );
+  appendStampPowerNodes(powerNodes, ammoPlaced.instance);
+  const gwPower = planPowerLink(
+    engine,
+    powerNodes,
+    getPort(gwPlaced.instance, 'power_in'),
+    reserved,
+    'Spine Grenade & Wall Pole',
+    poleBudget
+  );
+  appendStampPowerNodes(powerNodes, gwPlaced.instance);
+  const milPower = planPowerLink(
+    engine,
+    powerNodes,
+    getPort(milPlaced.instance, 'power_in'),
+    reserved,
+    'Spine Military Wing Pole',
+    poleBudget
+  );
+  appendStampPowerNodes(powerNodes, milPlaced.instance);
+
+  const phases: ScienceTutorialPhase[] = [];
+  if (landfillTiles.length > 0) {
+    phases.push({
+      id: 'science_military_spine_landfill',
+      title: 'Prepare Spine Corridor Landfill',
+      summary: 'Pave minimal shoreline landfill tiles so the 16-tile Military Science spine stays straight and uncramped.',
+      actions: [
+        {
+          kind: 'pave_tiles',
+          tileId: 'landfill',
+          tiles: landfillTiles,
+          label: `Pave ${landfillTiles.length} Spine Landfill tiles`,
+          thought: 'Selectively paving shallow water along the Military spine while keeping offshore pump shorelines intact.',
+        },
+      ],
+    });
+  }
+
+  phases.push({
+    id: 'science_military_steel_ammo',
+    title: 'Build Spine Steel & Piercing Rounds Bay',
+    summary:
+      'Tap Iron and Copper off the Main Bus (t=1, t=2), keep Coal off-bus, automate Piercing Rounds, and feed surplus Steel onto Main Bus lane t=5.',
+    actions: [
+      ...mainBusActions,
+      ...stampBeltMachinesFirstThenBuildings(ammoPlaced.instance),
+      ...ammoPower,
+      ...ammoIronTap.actions,
+      ...ammoCopperTap.actions,
+      ...ammoCoalTap.actions,
+      ...steelBusActions,
+    ],
+  });
+
+  phases.push({
+    id: 'science_military_grenade_wall',
+    title: 'Build Spine Grenade & Stone Wall Bay',
+    summary: 'Tap Main Bus Iron alongside off-bus Coal and Starter Stone Bricks to supply Grenades and Stone Walls.',
+    actions: [
+      ...stampBeltMachinesFirstThenBuildings(gwPlaced.instance),
+      ...gwPower,
+      ...gwIronTap.actions,
+      ...gwBrickTap.actions,
+      ...gwCoalTap.actions,
+    ],
+  });
+
+  phases.push({
+    id: 'science_military_pack_wing',
+    title: 'Automate Military Science & Link Labs',
+    summary: 'Assemble Military Science Packs flush along the 16-tile spine and return them cleanly up lanes t=13..14 to all 4 Labs.',
+    actions: [
+      ...stampBeltMachinesFirstThenBuildings(milPlaced.instance),
+      ...milPower,
+      ...piercingToMil,
+      ...grenadeToMil,
+      ...wallToMil,
+      ...milToLabsActions,
+      {
+        kind: 'verify_science_labs',
+        label: 'Verify Red, Green & Military Science in Labs',
+        stage: 'all_three',
+        requiredPacks: [
+          'automation_science_pack',
+          'logistic_science_pack',
+          'military_science_pack',
+        ],
+        labAnchors: [...labAnchors],
+        thought:
+          'Red, Green, and Military Science are all flowing down your 16-tile central spine into powered Labs — with surplus Steel ready on Main Bus t=5!',
+      },
+    ],
+  });
+
+  return {
+    ok: true,
+    plan: {
+      stage: 'military_wing',
+      phases,
+      labAnchors: [...labAnchors],
+      labStampBounds: null,
+      labMilitaryPort,
+      labBluePort: detectLabBluePortFromEngine(engine, labAnchors),
+      powerNodes,
+      targetRatesPerMin: computeScienceTargetRates(),
+    },
+    blockedReason: null,
+  };
+}
+
 export function planMilitaryScienceWingForEngine(
   engine: CapytorioFactoryEngine,
   labMilitaryPortOverride: ResolvedStampPort | null = null,
@@ -3961,6 +4871,17 @@ export function planMilitaryScienceWingForEngine(
       },
       blockedReason: null,
     };
+  }
+
+  // Primary path: align all 3 Military bays flush along the live 16-tile central spine
+  const spineMilitaryPlan = tryPlanSpineMilitaryScienceWingForEngine(
+    engine,
+    labMilitaryPort,
+    labBluePortForReserve,
+    labAnchors
+  );
+  if (spineMilitaryPlan && spineMilitaryPlan.ok) {
+    return spineMilitaryPlan;
   }
 
   // Protect the Labs' Blue Science intake funnel throughout Stage 2 so Military belts/poles never seal it off

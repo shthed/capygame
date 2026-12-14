@@ -245,6 +245,58 @@ function runRunnerToCompletion(
   }
 }
 
+function assertNoLongUnbranchedSurfacePipes(
+  engine: CapytorioFactoryEngine,
+  label: string,
+  maxRunLimit = 4
+): void {
+  const pipes = engine.getMachineListReadonly().filter((m) => m.variantItemId === 'pipe');
+  const byCoord = new Map<string, (typeof pipes)[number]>();
+  for (const p of pipes) byCoord.set(`${p.gx},${p.gz}`, p);
+  const isFluidNeighbor = (gx: number, gz: number): boolean => {
+    const nb = engine.getMachineAt(gx, gz);
+    if (!nb) return false;
+    return (
+      nb.variantItemId === 'pipe' ||
+      nb.variantItemId === 'pipe_to_ground' ||
+      (Array.isArray(nb.fluidBoxes) && nb.fluidBoxes.length > 0)
+    );
+  };
+  let maxRun = 0;
+  for (const p of pipes) {
+    if (!byCoord.has(`${p.gx - 1},${p.gz}`)) {
+      let run = 0;
+      let x = p.gx;
+      while (byCoord.has(`${x},${p.gz}`)) {
+        if (!isFluidNeighbor(x, p.gz - 1) && !isFluidNeighbor(x, p.gz + 1)) {
+          run++;
+          if (run > maxRun) maxRun = run;
+        } else {
+          run = 0;
+        }
+        x++;
+      }
+    }
+    if (!byCoord.has(`${p.gx},${p.gz - 1}`)) {
+      let run = 0;
+      let z = p.gz;
+      while (byCoord.has(`${p.gx},${z}`)) {
+        if (!isFluidNeighbor(p.gx - 1, z) && !isFluidNeighbor(p.gx + 1, z)) {
+          run++;
+          if (run > maxRun) maxRun = run;
+        } else {
+          run = 0;
+        }
+        z++;
+      }
+    }
+  }
+  assert.ok(
+    maxRun <= maxRunLimit,
+    `${label}: found ${maxRun} consecutive unbranched surface pipes (expected <= ${maxRunLimit})`
+  );
+}
+
 function runLavaMultiSeedTest(seed: number): void {
   const { engine, planetHost } = createLavaEngine(seed);
   const host = createHeadlessStarterHost();
@@ -262,6 +314,7 @@ function runLavaMultiSeedTest(seed: number): void {
       `Lava World seed ${seed} produced 0 metallurgic_science_pack`
     );
     assertNoSolidOreOverlap(engine, `Lava seed ${seed}`);
+    assertNoLongUnbranchedSurfacePipes(engine, `Lava seed ${seed}`);
     assertZeroDryOnLiquid(engine, `Lava seed ${seed}`, new Set(['lava', 'lava-hot']));
     assertZeroFluidMixing(
       engine,
@@ -292,6 +345,7 @@ function runZappyMultiSeedTest(seed: number, fullLightningStrikeAudit: boolean):
       `Zappy World seed ${seed} produced 0 electromagnetic_science_pack`
     );
     assertNoSolidOreOverlap(engine, `Zappy seed ${seed}`, true);
+    assertNoLongUnbranchedSurfacePipes(engine, `Zappy seed ${seed}`);
     assertZeroDryOnLiquid(
       engine,
       `Zappy seed ${seed}`,

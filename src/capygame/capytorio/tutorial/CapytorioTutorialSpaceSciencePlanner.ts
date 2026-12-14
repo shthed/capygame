@@ -43,9 +43,11 @@ import {
   synthesizeFluidChemBay,
 } from './CapytorioTutorialBayGenerator';
 import {
+  DEFAULT_INTRA_SPINE_BAY_GAP,
   DEFAULT_ORE_MINER_BUFFER_TILES,
   isRectClearOfOrePatches,
   planDualSidedSpineLayout,
+  reserveCorridorFluidChase,
 } from './CapytorioTutorialSpinePlanner';
 import {
   createFactoryLibraryContext,
@@ -245,7 +247,7 @@ export function planSpaceScienceSurfaceStageForEngine(
       rootSegment,
       zoneMap,
       reserved,
-      { intraSpineBayGap: 3, foreignZoneBufferTiles: 6 }
+      { intraSpineBayGap: DEFAULT_INTRA_SPINE_BAY_GAP, foreignZoneBufferTiles: 6 }
     );
     if (layout.bays.length > 0) {
       const pb = layout.bays[0];
@@ -610,7 +612,21 @@ export function planSpaceScienceSurfaceStageForEngine(
 
   // Route Space Science output belt from Landing Pad Unloading Bay -> Labs South Outer Belt (`blue_in` Lane 1)
   if (hasAdjacentUnloadBay || unloadCandidateFits) {
-    const labRouted = routeBeltToLabHead(
+    const spaceSoftAvoid = new Set<string>(zoneMap.runwayLogisticsAvoid);
+    const chaseAdded: string[] = [];
+    if (rootSegment && rootSegment.corridorWidth >= 12) {
+      const chaseMaxS = Math.max(rootSegment.nextSA, rootSegment.nextSB) + 48;
+      const chaseBlocked = new Set<string>();
+      reserveCorridorFluidChase(rootSegment, -16, chaseMaxS, chaseBlocked);
+      for (const ck of chaseBlocked) {
+        spaceSoftAvoid.add(ck);
+        if (!reserved.has(ck)) {
+          reserved.add(ck);
+          chaseAdded.push(ck);
+        }
+      }
+    }
+    let labRouted = routeBeltToLabHead(
       engine,
       extractBeltStart,
       labTargetPort,
@@ -619,8 +635,24 @@ export function planSpaceScienceSurfaceStageForEngine(
       'space_science_pack',
       'Route Space (White) Science from Cargo Landing Pad to Labs',
       reserved,
-      zoneMap.runwayLogisticsAvoid
+      spaceSoftAvoid
     );
+    for (let i = 0; i < chaseAdded.length; i++) {
+      reserved.delete(chaseAdded[i]);
+    }
+    if (!labRouted.ok && chaseAdded.length > 0) {
+      labRouted = routeBeltToLabHead(
+        engine,
+        extractBeltStart,
+        labTargetPort,
+        1,
+        'chemical_science_pack',
+        'space_science_pack',
+        'Route Space (White) Science from Cargo Landing Pad to Labs',
+        reserved,
+        spaceSoftAvoid
+      );
+    }
     if (labRouted.ok) {
       launchActions.push(...labRouted.actions);
     }

@@ -20,10 +20,11 @@ import {
   tileKey,
   type GridCoord,
   type PlannedMachineBuild,
+  type TutorialLandfillOptions,
 } from '../../CapytorioTutorialSpatialCore';
 import { isCapytorioPlanetaryFluidVent } from '../../CapytorioTutorialZonePlanner';
 import {
-  findClearDryBuildPad,
+  findClearBuildPadWithLandfill,
   findNearestPlanetaryResourceCluster,
   type PlanetTutorialStepAction,
 } from '../CapytorioPlanetTutorialBase';
@@ -324,8 +325,21 @@ function routeOreFreeBelt(
   extraOreBlocked: Set<string>,
   finalDirOverride?: CapytorioDirection,
   allowTiles?: readonly GridCoord[],
-  allowMidpointSplit = true
+  allowMidpointSplit = true,
+  foundationFallback?: {
+    landfillOptions: TutorialLandfillOptions;
+    outFoundationTiles: GridCoord[];
+  }
 ): PlannedMachineBuild[] | null {
+  const dry = routePlanetBelt(engine, start, goal, reserved, extraOreBlocked, {
+    finalDirOverride,
+    allowTiles,
+    allowOre: false,
+    allowMidpointSplit,
+    minCompressPathLength: 30,
+    floodCap: 256,
+  });
+  if (dry || !foundationFallback) return dry;
   return routePlanetBelt(engine, start, goal, reserved, extraOreBlocked, {
     finalDirOverride,
     allowTiles,
@@ -333,6 +347,8 @@ function routeOreFreeBelt(
     allowMidpointSplit,
     minCompressPathLength: 30,
     floodCap: 256,
+    landfillOptions: foundationFallback.landfillOptions,
+    outLandfillTiles: foundationFallback.outFoundationTiles,
   });
 }
 
@@ -343,13 +359,38 @@ function routeOreFreePipe(
   reserved: Set<string>,
   extraOreBlocked: Set<string>,
   otherFluidPipeTiles: ReadonlySet<string>,
-  allowTiles?: readonly GridCoord[]
+  allowTiles?: readonly GridCoord[],
+  foundationFallback?: {
+    landfillOptions: TutorialLandfillOptions;
+    outFoundationTiles: GridCoord[];
+  }
 ): { builds: PlannedMachineBuild[]; pipeTiles: GridCoord[] } | null {
-  return routePlanetPipe(engine, start, goal, reserved, extraOreBlocked, otherFluidPipeTiles, {
+  const dry = routePlanetPipe(engine, start, goal, reserved, extraOreBlocked, otherFluidPipeTiles, {
     allowTiles,
     maxNodes: 90000,
     floodCap: 256,
   });
+  if (dry || !foundationFallback) return dry;
+  const withFill = routePlanetPipe(
+    engine,
+    start,
+    goal,
+    reserved,
+    extraOreBlocked,
+    otherFluidPipeTiles,
+    {
+      allowTiles,
+      maxNodes: 90000,
+      floodCap: 256,
+      landfillOptions: foundationFallback.landfillOptions,
+    }
+  );
+  if (withFill?.landfillTiles && withFill.landfillTiles.length > 0) {
+    for (let i = 0; i < withFill.landfillTiles.length; i++) {
+      foundationFallback.outFoundationTiles.push(withFill.landfillTiles[i]);
+    }
+  }
+  return withFill;
 }
 
 function findNearestOreFreePoleSpot(
@@ -750,16 +791,35 @@ export function buildLavaWorldTutorialPlan(engine: CapytorioFactoryEngine): Lava
   for (const t of calciteCluster.tiles) oreBlocked.add(tileKey(t.gx, t.gz));
   for (const t of tungstenCluster.tiles) oreBlocked.add(tileKey(t.gx, t.gz));
 
-  // Reserve offshore pump and its immediate output tile
+  // Reserve offshore pump and its immediate output tile, and protect a 3x3 liquid apron around the pump
   reserved.add(tileKey(lavaShore.pumpGx, lavaShore.pumpGz));
   reserved.add(tileKey(lavaShore.pipeStart.gx, lavaShore.pipeStart.gz));
+  const protectedLavaTiles = new Set<string>();
+  for (let dx = -1; dx <= 1; dx++) {
+    for (let dz = -1; dz <= 1; dz++) {
+      protectedLavaTiles.add(tileKey(lavaShore.pumpGx + dx, lavaShore.pumpGz + dz));
+    }
+  }
+  const foundationTiles: GridCoord[] = [];
+  const lavaFoundationFallback = {
+    landfillOptions: {
+      enabled: true,
+      tileId: 'foundation' as const,
+      maxTiles: 48,
+      protectedWaterTiles: protectedLavaTiles,
+    },
+    outFoundationTiles: foundationTiles,
+  };
 
   // 2. Find 3 compact clear dry pads near (0,0), validating a 1-tile dry/cliff-free/ore-free apron
-  //    around Pad B (19x20 -> inner 17x18) and Pad A (17x14 -> inner 15x12), separated by 4-tile avenues!
-  const padBOuter = findClearDryBuildPad(engine, 19, 20, -9, -9, 120, {
+  //    around Pad B (19x20 -> inner 17x18) and Pad A (17x14 -> inner 15x12), separated by 4-tile avenues,
+  //    with minimal conditional `foundation` paving ONLY when volcanic terrain is lava-constrained.
+  const padBOuter = findClearBuildPadWithLandfill(engine, 19, 20, -9, -9, 120, {
     avoidSolidOres: true,
     reservedKeys: reserved,
     step: 1,
+    maxLandfillTiles: 48,
+    protectedWaterTiles: protectedLavaTiles,
   });
   if (!padBOuter) {
     return {
@@ -772,6 +832,7 @@ export function buildLavaWorldTutorialPlan(engine: CapytorioFactoryEngine): Lava
       foundryPositions: [],
     };
   }
+  for (const ft of padBOuter.paveTiles) foundationTiles.push(ft);
   const padB: GridCoord = { gx: padBOuter.gx + 1, gz: padBOuter.gz + 1 };
   reserveRect(reserved, padB.gx, padB.gz, 17, 18);
   // Keep open entry lanes inside Pad B clear so external routers can connect cleanly:
@@ -788,10 +849,12 @@ export function buildLavaWorldTutorialPlan(engine: CapytorioFactoryEngine): Lava
   const padMarginReserved = new Set<string>(reserved);
   reserveRect(padMarginReserved, padB.gx - 4, padB.gz - 4, 25, 26);
 
-  const padAOuter = findClearDryBuildPad(engine, 17, 14, padB.gx + 8, padB.gz + 6, 120, {
+  const padAOuter = findClearBuildPadWithLandfill(engine, 17, 14, padB.gx + 8, padB.gz + 6, 120, {
     avoidSolidOres: true,
     reservedKeys: padMarginReserved,
     step: 1,
+    maxLandfillTiles: 48,
+    protectedWaterTiles: protectedLavaTiles,
   });
   if (!padAOuter) {
     return {
@@ -804,6 +867,7 @@ export function buildLavaWorldTutorialPlan(engine: CapytorioFactoryEngine): Lava
       foundryPositions: [],
     };
   }
+  for (const ft of padAOuter.paveTiles) foundationTiles.push(ft);
   const padA: GridCoord = { gx: padAOuter.gx + 1, gz: padAOuter.gz + 1 };
   reserveRect(reserved, padA.gx, padA.gz, 15, 12);
   reserveRect(padMarginReserved, padA.gx - 4, padA.gz - 4, 23, 20);
@@ -813,10 +877,12 @@ export function buildLavaWorldTutorialPlan(engine: CapytorioFactoryEngine): Lava
     for (let lz = 10; lz <= 11; lz++) reserved.delete(tileKey(padA.gx + lx, padA.gz + lz));
   }
 
-  const solarPad = findClearDryBuildPad(engine, 12, 8, padA.gx + 4, padA.gz + 4, 120, {
+  const solarPad = findClearBuildPadWithLandfill(engine, 12, 8, padA.gx + 4, padA.gz + 4, 120, {
     avoidSolidOres: true,
     reservedKeys: padMarginReserved,
     step: 1,
+    maxLandfillTiles: 36,
+    protectedWaterTiles: protectedLavaTiles,
   });
   if (!solarPad) {
     return {
@@ -829,6 +895,7 @@ export function buildLavaWorldTutorialPlan(engine: CapytorioFactoryEngine): Lava
       foundryPositions: [],
     };
   }
+  for (const ft of solarPad.paveTiles) foundationTiles.push(ft);
   reserveRect(reserved, solarPad.gx, solarPad.gz, 12, 8);
 
   const hubCenter: GridCoord = { gx: padB.gx + 8, gz: padB.gz + 9 };
@@ -976,11 +1043,10 @@ export function buildLavaWorldTutorialPlan(engine: CapytorioFactoryEngine): Lava
   const padBTungstenGoal: GridCoord = { gx: bx + 6, gz: bz + 3 };
 
   const padBInternalPipes: PlannedMachineBuild[] = [
-    // Lava header along z = bz + 17 hopping under calcite belt at (bx + 8, bz + 17)
+    // Lava header along z = bz + 17 using back-to-back underground pipes (hopping under calcite belt at bx+8)
     buildMachine('chest', 'pipe', bx + 3, bz + 17, 0),
-    buildMachine('chest', 'pipe', bx + 4, bz + 17, 0),
-    buildMachine('chest', 'pipe', bx + 5, bz + 17, 0),
-    buildMachine('chest', 'pipe', bx + 6, bz + 17, 0),
+    buildMachine('chest', 'pipe_to_ground', bx + 4, bz + 17, 1),
+    buildMachine('chest', 'pipe_to_ground', bx + 6, bz + 17, 3),
     buildMachine('chest', 'pipe_to_ground', bx + 7, bz + 17, 1),
     buildMachine('chest', 'pipe_to_ground', bx + 9, bz + 17, 3),
     buildMachine('chest', 'pipe', bx + 10, bz + 17, 0),
@@ -1093,7 +1159,8 @@ export function buildLavaWorldTutorialPlan(engine: CapytorioFactoryEngine): Lava
     reserved,
     oreBlocked,
     nonAcidFluids,
-    stubAcidA
+    stubAcidA,
+    lavaFoundationFallback
   );
   if (!primaryAcidRoute) {
     return {
@@ -1117,7 +1184,9 @@ export function buildLavaWorldTutorialPlan(engine: CapytorioFactoryEngine): Lava
       pumpjacks[0].exitTile,
       reserved,
       oreBlocked,
-      nonAcidFluids
+      nonAcidFluids,
+      undefined,
+      lavaFoundationFallback
     );
     if (tieRoute) {
       for (const b of tieRoute.builds) acidPipeBuilds.push(b);
@@ -1134,7 +1203,8 @@ export function buildLavaWorldTutorialPlan(engine: CapytorioFactoryEngine): Lava
     reserved,
     oreBlocked,
     nonAcidFluids,
-    [...stubAcidBranch, ...stubAcidB]
+    [...stubAcidBranch, ...stubAcidB],
+    lavaFoundationFallback
   );
   if (!acidToPadB) {
     return {
@@ -1159,7 +1229,8 @@ export function buildLavaWorldTutorialPlan(engine: CapytorioFactoryEngine): Lava
     reserved,
     oreBlocked,
     nonLavaFluids,
-    stubLavaB
+    stubLavaB,
+    lavaFoundationFallback
   );
   if (!lavaPipeRoute) {
     return {
@@ -1186,7 +1257,9 @@ export function buildLavaWorldTutorialPlan(engine: CapytorioFactoryEngine): Lava
       reserved,
       oreBlocked,
       0,
-      stubCalciteAIn
+      stubCalciteAIn,
+      true,
+      lavaFoundationFallback
     );
     if (cand) {
       calciteTrunkIdx = i;
@@ -1220,7 +1293,11 @@ export function buildLavaWorldTutorialPlan(engine: CapytorioFactoryEngine): Lava
       calciteDrills[i].exitTile,
       calciteDrills[calciteTrunkIdx].exitTile,
       reserved,
-      oreBlocked
+      oreBlocked,
+      undefined,
+      undefined,
+      true,
+      lavaFoundationFallback
     );
     if (mergeC) {
       for (let j = 0; j < mergeC.length - 1; j++) calciteBeltBuilds.push(mergeC[j]);
@@ -1235,7 +1312,9 @@ export function buildLavaWorldTutorialPlan(engine: CapytorioFactoryEngine): Lava
     reserved,
     oreBlocked,
     0,
-    [...stubCalciteAOut, ...stubCalciteB]
+    [...stubCalciteAOut, ...stubCalciteB],
+    true,
+    lavaFoundationFallback
   );
   if (!calciteToPadB) {
     return {
@@ -1262,7 +1341,9 @@ export function buildLavaWorldTutorialPlan(engine: CapytorioFactoryEngine): Lava
       reserved,
       oreBlocked,
       3,
-      stubCoalB
+      stubCoalB,
+      true,
+      lavaFoundationFallback
     );
     if (cand) {
       coalTrunkIdx = i;
@@ -1289,7 +1370,11 @@ export function buildLavaWorldTutorialPlan(engine: CapytorioFactoryEngine): Lava
       coalDrills[i].exitTile,
       coalDrills[coalTrunkIdx].exitTile,
       reserved,
-      oreBlocked
+      oreBlocked,
+      undefined,
+      undefined,
+      true,
+      lavaFoundationFallback
     );
     if (mergeCoal) {
       for (let j = 0; j < mergeCoal.length - 1; j++) coalBeltBuilds.push(mergeCoal[j]);
@@ -1304,7 +1389,9 @@ export function buildLavaWorldTutorialPlan(engine: CapytorioFactoryEngine): Lava
     reserved,
     oreBlocked,
     2,
-    stubTungstenB
+    stubTungstenB,
+    true,
+    lavaFoundationFallback
   );
   if (!tungstenRoute) {
     return {
@@ -1433,7 +1520,29 @@ export function buildLavaWorldTutorialPlan(engine: CapytorioFactoryEngine): Lava
     });
   };
 
-  // Phase 0: 400% Solar & Acid Neutralisation Steam Power
+  // Phase 0: Optional Conditional Foundation Paving + 400% Solar & Acid Neutralisation Steam Power
+  const seenFoundation = new Set<string>();
+  const uniqueFoundationTiles: GridCoord[] = [];
+  for (let i = 0; i < foundationTiles.length; i++) {
+    const ft = foundationTiles[i];
+    const fk = tileKey(ft.gx, ft.gz);
+    if (!seenFoundation.has(fk) && !protectedLavaTiles.has(fk)) {
+      seenFoundation.add(fk);
+      uniqueFoundationTiles.push(ft);
+    }
+  }
+  for (let i = 0; i < uniqueFoundationTiles.length; i++) {
+    const ft = uniqueFoundationTiles[i];
+    actions.push({
+      kind: 'place_overlay',
+      phaseIndex: 0,
+      label: `Pave Foundation (${i + 1}/${uniqueFoundationTiles.length})`,
+      thought: 'Lay minimal Foundation over lava edge tiles so pads and logistics stay ore-free and connected.',
+      gx: ft.gx,
+      gz: ft.gz,
+      overlayTileId: 'foundation',
+    });
+  }
   pushMachineAction(
     0,
     'Place Solar Substation',

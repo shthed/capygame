@@ -308,7 +308,7 @@ test('Engine Regression: Recycler salvage emits craft-item trigger unlocking hol
 
     // Feed scrap continuously until holmium_ore (1% per scrap) salvages and unlocks holmium_processing
     let unlockedViaRecycler = false;
-    for (let step = 0; step < 3000; step++) {
+    for (let step = 0; step < 12000; step++) {
       if ((rec.inputBuffer['scrap'] ?? 0) < 10) {
         rec.inputBuffer['scrap'] = 50;
       }

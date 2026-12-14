@@ -1922,17 +1922,52 @@ export function inferLiveSpineFromEngine(engine: CapytorioFactoryEngine): Inferr
   // the bus end never invalidate a live Main Bus lane.
   const activeBusLanes = new Map<CapytorioItemId, InferredLiveBusLane>();
   if (rootSegment && rootSegment.corridorWidth >= 12) {
+    const busProducerPresent = new Set<CapytorioItemId>();
+    for (const m of engine.machines.values()) {
+      if (m.type === 'furnace') {
+        if (m.recipeId === 'iron_plate' || (m.inputBuffer.iron_ore ?? 0) > 0 || (m.outputBuffer.iron_plate ?? 0) > 0) {
+          busProducerPresent.add('iron_plate');
+        }
+        if (m.recipeId === 'copper_plate' || (m.inputBuffer.copper_ore ?? 0) > 0 || (m.outputBuffer.copper_plate ?? 0) > 0) {
+          busProducerPresent.add('copper_plate');
+        }
+        if (m.recipeId === 'steel_plate' || (m.inputBuffer.iron_plate ?? 0) > 0 || (m.outputBuffer.steel_plate ?? 0) > 0) {
+          busProducerPresent.add('steel_plate');
+        }
+      } else if (m.type === 'assembler' && m.recipeId === 'electronic_circuit') {
+        busProducerPresent.add('electronic_circuit');
+      }
+    }
+
     const busItems: readonly CapytorioItemId[] = [
       'iron_plate',
       'copper_plate',
       'steel_plate',
       'electronic_circuit',
     ];
-    const scanMaxS = Math.max(rootSegment.nextSA, rootSegment.nextSB) + 24;
+    let maxCorridorS = Math.max(rootSegment.nextSA, rootSegment.nextSB);
+    for (const m of engine.machines.values()) {
+      if (
+        m.type !== 'belt' &&
+        m.type !== 'tunnel' &&
+        m.type !== 'splitter' &&
+        m.type !== 'assembler' &&
+        m.type !== 'furnace' &&
+        m.type !== 'lab'
+      ) {
+        continue;
+      }
+      const loc = worldToSpineLocal(rootSegment, m.gx, m.gz);
+      if (loc.s > maxCorridorS && loc.t >= -6 && loc.t <= rootSegment.corridorWidth + 24) {
+        maxCorridorS = loc.s;
+      }
+    }
+    const scanMaxS = maxCorridorS + 24;
     for (let bi = 0; bi < busItems.length; bi++) {
       const itemId = busItems[bi];
       const laneT = getMainBusLaneTForItem(rootSegment, itemId);
       if (laneT === null) continue;
+      const hasLiveProducer = busProducerPresent.has(itemId);
 
       let bestMinS = Infinity;
       let bestMaxS = -Infinity;
@@ -1941,9 +1976,12 @@ export function inferLiveSpineFromEngine(engine: CapytorioFactoryEngine): Inferr
       let runMinS = Infinity;
       let runMaxS = -Infinity;
       let runCount = 0;
+      let runMatchedItems = 0;
 
       const flushRun = (): void => {
-        if (runCount >= 3 && runCount > bestCount) {
+        const isConfirmedRun =
+          runMatchedItems >= 1 ? runCount >= 3 : hasLiveProducer && runCount >= 5;
+        if (isConfirmedRun && runCount > bestCount) {
           bestCount = runCount;
           bestMinS = runMinS;
           bestMaxS = runMaxS;
@@ -1951,6 +1989,7 @@ export function inferLiveSpineFromEngine(engine: CapytorioFactoryEngine): Inferr
         runMinS = Infinity;
         runMaxS = -Infinity;
         runCount = 0;
+        runMatchedItems = 0;
       };
 
       for (let s = -4; s <= scanMaxS; s++) {
@@ -1967,11 +2006,13 @@ export function inferLiveSpineFromEngine(engine: CapytorioFactoryEngine): Inferr
           continue;
         }
         let hasForeignItem = false;
+        let matchedOnTile = 0;
         for (let k = 0; k < m.beltItems.length; k++) {
           if (m.beltItems[k].item !== itemId) {
             hasForeignItem = true;
             break;
           }
+          matchedOnTile++;
         }
         if (hasForeignItem) {
           flushRun();
@@ -1982,6 +2023,7 @@ export function inferLiveSpineFromEngine(engine: CapytorioFactoryEngine): Inferr
         }
         runMaxS = s;
         runCount++;
+        runMatchedItems += matchedOnTile;
       }
       flushRun();
 
