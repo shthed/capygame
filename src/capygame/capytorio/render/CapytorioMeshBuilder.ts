@@ -4655,8 +4655,8 @@ export class Capytorio3DRenderer {
         const miner = engine.getMachineAt(gx, gz);
         const hasDrill = miner?.type === 'drill';
         if (isOil) {
-          const oilScale = (hasDrill ? 0.42 : 0.76 + h * 0.28) * subPixelShrink;
-          _dummy.position.set(wx, groundY + (hasDrill ? 0.06 : 0.09), wz);
+          const oilScale = (hasDrill ? 0.42 : 0.76 + h * 0.28) * subPixelShrink * oreCrystalTaper;
+          _dummy.position.set(wx, groundY + (hasDrill ? 0.06 : 0.09) * oreCrystalTaper, wz);
           _dummy.rotation.set(0, h * 6.28, 0);
           _dummy.scale.set(oilScale * 1.45, oilScale * 0.28, oilScale * 1.45);
           _dummy.updateMatrix();
@@ -4665,7 +4665,10 @@ export class Capytorio3DRenderer {
           this.oreCrystalInstanced.setColorAt(oreCount, _color);
         } else {
           const crystalScale =
-            (hasDrill ? 0.34 : (0.62 + h * 0.38) * richnessFactor) * remVisual * subPixelShrink;
+            (hasDrill ? 0.34 : (0.62 + h * 0.38) * richnessFactor) *
+            remVisual *
+            subPixelShrink *
+            oreCrystalTaper;
           _dummy.position.set(
             wx + tileJitterX + (h - 0.5) * 0.34,
             groundY + (hasDrill ? 0.04 : 0.20 * crystalScale),

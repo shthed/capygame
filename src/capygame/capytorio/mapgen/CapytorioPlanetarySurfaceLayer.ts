@@ -508,7 +508,8 @@ uniform float uMicroGrainStrength;`
         )
         .replace(
           '#include <tonemapping_fragment>',
-          `  float capyEdgeDist = length((vMapUv - vec2(0.5)) * 2.0);
+          `#ifdef USE_MAP
+  float capyEdgeDist = length((vMapUv - vec2(0.5)) * 2.0);
   float capyEffOuter = min(uFeatherOuter, uBakedRadiusUv);
   float capyFeatherBand = min(0.16, capyEffOuter * 0.35);
   float capyEffInner = min(uFeatherInner, max(0.0, capyEffOuter - capyFeatherBand));
@@ -529,6 +530,9 @@ uniform float uMicroGrainStrength;`
   float capyHaze = clamp(uHazeStrength * (0.78 + 0.40 * capyEdgeDist), 0.0, 0.72);
   gl_FragColor.rgb = mix(gl_FragColor.rgb, uHazeColor, capyHaze);
   gl_FragColor.a *= uRingAlpha * capyFeather;
+#else
+  gl_FragColor.a = 0.0;
+#endif
 #include <tonemapping_fragment>`
         );
     };
@@ -633,6 +637,7 @@ uniform float uMicroGrainStrength;`
       ring.mesh.scale.set(nextCfg.worldSpanMeters, 1, nextCfg.worldSpanMeters);
       ring.mesh.renderOrder = nextCfg.renderOrder;
       if (sizeChanged) {
+        ring.mesh.visible = false;
         if (ring.texture) {
           ring.texture.dispose();
           ring.texture = null;

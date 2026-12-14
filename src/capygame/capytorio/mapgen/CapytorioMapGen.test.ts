@@ -2287,6 +2287,19 @@ test('computeContiguousBakedRadiusUv and CapytorioPlanetarySurfaceLayer prevent 
       0,
       'Unbaked clipmap border pixels must never be pure black (0,0,0,0) after recenterRing'
     );
+
+    // Live toggle back to Standard must immediately hide resized Ring 0 before any synchronous render
+    assert.equal(layer.setTerrainQualityMode('standard'), true);
+    const ring0Hidden = layer.getRingDebugInfo(0)!;
+    assert.equal(
+      ring0Hidden.visible,
+      false,
+      'Resized clipmap ring must be hidden immediately upon quality toggle until sync() reallocates its texture'
+    );
+    layer.sync(engine, 1200 + 80, 0, 0.016, 400, evaluateCapytorioAltitudeLod(400, createCapytorioAltitudeLodState()), true);
+    const ring0Standard = layer.getRingDebugInfo(0)!;
+    assert.equal(ring0Standard.texSize, 512, 'Ring 0 reallocates cleanly at 512x512 after live toggle back to standard');
+    assert.equal(ring0Standard.visible, true, 'Ring 0 resumes visibility cleanly after reallocation');
   } finally {
     layer.dispose();
     resetActiveCapytorioMapGenToDefault();
