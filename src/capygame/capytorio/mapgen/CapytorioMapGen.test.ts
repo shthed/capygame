@@ -21,6 +21,7 @@ import {
   bakeCapytorioGameplayChunkForWorker,
   getActiveCapytorioMapGen,
   getActiveCapytorioPlanet,
+  getCapytorioChunkCliffTileIndices,
   getCapytorioMapGenRevision,
   getFactorioMapGenDiagnostics,
   getOrBakeCapytorioClipmapChunkRGBA,
@@ -858,7 +859,16 @@ test('CapytorioOrbitalLodMath: screen-pixel ceilings, Auto vs Classic presets, c
     }
   }
 
-  // Classic preset at 600 m: groundDeck handed off to Ring 0..2, simplified 3D proxies active
+  // Classic preset at 400 m: canopy-only 3D trees still tapering before 460 m Ring 0 handoff
+  evaluateCapytorioAltitudeLod(400, lod, {
+    fovDeg: 58,
+    viewportHeightPx: 1080,
+    lodSettings: { ...DEFAULT_CAPYTORIO_LOD_SETTINGS, preset: 'classic' },
+  });
+  assert.equal(lod.showDetailedTrees, false);
+  assert.equal(lod.showCanopyOnlyTrees, true);
+
+  // Classic preset at 600 m: groundDeck, 3D canopies, ore plates & cliffs handed off to directional Ring 0..2
   evaluateCapytorioAltitudeLod(600, lod, {
     fovDeg: 58,
     viewportHeightPx: 1080,
@@ -866,12 +876,14 @@ test('CapytorioOrbitalLodMath: screen-pixel ceilings, Auto vs Classic presets, c
   });
   assert.equal(lod.groundDeckAlpha, 0);
   assert.equal(lod.waterDeckAlpha, 0);
+  assert.equal(lod.orePlateScale, 0);
   assert.equal(lod.useDetailedMachines, false);
   assert.equal(lod.useProxyMachines, true);
   assert.equal(lod.useDetailedBelts, false);
   assert.equal(lod.useProxyBelts, true);
   assert.equal(lod.showDetailedTrees, false);
-  assert.equal(lod.showCanopyOnlyTrees, true);
+  assert.equal(lod.showCanopyOnlyTrees, false);
+  assert.equal(lod.cliffHeightScale, 0);
   assert.equal(lod.clipmapOpacity, 1);
   assert.ok(lod.hazeStrength > 0.005 && lod.hazeStrength < 0.25);
   assert.equal(lod.planetGlobeActive, false);
@@ -2209,7 +2221,7 @@ test('Strict 2x dyadic 10-ring clipmap ladder, Ultra 1024px mode & progressive f
     lodTrunkMid.treeTrunkScale > 0 && lodTrunkMid.treeTrunkScale < 1,
     `treeTrunkScale must taper smoothly (got ${lodTrunkMid.treeTrunkScale})`
   );
-  const lodCliffMid = evaluateCapytorioAltitudeLod(2_450, createCapytorioAltitudeLodState(), {
+  const lodCliffMid = evaluateCapytorioAltitudeLod(1_250, createCapytorioAltitudeLodState(), {
     fovDeg: 58,
     viewportHeightPx: 1080,
     lodSettings: terrainCapSettings,
@@ -2218,6 +2230,25 @@ test('Strict 2x dyadic 10-ring clipmap ladder, Ultra 1024px mode & progressive f
     lodCliffMid.cliffHeightScale > 0 && lodCliffMid.cliffHeightScale < 1,
     `cliffHeightScale must taper smoothly (got ${lodCliffMid.cliffHeightScale})`
   );
+
+  // Default Auto preset hands off ore plates (~390 m), ore crystals (~520 m), trees (~660 m) & cliffs (~680 m)
+  // cleanly into directional-shaded Ring 0-2 while keeping factory machines crisp at 600 m
+  const lodAuto450 = evaluateCapytorioAltitudeLod(450, createCapytorioAltitudeLodState(), {
+    fovDeg: 58,
+    viewportHeightPx: 1080,
+    devicePixelRatio: 2,
+    lodSettings: DEFAULT_CAPYTORIO_LOD_SETTINGS,
+  });
+  assert.equal(lodAuto450.orePlateScale, 0, 'Flat ore plates dissolve completely by 450 m to prevent dark squares over Ring 0');
+  const lodAuto700 = evaluateCapytorioAltitudeLod(700, createCapytorioAltitudeLodState(), {
+    fovDeg: 58,
+    viewportHeightPx: 1080,
+    devicePixelRatio: 2,
+    lodSettings: DEFAULT_CAPYTORIO_LOD_SETTINGS,
+  });
+  assert.equal(lodAuto700.treeCanopyScale, 0, '3D trees finish handing off to Ring 0-2 by 700 m');
+  assert.equal(lodAuto700.cliffHeightScale, 0, '3D cliffs finish handing off to directional Ring 0-2 by 700 m');
+  assert.equal(lodAuto700.useDetailedMachines, true, 'Factory buildings stay detailed at 700 m');
 
   // Per-archetype proxy footprint insets preserve realistic inter-building gaps instead of merging into blocky walls
   assert.ok(getCapytorioMachineProxyFootprintInset('assembler', 'assembling_machine_1') <= 0.8);
@@ -2302,6 +2333,77 @@ test('computeContiguousBakedRadiusUv and CapytorioPlanetarySurfaceLayer prevent 
     assert.equal(ring0Standard.visible, true, 'Ring 0 resumes visibility cleanly after reallocation');
   } finally {
     layer.dispose();
+    resetActiveCapytorioMapGenToDefault();
+  }
+});
+
+test('Seed 190201735 directional 3D-shaded cliffs bake cleanly into Ring 0 (scale 1) and Ring 1 (scale 2)', () => {
+  resetActiveCapytorioMapGenToDefault();
+  try {
+    setActiveCapytorioMapGen({
+      ...DEFAULT_CAPYTORIO_MAP_GEN_CONFIG,
+      seed: 190201735,
+      cliffRichness: 1,
+    });
+    // Find a chunk outside the ~150-tile starting sanctuary that contains real cliffs on Seed 190201735
+    let cliffCx = 0;
+    let cliffCy = 0;
+    let foundCliffChunk = false;
+    search: for (let r = 3; r <= 12; r++) {
+      for (let cy = -r; cy <= r; cy += 2) {
+        for (let cx = -r; cx <= r; cx += 2) {
+          if (Math.max(Math.abs(cx), Math.abs(cy)) !== r) continue;
+          if (getCapytorioChunkCliffTileIndices(cx, cy).length > 0) {
+            cliffCx = cx;
+            cliffCy = cy;
+            foundCliffChunk = true;
+            break search;
+          }
+        }
+      }
+    }
+    assert.ok(foundCliffChunk, 'Seed 190201735 must generate cliffs outside starting sanctuary');
+
+    const r1Cx = Math.floor(cliffCx / 2);
+    const r1Cy = Math.floor(cliffCy / 2);
+    const r0WithCliffs = new Uint8Array(getOrBakeCapytorioClipmapChunkRGBA(1, cliffCx, cliffCy));
+    const r1WithCliffs = new Uint8Array(getOrBakeCapytorioClipmapChunkRGBA(2, r1Cx, r1Cy));
+
+    setActiveCapytorioMapGen({
+      ...DEFAULT_CAPYTORIO_MAP_GEN_CONFIG,
+      seed: 190201735,
+      cliffRichness: 0,
+    });
+    const r0NoCliffs = getOrBakeCapytorioClipmapChunkRGBA(1, cliffCx, cliffCy);
+    const r1NoCliffs = getOrBakeCapytorioClipmapChunkRGBA(2, r1Cx, r1Cy);
+
+    let r0DiffPx = 0;
+    for (let i = 0; i < r0WithCliffs.length; i += 4) {
+      assert.equal(r0WithCliffs[i + 3], 255);
+      if (
+        Math.abs(r0WithCliffs[i] - r0NoCliffs[i]) +
+          Math.abs(r0WithCliffs[i + 1] - r0NoCliffs[i + 1]) +
+          Math.abs(r0WithCliffs[i + 2] - r0NoCliffs[i + 2]) >=
+        18
+      ) {
+        r0DiffPx++;
+      }
+    }
+    let r1DiffPx = 0;
+    for (let i = 0; i < r1WithCliffs.length; i += 4) {
+      assert.equal(r1WithCliffs[i + 3], 255);
+      if (
+        Math.abs(r1WithCliffs[i] - r1NoCliffs[i]) +
+          Math.abs(r1WithCliffs[i + 1] - r1NoCliffs[i + 1]) +
+          Math.abs(r1WithCliffs[i + 2] - r1NoCliffs[i + 2]) >=
+        18
+      ) {
+        r1DiffPx++;
+      }
+    }
+    assert.ok(r0DiffPx > 10, `Expected directional Ring 0 cliff relief pixels on Seed 190201735 chunk (${cliffCx},${cliffCy}) (got ${r0DiffPx})`);
+    assert.ok(r1DiffPx > 10, `Expected directional Ring 1 cliff relief pixels on Seed 190201735 chunk (${r1Cx},${r1Cy}) (got ${r1DiffPx})`);
+  } finally {
     resetActiveCapytorioMapGenToDefault();
   }
 });
