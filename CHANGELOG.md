@@ -1,5 +1,10 @@
 # Changelog
 
+## [1.129.0] - 2026-12-14 ([#215](https://github.com/shthed/capygame/pull/215))
+
+- **Minimizable Map Search Window with Quick Match Stepping:** You can now minimize the **Map Search** window (`Ctrl+F`) into a compact single-row bar at the top-left of the screen so the map stays unobstructed while you inspect every highlighted resource patch or building—especially helpful on mobile screens. All search highlights remain live while minimized, previous/next buttons let you step straight between matching patches without reopening the full list, and tapping the pill or pressing `Ctrl+F` expands your search right back where you left off (see the [Capytorio Reference](./CAPYTORIO.md)). *(Est. ~3h by hand / ~12m AI)*
+- **High-Contrast Crude Oil & Zoomed-Out Map Search Highlights:** Crude Oil search highlights now glow in vivid electric magenta with dark contrast outlines, thicker un-dimmed rings, and luminous radar bullseye center dots that automatically keep a clear minimum screen size as you zoom far out across the planet—up to full regional overview altitude and up to 128 simultaneous matches—so even single-spot Crude Oil fields pop unmistakably off every biome. *(Est. ~3h by hand / ~12m AI)*
+
 ## [1.128.1] - 2026-12-14 ([#214](https://github.com/shthed/capygame/pull/214))
 
 - **Eliminated Flickering Dark Ore Squares & Z-Fighting:** Fixed a cache-eviction thrashing bug that caused `16x16` blocks of darker 3D ore plates and isolated tree clusters to pop in and flicker over iron and other ore patches while flying around. Flat 3D ore beds now match the map-layer ore tones, apply depth offset against the 3D ground mesh to prevent Z-fighting, and dissolve smoothly alongside the close-range 3D ground before the high-resolution planetary map layer takes over. *(Est. ~1d by hand / ~20m AI)*

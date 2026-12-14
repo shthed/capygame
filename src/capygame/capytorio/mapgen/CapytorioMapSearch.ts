@@ -136,13 +136,79 @@ export interface CapytorioMapSearchOptions {
   overrideScannedTiles?: ReadonlyArray<CapytorioScannedResourceTile>;
 }
 
+export const CAPYTORIO_MAP_SEARCH_MAX_HIGHLIGHTS = 128;
+export const CAPYTORIO_MAP_SEARCH_MAX_ALTITUDE_M = 36_000;
+
+export interface MapSearchHighlightVisualMetrics {
+  visible: boolean;
+  ringRadiusM: number;
+  haloRadiusM: number;
+  coreRadiusM: number;
+  beaconWidthM: number;
+  beaconHeightM: number;
+  elevationYM: number;
+}
+
+/**
+ * Pure, zero-allocation visual scaling math for 3D map search highlights across all camera zoom
+ * altitudes (ground close-up through 36 km planetary map overview).
+ * Enforces a minimum angular screen-space radius plus a luminous center core at high altitudes so
+ * compact 1-2 spot fluid patches (especially Crude Oil) remain unmistakable when zoomed out.
+ */
+export function computeMapSearchHighlightVisualMetrics(
+  radiusTiles: number,
+  altitudeRadius: number,
+  pinned: boolean,
+  timeSec: number,
+  tileSizeM: number,
+  out: MapSearchHighlightVisualMetrics
+): MapSearchHighlightVisualMetrics {
+  const safeAlt = Number.isFinite(altitudeRadius) ? Math.max(1, altitudeRadius) : 26;
+  if (safeAlt > CAPYTORIO_MAP_SEARCH_MAX_ALTITUDE_M) {
+    out.visible = false;
+    out.ringRadiusM = 0;
+    out.haloRadiusM = 0;
+    out.coreRadiusM = 0;
+    out.beaconWidthM = 0;
+    out.beaconHeightM = 0;
+    out.elevationYM = 0.35;
+    return out;
+  }
+
+  const safeRadiusTiles = Number.isFinite(radiusTiles) ? Math.max(radiusTiles, 1.4) : 1.4;
+  const safeTileSize = Number.isFinite(tileSizeM) && tileSizeM > 0 ? tileSizeM : 2.5;
+  const pulse = 1.0 + (pinned ? 0.14 : 0.1) * Math.sin((Number.isFinite(timeSec) ? timeSec : 0) * 4.8);
+
+  const patchRadiusM = Math.max(2.6, safeRadiusTiles * safeTileSize * 0.86);
+  // Constant minimum screen-space angular radius (~27-36px diameter on mobile/desktop at any zoom)
+  const minScreenRadiusM = safeAlt * (pinned ? 0.024 : 0.018);
+  const ringRadiusM = Math.max(patchRadiusM, minScreenRadiusM) * pulse;
+
+  // Smoothly fade in a solid glowing bullseye center dot as the camera zooms out into map view
+  const zoomOut01 = Math.max(0, Math.min(1, (safeAlt - 65) / 140));
+  const coreFrac = pinned
+    ? 0.14 + 0.3 * zoomOut01
+    : 0.38 * zoomOut01;
+
+  const beaconAltScale = Math.max(1.0, Math.min(18.0, safeAlt / 95));
+  out.visible = true;
+  out.ringRadiusM = ringRadiusM;
+  out.haloRadiusM = ringRadiusM;
+  out.coreRadiusM = ringRadiusM * coreFrac;
+  out.beaconHeightM = (pinned ? 14 : 9) * beaconAltScale;
+  out.beaconWidthM = (pinned ? 1.35 : 0.95) * Math.max(1.0, beaconAltScale * 0.75);
+  // Anchored cleanly near ground so depthTest:false markers suffer zero oblique parallax drift
+  out.elevationYM = 0.35;
+  return out;
+}
+
 const RESOURCE_ACCENT_HEX: Readonly<Record<string, number>> = {
   iron_ore: 0x60a5fa,
   copper_ore: 0xfb923c,
   coal: 0x94a3b8,
   stone: 0xd6d3d1,
   uranium_ore: 0x84cc16,
-  crude_oil: 0xc084fc,
+  crude_oil: 0xf02eff,
   calcite: 0xf1f5f9,
   tungsten_ore: 0xa78bfa,
   sulfuric_acid: 0xfacc15,
@@ -409,7 +475,10 @@ export function searchCapytorioMap(
   const centerGx = Math.round(options.centerGx ?? 0);
   const centerGz = Math.round(options.centerGz ?? 0);
   const scanRadiusTiles = Math.max(32, Math.min(352, Math.round(options.scanRadiusTiles ?? 192)));
-  const maxResults = Math.max(8, Math.min(120, Math.round(options.maxResults ?? 48)));
+  const maxResults = Math.max(
+    8,
+    Math.min(CAPYTORIO_MAP_SEARCH_MAX_HIGHLIGHTS, Math.round(options.maxResults ?? 48))
+  );
 
   const isSpacePlatform = engine.surfaceId.startsWith('space_platform');
   const scannedTiles = isSpacePlatform

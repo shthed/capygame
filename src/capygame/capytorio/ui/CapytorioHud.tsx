@@ -401,6 +401,8 @@ export interface CapytorioHudProps {
   onOpenRemoteViewSurface?: (surfaceId: string) => void;
   onExitRemoteView?: () => void;
   mapSearchOpen?: boolean;
+  mapSearchMinimized?: boolean;
+  onMapSearchMinimizedChange?: (minimized: boolean) => void;
   onToggleMapSearch?: () => void;
   onCloseMapSearch?: () => void;
   graphsOpen?: boolean;
@@ -593,6 +595,8 @@ const CapytorioHudInner: React.FC<CapytorioHudInnerProps> = React.memo(({
   onOpenRemoteViewSurface,
   onExitRemoteView,
   mapSearchOpen = false,
+  mapSearchMinimized = false,
+  onMapSearchMinimizedChange,
   onToggleMapSearch,
   onCloseMapSearch,
   graphsOpen = false,
@@ -1021,6 +1025,8 @@ const CapytorioHudInner: React.FC<CapytorioHudInnerProps> = React.memo(({
           <Suspense fallback={null}>
             <LazyCapytorioMapSearchPanel
               open={mapSearchOpen}
+              minimized={mapSearchMinimized}
+              onMinimizedChange={onMapSearchMinimizedChange}
               surfaceId={activeSearchSurfaceId}
               remoteViewActive={Boolean(snap.remoteView?.active)}
               pins={activeSurfacePins}

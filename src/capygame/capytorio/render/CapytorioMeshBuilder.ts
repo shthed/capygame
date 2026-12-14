@@ -80,6 +80,11 @@ import {
   type CapytorioMiningAreaBounds,
 } from '../mapgen/CapytorioTerrainRelief';
 import {
+  CAPYTORIO_MAP_SEARCH_MAX_HIGHLIGHTS,
+  computeMapSearchHighlightVisualMetrics,
+  type MapSearchHighlightVisualMetrics,
+} from '../mapgen/CapytorioMapSearch';
+import {
   CAPYTORIO_MAX_ORANGE_BUDGET,
   CAPYTORIO_MAX_ORE_BUDGET,
   CAPYTORIO_MAX_TREE_BUDGET,
@@ -911,9 +916,22 @@ export class Capytorio3DRenderer {
   private bpTileMat: THREE.MeshBasicMaterial;
   private blueprintTileInstanced: THREE.InstancedMesh;
   private lastBlueprintTileCount = 0;
+  private mapSearchHaloInstanced: THREE.InstancedMesh;
   private mapSearchRingInstanced: THREE.InstancedMesh;
+  private mapSearchCoreInstanced: THREE.InstancedMesh;
   private mapSearchBeaconInstanced: THREE.InstancedMesh;
   private lastMapSearchHighlightCount = 0;
+  private readonly mapSearchMetricsScratch: MapSearchHighlightVisualMetrics = {
+    visible: false,
+    ringRadiusM: 0,
+    haloRadiusM: 0,
+    coreRadiusM: 0,
+    beaconWidthM: 0,
+    beaconHeightM: 0,
+    elevationYM: 0.35,
+  };
+  private readonly mapSearchCoreColorScratch = new THREE.Color();
+  private readonly mapSearchWhiteColor = new THREE.Color(0xffffff);
 
   // Pooled 3D Alt-Mode sprite badges (zero per-frame allocations)
   private readonly altModeRoot = new THREE.Group();
@@ -2559,38 +2577,100 @@ export class Capytorio3DRenderer {
     this.blueprintTileInstanced.userData.ignoreCameraFade = true;
     this.root.add(this.blueprintTileInstanced);
 
-    // Pooled 3D Map Search Highlight Rings & Beacons (FFF-426 resource/building/recipe highlights)
-    const searchRingGeo = new THREE.RingGeometry(0.76, 1.0, 28);
+    // Pooled 3D Map Search Highlight Halos, Rings, Cores & Beacons (FFF-426 high-contrast radar bullseyes)
+    const searchHaloGeo = new THREE.RingGeometry(0.46, 1.2, 32);
+    searchHaloGeo.rotateX(-Math.PI * 0.5);
+    const searchHaloMat = new THREE.MeshBasicMaterial({
+      color: 0x070a12,
+      transparent: true,
+      opacity: 0.84,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+      depthTest: false,
+      fog: false,
+      toneMapped: false,
+    });
+    this.sharedGeometries.push(searchHaloGeo);
+    this.sharedMaterials.push(searchHaloMat);
+    this.mapSearchHaloInstanced = new THREE.InstancedMesh(
+      searchHaloGeo,
+      searchHaloMat,
+      CAPYTORIO_MAP_SEARCH_MAX_HIGHLIGHTS
+    );
+    this.mapSearchHaloInstanced.frustumCulled = false;
+    this.mapSearchHaloInstanced.count = 0;
+    this.mapSearchHaloInstanced.renderOrder = 22;
+    this.mapSearchHaloInstanced.userData.ignoreCameraFade = true;
+    this.root.add(this.mapSearchHaloInstanced);
+
+    const searchRingGeo = new THREE.RingGeometry(0.6, 1.02, 32);
     searchRingGeo.rotateX(-Math.PI * 0.5);
     const searchRingMat = new THREE.MeshBasicMaterial({
       color: 0xffffff,
       transparent: true,
-      opacity: 0.9,
+      opacity: 0.98,
       side: THREE.DoubleSide,
       depthWrite: false,
       depthTest: false,
+      fog: false,
+      toneMapped: false,
     });
     this.sharedGeometries.push(searchRingGeo);
     this.sharedMaterials.push(searchRingMat);
-    this.mapSearchRingInstanced = new THREE.InstancedMesh(searchRingGeo, searchRingMat, 64);
+    this.mapSearchRingInstanced = new THREE.InstancedMesh(
+      searchRingGeo,
+      searchRingMat,
+      CAPYTORIO_MAP_SEARCH_MAX_HIGHLIGHTS
+    );
     this.mapSearchRingInstanced.frustumCulled = false;
     this.mapSearchRingInstanced.count = 0;
     this.mapSearchRingInstanced.renderOrder = 24;
     this.mapSearchRingInstanced.userData.ignoreCameraFade = true;
     this.root.add(this.mapSearchRingInstanced);
 
+    const searchCoreGeo = new THREE.CircleGeometry(1.0, 20);
+    searchCoreGeo.rotateX(-Math.PI * 0.5);
+    const searchCoreMat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.98,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+      depthTest: false,
+      fog: false,
+      toneMapped: false,
+    });
+    this.sharedGeometries.push(searchCoreGeo);
+    this.sharedMaterials.push(searchCoreMat);
+    this.mapSearchCoreInstanced = new THREE.InstancedMesh(
+      searchCoreGeo,
+      searchCoreMat,
+      CAPYTORIO_MAP_SEARCH_MAX_HIGHLIGHTS
+    );
+    this.mapSearchCoreInstanced.frustumCulled = false;
+    this.mapSearchCoreInstanced.count = 0;
+    this.mapSearchCoreInstanced.renderOrder = 25;
+    this.mapSearchCoreInstanced.userData.ignoreCameraFade = true;
+    this.root.add(this.mapSearchCoreInstanced);
+
     const searchBeaconGeo = new THREE.CylinderGeometry(0.28, 0.52, 1.0, 10, 1, true);
     searchBeaconGeo.translate(0, 0.5, 0);
     const searchBeaconMat = new THREE.MeshBasicMaterial({
       color: 0xffffff,
       transparent: true,
-      opacity: 0.42,
+      opacity: 0.52,
       side: THREE.DoubleSide,
       depthWrite: false,
+      fog: false,
+      toneMapped: false,
     });
     this.sharedGeometries.push(searchBeaconGeo);
     this.sharedMaterials.push(searchBeaconMat);
-    this.mapSearchBeaconInstanced = new THREE.InstancedMesh(searchBeaconGeo, searchBeaconMat, 64);
+    this.mapSearchBeaconInstanced = new THREE.InstancedMesh(
+      searchBeaconGeo,
+      searchBeaconMat,
+      CAPYTORIO_MAP_SEARCH_MAX_HIGHLIGHTS
+    );
     this.mapSearchBeaconInstanced.frustumCulled = false;
     this.mapSearchBeaconInstanced.count = 0;
     this.mapSearchBeaconInstanced.renderOrder = 23;
@@ -2739,7 +2819,9 @@ export class Capytorio3DRenderer {
       ...this.beltDeckCurveRightByTier,
       this.blueprintTileInstanced,
       this.miningAreaOverlayInstanced,
+      this.mapSearchHaloInstanced,
       this.mapSearchRingInstanced,
+      this.mapSearchCoreInstanced,
       this.mapSearchBeaconInstanced
     );
     for (let i = 0; i < this.autoCullInstancedMeshes.length; i++) {
@@ -6946,7 +7028,7 @@ export class Capytorio3DRenderer {
 
       // Render rigid 1:1 items riding along straight, curved, or 2x1 splitter lanes (zero shape distortion).
       // Emit near-camera belts immediately and defer outer-ring belts so nearby items always fill the pool first.
-      if (renderItemsAtScale && !useBeltLaneRibbons && m.beltItems.length > 0) {
+      if (renderItemsAtScale && !useBeltLaneRibbons && m.beltItems && m.beltItems.length > 0) {
         const itemScale = subPixelShrink * lod.beltItemScale;
         if (Math.abs(wx - camX) <= nearItemMeters && Math.abs(wz - camZ) <= nearItemMeters) {
           this.emitMachineBeltItems(engine, m, wx, wz, curveShape, itemScale);
@@ -7995,46 +8077,79 @@ export class Capytorio3DRenderer {
       this.lastBlueprintTileCount = bpTileCount;
     }
 
-    // 4b. Map Resource & Factory Search Highlights / Pinned Beacons (FFF-426)
+    // 4b. Map Resource & Factory Search Highlights / Pinned Beacons (FFF-426 high-contrast bullseyes)
     const searchHighlights = engine.mapSearchHighlights;
-    const searchCount =
-      altitudeRadius <= 2800 && searchHighlights && searchHighlights.length > 0
-        ? Math.min(64, searchHighlights.length)
+    const rawSearchCount =
+      searchHighlights && searchHighlights.length > 0
+        ? Math.min(CAPYTORIO_MAP_SEARCH_MAX_HIGHLIGHTS, searchHighlights.length)
         : 0;
-    if (searchCount > 0 || this.lastMapSearchHighlightCount > 0) {
-      const altScale = Math.max(1.0, Math.min(4.5, altitudeRadius / 110));
-      const pulse = 1.0 + 0.14 * Math.sin(timeSec * 5.2);
-      for (let i = 0; i < searchCount; i++) {
+    let searchCount = 0;
+    let coreCount = 0;
+    if (rawSearchCount > 0 || this.lastMapSearchHighlightCount > 0) {
+      const m = this.mapSearchMetricsScratch;
+      for (let i = 0; i < rawSearchCount; i++) {
         const h = searchHighlights[i];
+        computeMapSearchHighlightVisualMetrics(
+          h.radiusTiles,
+          altitudeRadius,
+          Boolean(h.pinned),
+          timeSec,
+          CAPYTORIO_TILE_SIZE,
+          m
+        );
+        if (!m.visible) break;
         const wx = capytorioGridToWorldX(h.gx);
         const wz = capytorioGridToWorldZ(h.gz);
-        const ringRadiusM =
-          Math.max(2.2, Math.max(h.radiusTiles, 1.4) * CAPYTORIO_TILE_SIZE * 0.78) *
-          pulse *
-          Math.max(1.0, altScale * 0.65);
-        _dummy.position.set(wx, 0.35 + altScale * 0.25, wz);
-        _dummy.rotation.set(0, 0, 0);
-        _dummy.scale.set(ringRadiusM, 1, ringRadiusM);
-        _dummy.updateMatrix();
-        this.mapSearchRingInstanced.setMatrixAt(i, _dummy.matrix);
         _color.setHex(h.colorHex || 0x38bdf8);
-        this.mapSearchRingInstanced.setColorAt(i, _color);
 
-        const beaconH = (h.pinned ? 14 : 9) * altScale;
-        const beaconW = (h.pinned ? 1.25 : 0.85) * Math.max(1.0, altScale * 0.7);
-        _dummy.position.set(wx, 0.2, wz);
+        // Dark obsidian contrast halo framing both outer and inner ring edges
+        _dummy.position.set(wx, m.elevationYM - 0.02, wz);
         _dummy.rotation.set(0, 0, 0);
-        _dummy.scale.set(beaconW, beaconH, beaconW);
+        _dummy.scale.set(m.haloRadiusM, 1, m.haloRadiusM);
         _dummy.updateMatrix();
-        this.mapSearchBeaconInstanced.setMatrixAt(i, _dummy.matrix);
-        this.mapSearchBeaconInstanced.setColorAt(i, _color);
+        this.mapSearchHaloInstanced.setMatrixAt(searchCount, _dummy.matrix);
+
+        // Thick vivid un-tonemapped primary highlight ring
+        _dummy.position.set(wx, m.elevationYM, wz);
+        _dummy.scale.set(m.ringRadiusM, 1, m.ringRadiusM);
+        _dummy.updateMatrix();
+        this.mapSearchRingInstanced.setMatrixAt(searchCount, _dummy.matrix);
+        this.mapSearchRingInstanced.setColorAt(searchCount, _color);
+
+        // Luminous solid bullseye core dot (fades in smoothly when zooming out so 1-spot oil patches pop)
+        if (m.coreRadiusM > 0.01) {
+          _dummy.position.set(wx, m.elevationYM + 0.02, wz);
+          _dummy.scale.set(m.coreRadiusM, 1, m.coreRadiusM);
+          _dummy.updateMatrix();
+          this.mapSearchCoreInstanced.setMatrixAt(coreCount, _dummy.matrix);
+          this.mapSearchCoreColorScratch
+            .copy(_color)
+            .lerp(this.mapSearchWhiteColor, h.pinned ? 0.36 : 0.24);
+          this.mapSearchCoreInstanced.setColorAt(coreCount, this.mapSearchCoreColorScratch);
+          coreCount++;
+        }
+
+        // 3D vertical light beacon pillar for oblique & mid-zoom views
+        _dummy.position.set(wx, 0.2, wz);
+        _dummy.scale.set(m.beaconWidthM, m.beaconHeightM, m.beaconWidthM);
+        _dummy.updateMatrix();
+        this.mapSearchBeaconInstanced.setMatrixAt(searchCount, _dummy.matrix);
+        this.mapSearchBeaconInstanced.setColorAt(searchCount, _color);
+        searchCount++;
       }
+      this.mapSearchHaloInstanced.count = searchCount;
       this.mapSearchRingInstanced.count = searchCount;
+      this.mapSearchCoreInstanced.count = coreCount;
       this.mapSearchBeaconInstanced.count = searchCount;
+      this.mapSearchHaloInstanced.instanceMatrix.needsUpdate = true;
       this.mapSearchRingInstanced.instanceMatrix.needsUpdate = true;
+      this.mapSearchCoreInstanced.instanceMatrix.needsUpdate = true;
       this.mapSearchBeaconInstanced.instanceMatrix.needsUpdate = true;
       if (this.mapSearchRingInstanced.instanceColor) {
         this.mapSearchRingInstanced.instanceColor.needsUpdate = true;
+      }
+      if (this.mapSearchCoreInstanced.instanceColor) {
+        this.mapSearchCoreInstanced.instanceColor.needsUpdate = true;
       }
       if (this.mapSearchBeaconInstanced.instanceColor) {
         this.mapSearchBeaconInstanced.instanceColor.needsUpdate = true;
