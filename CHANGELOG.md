@@ -1,6 +1,6 @@
 # Changelog
 
-## [1.132.3] - 2026-12-14 ([#PENDING](https://github.com/shthed/capygame/pull/PENDING))
+## [1.132.3] - 2026-12-14 ([#227](https://github.com/shthed/capygame/pull/227))
 
 - **12x Faster Distant Crude Oil & Resource Scanning:** Upgraded the planetary terrain generator so distant **Crude Oil** and resource-field searches probe only the requested resource layer per chunk instead of computing every terrain and elevation layer—dramatically cutting autopilot startup pauses on island, rail-world, and far-oil map seeds while staying 100% seed-exact (see the [Capytorio Reference](./CAPYTORIO.md)). *(Est. ~1.5d by hand / ~25m AI)*
 - **Faster Starter Factory Planning:** Cached validated Iron mining-to-smelting routes across Copper site evaluations during **Starter Factory** layout planning, cutting multi-seed planning time roughly in half with zero change to factory quality. *(Est. ~1d by hand / ~20m AI)*
