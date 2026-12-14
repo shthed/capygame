@@ -1079,6 +1079,29 @@ export function isUfoHighEnoughForOrbit(
 }
 
 /**
+ * Computes velocity-reactive dynamic camera FOV boost (degrees, `0..5.4°`) for grounded
+ * 3rd-person traversal.
+ *
+ * Returns strictly `0` whenever `suppressDynamicFov` is true (UFO air flight, UFO takeoff /
+ * touchdown cinematics, Capytorio oblique tactical/map view, or Anatomy Explorer) so
+ * high-speed flight deceleration across the teleport filter threshold (`42 m/s`) or oblique
+ * map traversal never bounces the camera projection in and out on start/stop.
+ */
+export function computeVelocityDynamicFovBoostDeg(
+  planarSpeedMps: number,
+  verticalSpeedMps: number,
+  suppressDynamicFov: boolean
+): number {
+  if (suppressDynamicFov) return 0;
+  const safePlanar = Number.isFinite(planarSpeedMps) && planarSpeedMps > 0 ? planarSpeedMps : 0;
+  const safeVert = Number.isFinite(verticalSpeedMps) ? verticalSpeedMps : 0;
+  const totalSpeed = Math.hypot(safePlanar, safeVert * 0.55);
+  const rawBoost = (totalSpeed - 3.5) * 0.42;
+  if (rawBoost <= 0) return 0;
+  return rawBoost >= 5.4 ? 5.4 : rawBoost;
+}
+
+/**
  * Advances local-air UFO flight kinematics in-place with zero heap allocations.
  */
 export function stepAirFlightKinematics(

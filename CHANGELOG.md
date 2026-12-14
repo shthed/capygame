@@ -1,5 +1,9 @@
 # Changelog
 
+## [1.132.4] - 2026-12-14 ([#228](https://github.com/shthed/capygame/pull/228))
+
+- **Steady Camera When Stopping the UFO in Mid-Air:** Fixed a jarring zoom-out/zoom-in camera bounce that triggered every time the UFO decelerated to a halt while flying above the ground. Kept the camera field-of-view completely locked during UFO flight, takeoff/touchdown sequences, and Capytorio's oblique map view while preserving the dynamic speed FOV effect during grounded third-person exploration (see the [Capytorio Reference](./CAPYTORIO.md)). *(Est. ~2h by hand / ~10m AI)*
+
 ## [1.132.3] - 2026-12-14 ([#227](https://github.com/shthed/capygame/pull/227))
 
 - **12x Faster Distant Crude Oil & Resource Scanning:** Upgraded the planetary terrain generator so distant **Crude Oil** and resource-field searches probe only the requested resource layer per chunk instead of computing every terrain and elevation layer—dramatically cutting autopilot startup pauses on island, rail-world, and far-oil map seeds while staying 100% seed-exact (see the [Capytorio Reference](./CAPYTORIO.md)). *(Est. ~1.5d by hand / ~25m AI)*

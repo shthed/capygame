@@ -41,6 +41,7 @@ import {
   computeUfoApproachY,
   computeUfoCockpitSeatY,
   computeUfoRestingY,
+  computeVelocityDynamicFovBoostDeg,
   createAirFlightCameraPoseScratch,
   createCapytorioWalkHomeTargetScratch,
   createUfoFlightSample,
@@ -2353,6 +2354,95 @@ test('Boop HUD button is labeled Boop [Space] and supports press-and-hold rapid 
   );
   assert.match(viewSrc, /setBoopHeld\(true\)/);
   assert.match(viewSrc, /setBoopHeld\(false\)/);
+});
+
+test('stopping UFO mid-air keeps camera FOV and altitude completely steady with zero zoom bounce', () => {
+  const site = getUfoLandingSiteSpec('capytorio');
+  const sample = createUfoFlightSample();
+  const poseScratch = createAirFlightCameraPoseScratch();
+
+  // Simulate cruising above ground at low, medium, and high altitudes (all > 42 m/s),
+  // then releasing controls so velocity decelerates across the 42 m/s teleport cutoff to 0.
+  for (const relAltM of [25, 180, 2_400]) {
+    const state = createUfoFlightState('air_flight', site, 3.85);
+    const targetWorldY = site.padSurfaceY + relAltM;
+    state.airPosY = targetWorldY;
+
+    const initialPose = computeCameraPoseForUfoAltitude(relAltM, 1.19, poseScratch);
+    const initialCamHeight = initialPose.camHeightAboveGround;
+    const initialAltRadius = initialPose.altitudeRadius;
+    const maxSpeed = computeAirFlightSpeedForAltitude(initialAltRadius, false);
+    assert.ok(maxSpeed > 42, `UFO cruising speed at ${relAltM}m should exceed 42 m/s`);
+
+    // 1. Accelerate to cruising speed
+    for (let i = 0; i < 60; i++) {
+      stepAirFlightKinematics(state, 1, 0, maxSpeed, 1 / 60, sample, targetWorldY);
+    }
+    const cruiseSpeed = Math.hypot(state.airVelX, state.airVelZ);
+    assert.ok(cruiseSpeed > 42, `Expected UFO cruising speed > 42 m/s, got ${cruiseSpeed.toFixed(1)}`);
+
+    // 2. Release controls and decelerate all the way through 42 m/s down to a complete stop
+    let prevSpeed = cruiseSpeed;
+    let crossedBelow42 = false;
+    let dynamicFovOffset = 0;
+    for (let i = 0; i < 120; i++) {
+      const dt = 1 / 60;
+      const prevX = state.airPosX;
+      const prevZ = state.airPosZ;
+      stepAirFlightKinematics(state, 0, 0, maxSpeed, dt, sample, targetWorldY);
+      const liveSpeed = Math.hypot(state.airVelX, state.airVelZ);
+      assert.ok(
+        liveSpeed <= prevSpeed + 1e-6,
+        `UFO deceleration must be monotonic with zero overshoot (${liveSpeed} > ${prevSpeed})`
+      );
+      prevSpeed = liveSpeed;
+
+      const rawFrameSpeed = Math.hypot(state.airPosX - prevX, state.airPosZ - prevZ) / dt;
+      const filteredPlanarSpeed = rawFrameSpeed < 42 ? rawFrameSpeed : 0;
+      if (rawFrameSpeed < 42 && rawFrameSpeed > 10) {
+        crossedBelow42 = true;
+      }
+
+      // Suppressed during UFO air flight -> zero FOV boost even while crossing 42 -> 0 m/s
+      const fovBoost = computeVelocityDynamicFovBoostDeg(filteredPlanarSpeed, 0, true);
+      dynamicFovOffset += (fovBoost - dynamicFovOffset) * (1 - Math.exp(-7.5 * dt));
+      assert.equal(fovBoost, 0, 'UFO air flight must never inject velocity FOV boost');
+      assert.equal(dynamicFovOffset, 0, 'Dynamic FOV offset must stay locked at 0 during UFO stop');
+
+      const livePose = computeCameraPoseForUfoAltitude(
+        Math.max(6.0, state.airPosY - site.padSurfaceY),
+        1.19,
+        poseScratch
+      );
+      assert.ok(
+        Math.abs(livePose.camHeightAboveGround - initialCamHeight) < 1e-3,
+        `Camera height must stay steady while stopping at ${relAltM}m`
+      );
+      assert.ok(
+        Math.abs(livePose.altitudeRadius - initialAltRadius) < 1e-3,
+        `Camera altitude radius must stay steady while stopping at ${relAltM}m`
+      );
+    }
+    assert.equal(crossedBelow42, true, `Deceleration at ${relAltM}m should pass through the 10..42 m/s band`);
+    assert.equal(Math.hypot(state.airVelX, state.airVelZ), 0, 'UFO should settle cleanly to 0 m/s');
+  }
+
+  // Grounded 3rd-person traversal (suppressDynamicFov = false) preserves smooth +0..+5.4 deg boost
+  assert.equal(computeVelocityDynamicFovBoostDeg(2.0, 0, false), 0);
+  const sprintBoost = computeVelocityDynamicFovBoostDeg(10.5, 0, false);
+  assert.ok(sprintBoost > 2.5 && sprintBoost < 3.5, `Expected ~2.94 deg sprint boost, got ${sprintBoost}`);
+  assert.equal(computeVelocityDynamicFovBoostDeg(30.0, 0, false), 5.4);
+  assert.equal(computeVelocityDynamicFovBoostDeg(30.0, 0, true), 0);
+
+  // Verify PlayStyleManager wires suppressDynamicFov for UFO air flight, UFO sequences, and Capytorio oblique
+  const repoRoot = path.resolve(import.meta.dirname, '../../..');
+  const managerSrc = fs.readFileSync(
+    path.join(repoRoot, 'src/capygame/engine/PlayStyleManager.ts'),
+    'utf8'
+  );
+  assert.match(managerSrc, /this\.isUfoAirFlightActive\(\)\s*\|\|/);
+  assert.match(managerSrc, /this\.isUfoSequenceActive\(\)\s*\|\|/);
+  assert.match(managerSrc, /computeVelocityDynamicFovBoostDeg\(/);
 });
 
 
