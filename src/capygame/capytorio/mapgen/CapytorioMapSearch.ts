@@ -109,6 +109,7 @@ export interface CapytorioMapSearchResponse {
   autoExpanded?: boolean;
   clampedToLimit?: boolean;
   pendingScanChunks?: number;
+  totalScanChunks?: number;
   backgroundWorkerActive?: boolean;
   stoppedReason?: CapytorioMapSearchStopReason;
   missingChunkCoords?: number[];
@@ -160,7 +161,7 @@ export interface CapytorioMapSearchOptions {
   clampedToLimit?: boolean;
   maxNewChunksPerScan?: number;
   maxResults?: number;
-  /** When true, stops dispatching additional outer chunks because the search time budget elapsed. */
+  /** Optional override to stop dispatching additional outer chunks early. */
   timeBudgetExceeded?: boolean;
   /** Optional injected tile list for deterministic unit testing without full mapgen scanning. */
   overrideScannedTiles?: ReadonlyArray<CapytorioScannedResourceTile>;
@@ -168,8 +169,8 @@ export interface CapytorioMapSearchOptions {
 
 export const CAPYTORIO_MAP_SEARCH_MAX_HIGHLIGHTS = 128;
 export const CAPYTORIO_MAP_SEARCH_MAX_ALTITUDE_M = 36_000;
-export const CAPYTORIO_MAP_SEARCH_MAX_AUTO_EXTENT_TILES = 4_096;
-export const CAPYTORIO_MAP_SEARCH_MAX_SCAN_CHUNKS = 24_576;
+export const CAPYTORIO_MAP_SEARCH_MAX_AUTO_EXTENT_TILES = 6_144;
+export const CAPYTORIO_MAP_SEARCH_MAX_SCAN_CHUNKS = 49_152;
 export const CAPYTORIO_MAP_SEARCH_MAX_SCAN_MS = 5_000;
 
 export interface CapytorioVisibleMapSearchBounds {
@@ -188,9 +189,9 @@ export interface CapytorioMapSearchViewportInfo extends CapytorioVisibleMapSearc
 /**
  * Computes the rectangular map search half-extents (in grid tiles) required to cover the entire
  * visible camera frustum on the ground plane, never shrinking below `minRadiusTiles`.
- * Always covers the visible map extents up to orbital overview handoff; actual background scan
- * termination is governed cleanly by result count (`CAPYTORIO_MAP_SEARCH_MAX_HIGHLIGHTS`) and
- * elapsed time budget (`CAPYTORIO_MAP_SEARCH_MAX_SCAN_MS`).
+ * Always covers the visible map extents up to orbital overview handoff; background scanning
+ * runs until the entire visible map has been searched or `CAPYTORIO_MAP_SEARCH_MAX_HIGHLIGHTS`
+ * matches have been found.
  */
 export function computeVisibleMapSearchBounds(
   altitudeRadius: number,
@@ -234,8 +235,8 @@ export function computeVisibleMapSearchBounds(
   const chunksZ = Math.ceil((halfZ * 2) / 32) + 1;
   if (chunksX * chunksZ > CAPYTORIO_MAP_SEARCH_MAX_SCAN_CHUNKS) {
     const scale = Math.sqrt(CAPYTORIO_MAP_SEARCH_MAX_SCAN_CHUNKS / (chunksX * chunksZ));
-    halfX = Math.max(safeMinR, Math.floor(halfX * scale));
-    halfZ = Math.max(safeMinR, Math.floor(halfZ * scale));
+    halfX = Math.max(safeMinR, Math.floor(halfX * scale) - 16);
+    halfZ = Math.max(safeMinR, Math.floor(halfZ * scale) - 16);
     clampedToLimit = true;
   }
 
@@ -628,6 +629,7 @@ export function searchCapytorioMap(
 
   const isSpacePlatform = engine.surfaceId.startsWith('space_platform');
   let pendingScanChunks = 0;
+  let totalScanChunks = 0;
   let missingChunkCoords: number[] = [];
   let scannedTiles: ReadonlyArray<CapytorioScannedResourceTile>;
   if (isSpacePlatform) {
@@ -650,6 +652,7 @@ export function searchCapytorioMap(
     );
     scannedTiles = scanRes.tiles;
     pendingScanChunks = scanRes.pendingChunks;
+    totalScanChunks = scanRes.totalChunks;
     missingChunkCoords = scanRes.missingChunkCoords;
   }
 
@@ -933,6 +936,7 @@ export function searchCapytorioMap(
     autoExpanded: Boolean(options.autoExpanded),
     clampedToLimit: Boolean(options.clampedToLimit),
     pendingScanChunks: stoppedReason ? 0 : pendingScanChunks,
+    totalScanChunks,
     backgroundWorkerActive: Boolean(options.maxNewChunksPerScan === 0 && workerReady),
     stoppedReason,
     missingChunkCoords: stoppedReason ? [] : missingChunkCoords,

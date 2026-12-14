@@ -15,7 +15,6 @@ import {
 } from 'lucide-react';
 import {
   CAPYTORIO_MAP_SEARCH_MAX_HIGHLIGHTS,
-  CAPYTORIO_MAP_SEARCH_MAX_SCAN_MS,
   type CapytorioMapSearchCategory,
   type CapytorioMapSearchHighlight,
   type CapytorioMapSearchPin,
@@ -110,7 +109,6 @@ export const CapytorioMapSearchPanel: React.FC<CapytorioMapSearchPanelProps> = (
   const panelBodyId = useId();
   const resultsListId = useId();
   const inputRef = useRef<HTMLInputElement | null>(null);
-  const scanSessionStartMsRef = useRef<number>(Date.now());
   const lastScannedViewportRef = useRef<{
     centerGx: number;
     centerGz: number;
@@ -153,17 +151,12 @@ export const CapytorioMapSearchPanel: React.FC<CapytorioMapSearchPanelProps> = (
   const pinnedIdSet = useMemo(() => new Set(pins.map((p) => p.id)), [pins]);
 
   const runSearch = useCallback(
-    (q: string, cat: CapytorioMapSearchCategory, resetBudget: boolean = false) => {
-      if (resetBudget) {
-        scanSessionStartMsRef.current = Date.now();
-      }
-      const elapsedMs = Date.now() - scanSessionStartMsRef.current;
+    (q: string, cat: CapytorioMapSearchCategory) => {
       const res = onSearchMap(q, {
         category: cat,
         scanRadiusTiles: 192,
         maxResults: CAPYTORIO_MAP_SEARCH_MAX_HIGHLIGHTS,
         maxNewChunksPerScan: 32,
-        timeBudgetExceeded: elapsedMs >= CAPYTORIO_MAP_SEARCH_MAX_SCAN_MS,
       });
       if (res) {
         lastScannedViewportRef.current = {
@@ -188,10 +181,10 @@ export const CapytorioMapSearchPanel: React.FC<CapytorioMapSearchPanelProps> = (
     return () => cancelAnimationFrame(raf);
   }, [open, isMinimized]);
 
-  // Re-run search with a fresh scan time budget when opened or query/category/surface changes
+  // Re-run search when opened or query/category/surface changes
   useEffect(() => {
     if (!open) return;
-    runSearch(query, category, true);
+    runSearch(query, category);
   }, [open, query, category, surfaceId, runSearch]);
 
   // Refresh results smoothly as background terrain workers deliver pre-scanned resource chunks
@@ -202,8 +195,8 @@ export const CapytorioMapSearchPanel: React.FC<CapytorioMapSearchPanelProps> = (
       if (coalesceTimer !== null) return;
       coalesceTimer = setTimeout(() => {
         coalesceTimer = null;
-        runSearch(query, category, false);
-      }, 180);
+        runSearch(query, category);
+      }, 150);
     });
     return () => {
       unsubscribe();
@@ -214,20 +207,16 @@ export const CapytorioMapSearchPanel: React.FC<CapytorioMapSearchPanelProps> = (
     };
   }, [open, onSubscribeMapSearchUpdates, query, category, runSearch]);
 
-  // Sync fallback only when terrain workers are unavailable (e.g. headless/no-Worker environments)
+  // Keep pumping outer visible chunks until the full visible map is scanned or max results are found
   useEffect(() => {
     if (!open) return;
-    if (
-      !response ||
-      response.backgroundWorkerActive ||
-      response.stoppedReason ||
-      (response.pendingScanChunks ?? 0) <= 0
-    ) {
+    if (!response || response.stoppedReason || (response.pendingScanChunks ?? 0) <= 0) {
       return;
     }
+    const delayMs = response.backgroundWorkerActive ? 900 : 48;
     const timer = setTimeout(() => {
-      runSearch(query, category, false);
-    }, 48);
+      runSearch(query, category);
+    }, delayMs);
     return () => clearTimeout(timer);
   }, [open, response, query, category, runSearch]);
 
@@ -245,7 +234,7 @@ export const CapytorioMapSearchPanel: React.FC<CapytorioMapSearchPanelProps> = (
         Math.abs(vp.halfExtentX - prev.halfExtentX) >= 48 ||
         Math.abs(vp.halfExtentZ - prev.halfExtentZ) >= 48
       ) {
-        runSearch(query, category, true);
+        runSearch(query, category);
       }
     }, 500);
     return () => clearInterval(interval);
@@ -349,7 +338,13 @@ export const CapytorioMapSearchPanel: React.FC<CapytorioMapSearchPanelProps> = (
 
   const effectiveScanRadius = response?.scanRadiusTiles ?? 192;
   const stoppedReason = response?.stoppedReason;
-  const isWarmingChunks = !stoppedReason && (response?.pendingScanChunks ?? 0) > 0;
+  const pendingScanChunks = response?.pendingScanChunks ?? 0;
+  const totalScanChunks = response?.totalScanChunks ?? 0;
+  const isWarmingChunks = !stoppedReason && pendingScanChunks > 0;
+  const scanProgressPct =
+    isWarmingChunks && totalScanChunks > 0
+      ? Math.max(0, Math.min(99, Math.round(((totalScanChunks - pendingScanChunks) / totalScanChunks) * 100)))
+      : null;
 
   return (
     <>
@@ -650,7 +645,9 @@ export const CapytorioMapSearchPanel: React.FC<CapytorioMapSearchPanelProps> = (
                 {response
                   ? `${response.totalMatched} match${response.totalMatched === 1 ? '' : 'es'}${
                       isWarmingChunks
-                        ? ' · scanning...'
+                        ? scanProgressPct !== null
+                          ? ` · scanning ${scanProgressPct}%...`
+                          : ' · scanning...'
                         : stoppedReason === 'result_limit'
                           ? ' · max results'
                           : stoppedReason === 'time_limit'
