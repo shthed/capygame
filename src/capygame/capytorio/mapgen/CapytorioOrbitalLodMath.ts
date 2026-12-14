@@ -4,15 +4,16 @@
  */
 
 import type { CapytorioItemId, CapytorioMachineType } from '../core/CapytorioData';
-import type { CapytorioLodSettings } from '../../types';
+import type { CapytorioLodSettings, CapytorioTerrainQuality } from '../../types';
 import {
+  CAPYTORIO_CLIFF_MAX_ALTITUDE_M,
   getCapytorioLodPresetMultipliers,
   type CapytorioAdaptiveLodState,
 } from '../render/CapytorioAdaptiveLod';
 
 export interface CapytorioClipmapRingConfig {
   readonly index: number;
-  /** Factorio mapgen tile step per texel (1 = 1 tile/px, 4 = 4 tiles/px, ..., 256 = 256 tiles/px) */
+  /** Factorio mapgen tile step per texel (strict 2x dyadic ladder: 1, 2, 4, 8, 16, 32, 64, 128, 256, 512) */
   readonly scale: number;
   /** Texture width & height in texels (power-of-two for hardware mipmaps) */
   readonly texSize: number;
@@ -28,83 +29,280 @@ export interface CapytorioClipmapRingConfig {
   readonly maxAltitudeM: number;
 }
 
+export type ResolvedCapytorioTerrainQuality = 'standard' | 'ultra';
+
+export interface CapytorioTerrainHardwareCaps {
+  readonly isSoftwareGl?: boolean;
+  readonly maxTextureSize?: number;
+  readonly hardwareConcurrency?: number;
+  readonly deviceMemoryGb?: number | null;
+  readonly isMobileDevice?: boolean;
+}
+
 export const CAPYTORIO_CLIPMAP_TEX_SIZE = 512;
+export const CAPYTORIO_CLIPMAP_ULTRA_TEX_SIZE = 1024;
 export const CAPYTORIO_CLIPMAP_ORBITAL_TEX_SIZE = 256;
 export const CAPYTORIO_TILE_METERS = 2.5;
 
+/**
+ * Strict 2x dyadic 10-ring planetary clipmap ladder (`standard` 512x512 inner rings).
+ * Eliminates all 4x sharpness cliffs from ground level through high orbit while keeping
+ * outermost Ring 9 locked to the exact 327.68 km (131,072-tile) orbital globe projection.
+ */
 export const CAPYTORIO_CLIPMAP_RINGS: readonly CapytorioClipmapRingConfig[] = [
   {
     index: 0,
     scale: 1,
     texSize: CAPYTORIO_CLIPMAP_TEX_SIZE,
-    worldSpanMeters: CAPYTORIO_CLIPMAP_TEX_SIZE * 1 * CAPYTORIO_TILE_METERS, // 1.28 km (exact 1 tile/px)
-    yOffset: -2.45,
-    renderOrder: -11,
+    worldSpanMeters: CAPYTORIO_CLIPMAP_TEX_SIZE * 1 * CAPYTORIO_TILE_METERS, // 1.28 km (2.5 m/texel)
+    yOffset: -2.42,
+    renderOrder: -10,
     minAltitudeM: 0,
-    maxAltitudeM: 760,
+    maxAltitudeM: 1_450,
   },
   {
     index: 1,
     scale: 2,
     texSize: CAPYTORIO_CLIPMAP_TEX_SIZE,
-    worldSpanMeters: CAPYTORIO_CLIPMAP_TEX_SIZE * 2 * CAPYTORIO_TILE_METERS, // 2.56 km (exact 2 tiles/px)
-    yOffset: -2.55,
-    renderOrder: -12,
+    worldSpanMeters: CAPYTORIO_CLIPMAP_TEX_SIZE * 2 * CAPYTORIO_TILE_METERS, // 2.56 km (5.0 m/texel)
+    yOffset: -2.50,
+    renderOrder: -11,
     minAltitudeM: 0,
-    maxAltitudeM: 1_900,
+    maxAltitudeM: 2_900,
   },
   {
     index: 2,
-    scale: 8,
+    scale: 4,
     texSize: CAPYTORIO_CLIPMAP_TEX_SIZE,
-    worldSpanMeters: CAPYTORIO_CLIPMAP_TEX_SIZE * 8 * CAPYTORIO_TILE_METERS, // 10.24 km (exact 8 tiles/px)
-    yOffset: -2.68,
-    renderOrder: -13,
-    minAltitudeM: 220,
-    maxAltitudeM: 8_200,
+    worldSpanMeters: CAPYTORIO_CLIPMAP_TEX_SIZE * 4 * CAPYTORIO_TILE_METERS, // 5.12 km (10.0 m/texel)
+    yOffset: -2.58,
+    renderOrder: -12,
+    minAltitudeM: 160,
+    maxAltitudeM: 5_800,
   },
   {
     index: 3,
-    scale: 32,
+    scale: 8,
     texSize: CAPYTORIO_CLIPMAP_TEX_SIZE,
-    worldSpanMeters: CAPYTORIO_CLIPMAP_TEX_SIZE * 32 * CAPYTORIO_TILE_METERS, // 40.96 km (exact 32 tiles/px)
-    yOffset: -2.84,
-    renderOrder: -14,
-    minAltitudeM: 1_100,
-    maxAltitudeM: 36_000,
+    worldSpanMeters: CAPYTORIO_CLIPMAP_TEX_SIZE * 8 * CAPYTORIO_TILE_METERS, // 10.24 km (20.0 m/texel)
+    yOffset: -2.66,
+    renderOrder: -13,
+    minAltitudeM: 380,
+    maxAltitudeM: 11_600,
   },
   {
     index: 4,
-    scale: 128,
+    scale: 16,
     texSize: CAPYTORIO_CLIPMAP_TEX_SIZE,
-    worldSpanMeters: CAPYTORIO_CLIPMAP_TEX_SIZE * 128 * CAPYTORIO_TILE_METERS, // 163.84 km
-    yOffset: -3.02,
-    renderOrder: -15,
-    minAltitudeM: 4_800,
-    maxAltitudeM: 260_000,
+    worldSpanMeters: CAPYTORIO_CLIPMAP_TEX_SIZE * 16 * CAPYTORIO_TILE_METERS, // 20.48 km (40.0 m/texel)
+    yOffset: -2.74,
+    renderOrder: -14,
+    minAltitudeM: 900,
+    maxAltitudeM: 24_000,
   },
   {
     index: 5,
+    scale: 32,
+    texSize: CAPYTORIO_CLIPMAP_TEX_SIZE,
+    worldSpanMeters: CAPYTORIO_CLIPMAP_TEX_SIZE * 32 * CAPYTORIO_TILE_METERS, // 40.96 km (80.0 m/texel)
+    yOffset: -2.82,
+    renderOrder: -15,
+    minAltitudeM: 2_200,
+    maxAltitudeM: 52_000,
+  },
+  {
+    index: 6,
+    scale: 64,
+    texSize: CAPYTORIO_CLIPMAP_TEX_SIZE,
+    worldSpanMeters: CAPYTORIO_CLIPMAP_TEX_SIZE * 64 * CAPYTORIO_TILE_METERS, // 81.92 km
+    yOffset: -2.90,
+    renderOrder: -16,
+    minAltitudeM: 5_000,
+    maxAltitudeM: 110_000,
+  },
+  {
+    index: 7,
+    scale: 128,
+    texSize: CAPYTORIO_CLIPMAP_TEX_SIZE,
+    worldSpanMeters: CAPYTORIO_CLIPMAP_TEX_SIZE * 128 * CAPYTORIO_TILE_METERS, // 163.84 km
+    yOffset: -2.98,
+    renderOrder: -17,
+    minAltitudeM: 10_000,
+    maxAltitudeM: 220_000,
+  },
+  {
+    index: 8,
+    scale: 256,
+    texSize: CAPYTORIO_CLIPMAP_TEX_SIZE,
+    worldSpanMeters: CAPYTORIO_CLIPMAP_TEX_SIZE * 256 * CAPYTORIO_TILE_METERS, // 327.68 km
+    yOffset: -3.07,
+    renderOrder: -18,
+    minAltitudeM: 18_000,
+    maxAltitudeM: 420_000,
+  },
+  {
+    index: 9,
     scale: 512,
     texSize: CAPYTORIO_CLIPMAP_ORBITAL_TEX_SIZE,
     worldSpanMeters: CAPYTORIO_CLIPMAP_ORBITAL_TEX_SIZE * 512 * CAPYTORIO_TILE_METERS, // 327.68 km
-    yOffset: -3.24,
-    renderOrder: -16,
-    minAltitudeM: 8_000,
+    yOffset: -3.18,
+    renderOrder: -19,
+    minAltitudeM: 24_000,
     maxAltitudeM: 760_000,
   },
 ];
+
+/**
+ * Hardware-accelerated `ultra` 10-ring clipmap ladder upgrading Rings 0..3 to 1024x1024 textures.
+ * Ring 0 spans 2.56 km at native 1 tile/texel (2.5 m/px), keeping 1.7 km macro zoom 100% razor-sharp
+ * with seamless 2x dyadic handoffs all the way to 327.68 km orbit.
+ */
+export const CAPYTORIO_CLIPMAP_RINGS_ULTRA: readonly CapytorioClipmapRingConfig[] = [
+  {
+    index: 0,
+    scale: 1,
+    texSize: CAPYTORIO_CLIPMAP_ULTRA_TEX_SIZE,
+    worldSpanMeters: CAPYTORIO_CLIPMAP_ULTRA_TEX_SIZE * 1 * CAPYTORIO_TILE_METERS, // 2.56 km (2.5 m/texel)
+    yOffset: -2.42,
+    renderOrder: -10,
+    minAltitudeM: 0,
+    maxAltitudeM: 2_900,
+  },
+  {
+    index: 1,
+    scale: 2,
+    texSize: CAPYTORIO_CLIPMAP_ULTRA_TEX_SIZE,
+    worldSpanMeters: CAPYTORIO_CLIPMAP_ULTRA_TEX_SIZE * 2 * CAPYTORIO_TILE_METERS, // 5.12 km (5.0 m/texel)
+    yOffset: -2.50,
+    renderOrder: -11,
+    minAltitudeM: 0,
+    maxAltitudeM: 5_800,
+  },
+  {
+    index: 2,
+    scale: 4,
+    texSize: CAPYTORIO_CLIPMAP_ULTRA_TEX_SIZE,
+    worldSpanMeters: CAPYTORIO_CLIPMAP_ULTRA_TEX_SIZE * 4 * CAPYTORIO_TILE_METERS, // 10.24 km (10.0 m/texel)
+    yOffset: -2.58,
+    renderOrder: -12,
+    minAltitudeM: 320,
+    maxAltitudeM: 11_600,
+  },
+  {
+    index: 3,
+    scale: 8,
+    texSize: CAPYTORIO_CLIPMAP_ULTRA_TEX_SIZE,
+    worldSpanMeters: CAPYTORIO_CLIPMAP_ULTRA_TEX_SIZE * 8 * CAPYTORIO_TILE_METERS, // 20.48 km (20.0 m/texel)
+    yOffset: -2.66,
+    renderOrder: -13,
+    minAltitudeM: 760,
+    maxAltitudeM: 23_200,
+  },
+  {
+    index: 4,
+    scale: 16,
+    texSize: CAPYTORIO_CLIPMAP_TEX_SIZE,
+    worldSpanMeters: CAPYTORIO_CLIPMAP_TEX_SIZE * 16 * CAPYTORIO_TILE_METERS, // 20.48 km (40.0 m/texel)
+    yOffset: -2.74,
+    renderOrder: -14,
+    minAltitudeM: 1_600,
+    maxAltitudeM: 28_000,
+  },
+  CAPYTORIO_CLIPMAP_RINGS[5],
+  CAPYTORIO_CLIPMAP_RINGS[6],
+  CAPYTORIO_CLIPMAP_RINGS[7],
+  CAPYTORIO_CLIPMAP_RINGS[8],
+  CAPYTORIO_CLIPMAP_RINGS[9],
+];
+
+export function resolveCapytorioClipmapRings(
+  mode: ResolvedCapytorioTerrainQuality
+): readonly CapytorioClipmapRingConfig[] {
+  return mode === 'ultra' ? CAPYTORIO_CLIPMAP_RINGS_ULTRA : CAPYTORIO_CLIPMAP_RINGS;
+}
+
+/**
+ * Resolves the active terrain clipmap resolution tier (`standard` 512px vs `ultra` 1024px inner rings)
+ * from the user's setting and detected hardware capabilities.
+ */
+export function resolveEffectiveCapytorioTerrainQuality(
+  setting: CapytorioTerrainQuality | undefined,
+  hw?: CapytorioTerrainHardwareCaps
+): ResolvedCapytorioTerrainQuality {
+  if (setting === 'ultra') return 'ultra';
+  if (setting === 'standard') return 'standard';
+  const isSoftware = hw?.isSoftwareGl === true;
+  if (isSoftware) return 'standard';
+  const maxTex = hw?.maxTextureSize ?? 4096;
+  if (maxTex < 4096) return 'standard';
+  const cores = hw?.hardwareConcurrency ?? 4;
+  if (cores < 4) return 'standard';
+  const memGb = hw?.deviceMemoryGb;
+  if (typeof memGb === 'number' && Number.isFinite(memGb) && memGb < 6) {
+    return 'standard';
+  }
+  if (hw?.isMobileDevice && (typeof memGb !== 'number' || memGb < 6)) {
+    return 'standard';
+  }
+  return 'ultra';
+}
+
+/**
+ * Computes the largest concentric UV radial distance `[0..1]` from ring center strictly contained
+ * inside completely baked chunks, inset by `mipSafetyTexels` so hardware bilinear & mipmap taps
+ * NEVER sample an adjacent unbaked chunk border (zero rectangular outlines or black-RGB bleed).
+ * Zero heap allocations.
+ */
+export function computeContiguousBakedRadiusUv(
+  chunkBaked: Uint8Array,
+  chunksPerAxis: number,
+  texSize: number,
+  mipSafetyTexels: number = 4.0
+): number {
+  const n = chunksPerAxis | 0;
+  if (n <= 0 || texSize <= 0) return 0;
+  const invHalfN = 2.0 / n;
+  let minUnbakedDistSq = Infinity;
+  let anyUnbaked = false;
+
+  for (let sy = 0; sy < n; sy++) {
+    const y0 = sy * invHalfN - 1.0;
+    const y1 = y0 + invHalfN;
+    const cy = y0 > 0 ? y0 : y1 < 0 ? y1 : 0;
+    const cySq = cy * cy;
+    const rowOff = sy * n;
+    for (let sx = 0; sx < n; sx++) {
+      if (chunkBaked[rowOff + sx] === 1) continue;
+      anyUnbaked = true;
+      const x0 = sx * invHalfN - 1.0;
+      const x1 = x0 + invHalfN;
+      const cx = x0 > 0 ? x0 : x1 < 0 ? x1 : 0;
+      const dSq = cx * cx + cySq;
+      if (dSq < minUnbakedDistSq) {
+        minUnbakedDistSq = dSq;
+        if (dSq === 0) return 0;
+      }
+    }
+  }
+
+  if (!anyUnbaked) return 1.0;
+  const safeDist = Math.sqrt(minUnbakedDistSq);
+  const mipMarginUv = (Math.max(0, mipSafetyTexels) * 2.0) / Math.max(32, texSize);
+  const inset = safeDist - mipMarginUv;
+  return inset <= 0 ? 0 : inset >= 1 ? 1 : inset;
+}
 
 /** World heights for the two counter-drifting patchy cloud strata */
 export const CAPYTORIO_CLOUD_LOWER_Y = 3_200;
 export const CAPYTORIO_CLOUD_UPPER_Y = 9_500;
 
-/** Altitude radius (m) above which the orbital planetary globe activates underneath Ring 5 */
+/** Altitude radius (m) above which the orbital planetary globe activates underneath outermost ring */
 export const CAPYTORIO_PLANET_GLOBE_ACTIVATE_M = 32_000;
 
 export interface CapytorioAltitudeLodEvalContext {
   fovDeg?: number;
   viewportHeightPx?: number;
+  devicePixelRatio?: number;
   lodSettings?: CapytorioLodSettings;
   adaptiveLod?: CapytorioAdaptiveLodState;
 }
@@ -157,8 +355,16 @@ export interface CapytorioAltitudeLodState {
   showDetailedTrees: boolean;
   /** True while canopy-only lightweight 3D trees should render */
   showCanopyOnlyTrees: boolean;
+  /** Smooth scale taper (`1.0 -> 0.0`) for tree trunks approaching `terrainMaxAlt` */
+  treeTrunkScale: number;
+  /** Smooth scale taper (`1.0 -> 0.0`) for tree canopies approaching `canopyMaxAlt` */
+  treeCanopyScale: number;
   /** True while 3D ore crystal shards should render (plates remain visible longer) */
   showOreCrystals: boolean;
+  /** Smooth scale taper (`1.0 -> 0.0`) for 3D ore crystal height approaching cutoff */
+  oreCrystalScale: number;
+  /** Smooth height taper (`1.0 -> 0.0`) for 3D cliff faces sinking into baked clipmap contours */
+  cliffHeightScale: number;
   /** True while 3D tree shadows should be cast */
   showTreeShadows: boolean;
   /** True while 3D tree citrus fruits should render */
@@ -205,7 +411,11 @@ export function createCapytorioAltitudeLodState(): CapytorioAltitudeLodState {
     showFlyingBots: true,
     showDetailedTrees: true,
     showCanopyOnlyTrees: false,
+    treeTrunkScale: 1,
+    treeCanopyScale: 1,
     showOreCrystals: true,
+    oreCrystalScale: 1,
+    cliffHeightScale: 1,
     showTreeShadows: true,
     showTreeFruits: true,
     maxTerrainPropAltitudeM: 2400,
@@ -238,11 +448,13 @@ function smoothstep(edge0: number, edge1: number, x: number): number {
  */
 export function computeProjectionPixelsPerMeterAt1m(
   fovDeg: number = 58,
-  viewportHeightPx: number = 1080
+  viewportHeightPx: number = 1080,
+  devicePixelRatio: number = 1
 ): number {
   const safeFov = Number.isFinite(fovDeg) ? clampRange(fovDeg, 25, 110) : 58;
+  const safeDpr = Number.isFinite(devicePixelRatio) ? clampRange(devicePixelRatio, 1, 2.0) : 1;
   const safeHeight = Number.isFinite(viewportHeightPx)
-    ? clampRange(viewportHeightPx, 360, 4320)
+    ? clampRange(viewportHeightPx * safeDpr, 360, 4320)
     : 1080;
   const halfFovRad = (safeFov * Math.PI) / 360;
   return safeHeight / (2 * Math.tan(halfFovRad));
@@ -250,7 +462,7 @@ export function computeProjectionPixelsPerMeterAt1m(
 
 /**
  * Evaluates all Capytorio continuous altitude tiers, screen-pixel detail ceilings, clipmap opacity,
- * and Rayleigh aerial haze in-place with zero heap allocations.
+ * smooth 3D prop/cliff scale tapers, and Rayleigh aerial haze in-place with zero heap allocations.
  */
 export function evaluateCapytorioAltitudeLod(
   altitudeRadius: number,
@@ -261,10 +473,17 @@ export function evaluateCapytorioAltitudeLod(
   const logAlt = Math.log10(alt);
   out.logAlt = logAlt;
 
-  const projK = computeProjectionPixelsPerMeterAt1m(ctx?.fovDeg, ctx?.viewportHeightPx);
   const lodSettings = ctx?.lodSettings;
   const adaptive = ctx?.adaptiveLod;
   const presetMult = getCapytorioLodPresetMultipliers(lodSettings?.preset);
+  const useHiDpiProj =
+    lodSettings?.preset !== 'classic' && lodSettings?.preset !== 'balanced';
+  const effectiveDpr = useHiDpiProj && ctx?.devicePixelRatio ? ctx.devicePixelRatio : 1;
+  const projK = computeProjectionPixelsPerMeterAt1m(
+    ctx?.fovDeg,
+    ctx?.viewportHeightPx,
+    effectiveDpr
+  );
 
   const terrainGovScale = adaptive ? adaptive.terrainDetailScale : 1.0;
   const wiresGovScale = adaptive ? adaptive.wiresPipesScale : 1.0;
@@ -309,12 +528,14 @@ export function evaluateCapytorioAltitudeLod(
   // waterDeck MUST reach alpha 0 strictly before groundDeck disables depthWrite (groundDeckAlpha < 1),
   // preventing dry-land tucked water vertices (-8 m) from ever depth-bleeding blue across continents!
   const groundFadeEnd = clampRange(terrainMaxAlt * 0.78, 340, 1_400);
-  const groundFadeStart = Math.max(185, groundFadeEnd * 0.62);
+  const groundFadeStart = Math.max(185, groundFadeEnd * 0.58);
   const waterFadeEnd = Math.max(175, groundFadeStart - 6);
-  const waterFadeStart = Math.max(125, waterFadeEnd * 0.72);
+  const waterFadeStart = Math.max(125, waterFadeEnd * 0.70);
   out.groundDeckAlpha = 1.0 - smoothstep(groundFadeStart, groundFadeEnd, alt);
   out.waterDeckAlpha = 1.0 - smoothstep(waterFadeStart, waterFadeEnd, alt);
-  out.groundDeckLodStep = alt <= Math.max(115, groundFadeStart * 0.52) ? 1 : 2;
+  // Step to 640 m lodStep=2 cleanly once camera rises past low oblique range so the north deck rim
+  // stays well above the top of tall portrait mobile screens before crossfading to Ring 0.
+  out.groundDeckLodStep = alt <= Math.max(96, groundFadeStart * 0.44) ? 1 : 2;
 
   // Full 3D machines vs single-draw-call stepped industrial silhouettes (with outer-to-inner blend band
   // so distant corner machines simplify before center machines — zero harsh whole-screen snap!)
@@ -353,11 +574,29 @@ export function evaluateCapytorioAltitudeLod(
   out.showRailsAndVehicles = alt <= dogMaxAlt;
   out.showFlyingBots = alt <= dogMaxAlt;
 
-  // 3D foliage & ore tiers (distant forests and ore fields continue seamlessly on Ring 0..4 clipmaps!)
+  // 3D foliage, ore & cliff tiers with smooth continuous scale tapers (zero 1-frame binary pops!)
   const canopyMaxAlt = clampRange(terrainMaxAlt * 2.25, 1_450, 3_600);
+  const oreCrystalMaxAlt = Math.max(340, terrainMaxAlt * 1.05);
+  const cliffMaxAlt = Math.max(CAPYTORIO_CLIFF_MAX_ALTITUDE_M, canopyMaxAlt);
   out.showDetailedTrees = alt <= terrainMaxAlt;
   out.showCanopyOnlyTrees = alt > terrainMaxAlt && alt <= canopyMaxAlt;
-  out.showOreCrystals = alt <= Math.max(340, terrainMaxAlt * 1.05);
+  out.treeTrunkScale =
+    alt <= terrainMaxAlt * 0.76
+      ? 1.0
+      : 1.0 - smoothstep(terrainMaxAlt * 0.76, terrainMaxAlt, alt);
+  out.treeCanopyScale =
+    alt <= canopyMaxAlt * 0.74
+      ? 1.0
+      : 1.0 - smoothstep(canopyMaxAlt * 0.74, canopyMaxAlt, alt);
+  out.showOreCrystals = alt <= oreCrystalMaxAlt;
+  out.oreCrystalScale =
+    alt <= oreCrystalMaxAlt * 0.76
+      ? 1.0
+      : 1.0 - smoothstep(oreCrystalMaxAlt * 0.76, oreCrystalMaxAlt, alt);
+  out.cliffHeightScale =
+    alt <= cliffMaxAlt * 0.75
+      ? 1.0
+      : 1.0 - smoothstep(cliffMaxAlt * 0.75, cliffMaxAlt, alt);
   out.showTreeShadows =
     (adaptive ? adaptive.enableTreeShadows : true) && alt <= Math.max(165, terrainMaxAlt * 0.4);
   out.showTreeFruits =
@@ -367,8 +606,8 @@ export function evaluateCapytorioAltitudeLod(
   out.maxTerrainPropAltitudeM = canopyMaxAlt;
 
   // Nested planetary clipmap stays 100% crisp up to ~63 km (logAlt 4.80), ensuring the curved planet
-  // globe underneath reaches full opacity (logAlt 4.46..4.74) before Ring 5 dissolves seamlessly into
-  // the exact 1:1 aligned curved planetary pyramid through ~290 km (logAlt 5.46)
+  // globe underneath reaches full opacity (logAlt 4.46..4.74) before outermost ring dissolves seamlessly
+  // into the exact 1:1 aligned curved planetary pyramid through ~290 km (logAlt 5.46)
   out.clipmapOpacity = 1.0 - smoothstep(4.80, 5.46, logAlt);
 
   // Soft Rayleigh daylight haze: rises gently from 420 m to ~25 km, keeping high-altitude land crisp & vivid

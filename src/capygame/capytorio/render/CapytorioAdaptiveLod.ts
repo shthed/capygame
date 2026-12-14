@@ -370,7 +370,7 @@ export function computeCapytorioVisibleTileRadius(
 
 export const CAPYTORIO_CLIFF_MAX_ALTITUDE_M = 2800;
 export const CAPYTORIO_MAX_CLIFF_HALF_EXTENT_TILES = 420;
-const CLIFF_FRUSTUM_PADDING_TILES = 16;
+const CLIFF_FRUSTUM_PADDING_TILES = 28;
 
 export interface CapytorioTileWindowBounds {
   minGx: number;
@@ -384,6 +384,12 @@ export interface CapytorioCameraQuatLike {
   readonly y: number;
   readonly z: number;
   readonly w: number;
+}
+
+export interface CapytorioVec3Like {
+  readonly x: number;
+  readonly y: number;
+  readonly z: number;
 }
 
 /**
@@ -403,7 +409,8 @@ export function computeCapytorioCliffFrustumBounds(
   fovDeg: number,
   aspect: number,
   cameraQuat: CapytorioCameraQuatLike | undefined,
-  out: CapytorioTileWindowBounds
+  out: CapytorioTileWindowBounds,
+  cameraEyePos?: CapytorioVec3Like
 ): CapytorioTileWindowBounds {
   const safeTile = tileSize > 0 ? tileSize : 2;
   const centerGx = Math.round((camTargetX - worldOriginX) / safeTile);
@@ -439,9 +446,15 @@ export function computeCapytorioCliffFrustumBounds(
     fz = -(1 - 2 * (qx * qx + qy * qy));
   }
 
-  const eyeX = camTargetX - fx * safeAlt;
-  const eyeY = Math.max(2, -fy * safeAlt);
-  const eyeZ = camTargetZ - fz * safeAlt;
+  const hasValidEye =
+    cameraEyePos !== undefined &&
+    Number.isFinite(cameraEyePos.x) &&
+    Number.isFinite(cameraEyePos.y) &&
+    Number.isFinite(cameraEyePos.z) &&
+    cameraEyePos.y > 1;
+  const eyeX = hasValidEye ? cameraEyePos.x : camTargetX - fx * safeAlt;
+  const eyeY = hasValidEye ? Math.max(2, cameraEyePos.y) : Math.max(2, -fy * safeAlt);
+  const eyeZ = hasValidEye ? cameraEyePos.z : camTargetZ - fz * safeAlt;
 
   const tanHalfV = Math.tan((safeFov * 0.5 * Math.PI) / 180);
   const tanHalfH = tanHalfV * safeAspect;

@@ -222,11 +222,14 @@ export type WeatherType = 'clear' | 'rain' | 'storm' | 'mist' | 'snow';
 
 export type CapytorioLodPreset = 'auto' | 'high' | 'balanced' | 'classic' | 'custom';
 export type CapytorioLodTargetFps = 'auto' | 30 | 45 | 60 | 90 | 120 | 144;
+export type CapytorioTerrainQuality = 'auto' | 'standard' | 'ultra';
 
 export interface CapytorioLodSettings {
   preset: CapytorioLodPreset;
   dynamicFpsScaling: boolean;
   targetFps: CapytorioLodTargetFps;
+  /** Terrain clipmap texture resolution tier (`auto` upgrades capable GPUs to 1024px inner rings). */
+  terrainQuality?: CapytorioTerrainQuality;
   /** Advanced per-category max LOD altitude ceilings in meters (`null` = Auto screen-pixel-driven). */
   maxFactoryAltitudeM: number | null;
   maxBeltsItemsAltitudeM: number | null;
@@ -238,6 +241,7 @@ export const DEFAULT_CAPYTORIO_LOD_SETTINGS: CapytorioLodSettings = {
   preset: 'auto',
   dynamicFpsScaling: true,
   targetFps: 60,
+  terrainQuality: 'auto',
   maxFactoryAltitudeM: null,
   maxBeltsItemsAltitudeM: null,
   maxSausageDogsAltitudeM: null,

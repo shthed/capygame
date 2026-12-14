@@ -45,9 +45,11 @@ import {
 } from '../ui/CapytorioWorldGenSync';
 import {
   CAPYTORIO_CLIPMAP_RINGS,
+  CAPYTORIO_CLIPMAP_RINGS_ULTRA,
   CAPYTORIO_CLOUD_LOWER_Y,
   CAPYTORIO_CLOUD_UPPER_Y,
   CAPYTORIO_PLANET_GLOBE_ACTIVATE_M,
+  computeContiguousBakedRadiusUv,
   createCapytorioAltitudeLodState,
   evaluateCapytorioAltitudeLod,
   evaluateClipmapRingAlpha,
@@ -55,6 +57,8 @@ import {
   getCapytorioMachineProxyFootprintInset,
   getCapytorioMachineProxyHeight,
   computeProjectionPixelsPerMeterAt1m,
+  resolveCapytorioClipmapRings,
+  resolveEffectiveCapytorioTerrainQuality,
 } from './CapytorioOrbitalLodMath';
 import {
   CAPYTORIO_MAX_VIEW_RADIUS_TILES,
@@ -79,6 +83,7 @@ import {
   CapytorioTerrainWorkerBridge,
   renderCapytorioPlanetPreviewRgbaAsync,
 } from './CapytorioTerrainWorkerBridge';
+import { CapytorioPlanetarySurfaceLayer } from './CapytorioPlanetarySurfaceLayer';
 import { SeamlessUniverseSimulator } from '@universe/SeamlessUniverseSimulator';
 import * as THREE from 'three';
 import { sanitizeCapytorioStateShallow } from '../CapytorioStateGuard';
@@ -997,18 +1002,18 @@ test('Multi-scale clipmap chunk baking (scales 1..256) and live factory pixel st
         `Expected stamped blue assembler pixel at (${px},${py}), got rgb(${ring0.displayPixels[pOff]},${ring0.displayPixels[pOff + 1]},${ring0.displayPixels[pOff + 2]})`
       );
 
-      // Sync at high orbit (42 km): Ring 3 & Ring 4 active with live factory still stamped
+      // Sync at high orbit (42 km): Ring 7 (scale 128, 163.84 km) active with live factory still stamped
       renderer.sync(engine, camX, camZ, 0.016, 2.0, true, 42_000);
       renderer.planetarySurfaceLayer.flushVisibleRings(engine);
-      const ring4 = renderer.planetarySurfaceLayer.getRingDebugInfo(4);
-      assert.ok(ring4 && ring4.visible, 'Ring 4 (163.84 km continent clipmap) should be active at 42 km');
-      const px4 = Math.floor((placeX - ring4.originTileX) / ring4.scale);
-      const py4 = Math.floor((placeZ - ring4.originTileZ) / ring4.scale);
-      assert.ok(px4 >= 0 && px4 < ring4.texSize && py4 >= 0 && py4 < ring4.texSize);
-      const pOff4 = (py4 * ring4.texSize + px4) * 4;
+      const ring7 = renderer.planetarySurfaceLayer.getRingDebugInfo(7);
+      assert.ok(ring7 && ring7.visible, 'Ring 7 (163.84 km continent clipmap) should be active at 42 km');
+      const px7 = Math.floor((placeX - ring7.originTileX) / ring7.scale);
+      const py7 = Math.floor((placeZ - ring7.originTileZ) / ring7.scale);
+      assert.ok(px7 >= 0 && px7 < ring7.texSize && py7 >= 0 && py7 < ring7.texSize);
+      const pOff7 = (py7 * ring7.texSize + px7) * 4;
       assert.ok(
-        ring4.displayPixels[pOff4 + 2] > ring4.displayPixels[pOff4] + 30,
-        'Live factory pixel remains unmistakably stamped even on 163.84 km orbital Ring 4'
+        ring7.displayPixels[pOff7 + 2] > ring7.displayPixels[pOff7] + 30,
+        'Live factory pixel remains unmistakably stamped even on 163.84 km orbital Ring 7'
       );
     } finally {
       renderer.dispose();
@@ -1681,12 +1686,12 @@ test('CapytorioTerrainGen: quantized cache key absorbs IEEE-754 float noise and 
 test('3-channel macro WASM kernel samples O(1) far-field terrain up to Ring 5 (327.68 km) and planetary scales', () => {
   resetActiveCapytorioMapGenToDefault();
   try {
-    // Verify 6-ring clipmap includes Ring 5 at scale 512 (327.68 km span)
-    assert.equal(CAPYTORIO_CLIPMAP_RINGS.length, 6);
-    const ring5 = CAPYTORIO_CLIPMAP_RINGS[5];
-    assert.equal(ring5.scale, 512);
-    assert.equal(ring5.worldSpanMeters, 327_680);
-    assert.equal(ring5.renderOrder, -16);
+    // Verify 10-ring strict 2x dyadic clipmap includes outermost Ring 9 at scale 512 (327.68 km span)
+    assert.equal(CAPYTORIO_CLIPMAP_RINGS.length, 10);
+    const outerRing = CAPYTORIO_CLIPMAP_RINGS[CAPYTORIO_CLIPMAP_RINGS.length - 1];
+    assert.equal(outerRing.scale, 512);
+    assert.equal(outerRing.worldSpanMeters, 327_680);
+    assert.equal(outerRing.renderOrder, -19);
 
     const cfg = getActiveCapytorioMapGen();
     // Verify far-field arbitrary scale sampling (64..16384 tiles/px = 41 km .. 10,486 km)
@@ -2085,15 +2090,72 @@ test('Off-thread gameplay chunk bake, cache injection parity, stale-revision rej
   }
 });
 
-test('Full-viewport 512x512 clipmap rings & progressive factory LOD transition math', () => {
-  // Rings 0..4 use 512x512 textures for full-viewport coverage; Ring 5 keeps 327.68 km planetary coverage
-  assert.equal(CAPYTORIO_CLIPMAP_RINGS.length, 6);
-  for (let i = 0; i <= 4; i++) {
-    assert.equal(CAPYTORIO_CLIPMAP_RINGS[i].texSize, 512, `Ring ${i} must be 512x512`);
+test('Strict 2x dyadic 10-ring clipmap ladder, Ultra 1024px mode & progressive factory LOD transition math', () => {
+  // Standard 512px: Rings 0..8 use 512x512 textures; outermost Ring 9 keeps 327.68 km orbital coverage
+  assert.equal(CAPYTORIO_CLIPMAP_RINGS.length, 10);
+  for (let i = 0; i <= 8; i++) {
+    assert.equal(CAPYTORIO_CLIPMAP_RINGS[i].texSize, 512, `Standard Ring ${i} must be 512x512`);
+    if (i > 0) {
+      assert.equal(
+        CAPYTORIO_CLIPMAP_RINGS[i].scale,
+        CAPYTORIO_CLIPMAP_RINGS[i - 1].scale * 2,
+        `Strict 2x dyadic step required at Ring ${i}`
+      );
+    }
   }
-  assert.equal(CAPYTORIO_CLIPMAP_RINGS[0].worldSpanMeters, 1_280, 'Ring 0 spans 1.28 km');
-  assert.equal(CAPYTORIO_CLIPMAP_RINGS[1].worldSpanMeters, 2_560, 'Ring 1 spans 2.56 km');
-  assert.equal(CAPYTORIO_CLIPMAP_RINGS[5].worldSpanMeters, 327_680, 'Ring 5 preserves 327.68 km coverage');
+  assert.equal(CAPYTORIO_CLIPMAP_RINGS[9].scale, 512);
+  assert.equal(CAPYTORIO_CLIPMAP_RINGS[0].worldSpanMeters, 1_280, 'Standard Ring 0 spans 1.28 km');
+  assert.equal(CAPYTORIO_CLIPMAP_RINGS[1].worldSpanMeters, 2_560, 'Standard Ring 1 spans 2.56 km');
+  assert.equal(CAPYTORIO_CLIPMAP_RINGS[2].worldSpanMeters, 5_120, 'Standard Ring 2 (scale 4) spans 5.12 km');
+  assert.equal(CAPYTORIO_CLIPMAP_RINGS[9].worldSpanMeters, 327_680, 'Ring 9 preserves 327.68 km coverage');
+
+  // Ultra 1024px: Rings 0..3 double linear resolution so Ring 0 spans 2.56 km at 1 tile/texel
+  assert.equal(CAPYTORIO_CLIPMAP_RINGS_ULTRA.length, 10);
+  assert.equal(resolveCapytorioClipmapRings('ultra'), CAPYTORIO_CLIPMAP_RINGS_ULTRA);
+  assert.equal(resolveCapytorioClipmapRings('standard'), CAPYTORIO_CLIPMAP_RINGS);
+  for (let i = 0; i <= 3; i++) {
+    assert.equal(CAPYTORIO_CLIPMAP_RINGS_ULTRA[i].texSize, 1024, `Ultra Ring ${i} must be 1024x1024`);
+  }
+  assert.equal(CAPYTORIO_CLIPMAP_RINGS_ULTRA[0].worldSpanMeters, 2_560, 'Ultra Ring 0 spans 2.56 km at 2.5 m/texel');
+  assert.equal(CAPYTORIO_CLIPMAP_RINGS_ULTRA[9].worldSpanMeters, 327_680, 'Ultra Ring 9 preserves 327.68 km coverage');
+
+  // At 1.7 km altitude: Ultra keeps Ring 0 (2.5 m/texel) at 100% alpha; Standard keeps Ring 1 (5 m/texel) & Ring 2 (10 m/texel) at 100%
+  assert.equal(evaluateClipmapRingAlpha(CAPYTORIO_CLIPMAP_RINGS_ULTRA[0], 1_700, 1.0), 1.0);
+  assert.equal(evaluateClipmapRingAlpha(CAPYTORIO_CLIPMAP_RINGS[1], 1_700, 1.0), 1.0);
+  assert.equal(evaluateClipmapRingAlpha(CAPYTORIO_CLIPMAP_RINGS[2], 1_700, 1.0), 1.0);
+
+  // Hardware-adaptive terrain quality resolver
+  assert.equal(resolveEffectiveCapytorioTerrainQuality('ultra', { isSoftwareGl: true }), 'ultra');
+  assert.equal(resolveEffectiveCapytorioTerrainQuality('standard', { hardwareConcurrency: 16 }), 'standard');
+  assert.equal(
+    resolveEffectiveCapytorioTerrainQuality('auto', {
+      isSoftwareGl: false,
+      maxTextureSize: 8192,
+      hardwareConcurrency: 8,
+      deviceMemoryGb: 8,
+      isMobileDevice: false,
+    }),
+    'ultra'
+  );
+  assert.equal(
+    resolveEffectiveCapytorioTerrainQuality('auto', {
+      isSoftwareGl: true,
+      maxTextureSize: 8192,
+      hardwareConcurrency: 8,
+      deviceMemoryGb: 8,
+    }),
+    'standard'
+  );
+  assert.equal(
+    resolveEffectiveCapytorioTerrainQuality('auto', {
+      isSoftwareGl: false,
+      maxTextureSize: 4096,
+      hardwareConcurrency: 8,
+      deviceMemoryGb: 4,
+      isMobileDevice: true,
+    }),
+    'standard'
+  );
 
   // Progressive detail transition: close altitude has Infinity; inside [0.74..1.0]*cap it shrinks smoothly; above cap it reaches 0
   const capSettings = {
@@ -2132,10 +2194,116 @@ test('Full-viewport 512x512 clipmap rings & progressive factory LOD transition m
     `Belt item scale must taper smoothly approaching item ceiling (got ${lodItemTaper.beltItemScale})`
   );
 
+  // Continuous prop & cliff scale tapers smoothly transition (0 < scale < 1) before hiding (zero 1-frame snap)
+  const terrainCapSettings = {
+    ...DEFAULT_CAPYTORIO_LOD_SETTINGS,
+    preset: 'custom' as const,
+    maxTerrainAltitudeM: 1_000,
+  };
+  const lodTrunkMid = evaluateCapytorioAltitudeLod(880, createCapytorioAltitudeLodState(), {
+    fovDeg: 58,
+    viewportHeightPx: 1080,
+    lodSettings: terrainCapSettings,
+  });
+  assert.ok(
+    lodTrunkMid.treeTrunkScale > 0 && lodTrunkMid.treeTrunkScale < 1,
+    `treeTrunkScale must taper smoothly (got ${lodTrunkMid.treeTrunkScale})`
+  );
+  const lodCliffMid = evaluateCapytorioAltitudeLod(2_450, createCapytorioAltitudeLodState(), {
+    fovDeg: 58,
+    viewportHeightPx: 1080,
+    lodSettings: terrainCapSettings,
+  });
+  assert.ok(
+    lodCliffMid.cliffHeightScale > 0 && lodCliffMid.cliffHeightScale < 1,
+    `cliffHeightScale must taper smoothly (got ${lodCliffMid.cliffHeightScale})`
+  );
+
   // Per-archetype proxy footprint insets preserve realistic inter-building gaps instead of merging into blocky walls
   assert.ok(getCapytorioMachineProxyFootprintInset('assembler', 'assembling_machine_1') <= 0.8);
   assert.ok(getCapytorioMachineProxyFootprintInset('chest', 'small_electric_pole') <= 0.35);
   assert.ok(getCapytorioMachineProxyFootprintInset('inserter', 'inserter') <= 0.45);
+});
+
+test('computeContiguousBakedRadiusUv and CapytorioPlanetarySurfaceLayer prevent rectangular outlines and black-RGB recenter bleed', () => {
+  const n = 16;
+  const texSize = 512;
+  const baked = new Uint8Array(n * n);
+  // Empty grid -> radius 0
+  assert.equal(computeContiguousBakedRadiusUv(baked, n, texSize, 4), 0);
+
+  // Bake innermost 2x2 center chunks (slots 7..8, 7..8)
+  for (let sy = 7; sy <= 8; sy++) {
+    for (let sx = 7; sx <= 8; sx++) baked[sy * n + sx] = 1;
+  }
+  const r2x2 = computeContiguousBakedRadiusUv(baked, n, texSize, 4);
+  assert.ok(r2x2 > 0.08 && r2x2 < 0.125, `2x2 center baked radius must stay strictly inset inside 0.125 (got ${r2x2})`);
+
+  // Bake 4x4 center chunks (slots 6..9, 6..9) -> radius grows strictly monotonically
+  for (let sy = 6; sy <= 9; sy++) {
+    for (let sx = 6; sx <= 9; sx++) baked[sy * n + sx] = 1;
+  }
+  const r4x4 = computeContiguousBakedRadiusUv(baked, n, texSize, 4);
+  assert.ok(r4x4 > r2x2 && r4x4 < 0.25, `4x4 center baked radius must exceed 2x2 and stay inset inside 0.25 (got ${r4x4})`);
+
+  // All chunks baked -> full 1.0 radius
+  baked.fill(1);
+  assert.equal(computeContiguousBakedRadiusUv(baked, n, texSize, 4), 1.0);
+
+  // Verify live standard <-> ultra switch & zero (0,0,0,0) pure-black unbaked pixels after recenter
+  resetActiveCapytorioMapGenToDefault();
+  const engine = new CapytorioFactoryEngine();
+  const layer = new CapytorioPlanetarySurfaceLayer();
+  try {
+    assert.equal(layer.getTerrainQualityMode(), 'standard');
+    assert.equal(layer.setTerrainQualityMode('ultra'), true);
+    assert.equal(layer.getTerrainQualityMode(), 'ultra');
+    const lod = evaluateCapytorioAltitudeLod(1_700, createCapytorioAltitudeLodState());
+    layer.sync(engine, 1200, 0, 0.016, 1_700, lod, true);
+    const ring0Before = layer.getRingDebugInfo(0)!;
+    assert.equal(ring0Before.texSize, 1024, 'Ultra mode upgrades Ring 0 to 1024x1024');
+    assert.equal(ring0Before.visible, true, 'Ultra Ring 0 remains visible at 1.7 km');
+
+    // Trigger a 1-chunk pan recenter and verify unbaked alpha=0 pixels NEVER hold pure-black (0,0,0) RGB
+    layer.sync(engine, 1200 + 80, 0, 0.2, 1_700, lod, true);
+    const ring0After = layer.getRingDebugInfo(0)!;
+    let pureBlackTransparentCount = 0;
+    let transparentCount = 0;
+    for (let p = 0; p < ring0After.displayPixels.length; p += 4) {
+      if (ring0After.displayPixels[p + 3] === 0) {
+        transparentCount++;
+        if (
+          ring0After.displayPixels[p] === 0 &&
+          ring0After.displayPixels[p + 1] === 0 &&
+          ring0After.displayPixels[p + 2] === 0
+        ) {
+          pureBlackTransparentCount++;
+        }
+      }
+    }
+    assert.ok(transparentCount > 0, 'Partial recenter must retain unbaked border slots for verification');
+    assert.equal(
+      pureBlackTransparentCount,
+      0,
+      'Unbaked clipmap border pixels must never be pure black (0,0,0,0) after recenterRing'
+    );
+
+    // Live toggle back to Standard must immediately hide resized Ring 0 before any synchronous render
+    assert.equal(layer.setTerrainQualityMode('standard'), true);
+    const ring0Hidden = layer.getRingDebugInfo(0)!;
+    assert.equal(
+      ring0Hidden.visible,
+      false,
+      'Resized clipmap ring must be hidden immediately upon quality toggle until sync() reallocates its texture'
+    );
+    layer.sync(engine, 1200 + 80, 0, 0.016, 400, evaluateCapytorioAltitudeLod(400, createCapytorioAltitudeLodState()), true);
+    const ring0Standard = layer.getRingDebugInfo(0)!;
+    assert.equal(ring0Standard.texSize, 512, 'Ring 0 reallocates cleanly at 512x512 after live toggle back to standard');
+    assert.equal(ring0Standard.visible, true, 'Ring 0 resumes visibility cleanly after reallocation');
+  } finally {
+    layer.dispose();
+    resetActiveCapytorioMapGenToDefault();
+  }
 });
 
 

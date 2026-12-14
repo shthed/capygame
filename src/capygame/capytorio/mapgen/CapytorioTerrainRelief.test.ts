@@ -735,6 +735,26 @@ test('computeCapytorioCliffFrustumBounds covers wide viewport corners beyond tre
   assert.ok(bounds.maxGx <= CAPYTORIO_MAX_CLIFF_HALF_EXTENT_TILES);
   assert.ok(bounds.minGz >= -CAPYTORIO_MAX_CLIFF_HALF_EXTENT_TILES);
   assert.ok(bounds.maxGz <= CAPYTORIO_MAX_CLIFF_HALF_EXTENT_TILES);
+
+  // Portrait mobile (aspect ~0.48) + explicit live UFO camera eye must extend north/south well past center
+  const portraitBounds: CapytorioTileWindowBounds = { minGx: 0, maxGx: 0, minGz: 0, maxGz: 0 };
+  computeCapytorioCliffFrustumBounds(
+    0,
+    0,
+    0,
+    0,
+    CAPYTORIO_TILE_SIZE,
+    600,
+    58,
+    0.48,
+    undefined,
+    portraitBounds,
+    { x: 0, y: 556, z: 225 }
+  );
+  assert.ok(
+    portraitBounds.minGz <= -160 && portraitBounds.maxGz >= 120,
+    `Portrait UFO frustum must cover tall north/south span (got minGz=${portraitBounds.minGz}, maxGz=${portraitBounds.maxGz})`
+  );
 });
 
 test('getCapytorioChunkCliffTileIndices exactly matches full per-tile cliff scan and returns empty on Penguin World', () => {

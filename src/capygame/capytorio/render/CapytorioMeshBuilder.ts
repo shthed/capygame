@@ -122,7 +122,9 @@ import {
   getCapytorioMachineProxyColorHex,
   getCapytorioMachineProxyFootprintInset,
   getCapytorioMachineProxyHeight,
+  resolveEffectiveCapytorioTerrainQuality,
   type CapytorioAltitudeLodEvalContext,
+  type CapytorioTerrainHardwareCaps,
 } from '../mapgen/CapytorioOrbitalLodMath';
 import { CapytorioPlanetarySurfaceLayer } from '../mapgen/CapytorioPlanetarySurfaceLayer';
 import { CAPY_CRISP_OVERLAY_LAYER } from '../../engine/gpu/GpuEngineTypes';
@@ -337,7 +339,7 @@ const MAX_CLIFF_INSTANCES = 2048;
 const MAX_DYNAMIC_CLIFF_CAPACITY = 16384;
 const MAX_CLIFF_SCREE_INSTANCES = 2048;
 const MAX_DYNAMIC_CLIFF_SCREE_CAPACITY = 8192;
-const CLIFF_SCAN_HYSTERESIS_TILES = 12;
+const CLIFF_SCAN_HYSTERESIS_TILES = 20;
 const MAX_BLUEPRINT_GHOST_TILES = 256;
 const MAX_ALT_MODE_SPRITES = 2048;
 const MAX_INSERTER_DROP_ARROWS = 512;
@@ -545,6 +547,13 @@ export class Capytorio3DRenderer {
   private lastTerrainMapGenRev = -1;
   private lastTerrainQualityTier = -1;
   private lastTerrainFruitsEnabled = true;
+  private lastTreeTrunkTaper = 1;
+  private lastTreeCanopyTaper = 1;
+  private lastOreCrystalTaper = 1;
+  private lastCliffHeightTaper = 1;
+  private readonly deckRimFeatherUniform = { value: 0.0 };
+  private readonly waterRimFeatherUniform = { value: 1.0 };
+  private terrainHwCaps: CapytorioTerrainHardwareCaps | undefined = undefined;
   private readonly adaptiveLod: CapytorioAdaptiveLodState = createCapytorioAdaptiveLodState();
   private lodSettings: CapytorioLodSettings = { ...DEFAULT_CAPYTORIO_LOD_SETTINGS };
   private readonly adaptiveStepOptionsScratch: CapytorioAdaptiveLodStepOptions = {
@@ -555,12 +564,27 @@ export class Capytorio3DRenderer {
   private readonly altitudeEvalContextScratch: CapytorioAltitudeLodEvalContext = {
     fovDeg: 58,
     viewportHeightPx: 1080,
+    devicePixelRatio: 1,
     lodSettings: DEFAULT_CAPYTORIO_LOD_SETTINGS,
     adaptiveLod: undefined,
   };
 
+  private syncTerrainQualityMode(): void {
+    const resolved = resolveEffectiveCapytorioTerrainQuality(
+      this.lodSettings.terrainQuality,
+      this.terrainHwCaps
+    );
+    this.planetarySurfaceLayer?.setTerrainQualityMode(resolved);
+  }
+
+  public setTerrainHardwareCaps(caps: CapytorioTerrainHardwareCaps): void {
+    this.terrainHwCaps = caps;
+    this.syncTerrainQualityMode();
+  }
+
   public setLodSettings(next: CapytorioLodSettings): void {
     this.lodSettings = next;
+    this.syncTerrainQualityMode();
     startDisplayRefreshRateProbe();
   }
 
@@ -1337,6 +1361,8 @@ export class Capytorio3DRenderer {
     deckGeo.setAttribute('color', new THREE.BufferAttribute(colorArray, 3));
     this.groundDeckGeo = deckGeo;
 
+    const deckHalfSizeInv = 1 / (TERRAIN_DECK_BASE_SIZE * 0.5);
+    const deckRimUniform = this.deckRimFeatherUniform;
     const deckMat = new THREE.MeshStandardMaterial({
       color: 0xffffff,
       vertexColors: true,
@@ -1350,6 +1376,30 @@ export class Capytorio3DRenderer {
       transparent: false,
       opacity: 1.0,
     });
+    deckMat.customProgramCacheKey = () => 'capytorio-ground-deck-rim-v1';
+    deckMat.onBeforeCompile = (shader) => {
+      shader.uniforms.uDeckRimFeather = deckRimUniform;
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', `#include <common>\nvarying vec2 vDeckUnitPos;`)
+        .replace(
+          '#include <begin_vertex>',
+          `#include <begin_vertex>\nvDeckUnitPos = position.xz * ${deckHalfSizeInv.toFixed(6)};`
+        );
+      shader.fragmentShader = shader.fragmentShader
+        .replace(
+          '#include <common>',
+          `#include <common>\nuniform float uDeckRimFeather;\nvarying vec2 vDeckUnitPos;`
+        )
+        .replace(
+          '#include <tonemapping_fragment>',
+          `  if (uDeckRimFeather > 0.005) {
+    float deckRimDist = max(abs(vDeckUnitPos.x), abs(vDeckUnitPos.y));
+    float deckRimAlpha = 1.0 - smoothstep(0.76, 0.99, deckRimDist);
+    gl_FragColor.a *= mix(1.0, deckRimAlpha, uDeckRimFeather);
+  }
+#include <tonemapping_fragment>`
+        );
+    };
     this.deckMat = deckMat;
     this.groundDeck = new THREE.Mesh(deckGeo, deckMat);
     this.groundDeck.position.set(CAPYTORIO_WORLD_ORIGIN_X, 0, CAPYTORIO_WORLD_ORIGIN_Z);
@@ -1379,6 +1429,7 @@ export class Capytorio3DRenderer {
     this.waterDeckGeo = waterGeo;
     this.waterMaskBuf = new Uint8Array(vertCount);
 
+    const waterRimUniform = this.waterRimFeatherUniform;
     const waterMat = new THREE.MeshStandardMaterial({
       color: 0xffffff,
       vertexColors: true,
@@ -1392,6 +1443,30 @@ export class Capytorio3DRenderer {
       depthWrite: false,
       envMapIntensity: 0.65,
     });
+    waterMat.customProgramCacheKey = () => 'capytorio-water-deck-rim-v1';
+    waterMat.onBeforeCompile = (shader) => {
+      shader.uniforms.uWaterRimFeather = waterRimUniform;
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', `#include <common>\nvarying vec2 vDeckUnitPos;`)
+        .replace(
+          '#include <begin_vertex>',
+          `#include <begin_vertex>\nvDeckUnitPos = position.xz * ${deckHalfSizeInv.toFixed(6)};`
+        );
+      shader.fragmentShader = shader.fragmentShader
+        .replace(
+          '#include <common>',
+          `#include <common>\nuniform float uWaterRimFeather;\nvarying vec2 vDeckUnitPos;`
+        )
+        .replace(
+          '#include <tonemapping_fragment>',
+          `  if (uWaterRimFeather > 0.005) {
+    float waterRimDist = max(abs(vDeckUnitPos.x), abs(vDeckUnitPos.y));
+    float waterRimAlpha = 1.0 - smoothstep(0.82, 0.99, waterRimDist);
+    gl_FragColor.a *= mix(1.0, waterRimAlpha, uWaterRimFeather);
+  }
+#include <tonemapping_fragment>`
+        );
+    };
     this.waterMat = waterMat;
     this.waterDeck = new THREE.Mesh(waterGeo, waterMat);
     this.waterDeck.position.set(CAPYTORIO_WORLD_ORIGIN_X, 0, CAPYTORIO_WORLD_ORIGIN_Z);
@@ -4048,6 +4123,12 @@ export class Capytorio3DRenderer {
 
     this.altitudeEvalContextScratch.fovDeg = fovDeg;
     this.altitudeEvalContextScratch.viewportHeightPx = viewportHeightPx;
+    this.altitudeEvalContextScratch.devicePixelRatio =
+      typeof window !== 'undefined' &&
+      Number.isFinite(window.devicePixelRatio) &&
+      window.devicePixelRatio > 0
+        ? window.devicePixelRatio
+        : 1;
     this.altitudeEvalContextScratch.lodSettings = this.lodSettings;
     this.altitudeEvalContextScratch.adaptiveLod = this.adaptiveLod;
     const lod = evaluateCapytorioAltitudeLod(
@@ -4071,7 +4152,31 @@ export class Capytorio3DRenderer {
       this.applyLandingPadDeployTransform(this.landingPadRoot?.visible ?? true);
     }
 
-    // 1b. Nested 5-ring GPU clipmap (exact Capys World terrain, forests, ores, live factory)
+    // Precompute cliff frustum bounds using the true live camera eye so both off-thread chunk
+    // prefetching and viewport-wide cliff instancing stay aligned across walk, Remote View & UFO flight.
+    const maxCliffAltM = Math.max(CAPYTORIO_CLIFF_MAX_ALTITUDE_M, lod.maxTerrainPropAltitudeM);
+    const showCliffs =
+      !isSpacePlatform &&
+      engine.surfaceId !== 'penguin_world' &&
+      altitudeRadius <= maxCliffAltM &&
+      lod.cliffHeightScale > 0.01;
+    if (showCliffs) {
+      computeCapytorioCliffFrustumBounds(
+        camX,
+        camZ,
+        CAPYTORIO_WORLD_ORIGIN_X,
+        CAPYTORIO_WORLD_ORIGIN_Z,
+        CAPYTORIO_TILE_SIZE,
+        altitudeRadius,
+        fovDeg,
+        safeAspect,
+        cameraQuat,
+        _cliffViewBoundsScratch,
+        camera?.position
+      );
+    }
+
+    // 1b. Nested 10-ring 2x dyadic GPU clipmap (exact Capys World terrain, forests, ores, cliffs, live factory)
     this.planetarySurfaceLayer.root.visible = !isSpacePlatform;
     if (!isSpacePlatform) {
       profSubStart('capy_sync_surface');
@@ -4082,7 +4187,8 @@ export class Capytorio3DRenderer {
         timeSec,
         altitudeRadius,
         lod,
-        this.adaptiveLod.qualityTier <= 1
+        this.adaptiveLod.qualityTier <= 1,
+        showCliffs ? _cliffViewBoundsScratch : null
       );
       profSubEnd('capy_sync_surface');
     }
@@ -4366,15 +4472,28 @@ export class Capytorio3DRenderer {
       }
       this.deckMat.opacity = deckAlpha;
       this.deckMat.depthWrite = deckDepthWrites;
+      // Enable smooth radial deck rim feathering as soon as groundDeck enters transparent crossfade
+      // (strictly after waterDeck hits alpha=0, preserving depth-masking of tucked water vertices).
+      this.deckRimFeatherUniform.value = wantTransparent
+        ? Math.min(1, (1 - deckAlpha) * 2.5 + 0.35)
+        : 0.0;
       if (showWaterDeck) {
         this.waterMat.opacity = this.waterMatBaseOpacity * waterAlpha;
+        this.waterRimFeatherUniform.value = 1.0;
       }
 
       // Keep 3D groundDeck strictly crisp (lodStep 1..2 only); distant vistas use mipmapped clipmap rings!
       const lodStep = lod.groundDeckLodStep;
       const snapTiles = Math.max(8, 8 * lodStep);
       const rawCenterGx = (camX - CAPYTORIO_WORLD_ORIGIN_X) / CAPYTORIO_TILE_SIZE;
-      const rawCenterGz = (camZ - CAPYTORIO_WORLD_ORIGIN_Z) / CAPYTORIO_TILE_SIZE;
+      // Bias groundDeck slightly northward (-Z) under oblique pitch & tall portrait viewports so the
+      // far north deck rim stays pushed above the top of the screen while keeping generous south margin.
+      const deckHalfTilesForBias = 64 * lodStep;
+      const portraitBoost = safeAspect < 1.0 ? Math.min(1.55, 1.0 / Math.max(0.45, safeAspect)) : 1.0;
+      const northBiasMeters = Math.max(0, altitudeRadius - 35) * 0.24 * portraitBoost;
+      const maxNorthBiasTiles = deckHalfTilesForBias * 0.34;
+      const northBiasTiles = Math.min(maxNorthBiasTiles, northBiasMeters / CAPYTORIO_TILE_SIZE);
+      const rawCenterGz = (camZ - CAPYTORIO_WORLD_ORIGIN_Z) / CAPYTORIO_TILE_SIZE - northBiasTiles;
       // Hysteresis: keep the current snap until the camera drifts > 0.75 * snapTiles from it,
       // avoiding rebuild ping-pong when hovering on a half-snap boundary (deck half-width is 64 tiles).
       let snapGx = this.lastDeckSnapGx;
@@ -4433,10 +4552,15 @@ export class Capytorio3DRenderer {
     }
 
     const subPixelShrink = lod.proxyScale;
+    const treeTrunkTaper = lod.treeTrunkScale;
+    const treeCanopyTaper = lod.treeCanopyScale;
+    const oreCrystalTaper = lod.oreCrystalScale;
 
-    // 2. Progressive 3D tree & ore visibility (trunks/crystals cull cleanly at regional altitude,
-    // canopies/plates stay visible mid-range, and baked clipmap rings carry forests/ores to orbit!)
-    const showAny3dProps = !isSpacePlatform && (lod.showDetailedTrees || lod.showCanopyOnlyTrees);
+    // 2. Progressive 3D tree & ore visibility (trunks/crystals taper smoothly into Ring 0..3 clipmaps!)
+    const showAny3dProps =
+      !isSpacePlatform &&
+      (lod.showDetailedTrees || lod.showCanopyOnlyTrees) &&
+      treeCanopyTaper > 0.01;
 
     const wantTreeShadows = lod.showTreeShadows;
     if (this.treeTrunkInstanced.castShadow !== wantTreeShadows) {
@@ -4472,7 +4596,10 @@ export class Capytorio3DRenderer {
       engine.clearedCliffsRev !== this.lastTerrainClearedCliffsRev ||
       this.adaptiveLod.qualityTier !== this.lastTerrainQualityTier ||
       showTreeFruits !== this.lastTerrainFruitsEnabled ||
-      Math.abs(subPixelShrink - this.lastTerrainSubPixel) > 0.005;
+      Math.abs(subPixelShrink - this.lastTerrainSubPixel) > 0.005 ||
+      Math.abs(treeTrunkTaper - this.lastTreeTrunkTaper) > 0.035 ||
+      Math.abs(treeCanopyTaper - this.lastTreeCanopyTaper) > 0.035 ||
+      Math.abs(oreCrystalTaper - this.lastOreCrystalTaper) > 0.035;
     const propHeightDirty =
       !terrainFullDirty &&
       curPropGroundHeightRev !== this.lastTerrainGroundHeightRev &&
@@ -4528,8 +4655,8 @@ export class Capytorio3DRenderer {
         const miner = engine.getMachineAt(gx, gz);
         const hasDrill = miner?.type === 'drill';
         if (isOil) {
-          const oilScale = (hasDrill ? 0.42 : 0.76 + h * 0.28) * subPixelShrink;
-          _dummy.position.set(wx, groundY + (hasDrill ? 0.06 : 0.09), wz);
+          const oilScale = (hasDrill ? 0.42 : 0.76 + h * 0.28) * subPixelShrink * oreCrystalTaper;
+          _dummy.position.set(wx, groundY + (hasDrill ? 0.06 : 0.09) * oreCrystalTaper, wz);
           _dummy.rotation.set(0, h * 6.28, 0);
           _dummy.scale.set(oilScale * 1.45, oilScale * 0.28, oilScale * 1.45);
           _dummy.updateMatrix();
@@ -4538,7 +4665,10 @@ export class Capytorio3DRenderer {
           this.oreCrystalInstanced.setColorAt(oreCount, _color);
         } else {
           const crystalScale =
-            (hasDrill ? 0.34 : (0.62 + h * 0.38) * richnessFactor) * remVisual * subPixelShrink;
+            (hasDrill ? 0.34 : (0.62 + h * 0.38) * richnessFactor) *
+            remVisual *
+            subPixelShrink *
+            oreCrystalTaper;
           _dummy.position.set(
             wx + tileJitterX + (h - 0.5) * 0.34,
             groundY + (hasDrill ? 0.04 : 0.20 * crystalScale),
@@ -4581,6 +4711,9 @@ export class Capytorio3DRenderer {
         this.lastTerrainQualityTier = this.adaptiveLod.qualityTier;
         this.lastTerrainFruitsEnabled = showTreeFruits;
         this.lastTerrainSubPixel = subPixelShrink;
+        this.lastTreeTrunkTaper = treeTrunkTaper;
+        this.lastTreeCanopyTaper = treeCanopyTaper;
+        this.lastOreCrystalTaper = oreCrystalTaper;
       }
 
       const activeCenterGx = this.lastTerrainCenterGx;
@@ -4730,8 +4863,8 @@ export class Capytorio3DRenderer {
               this.orePlateInstanced.setColorAt(oreCount, _color);
 
               if (isOil) {
-                const oilScale = (hasDrill ? 0.42 : 0.76 + h * 0.28) * subPixelShrink;
-                _dummy.position.set(wx, groundY + (hasDrill ? 0.06 : 0.09), wz);
+                const oilScale = (hasDrill ? 0.42 : 0.76 + h * 0.28) * subPixelShrink * oreCrystalTaper;
+                _dummy.position.set(wx, groundY + (hasDrill ? 0.06 : 0.09) * oreCrystalTaper, wz);
                 _dummy.rotation.set(0, h * 6.28, 0);
                 _dummy.scale.set(oilScale * 1.45, oilScale * 0.28, oilScale * 1.45);
                 _dummy.updateMatrix();
@@ -4742,7 +4875,8 @@ export class Capytorio3DRenderer {
                 const crystalScale =
                   (hasDrill ? 0.34 : (0.62 + h * 0.38) * richnessFactor) *
                   remVisual *
-                  subPixelShrink;
+                  subPixelShrink *
+                  oreCrystalTaper;
                 _dummy.position.set(
                   wx + tileJitterX + (h - 0.5) * 0.34,
                   groundY + (hasDrill ? 0.04 : 0.20 * crystalScale),
@@ -4785,19 +4919,25 @@ export class Capytorio3DRenderer {
               const style = tStyle[i];
               const isDry = style === 5;
               const treeScale = tScaleBase[i] * subPixelShrink;
+              const trunkScale = treeScale * treeTrunkTaper;
+              const canopyScale = treeScale * treeCanopyTaper;
 
               _dummy.position.set(tx, treeY, tz);
               _dummy.rotation.set(0, h * Math.PI * 2, 0);
-              _dummy.scale.set(treeScale, treeScale, treeScale);
+              _dummy.scale.set(trunkScale, trunkScale, trunkScale);
               _dummy.updateMatrix();
               this.treeTrunkInstanced.setMatrixAt(treeCount, _dummy.matrix);
 
-              _dummy.position.set(tx, treeY + (isDry ? 1.48 : 1.82) * treeScale, tz);
+              _dummy.position.set(
+                tx,
+                treeY + (isDry ? 1.48 : 1.82) * treeScale * (0.25 + 0.75 * treeCanopyTaper),
+                tz
+              );
               _dummy.rotation.set(h * 0.3, h * 6.28, 0);
               if (isDry) {
-                _dummy.scale.set(treeScale * 0.52, treeScale * 0.38, treeScale * 0.52);
+                _dummy.scale.set(canopyScale * 0.52, canopyScale * 0.38, canopyScale * 0.52);
               } else {
-                _dummy.scale.set(treeScale, treeScale * 0.88, treeScale);
+                _dummy.scale.set(canopyScale, canopyScale * 0.88, canopyScale);
               }
               _dummy.updateMatrix();
               this.treeCanopyInstanced.setMatrixAt(treeCount, _dummy.matrix);
@@ -4891,22 +5031,8 @@ export class Capytorio3DRenderer {
 
     // 2b. Decoupled viewport-wide cliff pass: spans the entire projected camera frustum regardless
     // of tree/ore budgets, FPS quality-tier shrinking, aspect ratio, or tilted oblique pitch.
-    const maxCliffAltM = Math.max(CAPYTORIO_CLIFF_MAX_ALTITUDE_M, lod.maxTerrainPropAltitudeM);
-    const showCliffs =
-      !isSpacePlatform && engine.surfaceId !== 'penguin_world' && altitudeRadius <= maxCliffAltM;
+    const cliffHeightTaper = lod.cliffHeightScale;
     if (showCliffs) {
-      computeCapytorioCliffFrustumBounds(
-        camX,
-        camZ,
-        CAPYTORIO_WORLD_ORIGIN_X,
-        CAPYTORIO_WORLD_ORIGIN_Z,
-        CAPYTORIO_TILE_SIZE,
-        altitudeRadius,
-        fovDeg,
-        safeAspect,
-        cameraQuat,
-        _cliffViewBoundsScratch
-      );
       const cliffWindowMissed =
         _cliffViewBoundsScratch.minGx < this.lastCliffMinGx ||
         _cliffViewBoundsScratch.maxGx > this.lastCliffMaxGx ||
@@ -4919,6 +5045,7 @@ export class Capytorio3DRenderer {
         curMapGenRevForProps !== this.lastCliffMapGenRev ||
         cliffSurface !== this.lastCliffSurfaceId ||
         Math.abs(subPixelShrink - this.lastCliffSubPixel) > 0.005 ||
+        Math.abs(cliffHeightTaper - this.lastCliffHeightTaper) > 0.035 ||
         showGroundDeck !== this.lastCliffShowDeck ||
         (showGroundDeck &&
           (activeDeckSnapGx !== this.lastCliffDeckSnapGx ||
@@ -4947,6 +5074,7 @@ export class Capytorio3DRenderer {
           this.lastCliffMapGenRev = curMapGenRevForProps;
           this.lastCliffSurfaceId = cliffSurface;
           this.lastCliffSubPixel = subPixelShrink;
+          this.lastCliffHeightTaper = cliffHeightTaper;
           this.lastCliffShowDeck = showGroundDeck;
           this.lastCliffDeckSnapGx = activeDeckSnapGx;
           this.lastCliffDeckSnapGz = activeDeckSnapGz;
@@ -4986,21 +5114,27 @@ export class Capytorio3DRenderer {
         const maxChunkX = Math.floor(buildMaxGx / 32);
         const minChunkZ = Math.floor(buildMinGz / 32);
         const maxChunkZ = Math.floor(buildMaxGz / 32);
+        const viewMinChunkX = Math.max(minChunkX, Math.floor(_cliffViewBoundsScratch.minGx / 32));
+        const viewMaxChunkX = Math.min(maxChunkX, Math.floor(_cliffViewBoundsScratch.maxGx / 32));
+        const viewMinChunkZ = Math.max(minChunkZ, Math.floor(_cliffViewBoundsScratch.minGz / 32));
+        const viewMaxChunkZ = Math.min(maxChunkZ, Math.floor(_cliffViewBoundsScratch.maxGz / 32));
         const totalWindowChunks = (maxChunkX - minChunkX + 1) * (maxChunkZ - minChunkZ + 1);
         const useTimeBudget = hasViewFrustum && totalWindowChunks > 64;
         const cliffStartMs = useTimeBudget ? performance.now() : 0;
         let generatedUncachedChunks = 0;
         let hadDeferredChunks = false;
 
-        const scanCliffChunk = (cx: number, cz: number): void => {
+        const scanCliffChunk = (cx: number, cz: number, isInFrustum: boolean): void => {
           if (cliffCount >= MAX_DYNAMIC_CLIFF_CAPACITY) return;
           if (cx < minChunkX || cx > maxChunkX || cz < minChunkZ || cz > maxChunkZ) return;
           let cliffIndices = tryGetCachedCapytorioChunkCliffTileIndices(cx, cz);
           if (cliffIndices === null) {
+            const minGuaranteed = isInFrustum ? 6 : 2;
+            const budgetMs = isInFrustum ? 6.5 : 3.5;
             if (
               useTimeBudget &&
-              generatedUncachedChunks >= 2 &&
-              performance.now() - cliffStartMs >= 3.5
+              generatedUncachedChunks >= minGuaranteed &&
+              performance.now() - cliffStartMs >= budgetMs
             ) {
               hadDeferredChunks = true;
               return;
@@ -5075,12 +5209,12 @@ export class Capytorio3DRenderer {
 
             // Project chiseled stratified rock wall along the exposed downhill contour face
             const pushOut = CAPYTORIO_TILE_SIZE * (0.20 + h * 0.06);
-            const sx = (1.18 + h * 0.22) * subPixelShrink;
-            const sz = (1.08 + ((h * 3) % 1) * 0.18) * subPixelShrink;
+            const sx = (1.18 + h * 0.22) * subPixelShrink * (0.45 + 0.55 * cliffHeightTaper);
+            const sz = (1.08 + ((h * 3) % 1) * 0.18) * subPixelShrink * (0.45 + 0.55 * cliffHeightTaper);
 
             _dummy.position.set(wx + fnx * pushOut, cliffBaseY, wz + fnz * pushOut);
             _dummy.rotation.set(0, faceYaw, 0);
-            _dummy.scale.set(sx, cliffSpanY * subPixelShrink, sz);
+            _dummy.scale.set(sx, cliffSpanY * subPixelShrink * cliffHeightTaper, sz);
             _dummy.updateMatrix();
             this.cliffInstanced.setMatrixAt(cliffCount, _dummy.matrix);
             _color.setHex(h < 0.5 ? cliffTintBase : cliffTintAlt);
@@ -5100,7 +5234,7 @@ export class Capytorio3DRenderer {
                 );
               }
               const rimPush = CAPYTORIO_TILE_SIZE * (0.28 + ((h * 7) % 1) * 0.08);
-              const cragS = (0.58 + h * 0.28) * subPixelShrink;
+              const cragS = (0.58 + h * 0.28) * subPixelShrink * cliffHeightTaper;
               _dummy.position.set(wx + fnx * rimPush, cliffTopY - 0.34, wz + fnz * rimPush);
               _dummy.rotation.set(
                 (h - 0.5) * 0.12,
@@ -5138,7 +5272,7 @@ export class Capytorio3DRenderer {
                 gx + fnx * 0.84,
                 gz + fnz * 0.84
               );
-              const screeS = (0.80 + h * 0.42) * subPixelShrink;
+              const screeS = (0.80 + h * 0.42) * subPixelShrink * cliffHeightTaper;
               _dummy.position.set(screeWorldX, screeY - 0.05, screeWorldZ);
               _dummy.rotation.set(0, faceYaw + (h - 0.5) * 1.2, 0);
               _dummy.scale.set(screeS, screeS * (0.80 + ((h * 11) % 1) * 0.34), screeS);
@@ -5151,7 +5285,8 @@ export class Capytorio3DRenderer {
           }
         };
 
-        // Concentric outward chunk scan so nearest cliffs materialize immediately on frame 1
+        // Pass 1: Scan all strictly in-frustum chunks center-outward FIRST so screen-edge cliffs
+        // never wait behind off-screen hysteresis padding chunks; Pass 2 fills outer padding ring.
         const centerChunkX = Math.max(minChunkX, Math.min(maxChunkX, Math.floor(centerGx / 32)));
         const centerChunkZ = Math.max(minChunkZ, Math.min(maxChunkZ, Math.floor(centerGz / 32)));
         const maxChunkRing = Math.max(
@@ -5160,19 +5295,27 @@ export class Capytorio3DRenderer {
           centerChunkZ - minChunkZ,
           maxChunkZ - centerChunkZ
         );
-        scanCliffChunk(centerChunkX, centerChunkZ);
-        for (let r = 1; r <= maxChunkRing && cliffCount < MAX_DYNAMIC_CLIFF_CAPACITY; r++) {
-          const x0 = centerChunkX - r;
-          const x1 = centerChunkX + r;
-          const z0 = centerChunkZ - r;
-          const z1 = centerChunkZ + r;
-          for (let cx = x0; cx <= x1; cx++) {
-            scanCliffChunk(cx, z0);
-            scanCliffChunk(cx, z1);
+        const isChunkInView = (cx: number, cz: number): boolean =>
+          cx >= viewMinChunkX && cx <= viewMaxChunkX && cz >= viewMinChunkZ && cz <= viewMaxChunkZ;
+
+        for (let pass = 0; pass < 2 && cliffCount < MAX_DYNAMIC_CLIFF_CAPACITY; pass++) {
+          const wantInView = pass === 0;
+          if (isChunkInView(centerChunkX, centerChunkZ) === wantInView) {
+            scanCliffChunk(centerChunkX, centerChunkZ, wantInView);
           }
-          for (let cz = z0 + 1; cz <= z1 - 1; cz++) {
-            scanCliffChunk(x0, cz);
-            scanCliffChunk(x1, cz);
+          for (let r = 1; r <= maxChunkRing && cliffCount < MAX_DYNAMIC_CLIFF_CAPACITY; r++) {
+            const x0 = centerChunkX - r;
+            const x1 = centerChunkX + r;
+            const z0 = centerChunkZ - r;
+            const z1 = centerChunkZ + r;
+            for (let cx = x0; cx <= x1; cx++) {
+              if (isChunkInView(cx, z0) === wantInView) scanCliffChunk(cx, z0, wantInView);
+              if (isChunkInView(cx, z1) === wantInView) scanCliffChunk(cx, z1, wantInView);
+            }
+            for (let cz = z0 + 1; cz <= z1 - 1; cz++) {
+              if (isChunkInView(x0, cz) === wantInView) scanCliffChunk(x0, cz, wantInView);
+              if (isChunkInView(x1, cz) === wantInView) scanCliffChunk(x1, cz, wantInView);
+            }
           }
         }
         this.cliffScanPending = hadDeferredChunks;

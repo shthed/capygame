@@ -300,12 +300,12 @@ function shadeNauvisMacroSample(
   const a = clamp01(aux);
 
   if (elev <= 0.0) {
-    // Smooth coastal turquoise (0 -> -2.2) to pelagic sapphire (<= -2.2) matching CapytorioTerrainGen
+    // Smooth coastal turquoise (0 -> -2.2) to pelagic sapphire (<= -2.2) matching calibrated Ring 0..5 water
     const depth = clamp01(-elev / 2.6);
-    const waterT = 0.36 + 0.60 * depth;
-    const lr = 0.14 * (1 - waterT) + 0.07 * waterT;
-    const lg = 0.56 * (1 - waterT) + 0.34 * waterT;
-    const lb = 0.78 * (1 - waterT) + 0.60 * waterT;
+    const waterT = 0.28 + 0.72 * depth;
+    const lr = 0.095 * (1 - waterT) + 0.028 * waterT;
+    const lg = 0.49 * (1 - waterT) + 0.21 * waterT;
+    const lb = 0.73 * (1 - waterT) + 0.48 * waterT;
     rgba[outOffset] = linearToSrgbByteFast(lr);
     rgba[outOffset + 1] = linearToSrgbByteFast(lg);
     rgba[outOffset + 2] = linearToSrgbByteFast(lb);
@@ -356,15 +356,15 @@ function shadeNauvisMacroSample(
     lb = tempB + (aridB - tempB) * aridT;
   }
 
-  // Subtle macro surface mottling + 0.92 meadow grain luminance calibration matching CapytorioTerrainGen
+  // Subtle macro surface mottling + calibrated deckTex luminance matching CapytorioTerrainGen Ring 0..5
   const mottling =
     Math.sin(gx * 0.031 + 0.4) * Math.cos(gz * 0.029 - 0.7) * 0.5 +
     Math.sin((gx + gz) * 0.011) * 0.35;
   const mDelta = mottling * 0.020;
 
-  let sr = linearToSrgbByteFast(lr * 0.92 + mDelta);
-  let sg = linearToSrgbByteFast(lg * 0.92 + mDelta);
-  let sb = linearToSrgbByteFast(lb * 0.92 + mDelta * 0.65);
+  let sr = linearToSrgbByteFast(lr * 0.76 + mDelta);
+  let sg = linearToSrgbByteFast(lg * 0.79 + mDelta);
+  let sb = linearToSrgbByteFast(lb * 0.71 + mDelta * 0.65);
 
   // Macro woodland canopy bands matching Ring 2..4 Capys World forest distribution
   if (treeCoverageScale > 0.05 && m > 0.34) {

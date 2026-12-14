@@ -2561,6 +2561,12 @@ function fastTileHash01(x: number, z: number): number {
   return ((n ^ (n >>> 16)) >>> 0) / 4294967295;
 }
 
+// Calibrated linear reflectance of groundDeck's `deckTex` grass/soil texture so Ring 0..9
+// seamlessly match 3D groundDeck luminance & warmth with zero brightness step at the deck rim.
+export const CAPYTORIO_CLIPMAP_DECK_ALBEDO_R = 0.76;
+export const CAPYTORIO_CLIPMAP_DECK_ALBEDO_G = 0.79;
+export const CAPYTORIO_CLIPMAP_DECK_ALBEDO_B = 0.71;
+
 function shadeClipmapLiquidTile(
   meta: FactorioTileMeta,
   tileName: string,
@@ -2574,16 +2580,27 @@ function shadeClipmapLiquidTile(
     return;
   }
   if (kind === 'heavy_oil' || kind === 'ammonia' || kind === 'marsh') {
-    outRgb[0] = linearToSrgbByte(meta.r * 1.08);
-    outRgb[1] = linearToSrgbByte(meta.g * 1.08);
-    outRgb[2] = linearToSrgbByte(meta.b * 1.08);
+    outRgb[0] = linearToSrgbByte(meta.r * 0.96);
+    outRgb[1] = linearToSrgbByte(meta.g * 0.98);
+    outRgb[2] = linearToSrgbByte(meta.b * 0.96);
+    return;
+  }
+  const isGreen = tileName.includes('green');
+  const isDeepOcean = tileName.includes('deepwater');
+  if (isDeepOcean) {
+    const t = Math.min(1, Math.max(0, (meta.waterDepth - 0.35) / 0.65));
+    const lr = 0.056 * (1 - t) + 0.022 * t;
+    const lg = isGreen ? 0.30 * (1 - t) + 0.16 * t : 0.36 * (1 - t) + 0.18 * t;
+    const lb = isGreen ? 0.28 * (1 - t) + 0.16 * t : 0.63 * (1 - t) + 0.45 * t;
+    outRgb[0] = linearToSrgbByte(lr);
+    outRgb[1] = linearToSrgbByte(lg);
+    outRgb[2] = linearToSrgbByte(lb);
     return;
   }
   const t = Math.min(1, meta.waterDepth);
-  const isGreen = tileName.includes('green');
-  const lr = 0.14 * (1 - t) + 0.08 * t;
-  const lg = isGreen ? 0.48 * (1 - t) + 0.30 * t : 0.56 * (1 - t) + 0.40 * t;
-  const lb = isGreen ? 0.44 * (1 - t) + 0.30 * t : 0.78 * (1 - t) + 0.66 * t;
+  const lr = 0.095 * (1 - t) + 0.048 * t;
+  const lg = isGreen ? 0.40 * (1 - t) + 0.25 * t : 0.49 * (1 - t) + 0.35 * t;
+  const lb = isGreen ? 0.37 * (1 - t) + 0.25 * t : 0.73 * (1 - t) + 0.62 * t;
   outRgb[0] = linearToSrgbByte(lr);
   outRgb[1] = linearToSrgbByte(lg);
   outRgb[2] = linearToSrgbByte(lb);
@@ -2593,7 +2610,7 @@ const _liquidRgbScratch: [number, number, number] = [0, 0, 0];
 
 /**
  * Bakes (or returns from LRU cache) a 32x32 sRGB RGBA Uint8Array representing exact planet
- * terrain, crisp coastlines, ore patches, and flora at the given `scale` (tiles per texel).
+ * terrain, crisp coastlines, ore patches, cliff escarpment contours, and flora at the given `scale` (tiles per texel).
  */
 export function getOrBakeCapytorioClipmapChunkRGBA(
   scale: number,
@@ -2630,6 +2647,31 @@ export function getOrBakeCapytorioClipmapChunkRGBA(
     const tileIds = chunk.tileIds;
     const resKind = chunk.resKind;
     const treeStyle = chunk.treeStyle;
+    const cliffMask = chunk.cliffMask;
+    const cliffRockR =
+      k.planetId === 'lava_world'
+        ? 56
+        : k.planetId === 'swamp_world'
+          ? 72
+          : k.planetId === 'zappy_world'
+            ? 138
+            : 114;
+    const cliffRockG =
+      k.planetId === 'lava_world'
+        ? 48
+        : k.planetId === 'swamp_world'
+          ? 84
+          : k.planetId === 'zappy_world'
+            ? 80
+            : 100;
+    const cliffRockB =
+      k.planetId === 'lava_world'
+        ? 50
+        : k.planetId === 'swamp_world'
+          ? 64
+          : k.planetId === 'zappy_world'
+            ? 56
+            : 82;
 
     for (let ly = 0; ly < CHUNK_SIZE; ly++) {
       const gz = baseTileZ + ly;
@@ -2654,10 +2696,18 @@ export function getOrBakeCapytorioClipmapChunkRGBA(
             Math.sin(gx * 0.17 + 0.4) * Math.cos(gz * 0.15 - 0.7) * 0.45 +
             Math.sin((gx + gz) * 0.07) * 0.35 +
             Math.cos(gx * 0.29 - gz * 0.23 + 1.1) * 0.2;
-          const mDelta = mottling * 0.026;
-          sr = linearToSrgbByte(meta.r * 0.92 + mDelta);
-          sg = linearToSrgbByte(meta.g * 0.92 + mDelta);
-          sb = linearToSrgbByte(meta.b * 0.92 + mDelta * 0.65);
+          const mDelta = mottling * 0.024;
+          sr = linearToSrgbByte(meta.r * CAPYTORIO_CLIPMAP_DECK_ALBEDO_R + mDelta);
+          sg = linearToSrgbByte(meta.g * CAPYTORIO_CLIPMAP_DECK_ALBEDO_G + mDelta);
+          sb = linearToSrgbByte(meta.b * CAPYTORIO_CLIPMAP_DECK_ALBEDO_B + mDelta * 0.65);
+
+          // Bake subtle rock-strata cliff contour shading so 3D cliff faces taper seamlessly into Ring 0
+          if (cliffMask[idx] > 0) {
+            const cMix = 0.36;
+            sr = Math.round(sr * (1 - cMix) + cliffRockR * cMix);
+            sg = Math.round(sg * (1 - cMix) + cliffRockG * cMix);
+            sb = Math.round(sb * (1 - cMix) + cliffRockB * cMix);
+          }
 
           const rk = resKind[idx];
           if (rk >= 0 && rk < CAPYTORIO_ORE_CLIPMAP_RGB.length) {
@@ -2747,10 +2797,10 @@ export function getOrBakeCapytorioClipmapChunkRGBA(
           const mottling =
             Math.sin(gx * 0.031 + 0.4) * Math.cos(gz * 0.029 - 0.7) * 0.5 +
             Math.sin((gx + gz) * 0.011) * 0.35;
-          const mDelta = mottling * 0.022;
-          sr = linearToSrgbByte(meta.r * 0.92 + mDelta);
-          sg = linearToSrgbByte(meta.g * 0.92 + mDelta);
-          sb = linearToSrgbByte(meta.b * 0.92 + mDelta * 0.65);
+          const mDelta = mottling * 0.020;
+          sr = linearToSrgbByte(meta.r * CAPYTORIO_CLIPMAP_DECK_ALBEDO_R + mDelta);
+          sg = linearToSrgbByte(meta.g * CAPYTORIO_CLIPMAP_DECK_ALBEDO_G + mDelta);
+          sb = linearToSrgbByte(meta.b * CAPYTORIO_CLIPMAP_DECK_ALBEDO_B + mDelta * 0.65);
 
           const reIdx = resIdxArr[idx];
           const rk = reIdx >= 0 ? entResIndex[reIdx] : -1;
