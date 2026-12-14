@@ -20,6 +20,7 @@ import {
   type CapytorioMapSearchPin,
   type CapytorioMapSearchResponse,
   type CapytorioMapSearchResult,
+  type CapytorioMapSearchTypeGroup,
   type CapytorioMapSearchViewportInfo,
 } from '../mapgen/CapytorioMapSearch';
 
@@ -32,10 +33,12 @@ export interface CapytorioMapSearchPanelProps {
   initialQuery?: string;
   initialCategory?: CapytorioMapSearchCategory;
   initialActiveResultId?: string | null;
+  initialSelectedGroupKey?: string | null;
   onSearchStateChange?: (state: {
     query: string;
     category: CapytorioMapSearchCategory;
     activeResultId: string | null;
+    selectedGroupKey: string | null;
   }) => void;
   surfaceId: string;
   remoteViewActive: boolean;
@@ -85,6 +88,28 @@ function kindBadgeLabel(kind: CapytorioMapSearchResult['kind']): string {
   }
 }
 
+function formatGroupedChildPrimary(item: CapytorioMapSearchResult): string {
+  if (item.kind === 'train_stop') return item.title;
+  if (item.kind === 'chest_item') return item.title;
+  return item.subtitle;
+}
+
+function formatGroupedChildSecondary(item: CapytorioMapSearchResult): string {
+  if (item.kind === 'train_stop') {
+    return `(${item.gx}, ${item.gz}) · ${item.distanceTiles}t`;
+  }
+  if (item.kind === 'chest_item') {
+    return `${item.subtitle} · ${item.distanceTiles}t`;
+  }
+  if (item.kind === 'building') {
+    const hasCoords = item.subtitle.includes(`(${item.gx}, ${item.gz})`);
+    return hasCoords
+      ? `${item.distanceTiles}t`
+      : `(${item.gx}, ${item.gz}) · ${item.distanceTiles}t`;
+  }
+  return `${item.distanceTiles}t`;
+}
+
 export const CapytorioMapSearchPanel: React.FC<CapytorioMapSearchPanelProps> = ({
   open,
   panelMode,
@@ -92,6 +117,7 @@ export const CapytorioMapSearchPanel: React.FC<CapytorioMapSearchPanelProps> = (
   initialQuery = '',
   initialCategory = 'all',
   initialActiveResultId = null,
+  initialSelectedGroupKey = null,
   onSearchStateChange,
   surfaceId,
   remoteViewActive,
@@ -120,6 +146,7 @@ export const CapytorioMapSearchPanel: React.FC<CapytorioMapSearchPanelProps> = (
   const [category, setCategory] = useState<CapytorioMapSearchCategory>(initialCategory);
   const [response, setResponse] = useState<CapytorioMapSearchResponse | null>(null);
   const [activeResultId, setActiveResultId] = useState<string | null>(initialActiveResultId);
+  const [selectedGroupKey, setSelectedGroupKey] = useState<string | null>(initialSelectedGroupKey);
 
   const effectiveMode: CapytorioMapSearchPanelMode =
     panelMode !== undefined ? panelMode : internalMode;
@@ -136,10 +163,10 @@ export const CapytorioMapSearchPanel: React.FC<CapytorioMapSearchPanelProps> = (
     [panelMode, onPanelModeChange]
   );
 
-  // Persist current search actions (query, category, selected match) so page refresh restores them
+  // Persist current search actions (query, category, selected match & type group) so page refresh restores them
   useEffect(() => {
-    onSearchStateChange?.({ query, category, activeResultId });
-  }, [query, category, activeResultId, onSearchStateChange]);
+    onSearchStateChange?.({ query, category, activeResultId, selectedGroupKey });
+  }, [query, category, activeResultId, selectedGroupKey, onSearchStateChange]);
 
   // Clear cached viewport tracking when search is closed (keep remembered mode intact)
   useEffect(() => {
@@ -240,9 +267,25 @@ export const CapytorioMapSearchPanel: React.FC<CapytorioMapSearchPanelProps> = (
     return () => clearInterval(interval);
   }, [open, onGetViewportInfo, query, category, runSearch]);
 
+  const groupsList: ReadonlyArray<CapytorioMapSearchTypeGroup> = useMemo(
+    () => response?.groups ?? [],
+    [response]
+  );
+
+  const resourceResults = useMemo(
+    () => (response?.results ?? []).filter((r) => r.kind === 'resource'),
+    [response]
+  );
+
+  const effectiveSelectedGroup = useMemo(() => {
+    if (!selectedGroupKey || groupsList.length === 0) return null;
+    return groupsList.find((g) => g.groupKey === selectedGroupKey) ?? null;
+  }, [selectedGroupKey, groupsList]);
+
   const lastHighlightSigRef = useRef<string>('');
 
-  // Sync 3D static hollow ring highlights (stays active in compact & minimized modes so map results stay visible)
+  // Sync 3D static hollow ring highlights (stays active in compact & minimized modes so map results stay visible).
+  // When a building/recipe type group is selected, isolate map circles strictly to that group's instances.
   useEffect(() => {
     const highlights: CapytorioMapSearchHighlight[] = [];
     const seen = new Set<string>();
@@ -258,8 +301,15 @@ export const CapytorioMapSearchPanel: React.FC<CapytorioMapSearchPanelProps> = (
         pinned: true,
       });
     }
-    if (open && response && (query.trim().length > 0 || category !== 'all' || activeResultId)) {
-      const list = response.results;
+    const shouldHighlightResults =
+      open &&
+      response &&
+      (Boolean(effectiveSelectedGroup) ||
+        query.trim().length > 0 ||
+        category !== 'all' ||
+        Boolean(activeResultId));
+    if (shouldHighlightResults) {
+      const list = effectiveSelectedGroup ? effectiveSelectedGroup.items : response.results;
       for (
         let i = 0;
         i < list.length && highlights.length < CAPYTORIO_MAP_SEARCH_MAX_HIGHLIGHTS;
@@ -287,7 +337,16 @@ export const CapytorioMapSearchPanel: React.FC<CapytorioMapSearchPanelProps> = (
       lastHighlightSigRef.current = sig;
       onSyncHighlights(highlights);
     }
-  }, [open, response, query, category, activeResultId, pins, onSyncHighlights]);
+  }, [
+    open,
+    response,
+    effectiveSelectedGroup,
+    query,
+    category,
+    activeResultId,
+    pins,
+    onSyncHighlights,
+  ]);
 
   const handleJump = useCallback(
     (gx: number, gz: number, id: string) => {
@@ -297,27 +356,47 @@ export const CapytorioMapSearchPanel: React.FC<CapytorioMapSearchPanelProps> = (
     [onFocusTile]
   );
 
-  const resultsList = response?.results ?? [];
+  const handleSelectGroup = useCallback(
+    (group: CapytorioMapSearchTypeGroup) => {
+      const isAlreadySelected = selectedGroupKey === group.groupKey;
+      if (isAlreadySelected) {
+        setSelectedGroupKey(null);
+        return;
+      }
+      setSelectedGroupKey(group.groupKey);
+      // Tapping a 1-item group highlights it on the map and jumps straight to it
+      if (group.totalCount === 1 && group.items[0]) {
+        const only = group.items[0];
+        handleJump(only.gx, only.gz, only.id);
+      }
+    },
+    [selectedGroupKey, handleJump]
+  );
+
+  const steppableResults = useMemo(
+    () => (effectiveSelectedGroup ? effectiveSelectedGroup.items : (response?.results ?? [])),
+    [effectiveSelectedGroup, response]
+  );
   const activeResultIndex = useMemo(() => {
-    if (!activeResultId || resultsList.length === 0) return -1;
-    return resultsList.findIndex((r) => r.id === activeResultId);
-  }, [activeResultId, resultsList]);
+    if (!activeResultId || steppableResults.length === 0) return -1;
+    return steppableResults.findIndex((r) => r.id === activeResultId);
+  }, [activeResultId, steppableResults]);
 
   const handleStepResult = useCallback(
     (delta: -1 | 1) => {
-      if (resultsList.length === 0) return;
+      if (steppableResults.length === 0) return;
       const nextIdx =
         activeResultIndex < 0
           ? delta > 0
             ? 0
-            : resultsList.length - 1
-          : (activeResultIndex + delta + resultsList.length) % resultsList.length;
-      const target = resultsList[nextIdx];
+            : steppableResults.length - 1
+          : (activeResultIndex + delta + steppableResults.length) % steppableResults.length;
+      const target = steppableResults[nextIdx];
       if (target) {
         handleJump(target.gx, target.gz, target.id);
       }
     },
-    [activeResultIndex, handleJump, resultsList]
+    [activeResultIndex, handleJump, steppableResults]
   );
 
   if (!open && pins.length === 0) {
@@ -331,19 +410,26 @@ export const CapytorioMapSearchPanel: React.FC<CapytorioMapSearchPanelProps> = (
 
   const activeCategoryLabel =
     CATEGORY_TABS.find((t) => t.id === category)?.label ?? 'Map Search';
-  const minimizedSummaryLabel = query.trim()
-    ? query.trim()
-    : category !== 'all'
-      ? activeCategoryLabel
-      : 'Map Search';
-  const minimizedAccentHex =
-    (activeResultIndex >= 0 ? resultsList[activeResultIndex]?.colorHex : resultsList[0]?.colorHex) ??
-    null;
+  const minimizedSummaryLabel = effectiveSelectedGroup
+    ? effectiveSelectedGroup.label
+    : query.trim()
+      ? query.trim()
+      : category !== 'all'
+        ? activeCategoryLabel
+        : 'Map Search';
+  const minimizedAccentHex = effectiveSelectedGroup
+    ? effectiveSelectedGroup.colorHex
+    : ((activeResultIndex >= 0
+        ? steppableResults[activeResultIndex]?.colorHex
+        : steppableResults[0]?.colorHex) ?? null);
+  const effectiveTotalMatched = effectiveSelectedGroup
+    ? effectiveSelectedGroup.totalCount
+    : (response?.totalMatched ?? steppableResults.length);
   const minimizedCountBadge =
-    activeResultIndex >= 0 && resultsList.length > 0
-      ? `${activeResultIndex + 1}/${response?.totalMatched ?? resultsList.length}`
+    activeResultIndex >= 0 && steppableResults.length > 0
+      ? `${activeResultIndex + 1}/${effectiveTotalMatched}`
       : response
-        ? String(response.totalMatched)
+        ? String(effectiveTotalMatched)
         : '...';
 
   const effectiveScanRadius = response?.scanRadiusTiles ?? 192;
@@ -355,6 +441,16 @@ export const CapytorioMapSearchPanel: React.FC<CapytorioMapSearchPanelProps> = (
     isWarmingChunks && totalScanChunks > 0
       ? Math.max(0, Math.min(99, Math.round(((totalScanChunks - pendingScanChunks) / totalScanChunks) * 100)))
       : null;
+
+  const showResourceQuickChips =
+    Boolean(response && response.quickResources.length > 0) &&
+    (category === 'all' || category === 'resource');
+  const showGroupQuickChips =
+    groupsList.length > 0 &&
+    (category === 'building' ||
+      category === 'recipe' ||
+      (category === 'all' && query.trim().length > 0));
+  const hasVisibleEntries = resourceResults.length > 0 || groupsList.length > 0;
 
   return (
     <>
@@ -379,7 +475,8 @@ export const CapytorioMapSearchPanel: React.FC<CapytorioMapSearchPanelProps> = (
             className="flex min-h-6 min-w-0 items-center gap-1.5 rounded-[2px] px-1 text-left hover:bg-[#2a2f3a] cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-sky-400"
           >
             <span className="sr-only">Show Map Search filters: </span>
-            {minimizedAccentHex !== null && (query.trim().length > 0 || category !== 'all') ? (
+            {minimizedAccentHex !== null &&
+            (Boolean(effectiveSelectedGroup) || query.trim().length > 0 || category !== 'all') ? (
               <span
                 className="w-2.5 h-2.5 rounded-full shrink-0 border border-white/40"
                 style={{ backgroundColor: hexToCss(minimizedAccentHex) }}
@@ -397,7 +494,7 @@ export const CapytorioMapSearchPanel: React.FC<CapytorioMapSearchPanelProps> = (
             <ChevronDown className="w-3 h-3 text-sky-300 shrink-0" aria-hidden="true" />
           </button>
 
-          {resultsList.length > 1 && (
+          {steppableResults.length > 1 && (
             <div className="flex items-center gap-0.5 shrink-0 border-l border-[#3a3f48] pl-1">
               <button
                 type="button"
@@ -534,7 +631,7 @@ export const CapytorioMapSearchPanel: React.FC<CapytorioMapSearchPanelProps> = (
               <form
                 onSubmit={(e) => {
                   e.preventDefault();
-                  const first = response?.results[0];
+                  const first = steppableResults[0] ?? groupsList[0]?.items[0];
                   if (first) handleJump(first.gx, first.gz, first.id);
                 }}
                 className="relative"
@@ -573,6 +670,7 @@ export const CapytorioMapSearchPanel: React.FC<CapytorioMapSearchPanelProps> = (
                     aria-label="Clear search query"
                     onClick={() => {
                       setQuery('');
+                      setSelectedGroupKey(null);
                       inputRef.current?.focus();
                     }}
                     className="absolute right-0.5 top-1/2 -translate-y-1/2 h-5 w-5 rounded flex items-center justify-center text-[#8e95a2] hover:text-white cursor-pointer"
@@ -593,7 +691,12 @@ export const CapytorioMapSearchPanel: React.FC<CapytorioMapSearchPanelProps> = (
                     type="button"
                     data-testid={`capytorio-map-search-cat-${tab.id}`}
                     aria-pressed={active}
-                    onClick={() => setCategory(tab.id)}
+                    onClick={() => {
+                      if (tab.id !== category) {
+                        setSelectedGroupKey(null);
+                      }
+                      setCategory(tab.id);
+                    }}
                     className={`flex-1 h-6 px-1.5 rounded-[2px] border text-[10px] font-semibold cursor-pointer focus-visible:outline-2 focus-visible:outline-sky-400 ${
                       active
                         ? 'border-sky-400 bg-sky-500/25 text-white'
@@ -607,7 +710,7 @@ export const CapytorioMapSearchPanel: React.FC<CapytorioMapSearchPanelProps> = (
             </div>
 
             {/* One-tap resource chips for the active planet */}
-            {response && response.quickResources.length > 0 && (
+            {showResourceQuickChips && response && (
               <div className="flex flex-wrap gap-1" aria-label="Quick resource filters">
                 {response.quickResources.map((qr) => {
                   const isSelected = query.trim().toLowerCase() === qr.label.toLowerCase();
@@ -618,6 +721,7 @@ export const CapytorioMapSearchPanel: React.FC<CapytorioMapSearchPanelProps> = (
                       data-testid={`capytorio-map-search-quick-${qr.resourceId}`}
                       aria-pressed={isSelected}
                       onClick={() => {
+                        setSelectedGroupKey(null);
                         if (isSelected) {
                           setQuery('');
                         } else {
@@ -645,6 +749,49 @@ export const CapytorioMapSearchPanel: React.FC<CapytorioMapSearchPanelProps> = (
               </div>
             )}
 
+            {/* One-tap grouped building & recipe type chips (compact mode & quick filtering) */}
+            {showGroupQuickChips && (
+              <div
+                data-testid="capytorio-map-search-group-chips"
+                onWheel={(e) => e.stopPropagation()}
+                className="flex flex-wrap gap-1 max-h-[76px] overflow-y-auto overscroll-contain touch-pan-y pr-0.5"
+                aria-label="Grouped building and recipe filters"
+              >
+                {groupsList.map((group) => {
+                  const isSelected = effectiveSelectedGroup?.groupKey === group.groupKey;
+                  return (
+                    <button
+                      key={group.groupKey}
+                      type="button"
+                      data-testid={`capytorio-map-search-group-chip-${group.groupKey}`}
+                      aria-pressed={isSelected}
+                      onClick={() => handleSelectGroup(group)}
+                      className={`h-5 max-w-full px-1.5 rounded-[2px] border text-[9.5px] font-semibold flex items-center gap-1 cursor-pointer focus-visible:outline-2 focus-visible:outline-sky-400 ${
+                        isSelected
+                          ? 'border-sky-400 bg-sky-500/25 text-sky-100'
+                          : 'border-[#3a404d] bg-[#232730] text-slate-200 hover:border-sky-400/70'
+                      }`}
+                      title={
+                        isSelected
+                          ? `Show all matches (deselect ${group.label})`
+                          : `Highlight all ${group.label} (${group.totalCount})`
+                      }
+                    >
+                      <span
+                        className="w-2 h-2 rounded-full shrink-0"
+                        style={{ backgroundColor: hexToCss(group.colorHex) }}
+                        aria-hidden="true"
+                      />
+                      <span className="truncate max-w-[148px]">{group.label}</span>
+                      <span className="font-mono text-[9px] text-slate-400 shrink-0">
+                        {group.totalCount}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
             {/* Status summary (includes quick match stepper & Show list button when compact) */}
             <div
               role="status"
@@ -652,23 +799,27 @@ export const CapytorioMapSearchPanel: React.FC<CapytorioMapSearchPanelProps> = (
               className="flex items-center justify-between gap-1 text-[10px] text-slate-400 px-0.5"
             >
               <span className="truncate">
-                {response
-                  ? `${response.totalMatched} match${response.totalMatched === 1 ? '' : 'es'}${
-                      isWarmingChunks
-                        ? scanProgressPct !== null
-                          ? ` · scanning ${scanProgressPct}%...`
-                          : ' · scanning...'
-                        : stoppedReason === 'result_limit'
-                          ? ' · max results'
-                          : stoppedReason === 'time_limit'
-                            ? ' · time limit'
-                            : ''
+                {effectiveSelectedGroup
+                  ? `${effectiveSelectedGroup.label} · ${effectiveSelectedGroup.totalCount} match${
+                      effectiveSelectedGroup.totalCount === 1 ? '' : 'es'
                     }`
-                  : 'Scanning map...'}
+                  : response
+                    ? `${response.totalMatched} match${response.totalMatched === 1 ? '' : 'es'}${
+                        isWarmingChunks
+                          ? scanProgressPct !== null
+                            ? ` · scanning ${scanProgressPct}%...`
+                            : ' · scanning...'
+                          : stoppedReason === 'result_limit'
+                            ? ' · max results'
+                            : stoppedReason === 'time_limit'
+                              ? ' · time limit'
+                              : ''
+                      }`
+                    : 'Scanning map...'}
               </span>
               {isCompact ? (
                 <div className="flex items-center gap-1 shrink-0">
-                  {resultsList.length > 1 && (
+                  {steppableResults.length > 1 && (
                     <div className="flex items-center gap-0.5">
                       <button
                         type="button"
@@ -703,7 +854,9 @@ export const CapytorioMapSearchPanel: React.FC<CapytorioMapSearchPanelProps> = (
                   </button>
                 </div>
               ) : (
-                <span className="shrink-0">Click to jump · Pin to track</span>
+                <span className="shrink-0">
+                  {effectiveSelectedGroup ? 'Click group to collapse' : 'Select type · Pin to track'}
+                </span>
               )}
             </div>
 
@@ -715,72 +868,277 @@ export const CapytorioMapSearchPanel: React.FC<CapytorioMapSearchPanelProps> = (
                 onWheel={(e) => e.stopPropagation()}
                 className="max-h-[42vh] overflow-y-auto overscroll-contain touch-pan-y space-y-1 pr-0.5"
               >
-                {response && response.results.length === 0 ? (
+                {response && !hasVisibleEntries ? (
                   <div className="rounded-sm border border-dashed border-[#3f4552] bg-[#16191f] px-2.5 py-3 text-center text-[10.5px] text-slate-400">
                     No matching resources, buildings, or active recipes in the visible map area ({effectiveScanRadius}t).
                   </div>
                 ) : (
-                  response?.results.map((item) => {
-                    const isPinned = pinnedIdSet.has(item.id);
-                    const isActive = activeResultId === item.id;
-                    return (
-                      <div
-                        key={item.id}
-                        data-testid={`capytorio-map-search-row-${item.kind}`}
-                        className={`flex items-center justify-between gap-1 rounded-[2px] border px-1.5 py-1 ${
-                          isActive
-                            ? 'border-sky-400 bg-sky-500/20 text-white'
-                            : 'border-[#383e4a] bg-[#252932]/90 text-slate-200 hover:border-sky-400/60'
-                        }`}
-                      >
-                        <button
-                          type="button"
-                          onClick={() => handleJump(item.gx, item.gz, item.id)}
-                          className="flex min-w-0 flex-1 items-center gap-1.5 text-left cursor-pointer focus-visible:outline-2 focus-visible:outline-sky-400"
-                          title={`Jump Remote View to ${item.title} at (${item.gx}, ${item.gz})`}
-                        >
-                          <span
-                            className="w-2.5 h-2.5 rounded-full shrink-0 border border-white/25"
-                            style={{ backgroundColor: hexToCss(item.colorHex) }}
-                            aria-hidden="true"
-                          />
-                          <div className="min-w-0 flex-1">
-                            <div className="flex items-center gap-1">
-                              <span className="truncate text-[11px] font-semibold">{item.title}</span>
-                              <span className="shrink-0 rounded bg-[#14171d] px-1 py-0.2 text-[8.5px] font-mono uppercase text-slate-400">
-                                {kindBadgeLabel(item.kind)}
-                              </span>
-                            </div>
-                            <div className="truncate text-[9.5px] text-slate-400">
-                              {item.subtitle} · {item.distanceTiles}t
-                            </div>
+                  <>
+                    {/* Grouped buildings, recipes, chests, and train stops (inline accordion) */}
+                    {groupsList.map((group) => {
+                      const isSelected = effectiveSelectedGroup?.groupKey === group.groupKey;
+                      const singleItem = group.totalCount === 1 ? group.items[0] : null;
+                      if (singleItem) {
+                        const isPinned = pinnedIdSet.has(singleItem.id);
+                        const isActive = isSelected || activeResultId === singleItem.id;
+                        return (
+                          <div
+                            key={group.groupKey}
+                            data-testid={`capytorio-map-search-group-single-${group.kind}`}
+                            className={`flex items-center justify-between gap-1 rounded-[2px] border px-1.5 py-1 ${
+                              isActive
+                                ? 'border-sky-400 bg-sky-500/20 text-white'
+                                : 'border-[#383e4a] bg-[#252932]/90 text-slate-200 hover:border-sky-400/60'
+                            }`}
+                          >
+                            <button
+                              type="button"
+                              onClick={() => handleSelectGroup(group)}
+                              className="flex min-w-0 flex-1 items-center gap-1.5 text-left cursor-pointer focus-visible:outline-2 focus-visible:outline-sky-400"
+                              title={`Highlight and jump to ${group.label} at (${singleItem.gx}, ${singleItem.gz})`}
+                            >
+                              <span
+                                className="w-2.5 h-2.5 rounded-full shrink-0 border border-white/25"
+                                style={{ backgroundColor: hexToCss(group.colorHex) }}
+                                aria-hidden="true"
+                              />
+                              <div className="min-w-0 flex-1">
+                                <div className="flex items-center gap-1">
+                                  <span className="truncate text-[11px] font-semibold">
+                                    {group.label}
+                                  </span>
+                                  <span className="shrink-0 rounded bg-[#14171d] px-1 py-0.2 text-[8.5px] font-mono uppercase text-slate-400">
+                                    {kindBadgeLabel(group.kind)}
+                                  </span>
+                                  <span className="shrink-0 rounded bg-[#14171d] px-1 py-0.2 text-[9px] font-mono font-semibold text-sky-200">
+                                    1
+                                  </span>
+                                </div>
+                                <div className="truncate text-[9.5px] text-slate-400">
+                                  {singleItem.subtitle} · {singleItem.distanceTiles}t
+                                </div>
+                              </div>
+                            </button>
+                            <button
+                              type="button"
+                              aria-pressed={isPinned}
+                              aria-label={isPinned ? `Unpin ${singleItem.title}` : `Pin ${singleItem.title}`}
+                              title={
+                                isPinned
+                                  ? 'Unpin from watchlist'
+                                  : 'Pin to watchlist (live remaining count)'
+                              }
+                              onClick={() => onTogglePin(singleItem)}
+                              className={`h-6 w-6 shrink-0 rounded-[2px] border flex items-center justify-center cursor-pointer focus-visible:outline-2 focus-visible:outline-amber-400 ${
+                                isPinned
+                                  ? 'border-amber-400 bg-amber-500/25 text-amber-200'
+                                  : 'border-[#444b59] bg-[#1e222a] text-slate-400 hover:text-amber-200 hover:border-amber-400/60'
+                              }`}
+                            >
+                              {isPinned ? (
+                                <PinOff className="w-3 h-3" aria-hidden="true" />
+                              ) : (
+                                <Pin className="w-3 h-3" aria-hidden="true" />
+                              )}
+                            </button>
                           </div>
-                        </button>
-                        <button
-                          type="button"
-                          aria-pressed={isPinned}
-                          aria-label={isPinned ? `Unpin ${item.title}` : `Pin ${item.title}`}
-                          title={
-                            isPinned
-                              ? 'Unpin from watchlist'
-                              : 'Pin to watchlist (live remaining count)'
-                          }
-                          onClick={() => onTogglePin(item)}
-                          className={`h-6 w-6 shrink-0 rounded-[2px] border flex items-center justify-center cursor-pointer focus-visible:outline-2 focus-visible:outline-amber-400 ${
-                            isPinned
-                              ? 'border-amber-400 bg-amber-500/25 text-amber-200'
-                              : 'border-[#444b59] bg-[#1e222a] text-slate-400 hover:text-amber-200 hover:border-amber-400/60'
+                        );
+                      }
+
+                      const groupChildrenId = `${resultsListId}-group-${group.groupKey}`;
+                      return (
+                        <div
+                          key={group.groupKey}
+                          data-testid={`capytorio-map-search-group-${group.kind}`}
+                          className="space-y-1"
+                        >
+                          <button
+                            type="button"
+                            data-testid={`capytorio-map-search-group-toggle-${group.groupKey}`}
+                            aria-expanded={isSelected}
+                            aria-controls={groupChildrenId}
+                            onClick={() => handleSelectGroup(group)}
+                            className={`flex w-full items-center justify-between gap-1.5 rounded-[2px] border px-1.5 py-1 text-left cursor-pointer focus-visible:outline-2 focus-visible:outline-sky-400 ${
+                              isSelected
+                                ? 'border-sky-400 bg-sky-500/20 text-white'
+                                : 'border-[#383e4a] bg-[#252932]/90 text-slate-200 hover:border-sky-400/60'
+                            }`}
+                            title={
+                              isSelected
+                                ? `Collapse ${group.label} and show all matches`
+                                : `Highlight all ${group.label} (${group.totalCount}) and expand individual results`
+                            }
+                          >
+                            <div className="flex min-w-0 flex-1 items-center gap-1.5">
+                              <ChevronRight
+                                className={`w-3.5 h-3.5 shrink-0 text-sky-300 motion-safe:transition-transform duration-150 ${
+                                  isSelected ? 'rotate-90' : 'rotate-0'
+                                }`}
+                                aria-hidden="true"
+                              />
+                              <span
+                                className="w-2.5 h-2.5 rounded-full shrink-0 border border-white/25"
+                                style={{ backgroundColor: hexToCss(group.colorHex) }}
+                                aria-hidden="true"
+                              />
+                              <div className="min-w-0 flex-1">
+                                <div className="flex items-center gap-1">
+                                  <span className="truncate text-[11px] font-semibold">
+                                    {group.label}
+                                  </span>
+                                  <span className="shrink-0 rounded bg-[#14171d] px-1 py-0.2 text-[8.5px] font-mono uppercase text-slate-400">
+                                    {kindBadgeLabel(group.kind)}
+                                  </span>
+                                </div>
+                                <div className="truncate text-[9.5px] text-slate-400">
+                                  Nearest {group.nearestDistanceTiles}t
+                                </div>
+                              </div>
+                            </div>
+                            <span className="shrink-0 rounded bg-[#14171d] px-1.5 py-0.5 font-mono text-[10px] font-semibold text-sky-200">
+                              {group.totalCount}
+                            </span>
+                          </button>
+
+                          {isSelected && (
+                            <div
+                              id={groupChildrenId}
+                              data-testid="capytorio-map-search-group-children"
+                              className="ml-2 border-l-2 border-sky-400/50 pl-1.5 space-y-1"
+                            >
+                              {group.items.map((item) => {
+                                const isPinned = pinnedIdSet.has(item.id);
+                                const isActive = activeResultId === item.id;
+                                return (
+                                  <div
+                                    key={item.id}
+                                    data-testid={`capytorio-map-search-row-${item.kind}`}
+                                    className={`flex items-center justify-between gap-1 rounded-[2px] border px-1.5 py-1 ${
+                                      isActive
+                                        ? 'border-sky-400 bg-sky-500/20 text-white'
+                                        : 'border-[#343a46] bg-[#1c2028]/95 text-slate-200 hover:border-sky-400/60'
+                                    }`}
+                                  >
+                                    <button
+                                      type="button"
+                                      onClick={() => handleJump(item.gx, item.gz, item.id)}
+                                      className="flex min-w-0 flex-1 items-center gap-1.5 text-left cursor-pointer focus-visible:outline-2 focus-visible:outline-sky-400"
+                                      title={`Jump Remote View to ${item.title} at (${item.gx}, ${item.gz})`}
+                                    >
+                                      <Crosshair
+                                        className="w-3 h-3 shrink-0 text-sky-300/80"
+                                        aria-hidden="true"
+                                      />
+                                      <div className="min-w-0 flex-1">
+                                        <div className="truncate text-[10.5px] font-medium text-slate-100">
+                                          {formatGroupedChildPrimary(item)}
+                                        </div>
+                                        <div className="truncate text-[9px] text-slate-400">
+                                          {formatGroupedChildSecondary(item)}
+                                        </div>
+                                      </div>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      aria-pressed={isPinned}
+                                      aria-label={isPinned ? `Unpin ${item.title}` : `Pin ${item.title}`}
+                                      title={
+                                        isPinned
+                                          ? 'Unpin from watchlist'
+                                          : 'Pin to watchlist (live remaining count)'
+                                      }
+                                      onClick={() => onTogglePin(item)}
+                                      className={`h-6 w-6 shrink-0 rounded-[2px] border flex items-center justify-center cursor-pointer focus-visible:outline-2 focus-visible:outline-amber-400 ${
+                                        isPinned
+                                          ? 'border-amber-400 bg-amber-500/25 text-amber-200'
+                                          : 'border-[#444b59] bg-[#1e222a] text-slate-400 hover:text-amber-200 hover:border-amber-400/60'
+                                      }`}
+                                    >
+                                      {isPinned ? (
+                                        <PinOff className="w-3 h-3" aria-hidden="true" />
+                                      ) : (
+                                        <Pin className="w-3 h-3" aria-hidden="true" />
+                                      )}
+                                    </button>
+                                  </div>
+                                );
+                              })}
+                              {group.totalCount > group.items.length && (
+                                <div className="px-1 py-0.5 text-[9px] text-slate-400">
+                                  Showing {group.items.length} nearest of {group.totalCount}
+                                </div>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+
+                    {/* Individual resource patches */}
+                    {resourceResults.map((item) => {
+                      const isPinned = pinnedIdSet.has(item.id);
+                      const isActive = activeResultId === item.id;
+                      return (
+                        <div
+                          key={item.id}
+                          data-testid={`capytorio-map-search-row-${item.kind}`}
+                          className={`flex items-center justify-between gap-1 rounded-[2px] border px-1.5 py-1 ${
+                            isActive
+                              ? 'border-sky-400 bg-sky-500/20 text-white'
+                              : 'border-[#383e4a] bg-[#252932]/90 text-slate-200 hover:border-sky-400/60'
                           }`}
                         >
-                          {isPinned ? (
-                            <PinOff className="w-3 h-3" aria-hidden="true" />
-                          ) : (
-                            <Pin className="w-3 h-3" aria-hidden="true" />
-                          )}
-                        </button>
-                      </div>
-                    );
-                  })
+                          <button
+                            type="button"
+                            onClick={() => handleJump(item.gx, item.gz, item.id)}
+                            className="flex min-w-0 flex-1 items-center gap-1.5 text-left cursor-pointer focus-visible:outline-2 focus-visible:outline-sky-400"
+                            title={`Jump Remote View to ${item.title} at (${item.gx}, ${item.gz})`}
+                          >
+                            <span
+                              className="w-2.5 h-2.5 rounded-full shrink-0 border border-white/25"
+                              style={{ backgroundColor: hexToCss(item.colorHex) }}
+                              aria-hidden="true"
+                            />
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center gap-1">
+                                <span className="truncate text-[11px] font-semibold">
+                                  {item.title}
+                                </span>
+                                <span className="shrink-0 rounded bg-[#14171d] px-1 py-0.2 text-[8.5px] font-mono uppercase text-slate-400">
+                                  {kindBadgeLabel(item.kind)}
+                                </span>
+                              </div>
+                              <div className="truncate text-[9.5px] text-slate-400">
+                                {item.subtitle} · {item.distanceTiles}t
+                              </div>
+                            </div>
+                          </button>
+                          <button
+                            type="button"
+                            aria-pressed={isPinned}
+                            aria-label={isPinned ? `Unpin ${item.title}` : `Pin ${item.title}`}
+                            title={
+                              isPinned
+                                ? 'Unpin from watchlist'
+                                : 'Pin to watchlist (live remaining count)'
+                            }
+                            onClick={() => onTogglePin(item)}
+                            className={`h-6 w-6 shrink-0 rounded-[2px] border flex items-center justify-center cursor-pointer focus-visible:outline-2 focus-visible:outline-amber-400 ${
+                              isPinned
+                                ? 'border-amber-400 bg-amber-500/25 text-amber-200'
+                                : 'border-[#444b59] bg-[#1e222a] text-slate-400 hover:text-amber-200 hover:border-amber-400/60'
+                            }`}
+                          >
+                            {isPinned ? (
+                              <PinOff className="w-3 h-3" aria-hidden="true" />
+                            ) : (
+                              <Pin className="w-3 h-3" aria-hidden="true" />
+                            )}
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </>
                 )}
               </div>
             )}

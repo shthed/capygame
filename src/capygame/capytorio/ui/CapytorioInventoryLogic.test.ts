@@ -1940,8 +1940,10 @@ test('Map Search Crude Oil highlights stay vivid and visible when zoomed out, an
     'redundant manual radius toggle button (396t) must be removed'
   );
   assert.ok(
-    panelSrc.includes('if (open && response && (query.trim().length > 0 || category !== \'all\' || activeResultId))'),
-    'highlights must stay synced while panel is open & minimized'
+    panelSrc.includes('Boolean(effectiveSelectedGroup) ||') &&
+      panelSrc.includes("category !== 'all' ||") &&
+      panelSrc.includes('if (shouldHighlightResults)'),
+    'highlights must stay synced while panel is open & minimized (including when a type group is selected)'
   );
 
   const meshBuilderSrc = fs.readFileSync(
@@ -2212,4 +2214,139 @@ test('Map Search Crude Oil highlights stay vivid and visible when zoomed out, an
   assert.ok(panelSrc.includes('type="text"') && panelSrc.includes('inputMode="search"'));
   assert.ok(panelSrc.includes('w-full h-6 pl-5 pr-6'));
 });
+
+test('Map Search groups buildings and recipes by type with exact counts, relevance/count sorting, nearest-first children, and isolated highlight wiring', async () => {
+  const {
+    CAPYTORIO_MAP_SEARCH_MAX_HIGHLIGHTS,
+    searchCapytorioMap,
+  } = await import('../mapgen/CapytorioMapSearch');
+
+  const machines = new Map<string, any>();
+  let nextId = 1;
+  const addMachine = (
+    gx: number,
+    gz: number,
+    type: string,
+    variantItemId: string,
+    recipeId?: string,
+    outputBuffer?: Record<string, number>
+  ) => {
+    const id = nextId++;
+    machines.set(`${gx},${gz}`, {
+      id,
+      gx,
+      gz,
+      type,
+      variantItemId,
+      recipeId,
+      outputBuffer: outputBuffer ?? {},
+      powerSatisfaction01: 1,
+    });
+  };
+
+  // Place 140 electric mining drills (> maxResults=128) + 20 belts + 3 assembling machine 1s + 1 rocket silo + 2 chests
+  for (let i = 0; i < 140; i++) {
+    addMachine(10 + i * 2, 10, 'drill', 'electric_mining_drill');
+  }
+  for (let i = 0; i < 20; i++) {
+    addMachine(i, 4, 'belt', 'transport_belt');
+  }
+  addMachine(30, 0, 'assembler', 'assembling_machine_1', 'electronic_circuit');
+  addMachine(6, 0, 'assembler', 'assembling_machine_1', 'electronic_circuit');
+  addMachine(18, 0, 'assembler', 'assembling_machine_1', 'iron_gear_wheel');
+  addMachine(90, 0, 'rocket_silo', 'rocket_silo');
+  addMachine(12, 6, 'chest', 'steel_chest', undefined, { iron_plate: 250 });
+  addMachine(44, 6, 'chest', 'steel_chest', undefined, { iron_plate: 600 });
+
+  const fakeEngine: CapytorioMapSearchEngineLike = {
+    surfaceId: 'capys_world',
+    machines,
+    getResourceAt: () => null,
+    getScannedResourceRemaining: (_gx, _gz, base) => base,
+    getMachineFootprint: () => ({ width: 2, height: 2 }),
+    railNetwork: {
+      getAllTrainStops: () => [
+        { id: 1, name: 'Iron Outpost', gx: 50, gz: 0 },
+        { id: 2, name: 'Copper Hub', gx: 15, gz: 0 },
+      ],
+    },
+  };
+
+  // 1. Buildings tab with empty query: groups by machine type, keeps belts hidden, preserves rare 1-item rocket silo
+  // even when 140 drills exceed maxResults=128, and sorts by count descending then alphabetical tie-break.
+  const bldEmpty = searchCapytorioMap(fakeEngine, '', {
+    category: 'building',
+    maxResults: CAPYTORIO_MAP_SEARCH_MAX_HIGHLIGHTS,
+    overrideScannedTiles: [],
+  });
+  assert.ok(
+    !bldEmpty.groups.some((g) => g.groupKey === 'bld:transport_belt'),
+    'Bulk connectors (belts) must stay hidden on empty query'
+  );
+  assert.equal(bldEmpty.groups[0]?.groupKey, 'bld:electric_mining_drill');
+  assert.equal(bldEmpty.groups[0]?.totalCount, 140, 'Exact totalCount must not be truncated by maxResults');
+  assert.equal(
+    bldEmpty.groups[0]?.items.length,
+    CAPYTORIO_MAP_SEARCH_MAX_HIGHLIGHTS,
+    'Individual items inside a huge group cap at CAPYTORIO_MAP_SEARCH_MAX_HIGHLIGHTS'
+  );
+  assert.equal(bldEmpty.groups[1]?.groupKey, 'bld:assembling_machine_1');
+  assert.equal(bldEmpty.groups[1]?.totalCount, 3);
+  // Children inside each group are sorted nearest-first (2x2 footprint centers round +1 tile)
+  assert.deepEqual(
+    bldEmpty.groups[1]?.items.map((r) => r.distanceTiles),
+    [7, 19, 31]
+  );
+  const siloGroup = bldEmpty.groups.find((g) => g.groupKey === 'bld:rocket_silo');
+  assert.ok(siloGroup, 'Rare 1-item Rocket Silo group must remain visible despite 140 drills');
+  assert.equal(siloGroup?.totalCount, 1);
+  const stopGroup = bldEmpty.groups.find((g) => g.groupKey === 'stop:train_stop');
+  assert.ok(stopGroup && stopGroup.totalCount === 2, 'Multiple train stops group under Train stop');
+  assert.equal(stopGroup?.items[0]?.title, 'Copper Hub', 'Nearest train stop appears first inside group');
+
+  // 2. Explicitly querying "belt" reveals bulk connectors cleanly grouped into one Transport belt group
+  const beltSearch = searchCapytorioMap(fakeEngine, 'belt', {
+    category: 'building',
+    overrideScannedTiles: [],
+  });
+  const beltGroup = beltSearch.groups.find((g) => g.groupKey === 'bld:transport_belt');
+  assert.ok(beltGroup && beltGroup.totalCount === 20);
+
+  // 3. Recipes tab groups by recipe ID, sorts count descending, and orders machines nearest-first
+  const recEmpty = searchCapytorioMap(fakeEngine, '', {
+    category: 'recipe',
+    overrideScannedTiles: [],
+  });
+  assert.equal(recEmpty.groups.length, 2);
+  assert.equal(recEmpty.groups[0]?.groupKey, 'rec:electronic_circuit');
+  assert.equal(recEmpty.groups[0]?.totalCount, 2);
+  assert.deepEqual(
+    recEmpty.groups[0]?.items.map((r) => r.distanceTiles),
+    [7, 31]
+  );
+  assert.equal(recEmpty.groups[1]?.groupKey, 'rec:iron_gear_wheel');
+  assert.equal(recEmpty.groups[1]?.totalCount, 1);
+
+  // 4. All tab with query combines individual resource patches + grouped buildings/recipes/chests
+  const allIron = searchCapytorioMap(fakeEngine, 'iron', {
+    category: 'all',
+    overrideScannedTiles: [{ gx: 8, gz: 8, resource: 'iron_ore', baseAmount: 50_000 }],
+  });
+  assert.ok(allIron.results.some((r) => r.kind === 'resource' && r.resourceId === 'iron_ore'));
+  assert.ok(allIron.groups.some((g) => g.groupKey === 'rec:iron_gear_wheel'));
+  assert.ok(allIron.groups.some((g) => g.groupKey === 'chest:iron_plate' && g.totalCount === 2));
+
+  // 5. Verify CapytorioMapSearchPanel wires compact group chips, inline accordion, single-item jump, and isolated highlights
+  const panelSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/capygame/capytorio/ui/CapytorioMapSearchPanel.tsx'),
+    'utf8'
+  );
+  assert.ok(panelSrc.includes('data-testid="capytorio-map-search-group-chips"'));
+  assert.ok(panelSrc.includes('data-testid={`capytorio-map-search-group-toggle-${group.groupKey}`}'));
+  assert.ok(panelSrc.includes('data-testid="capytorio-map-search-group-children"'));
+  assert.ok(panelSrc.includes('data-testid={`capytorio-map-search-group-single-${group.kind}`}'));
+  assert.ok(panelSrc.includes('effectiveSelectedGroup ? effectiveSelectedGroup.items : response.results'));
+  assert.ok(panelSrc.includes('aria-expanded={isSelected}'));
+});
+
 

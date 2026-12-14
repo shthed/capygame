@@ -407,10 +407,12 @@ export interface CapytorioHudProps {
   mapSearchInitialQuery?: string;
   mapSearchInitialCategory?: CapytorioMapSearchCategory;
   mapSearchInitialActiveResultId?: string | null;
+  mapSearchInitialSelectedGroupKey?: string | null;
   onMapSearchStateChange?: (state: {
     query: string;
     category: CapytorioMapSearchCategory;
     activeResultId: string | null;
+    selectedGroupKey: string | null;
   }) => void;
   onToggleMapSearch?: () => void;
   onCloseMapSearch?: () => void;
@@ -615,6 +617,7 @@ const CapytorioHudInner: React.FC<CapytorioHudInnerProps> = React.memo(({
   mapSearchInitialQuery,
   mapSearchInitialCategory,
   mapSearchInitialActiveResultId,
+  mapSearchInitialSelectedGroupKey,
   onMapSearchStateChange,
   onToggleMapSearch,
   onCloseMapSearch,
@@ -1008,6 +1011,7 @@ const CapytorioHudInner: React.FC<CapytorioHudInnerProps> = React.memo(({
               initialQuery={mapSearchInitialQuery}
               initialCategory={mapSearchInitialCategory}
               initialActiveResultId={mapSearchInitialActiveResultId}
+              initialSelectedGroupKey={mapSearchInitialSelectedGroupKey}
               onSearchStateChange={onMapSearchStateChange}
               surfaceId={activeSearchSurfaceId}
               remoteViewActive={Boolean(snap.remoteView?.active)}
