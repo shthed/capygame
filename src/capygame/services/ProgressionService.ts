@@ -1089,6 +1089,7 @@ export class ProgressionService {
           : DEFAULT_CAPY_SETTINGS.maxFpsLimit,
       fpsTarget: Math.round(cleanNum(parsed.fpsTarget, DEFAULT_CAPY_SETTINGS.fpsTarget, 24, 240)),
       showFpsButton: cleanBool(parsed.showFpsButton, DEFAULT_CAPY_SETTINGS.showFpsButton),
+      showTechButton: cleanBool(parsed.showTechButton, DEFAULT_CAPY_SETTINGS.showTechButton),
       dayNightAutoCycle: cleanBool(parsed.dayNightAutoCycle, DEFAULT_CAPY_SETTINGS.dayNightAutoCycle),
       timeOfDayHours: cleanNum(parsed.timeOfDayHours, DEFAULT_CAPY_SETTINGS.timeOfDayHours, 0, 24),
       weatherMode,

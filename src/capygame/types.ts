@@ -421,6 +421,7 @@ export interface CapyGameSettings {
   maxFpsLimit: number;
   fpsTarget: number;
   showFpsButton: boolean;
+  showTechButton: boolean;
   dayNightAutoCycle: boolean;
   timeOfDayHours: number;
   weatherMode: 'auto' | WeatherType;
@@ -486,6 +487,7 @@ export const DEFAULT_CAPY_SETTINGS: CapyGameSettings = {
   maxFpsLimit: 60,
   fpsTarget: 60,
   showFpsButton: true,
+  showTechButton: true,
   dayNightAutoCycle: true,
   timeOfDayHours: 9.5,
   weatherMode: 'auto',

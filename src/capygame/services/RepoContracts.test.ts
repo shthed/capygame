@@ -2638,16 +2638,36 @@ test('Capytorio HUD layout, control wiring, touch action pills, and drawer scrol
   const ctrlSrc = fs.readFileSync(path.resolve(root, 'src/capygame/capytorio/sim/CapytorioPlayController.ts'), 'utf8');
   const infoSrc = fs.readFileSync(path.resolve(root, 'src/capygame/capytorio/ui/CapytorioEntityInfoPanel.tsx'), 'utf8');
 
-  // Menu reorganization: no mode switcher, no Organs button, Settings first top-left
+  // Menu reorganization: no mode switcher, no Organs button, Pause first (top-left) then Settings, FPS/Tech toggles, no DNA/JSON in menu
   assert.equal(viewSrc.includes('data-testid="game-mode-switcher"'), false);
   assert.equal(viewSrc.includes('data-testid="menu-organs-explorer-btn"'), false);
   assert.equal(viewSrc.includes('data-testid="toggle-organs-menu-btn"'), false);
   const menuStart = viewSrc.indexOf('data-testid="top-menu-dropdown"');
-  const settingsIdx = viewSrc.indexOf('data-testid="open-settings-btn"', menuStart);
-  const pauseIdx = viewSrc.indexOf('data-testid="toggle-pause-btn"', menuStart);
+  const menuEnd = viewSrc.indexOf('LazyCapyPerfLogPopover', menuStart);
+  const menuSlice = viewSrc.slice(menuStart, menuEnd);
+  const pauseIdx = menuSlice.indexOf('data-testid="toggle-pause-btn"');
+  const settingsIdx = menuSlice.indexOf('data-testid="open-settings-btn"');
   assert.ok(
-    menuStart > 0 && settingsIdx > menuStart && settingsIdx < pauseIdx,
-    'Settings button must be first (top-left) inside top-menu-dropdown'
+    menuStart > 0 && pauseIdx > 0 && pauseIdx < settingsIdx,
+    'Pause button must be first (top-left) before Settings inside top-menu-dropdown'
+  );
+  assert.ok(
+    menuSlice.includes('data-testid="menu-toggle-fps-btn"'),
+    'Main menu must include an FPS display toggle button'
+  );
+  assert.ok(
+    menuSlice.includes('data-testid="menu-toggle-tech-btn"'),
+    'Main menu must include a Tech display toggle button'
+  );
+  assert.equal(
+    menuSlice.includes('data-testid="stat-dna"'),
+    false,
+    'DNA readout must be removed from top-menu-dropdown'
+  );
+  assert.equal(
+    menuSlice.includes('data-testid="open-json-editor-btn"'),
+    false,
+    'JSON Config button must be removed from top-menu-dropdown'
   );
 
   // Desktop mouse never triggers touch joystick indicator; right-click paths & runs
@@ -2656,8 +2676,16 @@ test('Capytorio HUD layout, control wiring, touch action pills, and drawer scrol
   assert.ok(viewSrc.includes('commandForestHeroWalkToNdc('));
   assert.ok(viewSrc.includes('beginCapytorioBlueprintStampDrag('));
 
-  // Top-left Capys Orbit button removed; Remote View bar cleaned up
+  // Top-left Capys Orbit & Power buttons removed; icon-only Remote button; Remote View bar cleaned up
   assert.equal(hudSrc.includes('data-testid="capytorio-planet-orbit-btn"'), false);
+  assert.equal(hudSrc.includes('data-testid="capytorio-hud-power-bar"'), false);
+  const remoteBtnStart = hudSrc.indexOf('data-testid="capytorio-remote-view-btn"');
+  const remoteBtnEnd = hudSrc.indexOf('</button>', remoteBtnStart);
+  const remoteBtnSlice = hudSrc.slice(remoteBtnStart, remoteBtnEnd);
+  assert.ok(
+    remoteBtnStart > 0 && remoteBtnSlice.includes('<Globe ') && !remoteBtnSlice.includes("'Remote'"),
+    'Remote button must render as a compact icon-only Globe button without text label'
+  );
   assert.equal(remoteSrc.includes('Remote View [M]'), false);
   assert.equal(remoteSrc.includes('data-testid="capytorio-remote-view-search-btn"'), false);
   assert.ok(remoteSrc.includes('{isActivelyRemoteViewing && ('));

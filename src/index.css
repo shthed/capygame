@@ -167,3 +167,12 @@
   animation: capy-long-press-fill 340ms linear forwards;
 }
 
+dialog.capy-native-dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog.capy-native-dialog::backdrop {
+  background: rgba(6, 8, 12, 0.72);
+  backdrop-filter: blur(2px);
+  overscroll-behavior: contain;
+}

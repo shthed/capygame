@@ -241,7 +241,7 @@ import {
   Unlock,
   AlertTriangle,
   Crosshair,
-  Code2,
+  FlaskConical,
   Rocket,
   Trees,
   Factory,
@@ -8554,6 +8554,7 @@ export const CapyGameView: React.FC = () => {
         >
           {isCapytorioGame &&
             hasCapytorioSnap &&
+            gameSettings.showTechButton !== false &&
             !webglError &&
             !isSettingsOpen &&
             !isPediaOpen &&
@@ -8572,7 +8573,7 @@ export const CapyGameView: React.FC = () => {
               />
             )}
 
-          {isAdvancedMode && gameSettings.showFpsButton !== false && (
+          {gameSettings.showFpsButton !== false && (
             <button
               type="button"
               data-testid="top-right-fps-btn"
@@ -8758,24 +8759,8 @@ export const CapyGameView: React.FC = () => {
             aria-label="CapyGame Menu"
             className="fixed top-[calc(2.65rem+var(--sat))] right-[calc(0.5rem+var(--sar))] z-40 w-[244px] max-w-[calc(100vw-1rem)] rounded-xl bg-zinc-950/95 border border-white/15 shadow-2xl backdrop-blur-md p-2 flex flex-col gap-2 pointer-events-auto"
           >
-            {/* Unified Equal-Size Menu Grid: Settings first (top-left), Pause, Sound, Full, and Capytorio World/Alt */}
+            {/* Unified Equal-Size Menu Grid: Pause first (top-left), Settings, Sound, Full, Capytorio World/Alt, and FPS/Tech toggles */}
             <div className="grid grid-cols-2 gap-1.5">
-              <button
-                type="button"
-                data-testid="open-settings-btn"
-                onClick={() => {
-                  AudioService.playUiClick('tap');
-                  setIsTopBarVisible(false);
-                  openSettingsModal(isCapytorioGame ? 'capytorio' : 'gameplay');
-                }}
-                title="Settings"
-                aria-label="Open Settings"
-                className="h-8 px-2 rounded-lg bg-zinc-900/90 hover:bg-zinc-800 text-zinc-200 border border-white/10 flex items-center justify-center gap-1.5 text-xs font-medium transition-colors cursor-pointer"
-              >
-                <SettingsIcon className="w-3.5 h-3.5 shrink-0" />
-                <span>Settings</span>
-              </button>
-
               <button
                 type="button"
                 data-testid="toggle-pause-btn"
@@ -8809,6 +8794,22 @@ export const CapyGameView: React.FC = () => {
                   <Pause className="w-3.5 h-3.5 shrink-0" />
                 )}
                 <span>{isGamePaused ? 'Resume' : 'Pause'}</span>
+              </button>
+
+              <button
+                type="button"
+                data-testid="open-settings-btn"
+                onClick={() => {
+                  AudioService.playUiClick('tap');
+                  setIsTopBarVisible(false);
+                  openSettingsModal(isCapytorioGame ? 'capytorio' : 'gameplay');
+                }}
+                title="Settings"
+                aria-label="Open Settings"
+                className="h-8 px-2 rounded-lg bg-zinc-900/90 hover:bg-zinc-800 text-zinc-200 border border-white/10 flex items-center justify-center gap-1.5 text-xs font-medium transition-colors cursor-pointer"
+              >
+                <SettingsIcon className="w-3.5 h-3.5 shrink-0" />
+                <span>Settings</span>
               </button>
 
               <button
@@ -8870,46 +8871,68 @@ export const CapyGameView: React.FC = () => {
                   />
                 </>
               )}
-            </div>
 
-            {/* Advanced Telemetry & JSON Configurator (when Advanced Mode is enabled) */}
-            {isAdvancedMode && (
-              <div className="flex flex-col gap-1.5 border-t border-white/10 pt-2">
-                <div className="flex items-center justify-between px-2 py-1 rounded-md bg-zinc-900/70 border border-white/8 text-[10px] font-mono tabular-nums">
-                  <span data-testid="stat-dna" className="text-emerald-300 font-semibold">
-                    {stats.dna} DNA
-                  </span>
-                  {activeMode !== 'capytorio' && (
-                    <span data-testid="stat-coins" className="text-amber-300 font-semibold">
-                      {stats.coins ?? 0}c
-                    </span>
-                  )}
-                  {universeScale.active && (
-                    <span data-testid="top-bar-epoch-badge" className="text-cyan-300">
-                      T+{universeScale.cosmicAgeGyr.toFixed(2)} Gyr
-                    </span>
-                  )}
-                </div>
+              <button
+                type="button"
+                data-testid="menu-toggle-fps-btn"
+                aria-pressed={gameSettings.showFpsButton !== false}
+                title={
+                  gameSettings.showFpsButton !== false
+                    ? 'FPS display ON — Click to hide the top-right FPS readout'
+                    : 'FPS display OFF — Click to show the top-right FPS readout'
+                }
+                aria-label={
+                  gameSettings.showFpsButton !== false
+                    ? 'Hide top-right FPS display'
+                    : 'Show top-right FPS display'
+                }
+                onClick={() => {
+                  AudioService.playUiClick('tap');
+                  const next = !(gameSettings.showFpsButton !== false);
+                  updateGameSettings({ showFpsButton: next });
+                  if (!next) setIsPerfLogOpen(false);
+                }}
+                className={`h-8 px-2 rounded-lg border text-xs font-medium flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
+                  gameSettings.showFpsButton !== false
+                    ? 'bg-amber-500/20 border-amber-400/50 text-amber-200'
+                    : 'bg-zinc-900/90 hover:bg-zinc-800 border-white/10 text-zinc-300'
+                }`}
+              >
+                <Activity className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">FPS</span>
+              </button>
+
+              {isCapytorioGame && hasCapytorioSnap && (
                 <button
                   type="button"
-                  data-testid="open-json-editor-btn"
+                  data-testid="menu-toggle-tech-btn"
+                  aria-pressed={gameSettings.showTechButton !== false}
+                  title={
+                    gameSettings.showTechButton !== false
+                      ? 'Tech display ON — Click to hide the top-right Tech progress badge'
+                      : 'Tech display OFF — Click to show the top-right Tech progress badge'
+                  }
+                  aria-label={
+                    gameSettings.showTechButton !== false
+                      ? 'Hide top-right Tech display'
+                      : 'Show top-right Tech display'
+                  }
                   onClick={() => {
-                    setIsTopBarVisible(false);
-                    handleOpenJsonEditor();
+                    AudioService.playCapytorioUiClick('tool');
+                    const next = !(gameSettings.showTechButton !== false);
+                    updateGameSettings({ showTechButton: next });
                   }}
-                  title="Live Procedural JSON Engine Configurator"
-                  aria-label="Open Procedural JSON Config Editor"
-                  className={`h-8 px-2.5 rounded-lg border flex items-center justify-center gap-2 text-xs font-mono transition-colors cursor-pointer ${
-                    isJsonEditorOpen
-                      ? 'bg-cyan-500/20 border-cyan-400/60 text-cyan-200'
-                      : 'bg-zinc-900/90 hover:bg-zinc-800 border-cyan-400/25 text-cyan-300'
+                  className={`h-8 px-2 rounded-lg border text-xs font-medium flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
+                    gameSettings.showTechButton !== false
+                      ? 'bg-amber-500/20 border-amber-400/50 text-amber-200'
+                      : 'bg-zinc-900/90 hover:bg-zinc-800 border-white/10 text-zinc-300'
                   }`}
                 >
-                  <Code2 className="w-3.5 h-3.5 shrink-0" />
-                  <span>JSON Config</span>
+                  <FlaskConical className="w-3.5 h-3.5 shrink-0" />
+                  <span className="truncate">Tech</span>
                 </button>
-              </div>
-            )}
+              )}
+            </div>
           </div>
         </>
       )}
