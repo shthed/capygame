@@ -644,7 +644,7 @@ export class CapytorioTerrainWorkerBridge {
 
     if (count === 0) return 0;
 
-    // Insertion sort over <= 256 candidates (zero allocations)
+    // Insertion sort over <= 512 candidates (zero allocations)
     for (let i = 1; i < count; i++) {
       const sc = _frustumPrefetchScore[i];
       const px = _frustumPrefetchCx[i];

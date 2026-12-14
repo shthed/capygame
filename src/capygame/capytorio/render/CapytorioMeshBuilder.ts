@@ -80,7 +80,6 @@ import {
   type CapytorioMiningAreaBounds,
 } from '../mapgen/CapytorioTerrainRelief';
 import {
-  CAPYTORIO_CLIFF_MAX_ALTITUDE_M,
   CAPYTORIO_MAX_ORANGE_BUDGET,
   CAPYTORIO_MAX_ORE_BUDGET,
   CAPYTORIO_MAX_TREE_BUDGET,
@@ -4131,6 +4130,10 @@ export class Capytorio3DRenderer {
       this.lastCircuitTopoRev = -1;
       this.lastCircuitWireCount = -1;
       this.lastProxyTopoRev = -1;
+      this.lastSyncCamX = Number.NaN;
+      this.lastSyncCamZ = Number.NaN;
+      this.smoothCamVelX = 0;
+      this.smoothCamVelZ = 0;
     }
     this.syncWaterMaterialForSurface(engine.surfaceId);
     const isSpacePlatform = engine.surfaceId.startsWith('space_platform');
@@ -4209,8 +4212,10 @@ export class Capytorio3DRenderer {
         const maxLeadM = Math.max(160, altitudeRadius * 1.15);
         const rawOffX = camera.position.x + fx * hitT - camX;
         const rawOffZ = camera.position.z + fz * hitT - camZ;
-        viewCenterX = camX + Math.max(-maxLeadM, Math.min(maxLeadM, rawOffX));
-        viewCenterZ = camZ + Math.max(-maxLeadM, Math.min(maxLeadM, rawOffZ));
+        if (Number.isFinite(rawOffX) && Number.isFinite(rawOffZ)) {
+          viewCenterX = camX + Math.max(-maxLeadM, Math.min(maxLeadM, rawOffX));
+          viewCenterZ = camZ + Math.max(-maxLeadM, Math.min(maxLeadM, rawOffZ));
+        }
       }
     }
     const viewCenterGx = Math.round((viewCenterX - CAPYTORIO_WORLD_ORIGIN_X) / CAPYTORIO_TILE_SIZE);

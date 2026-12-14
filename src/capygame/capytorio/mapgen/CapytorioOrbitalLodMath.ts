@@ -589,10 +589,10 @@ export function evaluateCapytorioAltitudeLod(
   // Unified mid-altitude handoff for 3D foliage, ore plates/crystals & cliffs into directional Ring 0-2:
   // orePlateInstanced dissolves alongside groundDeck so flat ore discs never stamp dark squares over Ring 0.
   const canopyMaxAlt = hasCustomTerrainCap
-    ? clampRange(terrainMaxAlt * 1.45, 480, 1_800)
+    ? clampRange(terrainMaxAlt * 1.45, 480, 3_200)
     : clampRange(terrainMaxAlt * 1.32, 460, 660);
   const oreCrystalMaxAlt = hasCustomTerrainCap
-    ? clampRange(terrainMaxAlt * 1.05, 320, 1_400)
+    ? clampRange(terrainMaxAlt * 1.05, 320, 2_600)
     : clampRange(terrainMaxAlt * 0.98, 320, 520);
   const cliffMaxAlt = hasCustomTerrainCap
     ? clampRange(terrainMaxAlt * 1.5, 500, CAPYTORIO_CLIFF_MAX_ALTITUDE_M)
