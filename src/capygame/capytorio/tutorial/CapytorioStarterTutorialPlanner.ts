@@ -6316,13 +6316,133 @@ function planStarterFactoryForEngineWithCaps(
     }
   };
 
+  const failedStandaloneOreKeys = new Set<string>();
+  const makeOreRouteKey = (pipe: SelectedPipeline): string | null =>
+    pipe.mine && pipe.smelt
+      ? `${pipe.mine.exitTile.gx},${pipe.mine.exitTile.gz}->${pipe.smelt.intakeTile.gx},${pipe.smelt.intakeTile.gz}`
+      : null;
+
+  const isRouteClearOfBlocked = (
+    route: BeltRouteWithTunnelsResult | null,
+    blockedSet: ReadonlySet<string>,
+    ignoreStartKey?: string,
+    ignoreGoalKey?: string
+  ): boolean => {
+    if (!route) return true;
+    for (let i = 0; i < route.path.length; i++) {
+      const k = tileKey(route.path[i].gx, route.path[i].gz);
+      if (k === ignoreStartKey || k === ignoreGoalKey) continue;
+      if (blockedSet.has(k)) return false;
+    }
+    for (let i = 0; i < route.tunnels.length; i++) {
+      const t = route.tunnels[i];
+      const ek = tileKey(t.entry.gx, t.entry.gz);
+      const xk = tileKey(t.exit.gx, t.exit.gz);
+      if (ek !== ignoreStartKey && ek !== ignoreGoalKey && blockedSet.has(ek)) return false;
+      if (xk !== ignoreStartKey && xk !== ignoreGoalKey && blockedSet.has(xk)) return false;
+    }
+    return true;
+  };
+
+  interface PreRoutedPipeline {
+    ore: BeltRouteWithTunnelsResult | null;
+    plate: BeltRouteWithTunnelsResult;
+  }
+
+  const routeSinglePipelineWithBlocked = (
+    blockedIn: ReadonlySet<string>,
+    pipe: SelectedPipeline,
+    goal: GridCoord,
+    allowTunnels: boolean,
+    maxExpansions: number = 14000,
+    mutBlockedOut?: Set<string>
+  ): PreRoutedPipeline | null => {
+    const blocked = mutBlockedOut ?? new Set(blockedIn);
+    if (pipe.adopted) {
+      const b = new Set(blocked);
+      b.delete(tileKey(pipe.adopted.exitTile.gx, pipe.adopted.exitTile.gz));
+      const adoptedOreAllow = computeAllowedOreExitTiles(
+        pipe.adopted.exitTile,
+        undefined,
+        24,
+        engine,
+        b
+      );
+      const plate = routeBeltWithTunnels(
+        engine,
+        pipe.adopted.exitTile,
+        goal,
+        b,
+        allowTunnels,
+        maxExpansions,
+        4,
+        undefined,
+        14,
+        adoptedOreAllow
+      );
+      if (!plate) return null;
+      for (let i = 0; i < plate.path.length; i++) {
+        blocked.add(tileKey(plate.path[i].gx, plate.path[i].gz));
+      }
+      return { ore: null, plate };
+    }
+    if (!pipe.mine || !pipe.smelt) return null;
+    const oreKey = makeOreRouteKey(pipe);
+    if (oreKey && failedStandaloneOreKeys.has(oreKey)) return null;
+
+    const bOre = new Set(blocked);
+    bOre.delete(tileKey(pipe.mine.exitTile.gx, pipe.mine.exitTile.gz));
+    bOre.delete(tileKey(pipe.smelt.intakeTile.gx, pipe.smelt.intakeTile.gz));
+    const oreExitAllow = computeAllowedOreExitTiles(
+      pipe.mine.exitTile,
+      undefined,
+      24,
+      engine,
+      bOre
+    );
+    const ore = routeBeltWithTunnels(
+      engine,
+      pipe.mine.exitTile,
+      pipe.smelt.intakeTile,
+      bOre,
+      allowTunnels,
+      maxExpansions,
+      4,
+      undefined,
+      14,
+      oreExitAllow
+    );
+    if (!ore) return null;
+    for (let i = 0; i < ore.path.length; i++) {
+      blocked.add(tileKey(ore.path[i].gx, ore.path[i].gz));
+    }
+
+    const bPlate = new Set(blocked);
+    bPlate.delete(tileKey(pipe.smelt.exitTile.gx, pipe.smelt.exitTile.gz));
+    const plate = routeBeltWithTunnels(
+      engine,
+      pipe.smelt.exitTile,
+      goal,
+      bPlate,
+      allowTunnels,
+      maxExpansions
+    );
+    if (!plate) return null;
+    for (let i = 0; i < plate.path.length; i++) {
+      blocked.add(tileKey(plate.path[i].gx, plate.path[i].gz));
+    }
+    return { ore, plate };
+  };
+
   const tryRouteBothPipelines = (
     hubReserved: ReadonlySet<string>,
     fePipe: SelectedPipeline,
     cuPipe: SelectedPipeline,
     ironGoal: GridCoord,
     copperGoal: GridCoord,
-    allowTunnels: boolean
+    allowTunnels: boolean,
+    preFe15?: PreRoutedPipeline | null,
+    preFe0?: PreRoutedPipeline | null
   ): {
     feOre: BeltRouteWithTunnelsResult | null;
     fePlate: BeltRouteWithTunnelsResult;
@@ -6335,9 +6455,19 @@ function planStarterFactoryForEngineWithCaps(
     reserveSelectedPipeline(blockedBase, cuPipe);
 
     const STARTER_ROUTE_MAX_EXPANSIONS = 14000;
+    const feStartOreKey = fePipe.mine ? tileKey(fePipe.mine.exitTile.gx, fePipe.mine.exitTile.gz) : undefined;
+    const feGoalOreKey = fePipe.smelt ? tileKey(fePipe.smelt.intakeTile.gx, fePipe.smelt.intakeTile.gz) : undefined;
+    const feStartPlateKey = fePipe.adopted
+      ? tileKey(fePipe.adopted.exitTile.gx, fePipe.adopted.exitTile.gz)
+      : fePipe.smelt
+        ? tileKey(fePipe.smelt.exitTile.gx, fePipe.smelt.exitTile.gz)
+        : undefined;
+    const feGoalPlateKey = tileKey(ironGoal.gx, ironGoal.gz);
+
     const routeOneOrder = (
       baseWithCorridor: ReadonlySet<string>,
-      ironFirst: boolean
+      ironFirst: boolean,
+      preFeCandidate?: PreRoutedPipeline | null
     ): {
       feOre: BeltRouteWithTunnelsResult | null;
       fePlate: BeltRouteWithTunnelsResult;
@@ -6349,83 +6479,35 @@ function planStarterFactoryForEngineWithCaps(
       const routePipeline = (
         pipe: SelectedPipeline,
         goal: GridCoord
-      ): { ore: BeltRouteWithTunnelsResult | null; plate: BeltRouteWithTunnelsResult } | null => {
-        if (pipe.adopted) {
-          const b = new Set(blocked);
-          b.delete(tileKey(pipe.adopted.exitTile.gx, pipe.adopted.exitTile.gz));
-          const adoptedOreAllow = computeAllowedOreExitTiles(
-            pipe.adopted.exitTile,
-            undefined,
-            24,
-            engine,
-            b
-          );
-          const plate = routeBeltWithTunnels(
-            engine,
-            pipe.adopted.exitTile,
-            goal,
-            b,
-            allowTunnels,
-            STARTER_ROUTE_MAX_EXPANSIONS,
-            4,
-            undefined,
-            14,
-            adoptedOreAllow
-          );
-          if (!plate) return null;
-          for (let i = 0; i < plate.path.length; i++) {
-            blocked.add(tileKey(plate.path[i].gx, plate.path[i].gz));
-          }
-          return { ore: null, plate };
-        }
-        if (!pipe.mine || !pipe.smelt) return null;
-
-        const bOre = new Set(blocked);
-        bOre.delete(tileKey(pipe.mine.exitTile.gx, pipe.mine.exitTile.gz));
-        bOre.delete(tileKey(pipe.smelt.intakeTile.gx, pipe.smelt.intakeTile.gz));
-        const oreExitAllow = computeAllowedOreExitTiles(
-          pipe.mine.exitTile,
-          undefined,
-          24,
-          engine,
-          bOre
-        );
-        const ore = routeBeltWithTunnels(
-          engine,
-          pipe.mine.exitTile,
-          pipe.smelt.intakeTile,
-          bOre,
+      ): PreRoutedPipeline | null =>
+        routeSinglePipelineWithBlocked(
+          blocked,
+          pipe,
+          goal,
           allowTunnels,
           STARTER_ROUTE_MAX_EXPANSIONS,
-          4,
-          undefined,
-          14,
-          oreExitAllow
+          blocked
         );
-        if (!ore) return null;
-        for (let i = 0; i < ore.path.length; i++) {
-          blocked.add(tileKey(ore.path[i].gx, ore.path[i].gz));
-        }
-
-        const bPlate = new Set(blocked);
-        bPlate.delete(tileKey(pipe.smelt.exitTile.gx, pipe.smelt.exitTile.gz));
-        const plate = routeBeltWithTunnels(
-          engine,
-          pipe.smelt.exitTile,
-          goal,
-          bPlate,
-          allowTunnels,
-          STARTER_ROUTE_MAX_EXPANSIONS
-        );
-        if (!plate) return null;
-        for (let i = 0; i < plate.path.length; i++) {
-          blocked.add(tileKey(plate.path[i].gx, plate.path[i].gz));
-        }
-        return { ore, plate };
-      };
 
       if (ironFirst) {
-        const fe = routePipeline(fePipe, ironGoal);
+        let fe: PreRoutedPipeline | null = null;
+        if (
+          preFeCandidate &&
+          isRouteClearOfBlocked(preFeCandidate.ore, blocked, feStartOreKey, feGoalOreKey) &&
+          isRouteClearOfBlocked(preFeCandidate.plate, blocked, feStartPlateKey, feGoalPlateKey)
+        ) {
+          fe = preFeCandidate;
+          if (fe.ore) {
+            for (let i = 0; i < fe.ore.path.length; i++) {
+              blocked.add(tileKey(fe.ore.path[i].gx, fe.ore.path[i].gz));
+            }
+          }
+          for (let i = 0; i < fe.plate.path.length; i++) {
+            blocked.add(tileKey(fe.plate.path[i].gx, fe.plate.path[i].gz));
+          }
+        } else {
+          fe = routePipeline(fePipe, ironGoal);
+        }
         if (!fe) return { feOre: null, fePlate: null as unknown as BeltRouteWithTunnelsResult, cuOre: null, cuPlate: null as unknown as BeltRouteWithTunnelsResult, failedFirst: true };
         const cu = routePipeline(cuPipe, copperGoal);
         if (!cu) return null;
@@ -6445,7 +6527,8 @@ function planStarterFactoryForEngineWithCaps(
         reserveSmelterExpansionCorridor(baseWithCorridor, fePipe.smelt, depth);
         reserveSmelterExpansionCorridor(baseWithCorridor, cuPipe.smelt, depth);
       }
-      const first = routeOneOrder(baseWithCorridor, true);
+      const preFeForDepth = depth >= 15 ? preFe15 : depth === 0 ? preFe0 : undefined;
+      const first = routeOneOrder(baseWithCorridor, true, preFeForDepth);
       if (first && !first.failedFirst) return first;
       // If Iron itself cannot route with zero Copper belts placed yet, reversing order cannot fix Iron
       if (first?.failedFirst) return null;
@@ -6672,6 +6755,46 @@ function planStarterFactoryForEngineWithCaps(
       const withFe = new Set(hubReserved);
       reserveSelectedPipeline(withFe, fePipe);
 
+      // Pre-validate & cache Iron pipeline ONCE per (hub, fePipe) before looping over Copper candidates:
+      // if Iron cannot reach ironGoal with zero Copper obstacles, skip all 6 Copper pairs immediately!
+      let preFe15: PreRoutedPipeline | null = null;
+      let preFe0: PreRoutedPipeline | null = null;
+      if (fePipe.smelt) {
+        const withFe15 = new Set(withFe);
+        reserveSmelterExpansionCorridor(withFe15, fePipe.smelt, 15);
+        preFe15 = routeSinglePipelineWithBlocked(withFe15, fePipe, ironGoal, true, 14000);
+      }
+      if (preFe15) {
+        preFe0 = preFe15;
+      } else {
+        preFe0 = routeSinglePipelineWithBlocked(withFe, fePipe, ironGoal, true, 14000);
+        if (!preFe0) {
+          // Check if the mine->smelt ore span itself is impossible even on open baseReserved
+          const oreKey = makeOreRouteKey(fePipe);
+          if (oreKey && fePipe.mine && fePipe.smelt && !failedStandaloneOreKeys.has(oreKey)) {
+            const bAlone = new Set(baseReserved);
+            reserveSelectedPipeline(bAlone, fePipe);
+            bAlone.delete(tileKey(fePipe.mine.exitTile.gx, fePipe.mine.exitTile.gz));
+            bAlone.delete(tileKey(fePipe.smelt.intakeTile.gx, fePipe.smelt.intakeTile.gz));
+            const oreAllow = computeAllowedOreExitTiles(fePipe.mine.exitTile, undefined, 24, engine, bAlone);
+            const aloneOre = routeBeltWithTunnels(
+              engine,
+              fePipe.mine.exitTile,
+              fePipe.smelt.intakeTile,
+              bAlone,
+              true,
+              14000,
+              4,
+              undefined,
+              14,
+              oreAllow
+            );
+            if (!aloneOre) failedStandaloneOreKeys.add(oreKey);
+          }
+          continue;
+        }
+      }
+
       const cuPipelines: SelectedPipeline[] = [];
       if (adoptedCopperDirectArr) {
         if (isDirectSmelterArrayAvailable(engine, withFe, adoptedCopperDirectArr)) {
@@ -6699,6 +6822,8 @@ function planStarterFactoryForEngineWithCaps(
 
       for (let cpi = 0; cpi < cuPipelines.length && !siteMatched; cpi++) {
         const cuPipe = cuPipelines[cpi];
+        const cuOreKey = makeOreRouteKey(cuPipe);
+        if (cuOreKey && failedStandaloneOreKeys.has(cuOreKey)) continue;
         const cuBounds = computePipelineBounds(cuPipe);
         const routed = tryRouteBothPipelines(
           hubReserved,
@@ -6706,7 +6831,9 @@ function planStarterFactoryForEngineWithCaps(
           cuPipe,
           ironGoal,
           copperGoal,
-          true
+          true,
+          preFe15,
+          preFe0
         );
         if (!routed) continue;
 
@@ -6810,7 +6937,7 @@ function planStarterFactoryForEngineWithCaps(
         }
       }
     }
-    if (chosenUnifiedSym && (bestLayoutCost < 25 || cleanMatchedSites >= 3)) break;
+    if (chosenUnifiedSym && (bestLayoutCost < 25 || cleanMatchedSites >= 2)) break;
   }
 
   // 5. Automatic 2-Block Split Hub Fallback on cramped/watery seeds:

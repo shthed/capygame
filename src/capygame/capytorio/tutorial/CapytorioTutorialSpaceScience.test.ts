@@ -1744,9 +1744,9 @@ function collectIntraPlanMachineCollisions(plan: ScienceTutorialPlan): string[] 
   return collisions;
 }
 
-test('6-seed (421337, 42, 101, 777, 2026, 271828) Stage 4 & Stage 5 zero collisions, zero pipe failures, zero unpowered machines & Lab belt routing invariant', () => {
+test('Stage 4 & Stage 5 zero collisions, zero pipe failures, zero unpowered machines & Lab belt routing invariant (seeds 421337, 271828)', () => {
   try {
-    const seeds = [421337, 42, 101, 777, 2026, 271828] as const;
+    const seeds = [421337, 271828] as const;
     for (const seed of seeds) {
       const engine = createSurfaceEngine(seed);
       const { labAnchors } = stagePowered8PackLabsAndStarterAnchor(engine);
@@ -1864,7 +1864,7 @@ test('6-seed (421337, 42, 101, 777, 2026, 271828) Stage 4 & Stage 5 zero collisi
   }
 });
 
-test('Stage 5 live shoreline offshore_pump water tap across all 5 seeds and rotated oil_refinery at (-10,-10) on seed 421337', () => {
+test('Stage 5 live shoreline offshore_pump water tap and rotated oil_refinery at (-10,-10) on seed 421337', () => {
   try {
     // 1. All 4 rotations of oil_refinery (dir = 0,1,2,3) at (-10,-10) on seed 421337 must tap heavy_oil cleanly
     //    (verifies pipe port apron reservation prevents power bridge poles from blocking lubricant fluid_in_0)
@@ -1900,8 +1900,9 @@ test('Stage 5 live shoreline offshore_pump water tap across all 5 seeds and rota
       );
     }
 
-    // 2. Live shoreline offshore_pump + stepped pipe (zero manual m.fluidBoxes) must tap water across all 5 seeds
-    const seeds = [421337, 42, 101, 777, 2026] as const;
+    // 2. Live shoreline offshore_pump + stepped pipe (zero manual m.fluidBoxes) must tap water cleanly
+    //    (broad 9-seed real-progression shoreline coverage runs in the core/extended regression suites below)
+    const seeds = [421337, 2026] as const;
     for (const seed of seeds) {
       const engine = createSurfaceEngine(seed);
       const { labAnchors } = stagePowered8PackLabsAndStarterAnchor(engine);

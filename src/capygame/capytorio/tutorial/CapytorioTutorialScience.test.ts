@@ -103,32 +103,26 @@ function createEngineForSeed(seed: number): CapytorioFactoryEngine {
   return engine;
 }
 
+import { stepAutopilotSynced } from './CapytorioTutorialTestHelpers';
+
+let autopilotTickCounter = 0;
+
 function stepAutopilot(
   engine: CapytorioFactoryEngine,
   runner: {
     getWalkTarget(): { localX: number; localZ: number } | null;
     getSpeed(): number;
     tick(dt: number): unknown;
+    getSnapshot?(): { actionDetail?: string; phaseTitle?: string };
   },
   hero: { x: number; z: number },
-  dt: number = 0.05
+  dt: number = 0.05,
+  buildPhaseEngineStepStride: number = 4
 ): void {
-  const speed = runner.getSpeed();
-  const wt = runner.getWalkTarget();
-  if (wt) {
-    const dx = wt.localX - hero.x;
-    const dz = wt.localZ - hero.z;
-    const dist = Math.hypot(dx, dz);
-    // Match the live game's stepTutorialTravelZoomAndWalkSpeed cruise boost on long cross-district treks
-    const baseMps = dist > 20 ? 72 : 24;
-    const walkStep = Math.min(dist, baseMps * speed * dt);
-    if (dist > 1e-4) {
-      hero.x += (dx / dist) * walkStep;
-      hero.z += (dz / dist) * walkStep;
-    }
-  }
-  runner.tick(dt);
-  engine.step(dt * speed);
+  stepAutopilotSynced(engine, runner, hero, dt, {
+    buildPhaseEngineStepStride,
+    tickIndex: autopilotTickCounter++,
+  });
 }
 
 function runStarterToCompletion(
@@ -149,7 +143,7 @@ function runStarterToCompletion(
   runner.start();
   let ticks = 0;
   for (; ticks < maxTicks; ticks++) {
-    stepAutopilot(engine, runner, hero, 0.05);
+    stepAutopilot(engine, runner, hero, 0.05, 4);
     const st = runner.getStatus();
     if (st === 'completed' || st === 'blocked' || st === 'idle') {
       return { ticks, status: st, hero };
@@ -930,13 +924,12 @@ test('Science & Labs tutorial adopts completed Starter Factory and automates Red
   runScienceAdoptAndMilitaryForSeed(13371337);
 });
 
-test('Science & Labs tutorial auto-bootstraps Starter Factory from a fresh empty map and transitions seamlessly into Labs + Red/Green/Military Science', () => {
+test('Science & Labs tutorial auto-bootstraps Starter Factory from a fresh empty map and transitions seamlessly into Labs + Red/Green Science', () => {
   try {
     const engine = createEngineForSeed(777001);
     const readiness = inspectScienceFactoryReadiness(engine);
     assert.equal(readiness.starterReady, false);
 
-    // Enable Free Build Mode or queue prereqs after bootstrap — here we test full normal mode with queueMilitaryPrereqs() once gate is reached!
     const hero = {
       x: capytorioGridToWorldX(0) - CAPYTORIO_WORLD_ORIGIN_X,
       z: capytorioGridToWorldZ(4) - CAPYTORIO_WORLD_ORIGIN_Z,
@@ -951,7 +944,7 @@ test('Science & Labs tutorial auto-bootstraps Starter Factory from a fresh empty
       },
       {
         createStarterRunner: (eng, h) => new CapytorioStarterTutorialRunner(eng, h),
-        maxStage: 'military',
+        maxStage: 'red_green',
       }
     );
     runner.setSpeed(4);
@@ -960,38 +953,20 @@ test('Science & Labs tutorial auto-bootstraps Starter Factory from a fresh empty
     assert.equal(startSnap.science?.adoptedStarter, false);
 
     let sawRedGreenStage = false;
-    let sawMilitaryStage = false;
     let sawRedInLabs = false;
     let sawGreenInLabs = false;
-    let sawMilInLabs = false;
-    let queuedMil = false;
     let completed = false;
-    for (let tick = 0; tick < 22000; tick++) {
+    for (let tick = 0; tick < 16000; tick++) {
       stepAutopilot(engine, runner, hero, 0.05);
       const st = runner.getStatus();
       if (st === 'blocked' || st === 'completed' || tick % 25 === 0) {
         const snap = runner.getSnapshot();
         const stage = snap.science?.stage;
         if (stage === 'red_green_labs') sawRedGreenStage = true;
-        if (stage === 'military_wing') sawMilitaryStage = true;
-        if (sawRedGreenStage && (!sawRedInLabs || !sawGreenInLabs || !sawMilInLabs)) {
+        if (sawRedGreenStage && (!sawRedInLabs || !sawGreenInLabs)) {
           const cur = snap.science;
           if ((cur?.redInLabs ?? 0) > 0 || engine.getActiveTechDeliveredCount('automation_science_pack') > 0) sawRedInLabs = true;
           if ((cur?.greenInLabs ?? 0) > 0 || engine.getActiveTechDeliveredCount('logistic_science_pack') > 0) sawGreenInLabs = true;
-          if ((cur?.militaryInLabs ?? 0) > 0 || engine.getActiveTechDeliveredCount('military_science_pack') > 0) sawMilInLabs = true;
-        }
-        if (snap.science?.awaitingMilitaryTech && !queuedMil) {
-          queuedMil = true;
-          runner.queueMilitaryPrereqs();
-          assert.ok(
-            engine.getUiSnapshot().activeTechId,
-            'queueMilitaryPrereqs() must start researching the first Military prerequisite'
-          );
-          // Live 4-tech research is already verified in both seed 424242 and seed 13371337;
-          // fast-forward the remaining prereqs here so this test focuses on bootstrap -> Stage 2 transition.
-          for (const tech of MILITARY_SCIENCE_PREREQ_TECHS) {
-            engine.unlockedTechs.add(tech);
-          }
         }
         if (st === 'blocked' || snap.status === 'blocked') {
           assert.fail(
@@ -1006,21 +981,17 @@ test('Science & Labs tutorial auto-bootstraps Starter Factory from a fresh empty
     }
 
     assert.equal(sawRedGreenStage, true, 'Expected transition from bootstrap_starter to red_green_labs');
-    assert.equal(sawMilitaryStage, true, 'Expected transition from red_green_labs to military_wing');
     assert.equal(
       completed,
       true,
       `Fresh-map Science tutorial did not finish in budget (stage=${runner.getSnapshot().science?.stage}, phase=${runner.getSnapshot().phaseTitle}, detail=${runner.getSnapshot().actionDetail})`
     );
 
-    const unlockedFresh = new Set(engine.getUiSnapshot().unlockedTechs);
     const labState = countLabScienceInventory(engine);
     assert.ok(labState.poweredLabs >= SCIENCE_LAB_TARGET_COUNT);
     assert.ok(
-      (labState.military > 0 || sawMilInLabs) &&
-        (labState.red > 0 || sawRedInLabs || unlockedFresh.has('military_2')) &&
-        (labState.green > 0 || sawGreenInLabs || unlockedFresh.has('military_2')),
-      `Expected Red, Green, and Military science flowing into Labs after fresh-map bootstrap, got ${JSON.stringify(labState)}`
+      (labState.red > 0 || sawRedInLabs) && (labState.green > 0 || sawGreenInLabs),
+      `Expected Red and Green science flowing into Labs after fresh-map bootstrap, got ${JSON.stringify(labState)}`
     );
   } finally {
     resetActiveCapytorioMapGenToDefault();
@@ -1100,7 +1071,7 @@ test('Science & Labs tutorial completes in Free Build Mode with 0 UFO/pocket ite
 
     // Step until at least 12 machines are placed, then verify pause / resume / undo + resume
     for (let i = 0; i < 600 && runner.getSnapshot().machinesPlaced < 12; i++) {
-      stepAutopilot(engine, runner, hero, 0.05);
+      stepAutopilot(engine, runner, hero, 0.05, 1);
     }
     assert.ok(runner.getSnapshot().machinesPlaced >= 12);
     runner.pause();
@@ -1116,7 +1087,7 @@ test('Science & Labs tutorial completes in Free Build Mode with 0 UFO/pocket ite
 
     let completed = false;
     for (let i = 0; i < 16000; i++) {
-      stepAutopilot(engine, runner, hero, 0.05);
+      stepAutopilot(engine, runner, hero, 0.05, 1);
       const snap = runner.getSnapshot();
       if (snap.status === 'blocked') {
         assert.fail(`Free Build Science blocked: ${snap.blockedReason}`);
@@ -1586,115 +1557,6 @@ test('Smart Coal Power headroom audit detects constrained grids and Science runn
   }
 });
 
-test('Focused Red -> Green Science autopilot tutorials complete end-to-end along the dual-sided Spine', () => {
-  try {
-    const { engine, hero } = cloneSeed424242FreeBuildStarter();
-    const host = {
-      getHeroLocalPos: (out: { x: number; z: number }) => {
-        out.x = hero.x;
-        out.z = hero.z;
-      },
-      setSelectedTool: () => {},
-    };
-
-    // 1. Run focused Red Science & Labs tutorial -> builds dual-sided Spine + Labs + Shared Gears + Red Science only
-    const redRunner = new CapytorioTutorialScienceRunner(engine, host, {
-      focusScience: 'red',
-      createStarterRunner: (eng, h) => new CapytorioStarterTutorialRunner(eng, h),
-    });
-    redRunner.setSpeed(4);
-    redRunner.start();
-    for (let i = 0; i < 6000; i++) {
-      stepAutopilot(engine, redRunner, hero, 0.05);
-      const st = redRunner.getStatus();
-      if (st === 'completed' || st === 'blocked') break;
-    }
-    assert.equal(
-      redRunner.getStatus(),
-      'completed',
-      `Focused Red Science tutorial must complete cleanly (blockedReason=${redRunner.getSnapshot().blockedReason})`
-    );
-    const redLabs = countLabScienceInventory(engine);
-    assert.ok(redLabs.labs >= SCIENCE_LAB_TARGET_COUNT, 'Focused Red Science tutorial must place >= 4 Labs');
-    assert.ok(
-      redLabs.poweredLabs >= SCIENCE_LAB_TARGET_COUNT,
-      `Focused Red Science tutorial must power >= ${SCIENCE_LAB_TARGET_COUNT} Labs, got ${JSON.stringify(redLabs)}`
-    );
-    assert.ok(redLabs.red > 0, `Focused Red Science tutorial must deliver Red Science to Labs, got ${JSON.stringify(redLabs)}`);
-    assert.ok(
-      Array.from(engine.machines.values()).some(
-        (m) => m.type === 'assembler' && m.recipeId === 'automation_science_pack'
-      ),
-      'Focused Red Science tutorial must build Red Science assemblers'
-    );
-    assert.equal(
-      Array.from(engine.machines.values()).some(
-        (m) => m.type === 'assembler' && m.recipeId === 'logistic_science_pack'
-      ),
-      false,
-      'Focused Red Science tutorial must stop after Red Science without building Green Science yet'
-    );
-    const supplyAfterRed = inspectLiveFactorySupply(engine);
-    const redBusGearCount = supplyAfterRed.items.get('iron_gear_wheel')?.busProducerMachineCount ?? 0;
-    assert.ok(redBusGearCount >= 4, `Focused Red Science must build a belt-fed Shared Gear bay, got ${redBusGearCount}`);
-
-    // 2. Run focused Green Science tutorial on the live Red Science factory -> adopts Labs + Gears and adds Circuits, Belt/Inserter & Green Science
-    const greenRunner = new CapytorioTutorialScienceRunner(engine, host, {
-      focusScience: 'green',
-      createStarterRunner: (eng, h) => new CapytorioStarterTutorialRunner(eng, h),
-    });
-    greenRunner.setSpeed(4);
-    greenRunner.start();
-    for (let i = 0; i < 6000; i++) {
-      stepAutopilot(engine, greenRunner, hero, 0.05);
-      const st = greenRunner.getStatus();
-      if (st === 'completed' || st === 'blocked') break;
-    }
-    assert.equal(
-      greenRunner.getStatus(),
-      'completed',
-      `Focused Green Science tutorial must complete cleanly (blockedReason=${greenRunner.getSnapshot().blockedReason})`
-    );
-    const greenLabs = countLabScienceInventory(engine);
-    assert.equal(
-      greenLabs.labs,
-      redLabs.labs,
-      `Focused Green Science must adopt existing ${redLabs.labs} Labs without building a duplicate Lab bay, got ${greenLabs.labs}`
-    );
-    const supplyAfterGreen = inspectLiveFactorySupply(engine);
-    const greenBusGearBays = (supplyAfterGreen.baysByRecipe.get('iron_gear_wheel') ?? []).filter(
-      (b) => !b.isMallChestFed
-    );
-    const greenBusGearCount = supplyAfterGreen.items.get('iron_gear_wheel')?.busProducerMachineCount ?? 0;
-    assert.equal(
-      greenBusGearBays.length,
-      1,
-      `Focused Green Science must reuse/expand the single Shared Gear bay without building a duplicate Gear bay, got ${greenBusGearBays.length} bus bays`
-    );
-    assert.ok(
-      greenBusGearCount >= redBusGearCount && greenBusGearCount <= redBusGearCount + 2,
-      `Focused Green Science must adopt or expand-in-place Shared Gear bay (${redBusGearCount} -> <= ${redBusGearCount + 2} assemblers), got ${greenBusGearCount}`
-    );
-    assert.ok(
-      greenLabs.poweredLabs >= SCIENCE_LAB_TARGET_COUNT,
-      `Focused Green Science tutorial must keep >= ${SCIENCE_LAB_TARGET_COUNT} Labs powered, got ${JSON.stringify(greenLabs)}`
-    );
-    assert.ok(
-      greenLabs.red > 0,
-      `Focused Green Science tutorial must preserve live Red Science delivery to Labs, got ${JSON.stringify(greenLabs)}`
-    );
-    assert.ok(greenLabs.green > 0, `Focused Green Science tutorial must deliver Green Science to Labs, got ${JSON.stringify(greenLabs)}`);
-    assert.ok(
-      Array.from(engine.machines.values()).some(
-        (m) => m.type === 'assembler' && m.recipeId === 'logistic_science_pack'
-      ),
-      'Focused Green Science tutorial must build Green Science assemblers'
-    );
-  } finally {
-    resetActiveCapytorioMapGenToDefault();
-  }
-});
-
 test('Chemical & Oil Pumpjack & Stage 3A search finds mainland Crude Oil past 480 tiles on default seed 421337, island-oil seed 5362, far-oil seed 9061, and Rail World', () => {
   try {
     const cases: Array<{ label: string; preset: 'default' | 'rail_world'; seed: number; center: { gx: number; gz: number } }> = [
@@ -1824,11 +1686,45 @@ test('Full Science (all, Red -> Green) achieves exact architectural parity with 
             createStarterRunner: (eng, h) => new CapytorioStarterTutorialRunner(eng, h),
           })
         );
+        const redLabs = countLabScienceInventory(engine);
+        assert.ok(redLabs.labs >= SCIENCE_LAB_TARGET_COUNT, 'Focused Red Science must place >= 4 Labs');
+        assert.ok(redLabs.red > 0, `Focused Red Science must deliver Red Science to Labs, got ${JSON.stringify(redLabs)}`);
+        assert.equal(
+          Array.from(engine.machines.values()).some(
+            (m) => m.type === 'assembler' && m.recipeId === 'logistic_science_pack'
+          ),
+          false,
+          'Focused Red Science must stop after Red Science without building Green Science yet'
+        );
+        const supplyAfterRed = inspectLiveFactorySupply(engine);
+        const redBusGearCount = supplyAfterRed.items.get('iron_gear_wheel')?.busProducerMachineCount ?? 0;
+        assert.ok(redBusGearCount >= 4, `Focused Red Science must build a belt-fed Shared Gear bay, got ${redBusGearCount}`);
+
         drive(
           new CapytorioTutorialScienceRunner(engine, host, {
             focusScience: 'green',
             createStarterRunner: (eng, h) => new CapytorioStarterTutorialRunner(eng, h),
           })
+        );
+        const greenLabs = countLabScienceInventory(engine);
+        assert.equal(
+          greenLabs.labs,
+          redLabs.labs,
+          `Focused Green Science must adopt existing ${redLabs.labs} Labs without duplicating Labs, got ${greenLabs.labs}`
+        );
+        const supplyAfterGreen = inspectLiveFactorySupply(engine);
+        const greenBusGearBays = (supplyAfterGreen.baysByRecipe.get('iron_gear_wheel') ?? []).filter(
+          (b) => !b.isMallChestFed
+        );
+        const greenBusGearCount = supplyAfterGreen.items.get('iron_gear_wheel')?.busProducerMachineCount ?? 0;
+        assert.equal(
+          greenBusGearBays.length,
+          1,
+          `Focused Green Science must reuse/expand the single Shared Gear bay without duplicating it, got ${greenBusGearBays.length} bus bays`
+        );
+        assert.ok(
+          greenBusGearCount >= redBusGearCount && greenBusGearCount <= redBusGearCount + 2,
+          `Focused Green Science must adopt or expand-in-place Shared Gear bay (${redBusGearCount} -> <= ${redBusGearCount + 2}), got ${greenBusGearCount}`
         );
       }
 

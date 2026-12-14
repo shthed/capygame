@@ -58,6 +58,7 @@ export interface FactorioPreviewRenderer {
   tileColors: [number, number, number][];
   trim(max: number): void;
   _sampleChunk?: (cx: number, cy: number) => FactorioSampledChunk;
+  _hasResourceProbInChunk?: (cx: number, cy: number, entityName: string) => boolean;
   _sampleOverviewTiles?: (cx: number, cy: number) => Int16Array;
   _sampleOverviewSurface?: (cx: number, cy: number) => FactorioOverviewSurfaceChunk;
   _cliffs?: (cx: number, cy: number) => FactorioPlacedCliff[];
