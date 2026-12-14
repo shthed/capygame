@@ -44,6 +44,7 @@ export interface CapytorioMapSearchPanelProps {
     }
   ) => CapytorioMapSearchResponse | null;
   onGetViewportInfo?: (minRadiusTiles?: number) => CapytorioMapSearchViewportInfo | null;
+  onSubscribeMapSearchUpdates?: (listener: () => void) => () => void;
   onFocusTile: (gx: number, gz: number) => void;
   onTogglePin: (result: CapytorioMapSearchResult) => void;
   onRemovePin: (pinId: string) => void;
@@ -86,6 +87,7 @@ export const CapytorioMapSearchPanel: React.FC<CapytorioMapSearchPanelProps> = (
   onClose,
   onSearchMap,
   onGetViewportInfo,
+  onSubscribeMapSearchUpdates,
   onFocusTile,
   onTogglePin,
   onRemovePin,
@@ -141,7 +143,7 @@ export const CapytorioMapSearchPanel: React.FC<CapytorioMapSearchPanelProps> = (
         category: cat,
         scanRadiusTiles: radius,
         maxResults: 96,
-        maxNewChunksPerScan: 56,
+        maxNewChunksPerScan: 32,
       });
       if (res) {
         lastScannedViewportRef.current = {
@@ -172,13 +174,35 @@ export const CapytorioMapSearchPanel: React.FC<CapytorioMapSearchPanelProps> = (
     runSearch(query, category, scanRadiusTiles);
   }, [open, query, category, scanRadiusTiles, surfaceId, runSearch]);
 
-  // Progressively warm any remaining sparse chunks across wide visible map extents without frame stalls
+  // Refresh results smoothly as background terrain workers deliver pre-scanned resource chunks
+  useEffect(() => {
+    if (!open || !onSubscribeMapSearchUpdates) return;
+    let coalesceTimer: ReturnType<typeof setTimeout> | null = null;
+    const unsubscribe = onSubscribeMapSearchUpdates(() => {
+      if (coalesceTimer !== null) return;
+      coalesceTimer = setTimeout(() => {
+        coalesceTimer = null;
+        runSearch(query, category, scanRadiusTiles);
+      }, 180);
+    });
+    return () => {
+      unsubscribe();
+      if (coalesceTimer !== null) {
+        clearTimeout(coalesceTimer);
+        coalesceTimer = null;
+      }
+    };
+  }, [open, onSubscribeMapSearchUpdates, query, category, scanRadiusTiles, runSearch]);
+
+  // Sync fallback only when terrain workers are unavailable (e.g. headless/no-Worker environments)
   useEffect(() => {
     if (!open) return;
-    if (!response || (response.pendingScanChunks ?? 0) <= 0) return;
+    if (!response || response.backgroundWorkerActive || (response.pendingScanChunks ?? 0) <= 0) {
+      return;
+    }
     const timer = setTimeout(() => {
       runSearch(query, category, scanRadiusTiles);
-    }, 24);
+    }, 48);
     return () => clearTimeout(timer);
   }, [open, response, query, category, scanRadiusTiles, runSearch]);
 
@@ -191,18 +215,18 @@ export const CapytorioMapSearchPanel: React.FC<CapytorioMapSearchPanelProps> = (
       const prev = lastScannedViewportRef.current;
       if (
         !prev ||
-        Math.abs(vp.centerGx - prev.centerGx) >= 40 ||
-        Math.abs(vp.centerGz - prev.centerGz) >= 40 ||
-        Math.abs(vp.halfExtentX - prev.halfExtentX) >= 32 ||
-        Math.abs(vp.halfExtentZ - prev.halfExtentZ) >= 32
+        Math.abs(vp.centerGx - prev.centerGx) >= 64 ||
+        Math.abs(vp.centerGz - prev.centerGz) >= 64 ||
+        Math.abs(vp.halfExtentX - prev.halfExtentX) >= 48 ||
+        Math.abs(vp.halfExtentZ - prev.halfExtentZ) >= 48
       ) {
         runSearch(query, category, scanRadiusTiles);
       }
-    }, 350);
+    }, 500);
     return () => clearInterval(interval);
   }, [open, onGetViewportInfo, query, category, scanRadiusTiles, runSearch]);
 
-  // Sync 3D pulsing highlights (stays active in compact & minimized modes so map results stay visible)
+  // Sync 3D static hollow ring highlights (stays active in compact & minimized modes so map results stay visible)
   useEffect(() => {
     const highlights: CapytorioMapSearchHighlight[] = [];
     const seen = new Set<string>();

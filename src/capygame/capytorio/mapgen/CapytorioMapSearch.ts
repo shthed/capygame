@@ -26,6 +26,16 @@ import {
   scanCapytorioResourceTilesInBounds,
   type CapytorioScannedResourceTile,
 } from './CapytorioTerrainGen';
+import {
+  isSharedCapytorioTerrainWorkerReady,
+  queueSharedCapytorioResourceChunkScan,
+  subscribeSharedCapytorioResourceScanReady,
+} from './CapytorioTerrainWorkerBridge';
+
+export {
+  isSharedCapytorioTerrainWorkerReady as isMapSearchWorkerReady,
+  subscribeSharedCapytorioResourceScanReady as subscribeMapSearchWorkerReady,
+};
 
 export type CapytorioMapSearchCategory = 'all' | 'resource' | 'building' | 'recipe';
 
@@ -97,6 +107,8 @@ export interface CapytorioMapSearchResponse {
   autoExpanded?: boolean;
   clampedToLimit?: boolean;
   pendingScanChunks?: number;
+  backgroundWorkerActive?: boolean;
+  missingChunkCoords?: number[];
   centerGx?: number;
   centerGz?: number;
   totalMatched: number;
@@ -240,16 +252,16 @@ export interface MapSearchHighlightVisualMetrics {
 }
 
 /**
- * Pure, zero-allocation visual scaling math for 3D map search highlights across all camera zoom
- * altitudes (ground close-up through 36 km planetary map overview).
- * Enforces a minimum angular screen-space radius plus a luminous center core at high altitudes so
- * compact 1-2 spot fluid patches (especially Crude Oil) remain unmistakable when zoomed out.
+ * Pure, zero-allocation visual scaling math for static hollow 3D map search circles across all
+ * camera zoom altitudes (ground close-up through 36 km planetary map overview).
+ * Renders crisp non-pulsing hollow circles with an open interior so ore and Crude Oil patches
+ * remain clearly visible inside each ring at every zoom level.
  */
 export function computeMapSearchHighlightVisualMetrics(
   radiusTiles: number,
   altitudeRadius: number,
   pinned: boolean,
-  timeSec: number,
+  _timeSec: number,
   tileSizeM: number,
   out: MapSearchHighlightVisualMetrics
 ): MapSearchHighlightVisualMetrics {
@@ -267,27 +279,22 @@ export function computeMapSearchHighlightVisualMetrics(
 
   const safeRadiusTiles = Number.isFinite(radiusTiles) ? Math.max(radiusTiles, 1.4) : 1.4;
   const safeTileSize = Number.isFinite(tileSizeM) && tileSizeM > 0 ? tileSizeM : 2.5;
-  const pulse = 1.0 + (pinned ? 0.14 : 0.1) * Math.sin((Number.isFinite(timeSec) ? timeSec : 0) * 4.8);
 
-  const patchRadiusM = Math.max(2.6, safeRadiusTiles * safeTileSize * 0.86);
-  // Constant minimum screen-space angular radius (~27-36px diameter on mobile/desktop at any zoom)
-  const minScreenRadiusM = safeAlt * (pinned ? 0.024 : 0.018);
-  const ringRadiusM = Math.max(patchRadiusM, minScreenRadiusM) * pulse;
+  const patchRadiusM = Math.max(2.6, safeRadiusTiles * safeTileSize * 0.9);
+  // Crisp static hollow circle (~16px unpinned / ~21px pinned diameter when zoomed out)
+  const minScreenRadiusM = safeAlt * (pinned ? 0.0135 : 0.0105);
+  const ringRadiusM = Math.max(patchRadiusM, minScreenRadiusM);
 
-  // Smoothly fade in a solid glowing bullseye center dot as the camera zooms out into map view
-  const zoomOut01 = Math.max(0, Math.min(1, (safeAlt - 65) / 140));
-  const coreFrac = pinned
-    ? 0.14 + 0.3 * zoomOut01
-    : 0.38 * zoomOut01;
-
-  const beaconAltScale = Math.max(1.0, Math.min(18.0, safeAlt / 95));
+  // Only show vertical 3D beacon pillars close to the ground so zoomed-out circles stay open inside
+  const showBeacon = safeAlt <= 320;
+  const beaconAltScale = Math.max(1.0, Math.min(3.5, safeAlt / 95));
   out.visible = true;
   out.ringRadiusM = ringRadiusM;
   out.haloRadiusM = ringRadiusM;
-  out.coreRadiusM = ringRadiusM * coreFrac;
-  out.beaconHeightM = (pinned ? 14 : 9) * beaconAltScale;
-  out.beaconWidthM = (pinned ? 1.35 : 0.95) * Math.max(1.0, beaconAltScale * 0.75);
-  // Anchored cleanly near ground so depthTest:false markers suffer zero oblique parallax drift
+  out.coreRadiusM = 0;
+  out.beaconHeightM = showBeacon ? (pinned ? 14 : 9) * beaconAltScale : 0;
+  out.beaconWidthM = showBeacon ? (pinned ? 1.25 : 0.85) * Math.max(1.0, beaconAltScale * 0.7) : 0;
+  // Anchored cleanly near ground so depthTest:false circles suffer zero oblique parallax drift
   out.elevationYM = 0.35;
   return out;
 }
@@ -448,11 +455,11 @@ export function clusterScannedResourcePatches(
   for (const [resourceId, bucket] of tileMapByResource) {
     const visited = new Set<string>();
     const isFluidSpot = FLUID_SPOT_RESOURCES.has(resourceId);
-    const mergeRadius = isFluidSpot ? 7 : 2;
+    const mergeRadius = isFluidSpot ? 24 : 2;
     const allEntries = Array.from(bucket.values());
 
     if (isFluidSpot) {
-      // Oil / geyser fields are sparse points: cluster by Euclidean distance <= mergeRadius
+      // Oil / geyser fields are sparse points: group nearby wells in the same field under one circle
       const visitedIdx = new Uint8Array(allEntries.length);
       const queue: number[] = [];
       for (let i = 0; i < allEntries.length; i++) {
@@ -460,8 +467,6 @@ export function clusterScannedResourcePatches(
         visitedIdx[i] = 1;
         queue.length = 0;
         queue.push(i);
-        let sumGx = 0;
-        let sumGz = 0;
         let totalAmt = 0;
         let count = 0;
         let minGx = Infinity;
@@ -472,8 +477,6 @@ export function clusterScannedResourcePatches(
         while (queue.length > 0) {
           const curIdx = queue.pop()!;
           const cur = allEntries[curIdx];
-          sumGx += cur.gx;
-          sumGz += cur.gz;
           totalAmt += cur.remaining;
           count++;
           if (cur.gx < minGx) minGx = cur.gx;
@@ -492,18 +495,20 @@ export function clusterScannedResourcePatches(
             }
           }
         }
-        const span = Math.max(maxGx - minGx + 1, maxGz - minGz + 1);
+        const halfSpanX = (maxGx - minGx) * 0.5;
+        const halfSpanZ = (maxGz - minGz) * 0.5;
+        const enclosingRadius = Math.hypot(halfSpanX, halfSpanZ) + 2.5;
         patches.push({
           resourceId,
-          gx: Math.round(sumGx / count),
-          gz: Math.round(sumGz / count),
+          gx: Math.round((minGx + maxGx) * 0.5),
+          gz: Math.round((minGz + maxGz) * 0.5),
           minGx,
           maxGx,
           minGz,
           maxGz,
           tileCount: count,
           remainingAmount: Math.round(totalAmt),
-          radiusTiles: Math.max(2.5, span * 0.55),
+          radiusTiles: Math.max(3.5, enclosingRadius),
         });
       }
       continue;
@@ -609,22 +614,36 @@ export function searchCapytorioMap(
 
   const isSpacePlatform = engine.surfaceId.startsWith('space_platform');
   let pendingScanChunks = 0;
+  let missingChunkCoords: number[] = [];
   let scannedTiles: ReadonlyArray<CapytorioScannedResourceTile>;
   if (isSpacePlatform) {
     scannedTiles = [];
   } else if (options.overrideScannedTiles) {
     scannedTiles = options.overrideScannedTiles;
   } else {
+    const maxExtraCached =
+      options.maxNewChunksPerScan !== undefined
+        ? Math.max(scanHalfExtentX, scanHalfExtentZ) + 160
+        : undefined;
     const scanRes = scanCapytorioResourceTilesInBounds(
       centerGx,
       centerGz,
       scanHalfExtentX,
       scanHalfExtentZ,
       true,
-      options.maxNewChunksPerScan ?? Infinity
+      options.maxNewChunksPerScan ?? Infinity,
+      maxExtraCached
     );
     scannedTiles = scanRes.tiles;
     pendingScanChunks = scanRes.pendingChunks;
+    missingChunkCoords = scanRes.missingChunkCoords;
+    if (
+      options.maxNewChunksPerScan === 0 &&
+      missingChunkCoords.length > 0 &&
+      isSharedCapytorioTerrainWorkerReady()
+    ) {
+      queueSharedCapytorioResourceChunkScan(missingChunkCoords);
+    }
   }
 
   const patches = clusterScannedResourcePatches(engine, scannedTiles);
@@ -891,6 +910,10 @@ export function searchCapytorioMap(
     autoExpanded: Boolean(options.autoExpanded),
     clampedToLimit: Boolean(options.clampedToLimit),
     pendingScanChunks,
+    backgroundWorkerActive: Boolean(
+      options.maxNewChunksPerScan === 0 && isSharedCapytorioTerrainWorkerReady()
+    ),
+    missingChunkCoords,
     centerGx,
     centerGz,
     totalMatched: scored.length,

@@ -495,8 +495,10 @@ import {
 import {
   CAPYTORIO_MAP_SEARCH_MAX_HIGHLIGHTS,
   computeVisibleMapSearchBounds,
+  isMapSearchWorkerReady,
   refreshCapytorioMapPin,
   searchCapytorioMap,
+  subscribeMapSearchWorkerReady,
   type CapytorioMapSearchHighlight,
   type CapytorioMapSearchOptions,
   type CapytorioMapSearchPin,
@@ -8230,6 +8232,14 @@ export class CapytorioFactoryEngine {
     options?: CapytorioMapSearchOptions
   ): CapytorioMapSearchResponse {
     return searchCapytorioMap(this, query, options);
+  }
+
+  public isMapSearchWorkerReady(): boolean {
+    return isMapSearchWorkerReady();
+  }
+
+  public subscribeMapSearchWorkerReady(listener: () => void): () => void {
+    return subscribeMapSearchWorkerReady(listener);
   }
 
   public refreshMapPin(pin: CapytorioMapSearchPin): CapytorioMapSearchPin {

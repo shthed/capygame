@@ -2251,6 +2251,113 @@ export function bakeCapytorioGameplayChunkForWorker(
 }
 
 /**
+ * Evaluates a batch of `(cx, cy)` chunks for sparse resources inside `capytorioTerrain.worker.ts`
+ * and packs results into two freshly owned Transferable `Int32Array` buffers:
+ * - `chunkMeta`: `[cx, cy, entryCount, ...]` (3 ints per chunk)
+ * - `packedEntries`: `[tileIdx, resKindIdx, amount, ...]` (3 ints per resource tile)
+ */
+export function scanCapytorioResourceChunksForWorker(
+  planetId: CapytorioPlanetId,
+  config: CapytorioMapGenConfig,
+  chunkCoords: Int32Array
+): { chunkMeta: Int32Array; packedEntries: Int32Array } {
+  activateKernelForConfigAndPlanet(config, planetId);
+  const k = ensureActiveKernel();
+  const numChunks = Math.floor(chunkCoords.length / 2);
+  const chunkMeta = new Int32Array(numChunks * 3);
+  const sparseList: Int32Array[] = new Array(numChunks);
+  let totalInts = 0;
+
+  for (let i = 0; i < numChunks; i++) {
+    const cx = Math.trunc(chunkCoords[i * 2]);
+    const cy = Math.trunc(chunkCoords[i * 2 + 1]);
+    const key = (cx + 32768) * 65536 + (cy + 32768);
+    const fullCached = k.fullChunks.get(key);
+    let sparse: Int32Array;
+    if (fullCached) {
+      let count = 0;
+      const rk = fullCached.resKind;
+      const ra = fullCached.resAmount;
+      for (let idx = 0; idx < CHUNK_TILES; idx++) {
+        if (rk[idx] >= 0 && ra[idx] > 0) count++;
+      }
+      if (count === 0) {
+        sparse = EMPTY_SPARSE_RESOURCES;
+      } else {
+        sparse = new Int32Array(count * 3);
+        let off = 0;
+        for (let idx = 0; idx < CHUNK_TILES; idx++) {
+          if (rk[idx] >= 0 && ra[idx] > 0) {
+            sparse[off++] = idx;
+            sparse[off++] = rk[idx];
+            sparse[off++] = ra[idx];
+          }
+        }
+      }
+    } else {
+      sparse = getOrScanChunkResourcesSparse(k, cx, cy);
+    }
+    sparseList[i] = sparse;
+    chunkMeta[i * 3] = cx;
+    chunkMeta[i * 3 + 1] = cy;
+    chunkMeta[i * 3 + 2] = Math.floor(sparse.length / 3);
+    totalInts += sparse.length;
+  }
+
+  const packedEntries = new Int32Array(totalInts);
+  let writeOff = 0;
+  for (let i = 0; i < numChunks; i++) {
+    const s = sparseList[i];
+    if (s.length > 0) {
+      packedEntries.set(s, writeOff);
+      writeOff += s.length;
+    }
+  }
+  return { chunkMeta, packedEntries };
+}
+
+/**
+ * Hydrates a batch of worker-scanned sparse resource chunks directly into `k.resourceChunks`
+ * on the main thread in O(chunks) with zero WASM noise evaluation.
+ */
+export function injectPrebakedCapytorioResourceChunks(
+  revision: number,
+  planetId: CapytorioPlanetId,
+  chunkMeta: Int32Array,
+  packedEntries: Int32Array
+): number {
+  if (revision !== mapGenRevision || planetId !== ensureActiveKernel().planetId) {
+    return 0;
+  }
+  const k = ensureActiveKernel();
+  const numChunks = Math.floor(chunkMeta.length / 3);
+  let readOff = 0;
+  let injected = 0;
+  for (let i = 0; i < numChunks; i++) {
+    const cx = Math.trunc(chunkMeta[i * 3]);
+    const cy = Math.trunc(chunkMeta[i * 3 + 1]);
+    const entryCount = Math.max(0, Math.trunc(chunkMeta[i * 3 + 2]));
+    const intLen = entryCount * 3;
+    if (readOff + intLen > packedEntries.length) break;
+    const key = (cx + 32768) * 65536 + (cy + 32768);
+    if (!k.resourceChunks.has(key)) {
+      const sparse =
+        intLen === 0
+          ? EMPTY_SPARSE_RESOURCES
+          : packedEntries.slice(readOff, readOff + intLen);
+      k.resourceChunks.set(key, sparse);
+      if (k.resourceChunks.size > MAX_CACHED_RESOURCE_CHUNKS) {
+        const oldestKey = k.resourceChunks.keys().next().value;
+        if (oldestKey !== undefined) k.resourceChunks.delete(oldestKey);
+      }
+      injected++;
+    }
+    readOff += intLen;
+  }
+  return injected;
+}
+
+/**
  * Bakes a 32x32 sRGB RGBA clipmap chunk (`scale < 64`) inside a Web Worker and returns
  * a freshly owned `Uint8Array` safe for zero-copy `postMessage` transfer.
  */
@@ -2406,6 +2513,7 @@ export interface CapytorioScannedResourceTile {
 export interface CapytorioResourceBoundsScanResult {
   tiles: CapytorioScannedResourceTile[];
   pendingChunks: number;
+  missingChunkCoords: number[];
 }
 
 const MAX_SCAN_BOUNDS_EXTENT_TILES = 640;
@@ -2417,9 +2525,9 @@ const MAX_SCAN_BOUNDS_CHUNKS = 961; // 31x31 chunks (~992x992 tiles)
  * `resourceChunks` cache (`getOrScanChunkResourcesSparse`) so wide visible-extent scans never
  * allocate terrain/tree arrays or evict the 3D terrain chunk cache.
  *
- * Chunks are visited in expanding rings around `(centerGx, centerGz)` so an optional
- * `maxNewChunks` budget warms the closest visible patches first while remaining outer chunks
- * stream in cleanly on subsequent passes without stalling the frame.
+ * When `maxNewChunks === 0` (off-thread worker mode), performs ZERO synchronous WASM chunk
+ * evaluations on the main thread and returns `missingChunkCoords` (packed `[cx, cy, ...]`) in
+ * expanding rings around `(centerGx, centerGz)` for background worker dispatch.
  */
 export function scanCapytorioResourceTilesInBounds(
   centerGx: number,
@@ -2427,7 +2535,8 @@ export function scanCapytorioResourceTilesInBounds(
   halfExtentX: number = 192,
   halfExtentZ: number = 192,
   includeAllCachedChunks: boolean = true,
-  maxNewChunks: number = Infinity
+  maxNewChunks: number = Infinity,
+  maxCachedExtraRadiusTiles?: number
 ): CapytorioResourceBoundsScanResult {
   const k = ensureActiveKernel();
   let safeHalfX = Math.max(16, Math.min(MAX_SCAN_BOUNDS_EXTENT_TILES, Math.floor(halfExtentX)));
@@ -2457,7 +2566,8 @@ export function scanCapytorioResourceTilesInBounds(
 
   const visitedChunkKeys = new Set<number>();
   const out: CapytorioScannedResourceTile[] = [];
-  const budget = Number.isFinite(maxNewChunks) ? Math.max(1, Math.floor(maxNewChunks)) : Infinity;
+  const missingChunkCoords: number[] = [];
+  const budget = Number.isFinite(maxNewChunks) ? Math.max(0, Math.floor(maxNewChunks)) : Infinity;
   let generatedNewChunks = 0;
   let pendingChunks = 0;
 
@@ -2529,6 +2639,7 @@ export function scanCapytorioResourceTilesInBounds(
       appendSparseChunk(cx, cy, sparse);
     } else {
       pendingChunks++;
+      missingChunkCoords.push(cx, cy);
     }
   };
 
@@ -2546,23 +2657,38 @@ export function scanCapytorioResourceTilesInBounds(
   }
 
   if (includeAllCachedChunks) {
+    const hasExtraLimit =
+      typeof maxCachedExtraRadiusTiles === 'number' &&
+      Number.isFinite(maxCachedExtraRadiusTiles) &&
+      maxCachedExtraRadiusTiles > 0;
+    const extraChunkLimit = hasExtraLimit ? Math.ceil(maxCachedExtraRadiusTiles / CHUNK_SIZE) + 1 : 0;
     for (const [key, chunk] of k.fullChunks) {
-      if (!visitedChunkKeys.has(key)) {
-        visitedChunkKeys.add(key);
-        appendFullChunk(chunk);
+      if (visitedChunkKeys.has(key)) continue;
+      if (
+        hasExtraLimit &&
+        (Math.abs(chunk.cx - cCx) > extraChunkLimit || Math.abs(chunk.cy - cCy) > extraChunkLimit)
+      ) {
+        continue;
       }
+      visitedChunkKeys.add(key);
+      appendFullChunk(chunk);
     }
     for (const [key, sparse] of k.resourceChunks) {
-      if (!visitedChunkKeys.has(key)) {
-        visitedChunkKeys.add(key);
-        const cy = (key % 65536) - 32768;
-        const cx = Math.floor(key / 65536) - 32768;
-        appendSparseChunk(cx, cy, sparse);
+      if (visitedChunkKeys.has(key)) continue;
+      const cy = (key % 65536) - 32768;
+      const cx = Math.floor(key / 65536) - 32768;
+      if (
+        hasExtraLimit &&
+        (Math.abs(cx - cCx) > extraChunkLimit || Math.abs(cy - cCy) > extraChunkLimit)
+      ) {
+        continue;
       }
+      visitedChunkKeys.add(key);
+      appendSparseChunk(cx, cy, sparse);
     }
   }
 
-  return { tiles: out, pendingChunks };
+  return { tiles: out, pendingChunks, missingChunkCoords };
 }
 
 /**

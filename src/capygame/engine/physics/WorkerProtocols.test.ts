@@ -280,6 +280,35 @@ describe('WorkerProtocols — Off-thread Web Worker message handlers', () => {
       assert.equal(prevMsg.type, 'worldgen_preview_ready');
       assert.equal(prevMsg.requestId, 99);
       assert.equal(prevMsg.rgba.byteLength, prevMsg.size * prevMsg.size * 4);
+
+      // 6. Resource chunk batch scan rejects stale revisions and returns packed transferable buffers
+      scope.onmessage!({
+        data: {
+          type: 'scan_resource_chunks',
+          revision: 1,
+          planetId: 'capys_world',
+          chunkCoords: new Int32Array([0, 0, 1, 0]),
+        },
+      });
+      assert.equal(scope.posted.length, 2);
+
+      scope.onmessage!({
+        data: {
+          type: 'scan_resource_chunks',
+          revision: 2,
+          planetId: 'capys_world',
+          chunkCoords: new Int32Array([0, 0, 1, 0]),
+        },
+      });
+      assert.equal(scope.posted.length, 3);
+      const scanMsg = scope.posted[2].data;
+      assert.equal(scanMsg.type, 'resource_chunks_ready');
+      assert.equal(scanMsg.revision, 2);
+      assert.equal(scanMsg.planetId, 'capys_world');
+      assert.equal(scanMsg.chunkMeta.length, 6);
+      assert.ok(scanMsg.packedEntries instanceof Int32Array);
+      assert.equal(scanMsg.packedEntries.length % 3, 0);
+      assert.equal(scope.posted[2].transfer?.length, 2);
     } finally {
       if (origSelf === undefined) delete (globalThis as any).self;
       else (globalThis as any).self = origSelf;

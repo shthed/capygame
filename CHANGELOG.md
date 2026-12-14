@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.131.2] - 2026-12-14 ([#219](https://github.com/shthed/capygame/pull/219))
+
+- **Clean Static Hollow Map Search Circles:** Replaced the oversized pulsing discs and solid center dots on **Map Search** highlights with crisp, bold, non-animated hollow rings framed by dark contrast outlines. Each ring leaves the interior completely open and hides vertical map beacons when zoomed out so you can always see the exact ore bed or Crude Oil spots right inside every circle (see the [Capytorio Reference](./CAPYTORIO.md)). *(Est. ~2h by hand / ~10m AI)*
+- **Grouped Crude Oil Fields Under One Circle:** Nearby Crude Oil wells within the same oil field now group cleanly into a single search result and one enclosing circle centered on the field—eliminating overlapping rings on multi-well oil deposits while keeping separate fields clearly marked. *(Est. ~2h by hand / ~10m AI)*
+- **Smooth Background-Thread Map Search While Flying:** Moved uncached regional map search scans off the main gameplay thread onto the multi-core background terrain worker pool and bounded cached scan clustering to the active camera region—eliminating hitches and framerate drops when flying across the planet with Map Search open. *(Est. ~1d by hand / ~20m AI)*
+
 ## [1.131.1] - 2026-12-14 ([#218](https://github.com/shthed/capygame/pull/218))
 
 - **Seamless Planetary Orbit Without Concentric Texture Circles (`300 km`--`10,000 km`):** Eliminated the visible bullseye rings and central gray disc that appeared over the landing zone when zooming far out into Capytorio orbit. High-orbit detail layers now fade out smoothly with altitude using natural, organic shoreline blending instead of sharp geometric circles, while the regional and continental orbital maps are upgraded to `4x` denser anti-aliased textures aligned seamlessly to the planet's continents (see the [Capytorio Reference](./CAPYTORIO.md)). *(Est. ~2d by hand / ~35m AI)*
