@@ -1,6 +1,6 @@
 # Changelog
 
-## [1.131.7] - 2026-12-14 ([#224](https://github.com/shthed/capygame/pull/224))
+## [1.131.7] - 2026-12-14 ([#225](https://github.com/shthed/capygame/pull/225))
 
 - **Complete Full-Screen Map Search Coverage & Distant Scanning:** Fixed a hidden regional scan cap (`640` tiles) and removed the 5-second search timeout so **Map Search** now continues sweeping off-thread across distant areas until the entire visible map has been searched or the maximum result limit (`128`) is reached—especially helpful when zooming far out to hunt rare Crude Oil fields or Uranium patches. Boosted background worker batch throughput and added a live scan completion percentage indicator so distant sweeps finish smoothly without stalling gameplay (see the [Capytorio Reference](./CAPYTORIO.md)). *(Est. ~3h by hand / ~10m AI)*
 
