@@ -18,6 +18,7 @@ import {
   bakeCapytorioClipmapChunkForWorker,
   bakeCapytorioGameplayChunkForWorker,
   renderCapytorioPlanetPreviewRgba,
+  scanCapytorioResourceChunksForWorker,
 } from '../mapgen/CapytorioTerrainGen';
 
 export type CapytorioTerrainWorkerInboundMessage =
@@ -41,6 +42,12 @@ export type CapytorioTerrainWorkerInboundMessage =
       planetId?: CapytorioPlanetId;
       cx: number;
       cy: number;
+    }
+  | {
+      type: 'scan_resource_chunks';
+      revision: number;
+      planetId?: CapytorioPlanetId;
+      chunkCoords: Int32Array;
     }
   | {
       type: 'bake_worldgen_preview';
@@ -85,6 +92,13 @@ export type CapytorioTerrainWorkerOutboundMessage =
       cliffMask: Uint8Array;
       cliffTerrace: Int16Array;
       cliffTerraceWeight: Uint8Array;
+    }
+  | {
+      type: 'resource_chunks_ready';
+      revision: number;
+      planetId: CapytorioPlanetId;
+      chunkMeta: Int32Array;
+      packedEntries: Int32Array;
     }
   | {
       type: 'worldgen_preview_ready';
@@ -197,6 +211,24 @@ self.onmessage = (ev: MessageEvent<CapytorioTerrainWorkerInboundMessage>) => {
       cliffTerrace.buffer,
       cliffTerraceWeight.buffer,
     ]);
+    return;
+  }
+
+  if (msg.type === 'scan_resource_chunks') {
+    const planetId = msg.planetId ?? activePlanetId;
+    const scanned = scanCapytorioResourceChunksForWorker(
+      planetId,
+      activeConfig,
+      msg.chunkCoords
+    );
+    const response: CapytorioTerrainWorkerOutboundMessage = {
+      type: 'resource_chunks_ready',
+      revision: msg.revision,
+      planetId,
+      chunkMeta: scanned.chunkMeta,
+      packedEntries: scanned.packedEntries,
+    };
+    self.postMessage(response, [scanned.chunkMeta.buffer, scanned.packedEntries.buffer]);
     return;
   }
 

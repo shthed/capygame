@@ -2056,6 +2056,10 @@ export const CapyGameView: React.FC = () => {
     return managerRef.current?.getCapytorioMapSearchViewportInfo(minRadiusTiles) ?? null;
   }, []);
 
+  const handleSubscribeMapSearchUpdates = useCallback((listener: () => void) => {
+    return managerRef.current?.subscribeCapytorioMapSearchUpdates(listener) ?? (() => {});
+  }, []);
+
   const handleFocusMapTile = useCallback(
     (gx: number, gz: number) => {
       const ok = managerRef.current?.focusCapytorioMapTile(gx, gz, { openRemoteView: true });
@@ -9596,6 +9600,7 @@ export const CapyGameView: React.FC = () => {
               listCapytorioSurfaces={handleListCapytorioSurfaces}
               onSearchMap={handleSearchMap}
               onGetMapSearchViewportInfo={handleGetMapSearchViewportInfo}
+              onSubscribeMapSearchUpdates={handleSubscribeMapSearchUpdates}
               onFocusMapTile={handleFocusMapTile}
               onRefreshMapPins={handleRefreshMapPins}
               onSetMapSearchHighlights={handleSetMapSearchHighlights}

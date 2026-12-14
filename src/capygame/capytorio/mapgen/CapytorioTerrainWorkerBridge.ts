@@ -19,6 +19,7 @@ import {
   getOrBakeCapytorioClipmapChunkRGBA,
   hasCachedCapytorioGameplayChunk,
   injectPrebakedCapytorioGameplayChunk,
+  injectPrebakedCapytorioResourceChunks,
   renderCapytorioPlanetPreviewRgba,
 } from './CapytorioTerrainGen';
 import type {
@@ -113,6 +114,36 @@ export function registerSharedCapytorioTerrainBridge(
 }
 
 /**
+ * Returns true when the shared off-thread WASM SIMD terrain worker pool is ready to handle
+ * background Map Search resource chunk scans without touching the main thread.
+ */
+export function isSharedCapytorioTerrainWorkerReady(): boolean {
+  return Boolean(activeSharedTerrainBridge?.isWorkerActive());
+}
+
+/**
+ * Dispatches uncached Map Search `(cx, cy)` chunks (packed `[cx0, cy0, ...]`) to the background
+ * multi-core terrain worker pool. Returns the number of chunks newly queued off-thread.
+ */
+export function queueSharedCapytorioResourceChunkScan(
+  chunkCoords: ReadonlyArray<number>
+): number {
+  return activeSharedTerrainBridge?.requestResourceChunkScanBatch(chunkCoords) ?? 0;
+}
+
+const sharedResourceScanListeners = new Set<() => void>();
+
+/**
+ * Subscribes to background Map Search resource chunk hydration completions across shared bridge lifecycles.
+ */
+export function subscribeSharedCapytorioResourceScanReady(listener: () => void): () => void {
+  sharedResourceScanListeners.add(listener);
+  return () => {
+    sharedResourceScanListeners.delete(listener);
+  };
+}
+
+/**
  * Renders a WorldGen Drawer planet preview off-thread on the shared WASM SIMD terrain worker
  * (with automatic synchronous fallback when Web Workers are unavailable).
  */
@@ -157,6 +188,8 @@ export class CapytorioTerrainWorkerBridge {
   private readonly inFlightChunkKeys = new Set<string>();
   private readonly inFlightCountByScale = new Map<number, number>();
   private readonly inFlightGameplayChunkKeys = new Set<string>();
+  private readonly inFlightResourceChunkKeys = new Set<string>();
+  private resourceScanListeners: Array<() => void> = [];
 
   // Velocity-aware gameplay chunk prefetch tracking (zero allocations per frame)
   private lastPrefetchRevision = -1;
@@ -205,6 +238,7 @@ export class CapytorioTerrainWorkerBridge {
         this.inFlightChunkKeys.clear();
         this.inFlightCountByScale.clear();
         this.inFlightGameplayChunkKeys.clear();
+        this.inFlightResourceChunkKeys.clear();
         this.rejectPendingPreviewsWithFallback();
         this.terminateAllWorkers();
       };
@@ -335,6 +369,27 @@ export class CapytorioTerrainWorkerBridge {
       return;
     }
 
+    if (msg.type === 'resource_chunks_ready') {
+      const numChunks = Math.floor(msg.chunkMeta.length / 3);
+      for (let i = 0; i < numChunks; i++) {
+        const key = `${msg.planetId}:${msg.chunkMeta[i * 3]},${msg.chunkMeta[i * 3 + 1]}`;
+        this.inFlightResourceChunkKeys.delete(key);
+      }
+      injectPrebakedCapytorioResourceChunks(
+        msg.revision,
+        msg.planetId,
+        msg.chunkMeta,
+        msg.packedEntries
+      );
+      for (let i = 0; i < this.resourceScanListeners.length; i++) {
+        this.resourceScanListeners[i]();
+      }
+      if (activeSharedTerrainBridge === this && sharedResourceScanListeners.size > 0) {
+        sharedResourceScanListeners.forEach((fn) => fn());
+      }
+      return;
+    }
+
     if (msg.type === 'gameplay_chunk_ready') {
       const key = `${msg.planetId}:${msg.cx},${msg.cy}`;
       this.inFlightGameplayChunkKeys.delete(key);
@@ -413,6 +468,7 @@ export class CapytorioTerrainWorkerBridge {
     this.inFlightChunkKeys.clear();
     this.inFlightCountByScale.clear();
     this.inFlightGameplayChunkKeys.clear();
+    this.inFlightResourceChunkKeys.clear();
     this.requestedPlanetMapKeys.clear();
     this.lastPrefetchCx = Number.NaN;
     this.lastPrefetchCy = Number.NaN;
@@ -901,6 +957,70 @@ export class CapytorioTerrainWorkerBridge {
     };
   }
 
+  /**
+   * Distributes uncached Map Search `(cx, cy)` resource chunk batches across the off-thread
+   * multi-core WASM SIMD worker pool with zero main-thread mapgen stalls.
+   */
+  public requestResourceChunkScanBatch(chunkCoords: ReadonlyArray<number>): number {
+    if (
+      !this.isWorkerActive() ||
+      !this.activeConfig ||
+      this.syncedRevision < 0 ||
+      chunkCoords.length < 2
+    ) {
+      return 0;
+    }
+    const maxInFlight = 144;
+    const batchSizeChunks = 24;
+    if (this.inFlightResourceChunkKeys.size >= maxInFlight) {
+      return 0;
+    }
+    let totalQueued = 0;
+    const batchBuffer: number[] = [];
+
+    const flushBatch = (): void => {
+      if (batchBuffer.length === 0) return;
+      const worker = this.pickChunkWorker();
+      if (!worker) {
+        batchBuffer.length = 0;
+        return;
+      }
+      const coords = Int32Array.from(batchBuffer);
+      batchBuffer.length = 0;
+      const msg: CapytorioTerrainWorkerInboundMessage = {
+        type: 'scan_resource_chunks',
+        revision: this.syncedRevision,
+        planetId: this.syncedPlanetId,
+        chunkCoords: coords,
+      };
+      worker.postMessage(msg, [coords.buffer]);
+    };
+
+    for (let i = 0; i + 1 < chunkCoords.length; i += 2) {
+      if (this.inFlightResourceChunkKeys.size >= maxInFlight) break;
+      const cx = Math.trunc(chunkCoords[i]);
+      const cy = Math.trunc(chunkCoords[i + 1]);
+      const key = `${this.syncedPlanetId}:${cx},${cy}`;
+      if (this.inFlightResourceChunkKeys.has(key)) continue;
+      this.inFlightResourceChunkKeys.add(key);
+      batchBuffer.push(cx, cy);
+      totalQueued++;
+      if (batchBuffer.length >= batchSizeChunks * 2) {
+        flushBatch();
+      }
+    }
+    flushBatch();
+    return totalQueued;
+  }
+
+  public onResourceScanReady(listener: () => void): () => void {
+    this.resourceScanListeners.push(listener);
+    return () => {
+      const idx = this.resourceScanListeners.indexOf(listener);
+      if (idx >= 0) this.resourceScanListeners.splice(idx, 1);
+    };
+  }
+
   public dispose(): void {
     if (activeSharedTerrainBridge === this) {
       activeSharedTerrainBridge = null;
@@ -910,6 +1030,8 @@ export class CapytorioTerrainWorkerBridge {
     this.inFlightChunkKeys.clear();
     this.inFlightCountByScale.clear();
     this.inFlightGameplayChunkKeys.clear();
+    this.inFlightResourceChunkKeys.clear();
+    this.resourceScanListeners.length = 0;
     this.rejectPendingPreviewsWithFallback();
     this.requestedPlanetMapKeys.clear();
     this.planetMapsByPlanet.clear();

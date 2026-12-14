@@ -767,6 +767,7 @@ export class CapytorioPlayController {
     const vp = this.getMapSearchViewportInfo(minRadius);
     const camLx = this.remoteViewActive ? this.remoteCamLocalX : this.host.heroLocalPos.x;
     const camLz = this.remoteViewActive ? this.remoteCamLocalZ : this.host.heroLocalPos.z;
+    const workerReady = engine.isMapSearchWorkerReady();
     return engine.searchMap(query, {
       category: options?.category ?? 'all',
       centerGx: vp ? vp.centerGx : Math.round(camLx / CAPYTORIO_TILE_SIZE),
@@ -776,9 +777,15 @@ export class CapytorioPlayController {
       scanHalfExtentZ: vp ? vp.halfExtentZ : minRadius,
       autoExpanded: vp ? vp.autoExpanded : false,
       clampedToLimit: vp ? vp.clampedToLimit : false,
-      maxNewChunksPerScan: options?.maxNewChunksPerScan ?? 56,
+      maxNewChunksPerScan: workerReady ? 0 : (options?.maxNewChunksPerScan ?? 32),
       maxResults: options?.maxResults ?? 48,
     });
+  }
+
+  public subscribeMapSearchUpdates(listener: () => void): () => void {
+    const engine = this.host.capytorioEngine;
+    if (!engine) return () => {};
+    return engine.subscribeMapSearchWorkerReady(listener);
   }
 
   public refreshMapPins(

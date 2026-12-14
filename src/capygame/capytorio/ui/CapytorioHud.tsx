@@ -427,6 +427,7 @@ export interface CapytorioHudProps {
   onGetMapSearchViewportInfo?: (
     minRadiusTiles?: number
   ) => import('../mapgen/CapytorioMapSearch').CapytorioMapSearchViewportInfo | null;
+  onSubscribeMapSearchUpdates?: (listener: () => void) => () => void;
   onFocusMapTile?: (gx: number, gz: number) => void;
   onRefreshMapPins?: (pins: ReadonlyArray<CapytorioMapSearchPin>) => CapytorioMapSearchPin[];
   onSetMapSearchHighlights?: (highlights: ReadonlyArray<CapytorioMapSearchHighlight>) => void;
@@ -612,6 +613,7 @@ const CapytorioHudInner: React.FC<CapytorioHudInnerProps> = React.memo(({
   listCapytorioSurfaces,
   onSearchMap,
   onGetMapSearchViewportInfo,
+  onSubscribeMapSearchUpdates,
   onFocusMapTile,
   onRefreshMapPins,
   onSetMapSearchHighlights,
@@ -1040,6 +1042,7 @@ const CapytorioHudInner: React.FC<CapytorioHudInnerProps> = React.memo(({
               onClose={onCloseMapSearch}
               onSearchMap={onSearchMap}
               onGetViewportInfo={onGetMapSearchViewportInfo}
+              onSubscribeMapSearchUpdates={onSubscribeMapSearchUpdates}
               onFocusTile={onFocusMapTile}
               onTogglePin={handleToggleMapPin}
               onRemovePin={handleRemoveMapPin}

@@ -9439,6 +9439,12 @@ export class PlayStyleManager {
       : null;
   }
 
+  public subscribeCapytorioMapSearchUpdates(listener: () => void): () => void {
+    return this.capytorioController
+      ? this.capytorioController.subscribeMapSearchUpdates(listener)
+      : () => {};
+  }
+
   public getCapytorioStatsHistorySnapshot(
     surfaceId?: import('../capytorio/sim/CapytorioSurfaceState').CapytorioSurfaceId | null,
     windowId: import('../capytorio/networks/CapytorioStatsHistory').CapytorioStatsWindowId = '1m'
