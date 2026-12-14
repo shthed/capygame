@@ -727,14 +727,41 @@ export class CapytorioPlayController {
     const camLx = this.remoteViewActive ? this.remoteCamLocalX : this.host.heroLocalPos.x;
     const camLz = this.remoteViewActive ? this.remoteCamLocalZ : this.host.heroLocalPos.z;
     const pose = evaluateCapytorioAltitudePose(this.host.capytorioObliqueZoomDist);
-    const altitudeRadius =
+    let centerWorldX = CAPYTORIO_WORLD_ORIGIN_X + camLx;
+    let centerWorldZ = CAPYTORIO_WORLD_ORIGIN_Z + camLz;
+    let altitudeRadius =
       this.remoteViewActive || this.host.getCapytorioCameraMode() === 'oblique'
         ? pose.altitudeRadius
         : 26;
-    const fovDeg = Number.isFinite(this.host.camera?.fov) ? this.host.camera.fov : 58;
+    let pitchRad = pose.pitchRad;
+
+    // When the 3D camera is active (especially while flying high in the UFO), intersect the
+    // exact camera center ray with the ground plane y=0 so the search box always matches the
+    // true visible screen center and camera altitude rather than the UFO/hero point near the bottom.
+    const cam = this.host.camera;
+    if (
+      cam &&
+      cam.position &&
+      cam.quaternion &&
+      Number.isFinite(cam.position.y) &&
+      cam.position.y > 4
+    ) {
+      _capyGroundHit.set(0, 0, -1).applyQuaternion(cam.quaternion);
+      if (_capyGroundHit.y < -0.08) {
+        const hitDist = -cam.position.y / _capyGroundHit.y;
+        if (Number.isFinite(hitDist) && hitDist > 4 && hitDist <= 120_000) {
+          centerWorldX = cam.position.x + _capyGroundHit.x * hitDist;
+          centerWorldZ = cam.position.z + _capyGroundHit.z * hitDist;
+          altitudeRadius = Math.max(altitudeRadius, hitDist);
+          pitchRad = Math.asin(Math.max(0.45, Math.min(1, -_capyGroundHit.y)));
+        }
+      }
+    }
+
+    const fovDeg = Number.isFinite(cam?.fov) ? cam.fov : 58;
     const aspect =
-      Number.isFinite(this.host.camera?.aspect) && this.host.camera.aspect > 0
-        ? this.host.camera.aspect
+      Number.isFinite(cam?.aspect) && cam.aspect > 0
+        ? cam.aspect
         : typeof window !== 'undefined' && window.innerHeight > 0
           ? window.innerWidth / window.innerHeight
           : 16 / 9;
@@ -742,12 +769,12 @@ export class CapytorioPlayController {
       altitudeRadius,
       fovDeg,
       aspect,
-      pose.pitchRad,
+      pitchRad,
       minRadiusTiles
     );
     return {
-      centerGx: Math.round(camLx / CAPYTORIO_TILE_SIZE),
-      centerGz: Math.round(camLz / CAPYTORIO_TILE_SIZE),
+      centerGx: Math.round((centerWorldX - CAPYTORIO_WORLD_ORIGIN_X) / CAPYTORIO_TILE_SIZE),
+      centerGz: Math.round((centerWorldZ - CAPYTORIO_WORLD_ORIGIN_Z) / CAPYTORIO_TILE_SIZE),
       ...bounds,
     };
   }
@@ -759,6 +786,7 @@ export class CapytorioPlayController {
       scanRadiusTiles?: number;
       maxResults?: number;
       maxNewChunksPerScan?: number;
+      timeBudgetExceeded?: boolean;
     }
   ) {
     const engine = this.host.capytorioEngine;
@@ -778,7 +806,8 @@ export class CapytorioPlayController {
       autoExpanded: vp ? vp.autoExpanded : false,
       clampedToLimit: vp ? vp.clampedToLimit : false,
       maxNewChunksPerScan: workerReady ? 0 : (options?.maxNewChunksPerScan ?? 32),
-      maxResults: options?.maxResults ?? 48,
+      maxResults: options?.maxResults ?? 128,
+      timeBudgetExceeded: Boolean(options?.timeBudgetExceeded),
     });
   }
 
@@ -5540,7 +5569,7 @@ export class CapytorioPlayController {
       this.host.getCapytorioCameraMode() === 'oblique'
         ? Math.min(
             evaluateCapytorioAltitudePose(this.host.capytorioObliqueZoomDist).altitudeRadius,
-            52 * CAPYTORIO_OBLIQUE_BASE_RADIUS_M
+            80 * CAPYTORIO_OBLIQUE_BASE_RADIUS_M
           )
         : 26;
     const capySwimSpeedMult = this.host.heroWaterSwimState.phase === 'swimming' ? 0.82 : 1.0;

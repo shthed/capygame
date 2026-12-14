@@ -1090,13 +1090,20 @@ test('UFO flies forward (-Z nose along velocity), auto-lands over pad on zoom-in
     'Should not auto-land while UFO is still high in the air'
   );
 
-  // 3. Capytorio on-foot walking speed scales smoothly upward the higher the camera is from the ground
+  // 3. Capytorio on-foot walking speed scales proportionally with zoom-out altitude up to a reasonable cap,
+  // while staying well below UFO flight speed so boarding the UFO remains essential for rapid surface transit
   const speedGround = computeCapytorioWalkSpeedForAltitude(26, 10.5);
   const speedMid = computeCapytorioWalkSpeedForAltitude(160, 10.5);
   const speedHigh = computeCapytorioWalkSpeedForAltitude(1_000, 10.5);
+  const speedVeryHigh = computeCapytorioWalkSpeedForAltitude(4_000, 10.5);
   assert.equal(speedGround, 10.5);
-  assert.ok(speedMid > speedGround * 3.0, `Mid zoom walk speed should be >3x ground, got ${speedMid.toFixed(1)}`);
-  assert.ok(speedHigh > speedMid * 1.8, `High zoom walk speed should be faster than mid zoom, got ${speedHigh.toFixed(1)}`);
+  assert.ok(speedMid > speedGround * 4.5, `Mid zoom walk speed should be >4.5x ground, got ${speedMid.toFixed(1)}`);
+  assert.ok(speedHigh > speedMid * 3.0, `High zoom walk speed should scale up briskly, got ${speedHigh.toFixed(1)}`);
+  assert.equal(speedVeryHigh, speedHigh, 'On-foot speed must cap at a reasonable upper limit (~24x base)');
+  assert.ok(
+    speedHigh * 4.0 < computeAirFlightSpeedForAltitude(1_000),
+    'UFO flight must remain >4x faster than max on-foot running speed at 1 km altitude'
+  );
 
   // 4. Walking zoom-out reaches full low-orbit globe view (~12,610 km) cleanly and NEVER jumps to orbit
   assert.ok(

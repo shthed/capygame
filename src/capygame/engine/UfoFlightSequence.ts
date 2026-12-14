@@ -601,8 +601,11 @@ export function computeCapytorioWalkSpeedForAltitude(
   const safeBase = Number.isFinite(baseWalkSpeed) && baseWalkSpeed > 0 ? baseWalkSpeed : 10.5;
   const safeAlt = Number.isFinite(cameraAltitudeRadiusM) ? Math.max(12, cameraAltitudeRadiusM) : 26;
   if (safeAlt <= 26) return safeBase;
-  const zoomMultiplier = 1 + Math.pow((safeAlt - 26) / 34, 0.85);
-  return Math.min(safeBase * 11.0, safeBase * zoomMultiplier);
+  // Scale briskly and proportionally with zoomed-out altitude up to a reasonable 24x cap (~252 m/s)
+  // so zoomed-out factory traversal feels responsive while keeping the UFO (1,400-18,000 m/s)
+  // essential for rapid cross-continent transit.
+  const zoomMultiplier = 1 + Math.pow((safeAlt - 26) / 24, 0.88);
+  return Math.min(safeBase * 24.0, safeBase * zoomMultiplier);
 }
 
 export const TUTORIAL_TRAVEL_ZOOM_TRIGGER_M = 14.0;

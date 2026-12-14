@@ -98,6 +98,8 @@ export interface CapytorioMapSearchQuickResource {
   colorHex: number;
 }
 
+export type CapytorioMapSearchStopReason = 'result_limit' | 'time_limit';
+
 export interface CapytorioMapSearchResponse {
   query: string;
   category: CapytorioMapSearchCategory;
@@ -108,6 +110,7 @@ export interface CapytorioMapSearchResponse {
   clampedToLimit?: boolean;
   pendingScanChunks?: number;
   backgroundWorkerActive?: boolean;
+  stoppedReason?: CapytorioMapSearchStopReason;
   missingChunkCoords?: number[];
   centerGx?: number;
   centerGz?: number;
@@ -157,14 +160,17 @@ export interface CapytorioMapSearchOptions {
   clampedToLimit?: boolean;
   maxNewChunksPerScan?: number;
   maxResults?: number;
+  /** When true, stops dispatching additional outer chunks because the search time budget elapsed. */
+  timeBudgetExceeded?: boolean;
   /** Optional injected tile list for deterministic unit testing without full mapgen scanning. */
   overrideScannedTiles?: ReadonlyArray<CapytorioScannedResourceTile>;
 }
 
 export const CAPYTORIO_MAP_SEARCH_MAX_HIGHLIGHTS = 128;
 export const CAPYTORIO_MAP_SEARCH_MAX_ALTITUDE_M = 36_000;
-export const CAPYTORIO_MAP_SEARCH_MAX_AUTO_EXTENT_TILES = 640;
-export const CAPYTORIO_MAP_SEARCH_MAX_SCAN_CHUNKS = 900;
+export const CAPYTORIO_MAP_SEARCH_MAX_AUTO_EXTENT_TILES = 4_096;
+export const CAPYTORIO_MAP_SEARCH_MAX_SCAN_CHUNKS = 24_576;
+export const CAPYTORIO_MAP_SEARCH_MAX_SCAN_MS = 5_000;
 
 export interface CapytorioVisibleMapSearchBounds {
   halfExtentX: number;
@@ -180,10 +186,11 @@ export interface CapytorioMapSearchViewportInfo extends CapytorioVisibleMapSearc
 }
 
 /**
- * Computes the rectangular map search half-extents (in grid tiles) required to cover the current
- * visible camera frustum on the ground plane, never shrinking below `minRadiusTiles` and bounded
- * cleanly by `CAPYTORIO_MAP_SEARCH_MAX_AUTO_EXTENT_TILES` and `CAPYTORIO_MAP_SEARCH_MAX_SCAN_CHUNKS`
- * so zoomed-out portrait and widescreen views stay fast without stalling.
+ * Computes the rectangular map search half-extents (in grid tiles) required to cover the entire
+ * visible camera frustum on the ground plane, never shrinking below `minRadiusTiles`.
+ * Always covers the visible map extents up to orbital overview handoff; actual background scan
+ * termination is governed cleanly by result count (`CAPYTORIO_MAP_SEARCH_MAX_HIGHLIGHTS`) and
+ * elapsed time budget (`CAPYTORIO_MAP_SEARCH_MAX_SCAN_MS`).
  */
 export function computeVisibleMapSearchBounds(
   altitudeRadius: number,
@@ -209,12 +216,12 @@ export function computeVisibleMapSearchBounds(
   const safeTileSize = Number.isFinite(tileSizeM) && tileSizeM > 0 ? tileSizeM : 2.5;
 
   const halfHeightM =
-    (safeAlt * Math.tan((safeFov * Math.PI) / 360)) / Math.max(0.55, Math.sin(safePitch));
+    (safeAlt * Math.tan((safeFov * Math.PI) / 360)) / Math.max(0.5, Math.sin(safePitch));
   const halfWidthM = halfHeightM * safeAspect;
 
-  // Add 12% edge padding so patches right along the screen border are included
-  const rawHalfX = Math.ceil((halfWidthM * 1.12) / safeTileSize);
-  const rawHalfZ = Math.ceil((halfHeightM * 1.12) / safeTileSize);
+  // Add 14% edge padding so patches right along the screen border are always included
+  const rawHalfX = Math.ceil((halfWidthM * 1.14) / safeTileSize);
+  const rawHalfZ = Math.ceil((halfHeightM * 1.14) / safeTileSize);
 
   let clampedToLimit =
     rawHalfX > CAPYTORIO_MAP_SEARCH_MAX_AUTO_EXTENT_TILES ||
@@ -222,7 +229,7 @@ export function computeVisibleMapSearchBounds(
   let halfX = Math.max(safeMinR, Math.min(CAPYTORIO_MAP_SEARCH_MAX_AUTO_EXTENT_TILES, rawHalfX));
   let halfZ = Math.max(safeMinR, Math.min(CAPYTORIO_MAP_SEARCH_MAX_AUTO_EXTENT_TILES, rawHalfZ));
 
-  // Enforce a total chunk area budget while preserving viewport aspect ratio
+  // Enforce high sanity ceiling while preserving viewport aspect ratio
   const chunksX = Math.ceil((halfX * 2) / 32) + 1;
   const chunksZ = Math.ceil((halfZ * 2) / 32) + 1;
   if (chunksX * chunksZ > CAPYTORIO_MAP_SEARCH_MAX_SCAN_CHUNKS) {
@@ -255,7 +262,8 @@ export interface MapSearchHighlightVisualMetrics {
  * Pure, zero-allocation visual scaling math for static hollow 3D map search circles across all
  * camera zoom altitudes (ground close-up through 36 km planetary map overview).
  * Renders crisp non-pulsing hollow circles with an open interior so ore and Crude Oil patches
- * remain clearly visible inside each ring at every zoom level.
+ * remain clearly visible inside each ring, and gently shrinks screen-space circle size at far
+ * map zoom so dense regional overviews stay clean and uncluttered.
  */
 export function computeMapSearchHighlightVisualMetrics(
   radiusTiles: number,
@@ -281,8 +289,14 @@ export function computeMapSearchHighlightVisualMetrics(
   const safeTileSize = Number.isFinite(tileSizeM) && tileSizeM > 0 ? tileSizeM : 2.5;
 
   const patchRadiusM = Math.max(2.6, safeRadiusTiles * safeTileSize * 0.9);
-  // Crisp static hollow circle (~16px unpinned / ~21px pinned diameter when zoomed out)
-  const minScreenRadiusM = safeAlt * (pinned ? 0.0135 : 0.0105);
+  // Gently taper screen-space angular size from 1.0x at <=600m down to 0.56x at >=12km
+  // so zoomed-out circles stay compact without overlapping while growing monotonically in world meters.
+  const farZoomT =
+    safeAlt <= 600
+      ? 0
+      : Math.min(1, Math.log10(safeAlt / 600) / Math.log10(12_000 / 600));
+  const angularScale = 1.0 - 0.44 * farZoomT;
+  const minScreenRadiusM = safeAlt * (pinned ? 0.0135 : 0.0105) * angularScale;
   const ringRadiusM = Math.max(patchRadiusM, minScreenRadiusM);
 
   // Only show vertical 3D beacon pillars close to the ground so zoomed-out circles stay open inside
@@ -637,13 +651,6 @@ export function searchCapytorioMap(
     scannedTiles = scanRes.tiles;
     pendingScanChunks = scanRes.pendingChunks;
     missingChunkCoords = scanRes.missingChunkCoords;
-    if (
-      options.maxNewChunksPerScan === 0 &&
-      missingChunkCoords.length > 0 &&
-      isSharedCapytorioTerrainWorkerReady()
-    ) {
-      queueSharedCapytorioResourceChunkScan(missingChunkCoords);
-    }
   }
 
   const patches = clusterScannedResourcePatches(engine, scannedTiles);
@@ -901,6 +908,22 @@ export function searchCapytorioMap(
   });
 
   const results = scored.slice(0, maxResults).map((s) => s.result);
+  const workerReady = isSharedCapytorioTerrainWorkerReady();
+  let stoppedReason: CapytorioMapSearchStopReason | undefined;
+  if (pendingScanChunks > 0) {
+    if (scored.length >= maxResults) {
+      stoppedReason = 'result_limit';
+    } else if (options.timeBudgetExceeded) {
+      stoppedReason = 'time_limit';
+    } else if (
+      options.maxNewChunksPerScan === 0 &&
+      missingChunkCoords.length > 0 &&
+      workerReady
+    ) {
+      queueSharedCapytorioResourceChunkScan(missingChunkCoords);
+    }
+  }
+
   return {
     query: rawQuery,
     category,
@@ -909,11 +932,10 @@ export function searchCapytorioMap(
     scanHalfExtentZ,
     autoExpanded: Boolean(options.autoExpanded),
     clampedToLimit: Boolean(options.clampedToLimit),
-    pendingScanChunks,
-    backgroundWorkerActive: Boolean(
-      options.maxNewChunksPerScan === 0 && isSharedCapytorioTerrainWorkerReady()
-    ),
-    missingChunkCoords,
+    pendingScanChunks: stoppedReason ? 0 : pendingScanChunks,
+    backgroundWorkerActive: Boolean(options.maxNewChunksPerScan === 0 && workerReady),
+    stoppedReason,
+    missingChunkCoords: stoppedReason ? [] : missingChunkCoords,
     centerGx,
     centerGz,
     totalMatched: scored.length,

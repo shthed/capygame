@@ -38,6 +38,11 @@ export type PersistedPediaCategory =
 
 export type PersistedFirstRunTab = 'pilot' | 'vessel' | 'universe';
 
+export type PersistedMapSearchMode = 'full' | 'compact' | 'minimized';
+
+export type PersistedMapSearchCategory = 'all' | 'resource' | 'building' | 'recipe';
+
+export type PersistedUfoSiteId = 'capytorio' | 'sanctuary' | 'spore' | 'runner' | 'fallguys';
 
 export interface PersistedGameWindowState {
   version: 1;
@@ -53,6 +58,19 @@ export interface PersistedGameWindowState {
   selectedCraftRecipeId: string;
   inspectedTileGx: number | null;
   inspectedTileGz: number | null;
+  isCapytorioMapSearchOpen?: boolean;
+  capytorioMapSearchMode?: PersistedMapSearchMode;
+  capytorioMapSearchQuery?: string;
+  capytorioMapSearchCategory?: PersistedMapSearchCategory;
+  capytorioMapSearchActiveResultId?: string | null;
+  isCapytorioRemoteViewOpen?: boolean;
+  isCapytorioGraphsOpen?: boolean;
+  ufoBoarded?: boolean;
+  ufoSiteId?: PersistedUfoSiteId | null;
+  ufoAirPosX?: number | null;
+  ufoAirPosY?: number | null;
+  ufoAirPosZ?: number | null;
+  ufoAirYaw?: number | null;
   isMenuOpen: boolean;
   dockTab: PersistedDockTab;
   isDockCollapsed: boolean;
@@ -129,8 +147,31 @@ const VALID_FIRST_RUN_TABS: ReadonlySet<PersistedFirstRunTab> = new Set([
   'universe',
 ]);
 
+const VALID_MAP_SEARCH_MODES: ReadonlySet<PersistedMapSearchMode> = new Set([
+  'full',
+  'compact',
+  'minimized',
+]);
+
+const VALID_MAP_SEARCH_CATEGORIES: ReadonlySet<PersistedMapSearchCategory> = new Set([
+  'all',
+  'resource',
+  'building',
+  'recipe',
+]);
+
+const VALID_UFO_SITE_IDS: ReadonlySet<PersistedUfoSiteId> = new Set([
+  'capytorio',
+  'sanctuary',
+  'spore',
+  'runner',
+  'fallguys',
+]);
+
 const SAFE_ID_PATTERN = /^[a-zA-Z0-9_.:-]{1,96}$/;
 const MAX_INSPECT_COORD = 100_000;
+const MAX_UFO_WORLD_COORD = 500_000;
+const MAX_UFO_WORLD_ALT = 150_000;
 
 function sanitizeSafeId(value: unknown, fallback: string): string {
   if (typeof value !== 'string') return fallback;
@@ -143,6 +184,40 @@ function sanitizeNullableCoord(value: unknown): number | null {
   const rounded = Math.round(value);
   if (Math.abs(rounded) > MAX_INSPECT_COORD) return null;
   return Object.is(rounded, -0) ? 0 : rounded;
+}
+
+function sanitizeNullableWorldNumber(
+  value: unknown,
+  min: number,
+  max: number
+): number | null {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return null;
+  if (value < min || value > max) return null;
+  const rounded = Math.round(value * 1000) / 1000;
+  return Object.is(rounded, -0) ? 0 : rounded;
+}
+
+function sanitizeSearchQuery(value: unknown): string {
+  if (typeof value !== 'string') return '';
+  let cleaned = '';
+  for (let i = 0; i < value.length && cleaned.length < 96; i++) {
+    const code = value.charCodeAt(i);
+    if (code >= 32 && code !== 127) {
+      cleaned += value[i];
+    }
+  }
+  return cleaned;
+}
+
+function sanitizeNullableResultId(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  if (!trimmed || trimmed.length > 128) return null;
+  for (let i = 0; i < trimmed.length; i++) {
+    const code = trimmed.charCodeAt(i);
+    if (code < 32 || code === 127) return null;
+  }
+  return trimmed;
 }
 
 function asBool(value: unknown): boolean {
@@ -186,6 +261,19 @@ export function createDefaultPersistedGameWindowState(
     selectedCraftRecipeId: 'iron_gear_wheel',
     inspectedTileGx: null,
     inspectedTileGz: null,
+    isCapytorioMapSearchOpen: false,
+    capytorioMapSearchMode: 'compact',
+    capytorioMapSearchQuery: '',
+    capytorioMapSearchCategory: 'all',
+    capytorioMapSearchActiveResultId: null,
+    isCapytorioRemoteViewOpen: false,
+    isCapytorioGraphsOpen: false,
+    ufoBoarded: false,
+    ufoSiteId: null,
+    ufoAirPosX: null,
+    ufoAirPosY: null,
+    ufoAirPosZ: null,
+    ufoAirYaw: null,
     isMenuOpen: false,
     dockTab: 'modes',
     isDockCollapsed: false,
@@ -247,6 +335,59 @@ export function sanitizePersistedGameWindowState(raw: unknown): PersistedGameWin
     base.capytorioDrawerTab = 'none';
     base.inspectedTileGx = null;
     base.inspectedTileGz = null;
+  }
+
+  base.isCapytorioMapSearchOpen = asBool(rec.isCapytorioMapSearchOpen);
+  base.capytorioMapSearchMode = VALID_MAP_SEARCH_MODES.has(
+    rec.capytorioMapSearchMode as PersistedMapSearchMode
+  )
+    ? (rec.capytorioMapSearchMode as PersistedMapSearchMode)
+    : 'compact';
+  base.capytorioMapSearchQuery = sanitizeSearchQuery(rec.capytorioMapSearchQuery);
+  base.capytorioMapSearchCategory = VALID_MAP_SEARCH_CATEGORIES.has(
+    rec.capytorioMapSearchCategory as PersistedMapSearchCategory
+  )
+    ? (rec.capytorioMapSearchCategory as PersistedMapSearchCategory)
+    : 'all';
+  base.capytorioMapSearchActiveResultId = sanitizeNullableResultId(
+    rec.capytorioMapSearchActiveResultId
+  );
+  base.isCapytorioRemoteViewOpen = asBool(rec.isCapytorioRemoteViewOpen);
+  base.isCapytorioGraphsOpen = asBool(rec.isCapytorioGraphsOpen);
+
+  const rawUfoBoarded = asBool(rec.ufoBoarded);
+  const rawUfoSiteId = VALID_UFO_SITE_IDS.has(rec.ufoSiteId as PersistedUfoSiteId)
+    ? (rec.ufoSiteId as PersistedUfoSiteId)
+    : null;
+  const rawUfoX = sanitizeNullableWorldNumber(
+    rec.ufoAirPosX,
+    -MAX_UFO_WORLD_COORD,
+    MAX_UFO_WORLD_COORD
+  );
+  const rawUfoY = sanitizeNullableWorldNumber(rec.ufoAirPosY, 0, MAX_UFO_WORLD_ALT);
+  const rawUfoZ = sanitizeNullableWorldNumber(
+    rec.ufoAirPosZ,
+    -MAX_UFO_WORLD_COORD,
+    MAX_UFO_WORLD_COORD
+  );
+  const rawUfoYaw = sanitizeNullableWorldNumber(
+    rec.ufoAirYaw,
+    -Math.PI * 4,
+    Math.PI * 4
+  );
+  if (
+    rawUfoBoarded &&
+    rawUfoSiteId !== null &&
+    rawUfoX !== null &&
+    rawUfoY !== null &&
+    rawUfoZ !== null
+  ) {
+    base.ufoBoarded = true;
+    base.ufoSiteId = rawUfoSiteId;
+    base.ufoAirPosX = rawUfoX;
+    base.ufoAirPosY = rawUfoY;
+    base.ufoAirPosZ = rawUfoZ;
+    base.ufoAirYaw = rawUfoYaw ?? 0;
   }
 
   base.dockTab = VALID_DOCK_TABS.has(rec.dockTab as PersistedDockTab)

@@ -1068,31 +1068,75 @@ export const CapyGameView: React.FC = () => {
     windowStateHydratedRef.current = true;
   }, []);
 
-  // Re-inspect a persisted Capytorio tile once the factory snapshot becomes available
+  const pendingRestoredRemoteViewRef = useRef<boolean>(
+    Boolean(initialWindowState?.isCapytorioRemoteViewOpen)
+  );
+  const [capytorioMapSearchOpen, setCapytorioMapSearchOpen] = useState<boolean>(
+    () => initialWindowState?.isCapytorioMapSearchOpen ?? false
+  );
+  const [capytorioMapSearchPanelMode, setCapytorioMapSearchPanelMode] = useState<
+    import('../capytorio/ui/CapytorioMapSearchPanel').CapytorioMapSearchPanelMode
+  >(() => initialWindowState?.capytorioMapSearchMode ?? 'compact');
+  const lastExpandedMapSearchModeRef = useRef<'full' | 'compact'>(
+    initialWindowState?.capytorioMapSearchMode === 'full' ? 'full' : 'compact'
+  );
+  const [capytorioMapSearchQuery, setCapytorioMapSearchQuery] = useState<string>(
+    () => initialWindowState?.capytorioMapSearchQuery ?? ''
+  );
+  const [capytorioMapSearchCategory, setCapytorioMapSearchCategory] = useState<
+    'all' | 'resource' | 'building' | 'recipe'
+  >(() => initialWindowState?.capytorioMapSearchCategory ?? 'all');
+  const [capytorioMapSearchActiveResultId, setCapytorioMapSearchActiveResultId] = useState<
+    string | null
+  >(() => initialWindowState?.capytorioMapSearchActiveResultId ?? null);
+  const [capytorioGraphsOpen, setCapytorioGraphsOpen] = useState<boolean>(
+    () => initialWindowState?.isCapytorioGraphsOpen ?? false
+  );
+  const capytorioGraphsOpenRef = useRef<boolean>(capytorioGraphsOpen);
+  capytorioGraphsOpenRef.current = capytorioGraphsOpen;
+
+  // Re-inspect a persisted Capytorio tile & restore Remote View once the factory snapshot becomes available
   useEffect(() => {
+    if (!hasCapytorioSnap || !managerRef.current) return;
     const pending = pendingRestoredInspectTileRef.current;
-    if (!pending || !hasCapytorioSnap || !managerRef.current) return;
-    pendingRestoredInspectTileRef.current = null;
-    if (capytorioDrawerTabRef.current === 'inspect') {
-      const restored = managerRef.current.inspectCapytorioTileAt(pending.gx, pending.gz);
-      if (!restored) {
-        setCapytorioDrawerTab('none');
+    if (pending) {
+      pendingRestoredInspectTileRef.current = null;
+      if (capytorioDrawerTabRef.current === 'inspect') {
+        const restored = managerRef.current.inspectCapytorioTileAt(pending.gx, pending.gz);
+        if (!restored) {
+          setCapytorioDrawerTab('none');
+        }
+      }
+    }
+    if (pendingRestoredRemoteViewRef.current) {
+      pendingRestoredRemoteViewRef.current = false;
+      if (!managerRef.current.isCapytorioRemoteViewActive()) {
+        managerRef.current.toggleCapytorioRemoteView();
       }
     }
   }, [hasCapytorioSnap]);
 
   const skipWindowStatePersistRef = useRef<boolean>(false);
   const flushWindowUiStateRef = useRef<() => void>(() => {});
+  const lastPersistedUfoSigRef = useRef<string>('');
   const [inspectedTileCoords, setInspectedTileCoords] = useState<{
     gx: number | null;
     gz: number | null;
   }>({ gx: null, gz: null });
+  const [isCapytorioRemoteViewOpen, setIsCapytorioRemoteViewOpen] = useState<boolean>(
+    () => initialWindowState?.isCapytorioRemoteViewOpen ?? false
+  );
   useEffect(() => {
     const sync = () => {
-      const tile = capytorioUiStore.getSnapshot()?.inspectedTile ?? null;
+      const snap = capytorioUiStore.getSnapshot();
+      const tile = snap?.inspectedTile ?? null;
       const gx = tile?.gx ?? null;
       const gz = tile?.gz ?? null;
       setInspectedTileCoords((prev) => (prev.gx === gx && prev.gz === gz ? prev : { gx, gz }));
+      if (snap) {
+        const remoteActive = Boolean(snap.remoteView?.active);
+        setIsCapytorioRemoteViewOpen((prev) => (prev === remoteActive ? prev : remoteActive));
+      }
     };
     sync();
     return capytorioUiStore.subscribe(sync);
@@ -1104,6 +1148,16 @@ export const CapyGameView: React.FC = () => {
     if (skipWindowStatePersistRef.current) return;
     const search = typeof window !== 'undefined' ? window.location.search : '';
     if (shouldSkipPersistedWindowRestore(search)) return;
+    const liveUfo = managerRef.current?.getPersistedUfoFlightState();
+    const ufoSiteId =
+      liveUfo?.ufoBoarded &&
+      (liveUfo.ufoSiteId === 'capytorio' ||
+        liveUfo.ufoSiteId === 'sanctuary' ||
+        liveUfo.ufoSiteId === 'spore' ||
+        liveUfo.ufoSiteId === 'runner' ||
+        liveUfo.ufoSiteId === 'fallguys')
+        ? liveUfo.ufoSiteId
+        : null;
     persistGameWindowState({
       version: 1,
       updatedAtMs: Date.now(),
@@ -1118,6 +1172,19 @@ export const CapyGameView: React.FC = () => {
       selectedCraftRecipeId,
       inspectedTileGx: capytorioDrawerTab === 'inspect' ? inspectedTileGx : null,
       inspectedTileGz: capytorioDrawerTab === 'inspect' ? inspectedTileGz : null,
+      isCapytorioMapSearchOpen: capytorioMapSearchOpen,
+      capytorioMapSearchMode: capytorioMapSearchPanelMode,
+      capytorioMapSearchQuery,
+      capytorioMapSearchCategory,
+      capytorioMapSearchActiveResultId,
+      isCapytorioRemoteViewOpen,
+      isCapytorioGraphsOpen: capytorioGraphsOpen,
+      ufoBoarded: Boolean(liveUfo?.ufoBoarded && ufoSiteId !== null),
+      ufoSiteId,
+      ufoAirPosX: liveUfo?.ufoBoarded ? (liveUfo.ufoAirPosX ?? null) : null,
+      ufoAirPosY: liveUfo?.ufoBoarded ? (liveUfo.ufoAirPosY ?? null) : null,
+      ufoAirPosZ: liveUfo?.ufoBoarded ? (liveUfo.ufoAirPosZ ?? null) : null,
+      ufoAirYaw: liveUfo?.ufoBoarded ? (liveUfo.ufoAirYaw ?? null) : null,
       isMenuOpen,
       dockTab: activeTab,
       isDockCollapsed,
@@ -1149,6 +1216,13 @@ export const CapyGameView: React.FC = () => {
     selectedCraftRecipeId,
     inspectedTileGx,
     inspectedTileGz,
+    capytorioMapSearchOpen,
+    capytorioMapSearchPanelMode,
+    capytorioMapSearchQuery,
+    capytorioMapSearchCategory,
+    capytorioMapSearchActiveResultId,
+    isCapytorioRemoteViewOpen,
+    capytorioGraphsOpen,
     isMenuOpen,
     activeTab,
     isDockCollapsed,
@@ -1969,12 +2043,6 @@ export const CapyGameView: React.FC = () => {
     showToast('Returned to Capybara');
   }, [showToast]);
 
-  const [capytorioMapSearchOpen, setCapytorioMapSearchOpen] = useState(false);
-  const [capytorioMapSearchPanelMode, setCapytorioMapSearchPanelMode] = useState<
-    import('../capytorio/ui/CapytorioMapSearchPanel').CapytorioMapSearchPanelMode
-  >('full');
-  const lastExpandedMapSearchModeRef = useRef<'full' | 'compact'>('full');
-
   const handleMapSearchPanelModeChange = useCallback(
     (mode: import('../capytorio/ui/CapytorioMapSearchPanel').CapytorioMapSearchPanelMode) => {
       if (mode !== 'minimized') {
@@ -1985,11 +2053,27 @@ export const CapyGameView: React.FC = () => {
     []
   );
 
+  const handleMapSearchStateChange = useCallback(
+    (next: {
+      query: string;
+      category: 'all' | 'resource' | 'building' | 'recipe';
+      activeResultId: string | null;
+    }) => {
+      setCapytorioMapSearchQuery((prev) => (prev === next.query ? prev : next.query));
+      setCapytorioMapSearchCategory((prev) => (prev === next.category ? prev : next.category));
+      setCapytorioMapSearchActiveResultId((prev) =>
+        prev === next.activeResultId ? prev : next.activeResultId
+      );
+    },
+    []
+  );
+
   const handleToggleMapSearch = useCallback(() => {
     if (!capytorioMapSearchOpen) {
       setCapytorioMapSearchOpen(true);
-      setCapytorioMapSearchPanelMode('full');
-      lastExpandedMapSearchModeRef.current = 'full';
+      if (capytorioMapSearchPanelMode === 'minimized') {
+        setCapytorioMapSearchPanelMode(lastExpandedMapSearchModeRef.current);
+      }
       return;
     }
     if (capytorioMapSearchPanelMode === 'minimized') {
@@ -1997,17 +2081,11 @@ export const CapyGameView: React.FC = () => {
       return;
     }
     setCapytorioMapSearchOpen(false);
-    setCapytorioMapSearchPanelMode('full');
   }, [capytorioMapSearchOpen, capytorioMapSearchPanelMode]);
 
   const handleCloseMapSearch = useCallback(() => {
     setCapytorioMapSearchOpen(false);
-    setCapytorioMapSearchPanelMode('full');
   }, []);
-
-  const [capytorioGraphsOpen, setCapytorioGraphsOpen] = useState(false);
-  const capytorioGraphsOpenRef = useRef(false);
-  capytorioGraphsOpenRef.current = capytorioGraphsOpen;
 
   const handleToggleCapytorioGraphs = useCallback(() => {
     setCapytorioGraphsOpen((prev) => {
@@ -2045,6 +2123,7 @@ export const CapyGameView: React.FC = () => {
         scanRadiusTiles?: number;
         maxResults?: number;
         maxNewChunksPerScan?: number;
+        timeBudgetExceeded?: boolean;
       }
     ) => {
       return managerRef.current?.searchCapytorioMap(query, options) ?? null;
@@ -3547,6 +3626,24 @@ export const CapyGameView: React.FC = () => {
       } catch {
         // Ignore sessionStorage restrictions
       }
+      const savedWindowOnBoot = initialWindowStateRef.current;
+      if (
+        savedWindowOnBoot?.ufoBoarded &&
+        savedWindowOnBoot.ufoSiteId &&
+        savedWindowOnBoot.ufoSiteId === manager.currentMode &&
+        manager.cosmicStage === 'playing' &&
+        typeof savedWindowOnBoot.ufoAirPosX === 'number' &&
+        typeof savedWindowOnBoot.ufoAirPosY === 'number' &&
+        typeof savedWindowOnBoot.ufoAirPosZ === 'number'
+      ) {
+        manager.restoreBoardedUfoFlightState({
+          siteId: savedWindowOnBoot.ufoSiteId,
+          airPosX: savedWindowOnBoot.ufoAirPosX,
+          airPosY: savedWindowOnBoot.ufoAirPosY,
+          airPosZ: savedWindowOnBoot.ufoAirPosZ,
+          airYaw: savedWindowOnBoot.ufoAirYaw ?? 0,
+        });
+      }
       if (manager.cosmicBuilder) {
         setSimStats(manager.cosmicBuilder.getSimulationStats());
         setCosmicSimInfo(manager.cosmicBuilder.getCosmicSimTelemetry());
@@ -3772,6 +3869,14 @@ export const CapyGameView: React.FC = () => {
           setSnakeTelemetry(manager.getCapySnakeTelemetry());
           setPerfLog(manager.getPerformanceLogSnapshot());
           syncUrlHash(false);
+          const ufoSnap = manager.getPersistedUfoFlightState();
+          const ufoSig = ufoSnap.ufoBoarded
+            ? `1:${ufoSnap.ufoSiteId}:${Math.round(ufoSnap.ufoAirPosX ?? 0)}:${Math.round(ufoSnap.ufoAirPosY ?? 0)}:${Math.round(ufoSnap.ufoAirPosZ ?? 0)}`
+            : '0';
+          if (ufoSig !== lastPersistedUfoSigRef.current) {
+            lastPersistedUfoSigRef.current = ufoSig;
+            flushWindowUiStateRef.current();
+          }
         }
 
         scheduleNextFrame(true);
@@ -4668,6 +4773,7 @@ export const CapyGameView: React.FC = () => {
       const handleDocumentVisibilityChange = () => {
         if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
           syncUrlHash(true);
+          flushWindowUiStateRef.current();
           managerRef.current?.flushCapytorioAutosave();
           ProgressionService.flushPendingSave();
           isWindowFocusedRef.current = false;
@@ -9583,6 +9689,10 @@ export const CapyGameView: React.FC = () => {
               mapSearchOpen={capytorioMapSearchOpen}
               mapSearchPanelMode={capytorioMapSearchPanelMode}
               onMapSearchPanelModeChange={handleMapSearchPanelModeChange}
+              mapSearchInitialQuery={capytorioMapSearchQuery}
+              mapSearchInitialCategory={capytorioMapSearchCategory}
+              mapSearchInitialActiveResultId={capytorioMapSearchActiveResultId}
+              onMapSearchStateChange={handleMapSearchStateChange}
               onToggleMapSearch={handleToggleMapSearch}
               onCloseMapSearch={handleCloseMapSearch}
               graphsOpen={capytorioGraphsOpen}
