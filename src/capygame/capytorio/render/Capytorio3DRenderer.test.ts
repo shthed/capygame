@@ -1239,7 +1239,8 @@ test('Capytorio desktop mouse-only controls: floating joystick movement, right-d
   assert.match(viewSrc, /resolveCapytorioCanvasPointerMode\(/);
   assert.match(viewSrc, /shouldUseCanvasMouseDragMouselook\(/);
   assert.match(viewSrc, /onMouseDown=\{\(e\) => \{\s*if \(e\.button === 1\)/);
-  assert.match(viewSrc, /onUfoBoostChange=\{\(held\) =>/);
+  assert.doesNotMatch(viewSrc, /onUfoBoostChange/);
+  assert.match(viewSrc, /variant="ufo_prompt"[\s\S]*?onEnterOrbitFromUfo=\{handleEnterOrbitFromUfo\}/);
 
   const quickbarSrc = fs.readFileSync(
     path.resolve(process.cwd(), 'src/capygame/capytorio/ui/CapytorioQuickbar.tsx'),
@@ -1258,7 +1259,8 @@ test('Capytorio desktop mouse-only controls: floating joystick movement, right-d
     path.resolve(process.cwd(), 'src/capygame/components/TelemetryReadout.tsx'),
     'utf8'
   );
-  assert.match(telemetrySrc, /data-testid="ufo-boost-btn"/);
+  assert.doesNotMatch(telemetrySrc, /data-testid="ufo-boost-btn"/);
+  assert.match(telemetrySrc, /data-testid="enter-orbit-ufo-prompt-btn"/);
 
   const hudSrc = fs.readFileSync(
     path.resolve(process.cwd(), 'src/capygame/capytorio/ui/CapytorioHud.tsx'),

@@ -3172,6 +3172,9 @@ export class SeamlessUniverseSimulator {
       rayleighColor: new THREE.Color(0.2, 0.6, 1.0),
       intensity: 1.85,
     });
+    rayleighMat.polygonOffset = true;
+    rayleighMat.polygonOffsetFactor = -2;
+    rayleighMat.polygonOffsetUnits = -2;
     this.planetRayleighMat = rayleighMat;
     this.atmosphereRayleighMat = rayleighMat;
     const rayleighMesh = new THREE.Mesh(

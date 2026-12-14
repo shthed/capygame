@@ -105,7 +105,7 @@ function buildBaseVehicleHudProps(
 }
 
 describe('UiMarkupContracts — TelemetryReadout (React 19 renderToStaticMarkup)', () => {
-  it('hides UFO landing prompt when ufoCanLandHere is false and renders land-ufo-btn when true', () => {
+  it('renders immediate Orbit button in ufo_prompt during air_flight, toggles land-ufo-btn by ufoCanLandHere, and omits Boost', () => {
     const storeBlocked = createLiveTelemetryStore({
       ...DEFAULT_LIVE_TELEMETRY,
       mode: 'capytorio',
@@ -113,7 +113,7 @@ describe('UiMarkupContracts — TelemetryReadout (React 19 renderToStaticMarkup)
       ufoCanLandHere: false,
       ufoCanEnterOrbit: true,
     });
-    const blockedHtml = renderToStaticMarkup(
+    const blockedNoOrbitHtml = renderToStaticMarkup(
       React.createElement(TelemetryReadout, {
         variant: 'ufo_prompt',
         store: storeBlocked,
@@ -122,14 +122,28 @@ describe('UiMarkupContracts — TelemetryReadout (React 19 renderToStaticMarkup)
         onLandUfo: noop,
       })
     );
-    assert.equal(blockedHtml, '', 'ufo_prompt must render nothing when ufoCanLandHere is false');
+    assert.equal(blockedNoOrbitHtml, '', 'ufo_prompt renders nothing when neither land nor orbit callback is available');
+
+    const blockedWithOrbitHtml = renderToStaticMarkup(
+      React.createElement(TelemetryReadout, {
+        variant: 'ufo_prompt',
+        store: storeBlocked,
+        activeMode: 'capytorio',
+        onBoardUfo: noop,
+        onLandUfo: noop,
+        onEnterOrbitFromUfo: noop,
+      })
+    );
+    assert.ok(blockedWithOrbitHtml.includes('data-testid="enter-orbit-ufo-prompt-btn"'));
+    assert.equal(blockedWithOrbitHtml.includes('data-testid="land-ufo-btn"'), false);
+    assert.equal(blockedWithOrbitHtml.includes('data-testid="ufo-boost-btn"'), false);
 
     const storeCanLand = createLiveTelemetryStore({
       ...DEFAULT_LIVE_TELEMETRY,
       mode: 'capytorio',
       ufoFlightPhase: 'air_flight',
       ufoCanLandHere: true,
-      ufoCanEnterOrbit: false,
+      ufoCanEnterOrbit: true,
     });
     const landHtml = renderToStaticMarkup(
       React.createElement(TelemetryReadout, {
@@ -138,9 +152,12 @@ describe('UiMarkupContracts — TelemetryReadout (React 19 renderToStaticMarkup)
         activeMode: 'capytorio',
         onBoardUfo: noop,
         onLandUfo: noop,
+        onEnterOrbitFromUfo: noop,
       })
     );
+    assert.ok(landHtml.includes('data-testid="enter-orbit-ufo-prompt-btn"'));
     assert.ok(landHtml.includes('data-testid="land-ufo-btn"'));
+    assert.equal(landHtml.includes('data-testid="ufo-boost-btn"'), false);
     assert.equal(landHtml.includes('Fly Over Dry Land to Land'), false);
     assert.equal(landHtml.includes('Tap Map to Fast-Travel'), false);
   });

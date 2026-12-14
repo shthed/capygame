@@ -616,26 +616,24 @@ test('Capytorio UFO air flight gates Land UFO by low altitude + dry land, shows 
     UFO_CAPYTORIO_MAX_LANDING_ALTITUDE_M >= 83.2,
     'Default UFO takeoff altitude (~83.2m) must be close enough to land on dry land'
   );
-  assert.ok(
-    UFO_CAPYTORIO_ENTER_ORBIT_MIN_ALTITUDE_M > UFO_CAPYTORIO_MAX_LANDING_ALTITUDE_M * 4,
-    'Enter Orbit band must be well above the low-altitude landing band'
+  assert.equal(
+    UFO_CAPYTORIO_ENTER_ORBIT_MIN_ALTITUDE_M,
+    0,
+    'Enter Orbit must be available immediately upon boarding the UFO at any altitude'
   );
 
-  // Close to ground (26m..140m): eligible to land, NOT eligible for Enter Orbit
+  // Close to ground (26m..140m): eligible to land AND immediately eligible for Enter Orbit
   assert.equal(isUfoCloseEnoughToLand(26), true);
   assert.equal(isUfoCloseEnoughToLand(83.2), true);
   assert.equal(isUfoCloseEnoughToLand(UFO_CAPYTORIO_MAX_LANDING_ALTITUDE_M), true);
-  assert.equal(isUfoHighEnoughForOrbit(83.2), false);
+  assert.equal(isUfoHighEnoughForOrbit(26), true);
+  assert.equal(isUfoHighEnoughForOrbit(83.2), true);
 
-  // Mid-altitude cruising (e.g. 220m..1200m): neither Land UFO nor Enter Orbit
+  // Mid-altitude & high-altitude cruising (220m..45km): Land UFO hidden, Enter Orbit always available
   assert.equal(isUfoCloseEnoughToLand(220), false);
-  assert.equal(isUfoHighEnoughForOrbit(220), false);
+  assert.equal(isUfoHighEnoughForOrbit(220), true);
   assert.equal(isUfoCloseEnoughToLand(1200), false);
-  assert.equal(isUfoHighEnoughForOrbit(1200), false);
-
-  // Very high in the sky (>= 1800m): Enter Orbit visible, Land UFO hidden
-  assert.equal(isUfoCloseEnoughToLand(UFO_CAPYTORIO_ENTER_ORBIT_MIN_ALTITUDE_M), false);
-  assert.equal(isUfoHighEnoughForOrbit(UFO_CAPYTORIO_ENTER_ORBIT_MIN_ALTITUDE_M), true);
+  assert.equal(isUfoHighEnoughForOrbit(1200), true);
   assert.equal(isUfoHighEnoughForOrbit(45_000), true);
 
   // Non-finite values are safely rejected
@@ -652,6 +650,7 @@ test('Capytorio UFO air flight gates Land UFO by low altitude + dry land, shows 
   assert.doesNotMatch(telemetryReadoutSrc, /Fly Over Dry Land to Land/);
   assert.doesNotMatch(telemetryReadoutSrc, /Tap Map to Fast-Travel/);
   assert.doesNotMatch(telemetryReadoutSrc, /Home \(0,0\)/);
+  assert.doesNotMatch(telemetryReadoutSrc, /ufo-boost-btn/);
 
   const managerSrc =
     fs.readFileSync(
@@ -667,6 +666,11 @@ test('Capytorio UFO air flight gates Land UFO by low altitude + dry land, shows 
   assert.match(managerSrc, /public enterOrbitFromAirFlight\([^)]*\): boolean/);
   assert.match(managerSrc, /isUfoCloseEnoughToLand\(liveAltRadius\)/);
   assert.match(managerSrc, /isUfoHighEnoughForOrbit\(liveAltRadius\)/);
+  assert.match(
+    managerSrc,
+    /if \(!this\.seamlessZoomActive\) \{\s*if \(\s*Math\.abs\(this\.camera\.far - farInfo\.cameraFar\) > 0\.5/,
+    'applySurfaceDrawDistanceAndCulling must never clobber camera.far during seamlessZoomActive orbital transitions'
+  );
   assert.match(managerSrc, /const ufoGx = worldToCapytorioGridX\(state\.airPosX\)/);
   assert.match(managerSrc, /const ufoGz = worldToCapytorioGridZ\(state\.airPosZ\)/);
   assert.match(managerSrc, /if \(this\.(?:host\.)?ufoFlightState\.phase === 'air_flight'\) return;/);
