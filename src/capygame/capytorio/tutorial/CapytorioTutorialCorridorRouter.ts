@@ -959,6 +959,7 @@ export function planCorridorBusTapOff(
   const anchorS = Math.max(busMinS + 1, Math.min(busMaxS - 1, destLocal.s));
   const candidateOffsets = [
     0, -1, 1, -2, 2, -3, 3, -4, 4, -5, 5, -6, 6, -7, 7, -8, 8, -9, 9, -10, 10, -12, 12, -16, 16,
+    -18, 18, -20, 20, -24, 24, -28, 28,
   ];
   const triedS = new Set<number>();
   const destKey = tileKey(destPort.gx, destPort.gz);

@@ -215,7 +215,9 @@ export const HEAVY_TEST_WEIGHT_HINTS = {
     'Smart Coal Power headroom audit detects constrained grids and Science runner lazily invokes Coal Power expansion before building Red & Green Labs': 1.5,
     'Science Stage 2 detects Lab Military input port across rotated Lab arrays when re-run without Stage 1 override': 1.2,
     'Science in-place scaling: re-running completed 4-color factory enters expand_in_place and splices +2 Labs and wing extensions along runways': 0.8,
-    'All 18 Science & Labs declarative stamps (Stages 1-3 + dedicated ingredient lines + repeatable extension slices) have valid footprints, inserter reach, and full pole coverage across all rotations and allowed mirrors': 0.4,
+    'Seed 190201735 Full (Red -> Blue) enforces 16-tile spine, Main Bus, zero Fluid Chase belts, zero non-mining ore overlaps, underground pipes, and low belt ratio': 52.0,
+    'Seed 190201735 Sequential (Red -> Green -> Military -> Blue) matches Full spine geometry and enforces all zero-ore, Fluid Chase, and underground-pipe invariants': 52.0,
+    'All 23 Science & Labs declarative stamps (Stages 1-3 + corridor-head spine stamps + repeatable extension slices) have valid footprints, inserter reach, and full pole coverage across all rotations and allowed mirrors': 0.4,
   },
   'src/capygame/capytorio/tutorial/CapytorioStarterTutorial.test.ts': {
     'CapytorioStarterTutorialPlanner: routed belts never cut in front of Iron or Copper smelting array expansion areas': 8.0,

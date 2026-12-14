@@ -39,6 +39,7 @@ import {
   routePipeWithUndergrounds,
 } from './CapytorioTutorialRouters';
 import {
+  canUseTutorialLandfill,
   isRectAvailable,
   isTileAvailable,
   manhattan,
@@ -65,6 +66,24 @@ import {
   type FactoryZoneMap,
 } from './CapytorioTutorialZonePlanner';
 import { inspectLiveFactorySupply } from './CapytorioFactorySupplyRegistry';
+import { createFactoryLibraryContext } from './CapytorioFactoryLibrary';
+import {
+  DEFAULT_INTRA_SPINE_BAY_GAP,
+  DEFAULT_SPINE_CORRIDOR_WIDTH,
+  inferLiveSpineFromEngine,
+  planDualSidedSpineLayout,
+  reserveCorridorFluidChase,
+  spineLocalToWorld,
+  worldToSpineLocal,
+  type PlacedSpineBay,
+  type SpineSegment,
+} from './CapytorioTutorialSpinePlanner';
+import {
+  planCorridorBusTapOff,
+  planCorridorMainBusTrunk,
+  routeSlimCorridorStreams,
+  type CorridorStreamRequest,
+} from './CapytorioTutorialCorridorRouter';
 import {
   GREEN_SCIENCE_WING_EXTENSION_STAMP,
   MILITARY_SCIENCE_PACK_EXTENSION_STAMP,
@@ -73,6 +92,7 @@ import {
   appendStampPowerNodes,
   areStampBeltPortApronsOpen,
   buildBeltDragAction,
+  buildSynthesizedBayFromStamp,
   buildTapAndBeltActions,
   collectExistingPowerNodes,
   computeScienceTargetRates,
@@ -450,6 +470,125 @@ export const BLUE_SCIENCE_PACK_EXTENSION_STAMP: TutorialStampSpec = {
   ...BLUE_SCIENCE_PACK_STAMP,
   id: 'science_blue_pack_wing_ext',
   name: 'Chemical (Blue) Science Wing Extension',
+};
+
+/**
+ * 7x9 Corridor-Head (`lx = 0`) Spine-Native Advanced (Red) Circuit Bay:
+ * - Taps Electronic Circuits from Main Bus `t = 6`, Copper Plates from Main Bus `t = 2`,
+ *   and Plastic Bars from the off-spine Oil/Plastic satellite umbilical — all flush on `lx = 0`.
+ * - Outward `+lx` tail stays 100% open for future Electromagnetic Plant upgrades!
+ */
+export const SPINE_BLUE_RED_CIRCUIT_STAMP: TutorialStampSpec = {
+  id: 'science_spine_blue_red_circuit',
+  name: 'Spine Advanced (Red) Circuit Bay',
+  width: 7,
+  height: 9,
+  allowMirror: true,
+  entries: [
+    ...buildStage3BeltRow(0, 6, 0, 1, 'Spine Red Circuit Green Circuit Belt'),
+    ...buildStage3BeltRow(0, 6, 1, 1, 'Spine Red Circuit Plastic Belt'),
+    {
+      machineType: 'assembler',
+      toolId: 'assembling_machine_1',
+      lx: 0,
+      lz: 3,
+      dir: 0,
+      label: 'Copper Cable Assembler (Red Circuit)',
+      recipeId: 'copper_cable',
+    },
+    {
+      machineType: 'assembler',
+      toolId: 'assembling_machine_1',
+      lx: 4,
+      lz: 3,
+      dir: 0,
+      label: 'Advanced (Red) Circuit Assembler',
+      recipeId: 'advanced_circuit',
+      thought: 'Tapping Main Bus Green Circuits (t=6) and Copper (t=2) alongside off-bus Plastic keeps Red Circuits compact and EM-Plant ready.',
+    },
+    { machineType: 'chest', toolId: 'small_electric_pole', lx: 2, lz: 2, dir: 0, label: 'Spine Red Circuit Pole NW' },
+    { machineType: 'inserter', toolId: 'long_handed_inserter', lx: 4, lz: 2, dir: 2, label: 'Red Circuit Green Circuit Inserter' },
+    { machineType: 'inserter', toolId: 'inserter', lx: 5, lz: 2, dir: 2, label: 'Red Circuit Plastic Inserter' },
+    { machineType: 'chest', toolId: 'small_electric_pole', lx: 6, lz: 2, dir: 0, label: 'Spine Red Circuit Pole NE' },
+    { machineType: 'inserter', toolId: 'inserter', lx: 3, lz: 3, dir: 1, label: 'Cable -> Red Circuit Direct Inserter' },
+    { machineType: 'inserter', toolId: 'long_handed_inserter', lx: 0, lz: 6, dir: 0, label: 'Cable Copper Inserter' },
+    { machineType: 'chest', toolId: 'small_electric_pole', lx: 2, lz: 6, dir: 0, label: 'Spine Red Circuit Pole SW' },
+    { machineType: 'inserter', toolId: 'inserter', lx: 5, lz: 6, dir: 2, label: 'Red Circuit Output Inserter' },
+    { machineType: 'chest', toolId: 'small_electric_pole', lx: 6, lz: 6, dir: 0, label: 'Spine Red Circuit Pole SE' },
+    ...buildStage3BeltRow(0, 5, 7, 3, 'Spine Red Circuit Output Belt'),
+    ...buildStage3BeltRow(0, 2, 8, 1, 'Spine Red Circuit Copper Belt'),
+  ],
+  ports: [
+    { id: 'circuit_in', kind: 'belt', flow: 'input', lx: 0, lz: 0, dir: 1, resourceTag: 'electronic_circuit' },
+    { id: 'plastic_in', kind: 'belt', flow: 'input', lx: 0, lz: 1, dir: 1, resourceTag: 'plastic_bar' },
+    { id: 'red_circuit_out', kind: 'belt', flow: 'output', lx: 0, lz: 7, dir: 3, resourceTag: 'advanced_circuit' },
+    { id: 'copper_in', kind: 'belt', flow: 'input', lx: 0, lz: 8, dir: 1, resourceTag: 'copper_plate' },
+    { id: 'power_in', kind: 'power', flow: 'bidirectional', lx: 2, lz: 2, dir: 0 },
+  ],
+  expansionRunway: { lx: 7, lz: 0, width: 10, height: 9, required: false },
+};
+
+/**
+ * 11x8 Corridor-Head (`lx = 0`) Spine-Native Engine Unit Bay:
+ * - Taps Iron Plates from Main Bus `t = 1` and Steel Plates from Main Bus `t = 5` (zero Coal needed!).
+ * - Direct-inserts Pipes and Iron Gears into the Engine Unit assembler with all ports flush on `lx = 0`.
+ * - Outward `+lx` tail stays 100% open for future Foundry / mega-base scaling!
+ */
+export const SPINE_BLUE_ENGINE_UNIT_STAMP: TutorialStampSpec = {
+  id: 'science_spine_blue_engine_unit',
+  name: 'Spine Engine Unit Bay',
+  width: 11,
+  height: 8,
+  allowMirror: true,
+  entries: [
+    ...buildStage3BeltRow(0, 10, 0, 1, 'Spine Engine Iron Plate Belt'),
+    ...buildStage3BeltRow(0, 6, 1, 1, 'Spine Engine Steel Plate Belt'),
+    {
+      machineType: 'assembler',
+      toolId: 'assembling_machine_1',
+      lx: 0,
+      lz: 3,
+      dir: 0,
+      label: 'Engine Pipe Assembler',
+      recipeId: 'pipe',
+    },
+    {
+      machineType: 'assembler',
+      toolId: 'assembling_machine_1',
+      lx: 4,
+      lz: 3,
+      dir: 0,
+      label: 'Engine Unit Assembler',
+      recipeId: 'engine_unit',
+      thought: 'Tapping shared Steel Plates off Main Bus lane t=5 eliminates local coal smelting and keeps Engine Units crisp and extendable.',
+    },
+    {
+      machineType: 'assembler',
+      toolId: 'assembling_machine_1',
+      lx: 8,
+      lz: 3,
+      dir: 0,
+      label: 'Engine Gear Assembler',
+      recipeId: 'iron_gear_wheel',
+    },
+    { machineType: 'inserter', toolId: 'long_handed_inserter', lx: 0, lz: 2, dir: 2, label: 'Pipe Iron Inserter' },
+    { machineType: 'chest', toolId: 'small_electric_pole', lx: 2, lz: 2, dir: 0, label: 'Spine Engine Pole NW' },
+    { machineType: 'inserter', toolId: 'inserter', lx: 5, lz: 2, dir: 2, label: 'Engine Steel Inserter' },
+    { machineType: 'chest', toolId: 'small_electric_pole', lx: 7, lz: 2, dir: 0, label: 'Spine Engine Pole NE' },
+    { machineType: 'inserter', toolId: 'long_handed_inserter', lx: 8, lz: 2, dir: 2, label: 'Gear Iron Inserter' },
+    { machineType: 'inserter', toolId: 'inserter', lx: 3, lz: 3, dir: 1, label: 'Pipe -> Engine Direct Inserter' },
+    { machineType: 'inserter', toolId: 'inserter', lx: 7, lz: 3, dir: 3, label: 'Gear -> Engine Direct Inserter' },
+    { machineType: 'inserter', toolId: 'inserter', lx: 5, lz: 6, dir: 2, label: 'Engine Output Inserter' },
+    { machineType: 'chest', toolId: 'small_electric_pole', lx: 6, lz: 6, dir: 0, label: 'Spine Engine Pole S' },
+    ...buildStage3BeltRow(0, 5, 7, 3, 'Spine Engine Output Belt'),
+  ],
+  ports: [
+    { id: 'iron_in', kind: 'belt', flow: 'input', lx: 0, lz: 0, dir: 1, resourceTag: 'iron_plate' },
+    { id: 'steel_in', kind: 'belt', flow: 'input', lx: 0, lz: 1, dir: 1, resourceTag: 'steel_plate' },
+    { id: 'engine_out', kind: 'belt', flow: 'output', lx: 0, lz: 7, dir: 3, resourceTag: 'engine_unit' },
+    { id: 'power_in', kind: 'power', flow: 'bidirectional', lx: 2, lz: 2, dir: 0 },
+  ],
+  expansionRunway: { lx: 11, lz: 0, width: 8, height: 8, required: false },
 };
 
 // ============================================================================
@@ -911,6 +1050,1033 @@ function getPipePortApproachTile(port: ResolvedStampPort): GridCoord {
  * - Builds `BLUE_SCIENCE_PACK_STAMP` (Engine Units + Red Circuits + Sulfur -> Chemical Science -> Labs `blue_in`)
  * - All distinct modules spaced >= 12 tiles apart with runways preserved!
  */
+function tryPlanSpineChemicalScienceWingForEngine(
+  engine: CapytorioFactoryEngine,
+  labBluePort: ResolvedStampPort,
+  labAnchors: readonly GridCoord[]
+): ScienceTutorialPlanResult | null {
+  const liveSpine = inferLiveSpineFromEngine(engine);
+  if (!liveSpine.rootSegment || liveSpine.rootSegment.corridorWidth < 12) {
+    return null;
+  }
+
+  const libCtx = createFactoryLibraryContext(engine, {
+    corridorWidth: DEFAULT_SPINE_CORRIDOR_WIDTH,
+  });
+  const rootSegment: SpineSegment | null = libCtx.rootSegment;
+  if (!rootSegment || rootSegment.corridorWidth < 12) {
+    return null;
+  }
+
+  const supply = libCtx.supply;
+  const hasSteelSupply =
+    liveSpine.activeBusLanes.has('steel_plate') ||
+    (supply.items.get('steel_plate')?.busProducerMachineCount ?? 0) > 0 ||
+    (supply.items.get('steel_plate')?.beltTapTiles.length ?? 0) > 0;
+  const hasCircuitSupply =
+    liveSpine.activeBusLanes.has('electronic_circuit') ||
+    (supply.items.get('electronic_circuit')?.busProducerMachineCount ?? 0) > 0 ||
+    (supply.items.get('electronic_circuit')?.beltTapTiles.length ?? 0) > 0;
+  if (!hasSteelSupply || !hasCircuitSupply) {
+    return null;
+  }
+
+  const readiness = inspectScienceFactoryReadiness(engine);
+  const zoneMap = supply.zoneMap;
+  const reserved = new Set<string>(libCtx.reservedTiles);
+  const powerNodes = collectExistingPowerNodes(engine);
+  const poleBudget = createTutorialPoleBudget(engine);
+  const tappedSources = new Set<string>();
+  const usedBusSplitterKeys = new Set<string>();
+
+  const existingPj = findExistingPumpjack(engine);
+  let existingCrudePipeStart: GridCoord | null = null;
+  if (existingPj) {
+    existingCrudePipeStart = computePumpjackPipeStartTile(
+      existingPj.gx,
+      existingPj.gz,
+      existingPj.dir,
+      Boolean(existingPj.flipped)
+    );
+    if (!existingCrudePipeStart) return null;
+  }
+
+  const bluePackBay = buildSynthesizedBayFromStamp(
+    'spine_blue_pack',
+    'Chemical (Blue) Science Wing',
+    BLUE_SCIENCE_PACK_STAMP,
+    ['chemical_science_pack'],
+    ['chemical_science_pack']
+  );
+  const redCircuitBay = buildSynthesizedBayFromStamp(
+    'spine_blue_red_circuit',
+    'Spine Advanced (Red) Circuit Bay',
+    SPINE_BLUE_RED_CIRCUIT_STAMP,
+    ['copper_cable', 'advanced_circuit'],
+    ['advanced_circuit']
+  );
+  const engineBay = buildSynthesizedBayFromStamp(
+    'spine_blue_engine_unit',
+    'Spine Engine Unit Bay',
+    SPINE_BLUE_ENGINE_UNIT_STAMP,
+    ['pipe', 'iron_gear_wheel', 'engine_unit'],
+    ['engine_unit']
+  );
+
+  const spinePlan = planDualSidedSpineLayout(
+    engine,
+    [bluePackBay, redCircuitBay, engineBay],
+    [],
+    rootSegment,
+    zoneMap,
+    reserved,
+    {
+      intraSpineBayGap: DEFAULT_INTRA_SPINE_BAY_GAP,
+      foreignZoneBufferTiles: 6,
+    }
+  );
+  if (spinePlan.bays.length < 3) {
+    return null;
+  }
+
+  const bluePlaced = spinePlan.bays.find((b) => b.bay.id === 'spine_blue_pack') ?? null;
+  const redPlaced = spinePlan.bays.find((b) => b.bay.id === 'spine_blue_red_circuit') ?? null;
+  const engPlaced = spinePlan.bays.find((b) => b.bay.id === 'spine_blue_engine_unit') ?? null;
+  if (!bluePlaced || !redPlaced || !engPlaced) {
+    return null;
+  }
+
+  const virtualDryTiles = new Set<string>();
+  const landfillTiles = [...(libCtx.landfillTiles ?? []), ...(spinePlan.landfillTiles ?? [])];
+  for (let i = 0; i < landfillTiles.length; i++) {
+    virtualDryTiles.add(tileKey(landfillTiles[i].gx, landfillTiles[i].gz));
+  }
+
+  for (let i = 0; i < spinePlan.bays.length; i++) {
+    const pb = spinePlan.bays[i];
+    registerStampZone(zoneMap, pb.instance, 'science_wing', reserved, {
+      id: `spine_${pb.bay.id}`,
+      preferredBufferTiles: 3,
+      reserveRunwayInHardSet: true,
+    });
+    reserveInstantiatedStamp(reserved, pb.instance, false);
+    reserveStampPortAprons(reserved, pb.instance);
+  }
+
+  let maxBayS = Math.max(rootSegment.nextSA, rootSegment.nextSB, 20);
+  for (let i = 0; i < spinePlan.bays.length; i++) {
+    const bayEndS = spinePlan.bays[i].startS + spinePlan.bays[i].spanS;
+    if (bayEndS > maxBayS) maxBayS = bayEndS;
+  }
+  const busMaxS = maxBayS + 4;
+  const fluidChaseBlocked = new Set<string>();
+  reserveCorridorFluidChase(rootSegment, -16, busMaxS + 48, fluidChaseBlocked);
+
+  const corridorAvoidTiles = new Set<string>(zoneMap.runwayLogisticsAvoid);
+  for (const fk of fluidChaseBlocked) corridorAvoidTiles.add(fk);
+  if (rootSegment.corridorWidth >= 12) {
+    for (let s = -4; s <= busMaxS + 6; s++) {
+      for (const laneT of [5, 6]) {
+        const w = spineLocalToWorld(rootSegment, s, laneT);
+        corridorAvoidTiles.add(tileKey(w.gx, w.gz));
+      }
+    }
+  }
+
+  // Extend existing Main Bus trunks (t=1 Iron, t=2 Copper, t=5 Steel) and initialize/extend t=6 Circuits!
+  const mainBusActions: ScienceTutorialAction[] = [];
+  const activeBusRanges = new Map<CapytorioItemId, { minS: number; maxS: number }>();
+
+  for (const itemId of ['iron_plate', 'copper_plate', 'steel_plate', 'electronic_circuit'] as const) {
+    const live = liveSpine.activeBusLanes.get(itemId);
+    if (live) {
+      let curMaxS = live.maxS;
+      if (busMaxS > live.maxS) {
+        for (let tryMaxS = busMaxS; tryMaxS > live.maxS; tryMaxS -= 8) {
+          const tryRes = new Set<string>(reserved);
+          const ext = planCorridorMainBusTrunk(
+            engine,
+            rootSegment,
+            itemId,
+            live.maxS,
+            tryMaxS,
+            tryRes,
+            virtualDryTiles.size > 0 ? virtualDryTiles : undefined
+          );
+          if (ext.ok) {
+            reserved.clear();
+            for (const k of tryRes) reserved.add(k);
+            mainBusActions.push(...ext.drags);
+            curMaxS = tryMaxS;
+            break;
+          }
+        }
+      }
+      activeBusRanges.set(itemId, { minS: live.minS, maxS: curMaxS });
+    } else if (itemId === 'electronic_circuit' || itemId === 'steel_plate') {
+      // Feed-once initialization of Main Bus t=6 (Electronic Circuits) or t=5 (Steel) from live producer belts
+      const baseFromS = Math.max(0, Math.min(redPlaced.startS, engPlaced.startS) - 2);
+      for (const sOff of [0, 1, -1, 2, -2, 3, -3]) {
+        const busFromS = Math.max(0, baseFromS + sOff);
+        if (busMaxS - busFromS < 5) continue;
+        const tryRes = new Set<string>(reserved);
+        const tryPow = [...powerNodes];
+        const tryBudget = { ...poleBudget };
+        const tryTapped = new Set<string>(tappedSources);
+        const trunk = planCorridorMainBusTrunk(
+          engine,
+          rootSegment,
+          itemId,
+          busFromS,
+          busMaxS,
+          tryRes,
+          virtualDryTiles.size > 0 ? virtualDryTiles : undefined
+        );
+        if (!trunk.ok) continue;
+        const headPort: ResolvedStampPort = {
+          id: `main_bus_head_${itemId}`,
+          kind: 'belt',
+          flow: 'input',
+          gx: trunk.headEntryTile.gx,
+          gz: trunk.headEntryTile.gz,
+          dir: trunk.headEntryDir,
+          resourceTag: itemId,
+        };
+        const guardRes = new Set<string>(tryRes);
+        for (const fk of fluidChaseBlocked) guardRes.add(fk);
+        const feed = buildTapAndBeltActions(
+          engine,
+          itemId,
+          itemId === 'electronic_circuit' ? 'Electronic circuit' : 'Steel plate',
+          headPort,
+          guardRes,
+          tryPow,
+          tryTapped,
+          corridorAvoidTiles,
+          tryBudget
+        );
+        if (feed.ok) {
+          reserved.clear();
+          for (const k of guardRes) {
+            if (!fluidChaseBlocked.has(k)) reserved.add(k);
+          }
+          powerNodes.length = 0;
+          for (let i = 0; i < tryPow.length; i++) powerNodes.push(tryPow[i]);
+          Object.assign(poleBudget, tryBudget);
+          tappedSources.clear();
+          for (const tk of tryTapped) tappedSources.add(tk);
+          mainBusActions.push(...feed.actions, ...trunk.drags);
+          activeBusRanges.set(itemId, { minS: busFromS, maxS: busMaxS });
+          break;
+        }
+      }
+    }
+  }
+
+  const tapMainBusOrLive = (
+    itemId: 'iron_plate' | 'copper_plate' | 'steel_plate' | 'electronic_circuit',
+    displayName: string,
+    destPort: ResolvedStampPort,
+    label: string
+  ): { ok: boolean; actions: ScienceTutorialAction[] } => {
+    const range = activeBusRanges.get(itemId);
+    if (range) {
+      const tap = planCorridorBusTapOff(
+        engine,
+        rootSegment,
+        itemId,
+        range.minS,
+        range.maxS,
+        destPort,
+        reserved,
+        corridorAvoidTiles,
+        fluidChaseBlocked,
+        usedBusSplitterKeys,
+        label,
+        virtualDryTiles.size > 0 ? virtualDryTiles : undefined
+      );
+      if (tap.ok) {
+        return { ok: true, actions: tap.actions };
+      }
+    }
+    const guardRes = new Set<string>(reserved);
+    for (const fk of fluidChaseBlocked) guardRes.add(fk);
+    const fallback = buildTapAndBeltActions(
+      engine,
+      itemId,
+      displayName,
+      destPort,
+      guardRes,
+      powerNodes,
+      tappedSources,
+      corridorAvoidTiles,
+      poleBudget
+    );
+    if (fallback.ok) {
+      for (const k of guardRes) {
+        if (!fluidChaseBlocked.has(k)) reserved.add(k);
+      }
+      return fallback;
+    }
+    return { ok: false, actions: [] };
+  };
+
+  const makeStream = (
+    id: string,
+    itemId: CapytorioItemId,
+    prod: PlacedSpineBay,
+    outPortId: string,
+    destPort: ResolvedStampPort,
+    destSide: 'A' | 'B'
+  ): CorridorStreamRequest | null => {
+    if (prod.segmentId !== rootSegment.id) return null;
+    const outPort = getPort(prod.instance, outPortId);
+    const exitTile: GridCoord = {
+      gx: outPort.gx + CAPYTORIO_DIR_DX[outPort.dir],
+      gz: outPort.gz + CAPYTORIO_DIR_DZ[outPort.dir],
+    };
+    const appTile: GridCoord = {
+      gx: destPort.gx - CAPYTORIO_DIR_DX[destPort.dir],
+      gz: destPort.gz - CAPYTORIO_DIR_DZ[destPort.dir],
+    };
+    const lExit = worldToSpineLocal(rootSegment, exitTile.gx, exitTile.gz);
+    const lApp = worldToSpineLocal(rootSegment, appTile.gx, appTile.gz);
+    return {
+      id,
+      itemId,
+      source: {
+        coord: exitTile,
+        side: prod.side,
+        s: lExit.s,
+        t: lExit.t,
+        dir: outPort.dir,
+      },
+      targets: [
+        {
+          coord: appTile,
+          side: destSide,
+          s: lApp.s,
+          t: lApp.t,
+          dir: destPort.dir,
+          targetTileOccupied: false,
+        },
+      ],
+    };
+  };
+
+  const routeBayToBay = (
+    prod: PlacedSpineBay,
+    outPortId: string,
+    destPort: ResolvedStampPort,
+    destSide: 'A' | 'B',
+    itemId: CapytorioItemId,
+    label: string,
+    thought: string
+  ): ScienceTutorialAction[] | null => {
+    const stream = makeStream(`blue_${label}`, itemId, prod, outPortId, destPort, destSide);
+    if (stream && rootSegment.corridorWidth >= 14) {
+      const res = routeSlimCorridorStreams(engine, rootSegment, [stream], [], reserved, {
+        allowedTracks: [13, 14],
+        fluidChaseBlocked,
+        virtualDryTiles: virtualDryTiles.size > 0 ? virtualDryTiles : undefined,
+      });
+      const drags = res.dragsByStreamId.get(stream.id);
+      if (res.overflowStreams.length === 0 && drags && drags.length > 0) {
+        return drags;
+      }
+    }
+    const outPort = getPort(prod.instance, outPortId);
+    const start: GridCoord = {
+      gx: outPort.gx + CAPYTORIO_DIR_DX[outPort.dir],
+      gz: outPort.gz + CAPYTORIO_DIR_DZ[outPort.dir],
+    };
+    const guardRes = new Set<string>(reserved);
+    for (const fk of fluidChaseBlocked) guardRes.add(fk);
+    const belt = buildBeltDragAction(
+      engine,
+      start,
+      { gx: destPort.gx, gz: destPort.gz },
+      destPort.dir,
+      guardRes,
+      label,
+      thought,
+      true,
+      corridorAvoidTiles
+    );
+    if (!belt) return null;
+    for (const k of guardRes) {
+      if (!fluidChaseBlocked.has(k)) reserved.add(k);
+    }
+    return [belt];
+  };
+
+  // Guard every Blue bay belt port's 2-tile entry/exit funnel so earlier Main Bus taps never
+  // step sideways across an adjacent port (e.g. circuit_in at lz=0 walling off plastic_in at lz=1).
+  const portCorridors = new Map<string, GridCoord[]>();
+  const guardPort = (tag: string, port: ResolvedStampPort): ResolvedStampPort => {
+    portCorridors.set(tag, reservePortCorridor(reserved, port, 2));
+    return port;
+  };
+  const releaseGuardedPort = (tag: string): void => {
+    const corr = portCorridors.get(tag);
+    if (corr) {
+      releasePortCorridor(reserved, corr);
+      portCorridors.delete(tag);
+    }
+  };
+
+  const engIronPort = guardPort('eng_iron', getPort(engPlaced.instance, 'iron_in'));
+  const engSteelPort = guardPort('eng_steel', getPort(engPlaced.instance, 'steel_in'));
+  const engOutPort = guardPort('eng_out', getPort(engPlaced.instance, 'engine_out'));
+  const redCircuitPort = guardPort('red_circuit', getPort(redPlaced.instance, 'circuit_in'));
+  const redPlasticPort = guardPort('red_plastic', getPort(redPlaced.instance, 'plastic_in'));
+  const redCopperPort = guardPort('red_copper', getPort(redPlaced.instance, 'copper_in'));
+  const redOutPort = guardPort('red_out', getPort(redPlaced.instance, 'red_circuit_out'));
+  const blueOutPort = guardPort('blue_out', getPort(bluePlaced.instance, 'blue_out'));
+  const blueEnginePort = guardPort('blue_engine', getPort(bluePlaced.instance, 'engine_in'));
+  const blueRedCircuitPort = guardPort('blue_red', getPort(bluePlaced.instance, 'red_circuit_in'));
+  const blueSulfurPort = guardPort('blue_sulfur', getPort(bluePlaced.instance, 'sulfur_in'));
+  void engOutPort;
+  void redOutPort;
+
+  // 1) Tap Main Bus lanes (t=1 Iron, t=2 Copper, t=5 Steel, t=6 Green Circuits) FIRST while t=13..14
+  //    are open so t=8 -> t=13 Fluid Chase underground hops never collide with longitudinal return belts!
+  releaseGuardedPort('eng_iron');
+  const engIronTap = tapMainBusOrLive(
+    'iron_plate',
+    'Iron plate',
+    engIronPort,
+    'Main Bus Iron -> Spine Engine Unit Bay'
+  );
+  if (!engIronTap.ok) return null;
+
+  releaseGuardedPort('eng_steel');
+  const engSteelTap = tapMainBusOrLive(
+    'steel_plate',
+    'Steel plate',
+    engSteelPort,
+    'Main Bus Steel (t=5) -> Spine Engine Unit Bay'
+  );
+  if (!engSteelTap.ok) return null;
+
+  releaseGuardedPort('red_circuit');
+  const redCircuitTap = tapMainBusOrLive(
+    'electronic_circuit',
+    'Electronic circuit',
+    redCircuitPort,
+    'Main Bus Green Circuits (t=6) -> Spine Red Circuit Bay'
+  );
+  if (!redCircuitTap.ok) return null;
+
+  releaseGuardedPort('red_copper');
+  const redCopperTap = tapMainBusOrLive(
+    'copper_plate',
+    'Copper plate',
+    redCopperPort,
+    'Main Bus Copper -> Spine Red Circuit Bay'
+  );
+  if (!redCopperTap.ok) return null;
+
+  // 2) Route Blue Science output -> Labs & bay-to-bay intermediates along tracks t=14, 13
+  releaseGuardedPort('blue_out');
+  const labBlueTargets: ResolvedStampPort[] = [labBluePort];
+  for (let step = 1; step <= 9; step++) {
+    const nx = labBluePort.gx + CAPYTORIO_DIR_DX[labBluePort.dir] * step;
+    const nz = labBluePort.gz + CAPYTORIO_DIR_DZ[labBluePort.dir] * step;
+    const m = engine.getMachineAt(nx, nz);
+    if (m && m.type === 'belt') {
+      labBlueTargets.push({ ...labBluePort, gx: nx, gz: nz, dir: m.dir });
+    }
+  }
+  let blueToLabsActions: ScienceTutorialAction[] | null = null;
+  const blueReturnStream = makeStream(
+    'stream_blue_to_labs',
+    'chemical_science_pack',
+    bluePlaced,
+    'blue_out',
+    labBluePort,
+    'A'
+  );
+  if (blueReturnStream && rootSegment.corridorWidth >= 14) {
+    const res = routeSlimCorridorStreams(engine, rootSegment, [blueReturnStream], [], reserved, {
+      allowedTracks: [14, 13],
+      fluidChaseBlocked,
+      virtualDryTiles: virtualDryTiles.size > 0 ? virtualDryTiles : undefined,
+    });
+    const drags = res.dragsByStreamId.get(blueReturnStream.id);
+    if (res.overflowStreams.length === 0 && drags && drags.length > 0) {
+      blueToLabsActions = drags;
+    }
+  }
+  if (!blueToLabsActions) {
+    const blueStart: GridCoord = {
+      gx: blueOutPort.gx + CAPYTORIO_DIR_DX[blueOutPort.dir],
+      gz: blueOutPort.gz + CAPYTORIO_DIR_DZ[blueOutPort.dir],
+    };
+    for (let ti = 0; ti < labBlueTargets.length && !blueToLabsActions; ti++) {
+      const targetPort = labBlueTargets[ti];
+      if (blueStart.gx === targetPort.gx && blueStart.gz === targetPort.gz) {
+        blueToLabsActions = [];
+        break;
+      }
+      const guardRes = new Set<string>(reserved);
+      for (const fk of fluidChaseBlocked) guardRes.add(fk);
+      const belt = buildBeltDragAction(
+        engine,
+        blueStart,
+        { gx: targetPort.gx, gz: targetPort.gz },
+        targetPort.dir,
+        guardRes,
+        'Belt Chemical (Blue) Science to Labs',
+        'Return Blue Science cleanly up the central corridor onto the Labs south belt.',
+        true,
+        corridorAvoidTiles
+      );
+      if (belt) {
+        for (const k of guardRes) {
+          if (!fluidChaseBlocked.has(k)) reserved.add(k);
+        }
+        blueToLabsActions = [belt];
+      }
+    }
+  }
+  if (!blueToLabsActions) return null;
+
+  releaseGuardedPort('red_out');
+  releaseGuardedPort('blue_red');
+  const redToBlue = routeBayToBay(
+    redPlaced,
+    'red_circuit_out',
+    blueRedCircuitPort,
+    bluePlaced.side,
+    'advanced_circuit',
+    'Red Circuits -> Blue Science',
+    'Carry Advanced (Red) Circuits straight along the central spine into Blue Science.'
+  );
+  if (!redToBlue) return null;
+
+  releaseGuardedPort('eng_out');
+  releaseGuardedPort('blue_engine');
+  const engToBlue = routeBayToBay(
+    engPlaced,
+    'engine_out',
+    blueEnginePort,
+    bluePlaced.side,
+    'engine_unit',
+    'Engine Units -> Blue Science',
+    'Carry Engine Units straight along the central spine into Blue Science.'
+  );
+  if (!engToBlue) return null;
+
+  // Release Sulfur and Plastic umbilical target necks for the off-spine Oil satellite
+  releaseGuardedPort('blue_sulfur');
+  releaseGuardedPort('red_plastic');
+
+  // 3) Place Expandable Off-Spine Oil + Sulfur + Plastic Satellite near Pumpjack & Water Shoreline,
+  //    with local off-bus Coal and ONE tidy parallel Sulfur + Plastic umbilical back to the spine!
+  type PumpjackCandidateEntry =
+    | { kind: 'existing'; pipeStart: GridCoord; center: GridCoord }
+    | { kind: 'planned'; site: PlannedPumpjackSite; pipeStart: GridCoord; center: GridCoord };
+
+  const pumpjackRingBatches: Array<() => PumpjackCandidateEntry[]> = [];
+  const seenPlannedSites: PlannedPumpjackSite[] = [];
+  if (existingPj && existingCrudePipeStart) {
+    pumpjackRingBatches.push(() => [
+      {
+        kind: 'existing',
+        pipeStart: existingCrudePipeStart!,
+        center: { gx: existingPj.gx + 1, gz: existingPj.gz + 1 },
+      },
+    ]);
+  } else {
+    let prevR = 0;
+    for (let ri = 0; ri < CRUDE_OIL_SEARCH_RING_CAPS.length; ri++) {
+      const ringMin = prevR;
+      const ringMax = CRUDE_OIL_SEARCH_RING_CAPS[ri];
+      const rawLimit = ri <= 1 ? 6 : 16;
+      pumpjackRingBatches.push(() => {
+        const added = findPumpjackSitesInRing(
+          engine,
+          readiness.factoryCenter,
+          reserved,
+          ringMin,
+          ringMax,
+          seenPlannedSites,
+          2,
+          rawLimit
+        );
+        const batch: PumpjackCandidateEntry[] = [];
+        for (let i = 0; i < added.length; i++) {
+          const s = added[i];
+          seenPlannedSites.push(s);
+          batch.push({
+            kind: 'planned',
+            site: s,
+            pipeStart: s.pipeOutTile,
+            center: { gx: s.gx + 1, gz: s.gz + 1 },
+          });
+        }
+        return batch;
+      });
+      prevR = ringMax;
+    }
+  }
+
+  const smallWireReach = CAPYTORIO_ELECTRIC_POLE_SPECS.small_electric_pole.maxWireDistance;
+
+  let chosenSatellite: {
+    inst: InstantiatedTutorialStamp;
+    actions: ScienceTutorialAction[];
+    sulfurBelt: PlannedBeltDrag | null;
+    plasticBelt: PlannedBeltDrag | null;
+  } | null = null;
+
+  let totalRefEvaluations = 0;
+  const MAX_SPINE_REF_EVALUATIONS = 6;
+
+  for (let bi = 0; bi < pumpjackRingBatches.length && !chosenSatellite && totalRefEvaluations < MAX_SPINE_REF_EVALUATIONS; bi++) {
+    const pumpjackCandidates = pumpjackRingBatches[bi]();
+    for (let pji = 0; pji < pumpjackCandidates.length && !chosenSatellite && totalRefEvaluations < MAX_SPINE_REF_EVALUATIONS; pji++) {
+      const pjCand = pumpjackCandidates[pji];
+      const crudePipeStart = pjCand.pipeStart;
+      const pumpjackCenter = pjCand.center;
+
+      const siteReserved = new Set<string>(reserved);
+      for (const fk of fluidChaseBlocked) siteReserved.add(fk);
+      const sitePowerNodes = [...powerNodes];
+      const siteBudget = { ...poleBudget };
+      const inlinePumpjackActions: ScienceTutorialAction[] = [];
+
+      if (pjCand.kind === 'planned') {
+        const site = pjCand.site;
+        reserveRect(siteReserved, site.gx, site.gz, 3, 3);
+        reservePoleFootprint(siteReserved, site.poleTile.gx, site.poleTile.gz, 'small_electric_pole');
+        const bridgeCheck = planMultiTierPoleBridge(
+          engine,
+          sitePowerNodes,
+          site.poleTile.gx,
+          site.poleTile.gz,
+          smallWireReach,
+          siteReserved,
+          { ...siteBudget },
+          false
+        );
+        if (bridgeCheck === null) continue;
+        const pjPow = planPowerLink(
+          engine,
+          sitePowerNodes,
+          site.poleTile,
+          siteReserved,
+          'Oilfield Power Pole',
+          siteBudget
+        );
+        sitePowerNodes.push(createPlannedPowerNode(site.poleTile.gx, site.poleTile.gz, 'small_electric_pole'));
+        inlinePumpjackActions.push(
+          {
+            kind: 'place_machine',
+            label: 'Place Crude Oil Pumpjack',
+            machineType: 'drill',
+            toolId: 'pumpjack',
+            gx: site.gx,
+            gz: site.gz,
+            dir: site.dir,
+          },
+          {
+            kind: 'place_machine',
+            label: 'Place Pumpjack Pole',
+            machineType: 'chest',
+            toolId: 'small_electric_pole',
+            gx: site.poleTile.gx,
+            gz: site.poleTile.gz,
+            dir: 0,
+          },
+          ...pjPow
+        );
+      }
+
+      const pjToSpine = manhattan(pumpjackCenter, { gx: blueSulfurPort.gx, gz: blueSulfurPort.gz });
+      const refineryAnchor: GridCoord =
+        pjToSpine <= 160
+          ? {
+              gx: Math.round(blueSulfurPort.gx * 0.45 + pumpjackCenter.gx * 0.55),
+              gz: Math.round(blueSulfurPort.gz * 0.45 + pumpjackCenter.gz * 0.55),
+            }
+          : {
+              gx: Math.round(pumpjackCenter.gx + (blueSulfurPort.gx - pumpjackCenter.gx) * (115 / Math.max(1, pjToSpine))),
+              gz: Math.round(pumpjackCenter.gz + (blueSulfurPort.gz - pumpjackCenter.gz) * (115 / Math.max(1, pjToSpine))),
+            };
+
+      const refSearch = searchSpacedStampPlacements(
+        engine,
+        BLUE_OIL_REFINERY_CHEM_STAMP,
+        refineryAnchor,
+        72,
+        siteReserved,
+        zoneMap,
+        {
+          stride: 3,
+          rotations: [0, 1, 2, 3],
+          anchors: [
+            { target: refineryAnchor, weight: 1.4 },
+            { portId: 'crude_oil_in', target: pumpjackCenter, weight: 1.3 },
+            { portId: 'sulfur_out', target: blueSulfurPort, weight: 1.0 },
+          ],
+          maxResults: 4,
+          preferredClearance: DEFAULT_MODULE_CLEARANCE_TILES,
+        }
+      );
+
+      for (let ri = 0; ri < refSearch.candidates.length && totalRefEvaluations < MAX_SPINE_REF_EVALUATIONS; ri++) {
+        totalRefEvaluations++;
+        const candInst = refSearch.candidates[ri].instance;
+        if (!areStampBeltPortApronsOpen(engine, candInst, siteReserved, 5, false)) continue;
+        const crudePort = getPort(candInst, 'crude_oil_in');
+        const waterPort = getPort(candInst, 'water_in');
+        const coalPort = getPort(candInst, 'coal_in');
+        const sulfurOutPort = getPort(candInst, 'sulfur_out');
+        const plasticOutPort = getPort(candInst, 'plastic_out');
+        const refPowerPort = getPort(candInst, 'power_in');
+
+        const crudeApproach: GridCoord = {
+          gx: crudePort.gx - CAPYTORIO_DIR_DX[crudePort.dir],
+          gz: crudePort.gz - CAPYTORIO_DIR_DZ[crudePort.dir],
+        };
+        const waterApproach: GridCoord = {
+          gx: waterPort.gx - CAPYTORIO_DIR_DX[waterPort.dir],
+          gz: waterPort.gz - CAPYTORIO_DIR_DZ[waterPort.dir],
+        };
+        if (
+          Math.abs(crudePipeStart.gx - crudeApproach.gx) > 275 ||
+          Math.abs(crudePipeStart.gz - crudeApproach.gz) > 275
+        ) {
+          continue;
+        }
+        if (
+          !isTileAvailable(engine, siteReserved, crudeApproach.gx, crudeApproach.gz) ||
+          !isTileAvailable(engine, siteReserved, waterApproach.gx, waterApproach.gz)
+        ) {
+          continue;
+        }
+
+        const tryRes = new Set<string>(siteReserved);
+        const tryPow = [...sitePowerNodes];
+        const tryBudget = { ...siteBudget };
+        const tryTapped = new Set<string>(tappedSources);
+        reserveInstantiatedStamp(tryRes, candInst, false);
+        reserveStampPortAprons(tryRes, candInst);
+
+        const crudePipe = buildPipeDragAction(
+          engine,
+          crudePipeStart,
+          crudeApproach,
+          tryRes,
+          'Pipe Crude Oil to Off-Spine Satellite',
+          'Back-to-back underground pipes bring Crude Oil into the expandable off-spine Oil/Sulfur/Plastic satellite.',
+          corridorAvoidTiles,
+          'crude_oil'
+        );
+        if (!crudePipe) continue;
+
+        let waterActions: ScienceTutorialAction[] = [];
+        const existingWaterTaps = findExistingWaterPipeTaps(engine, waterApproach, tryRes, 260);
+        for (let wi = 0; wi < existingWaterTaps.length && waterActions.length === 0; wi++) {
+          const waterDrag = buildPipeDragAction(
+            engine,
+            existingWaterTaps[wi],
+            waterApproach,
+            tryRes,
+            'Pipe Water to Off-Spine Sulfur Plant',
+            'Tapping existing shoreline Water feeds Sulfur synthesis via clean underground pipes.',
+            corridorAvoidTiles,
+            'water'
+          );
+          if (waterDrag) waterActions = [waterDrag];
+        }
+        if (waterActions.length === 0) {
+          const shores = findShorelineOffshorePumpSites(engine, waterApproach, tryRes, 275, 20);
+          for (let si = 0; si < shores.length && waterActions.length === 0; si++) {
+            const s = shores[si];
+            const trialW = new Set<string>(tryRes);
+            trialW.add(tileKey(s.gx, s.gz));
+            const waterDrag = buildPipeDragAction(
+              engine,
+              s.outTile,
+              waterApproach,
+              trialW,
+              'Pipe Shoreline Water to Off-Spine Sulfur Plant',
+              'Dedicated shoreline Water feeds Sulfur synthesis locally at the off-spine Oil satellite.',
+              corridorAvoidTiles,
+              'water'
+            );
+            if (waterDrag) {
+              tryRes.clear();
+              for (const k of trialW) tryRes.add(k);
+              waterActions = [
+                {
+                  kind: 'place_machine',
+                  label: 'Place Satellite Offshore Pump',
+                  machineType: 'drill',
+                  toolId: 'offshore_pump',
+                  gx: s.gx,
+                  gz: s.gz,
+                  dir: s.dir,
+                  thought: 'Supplying local shoreline Water to the off-spine Oil & Sulfur satellite.',
+                },
+                waterDrag,
+              ];
+            }
+          }
+        }
+        if (waterActions.length === 0) continue;
+
+        // Local off-bus Coal for Plastic Chemical Plant (never adding Coal to Main Bus!)
+        let coalActions: ScienceTutorialAction[] = [];
+        const coalTap = buildTapAndBeltActions(
+          engine,
+          'coal',
+          'Off-Bus Coal (Plastic Satellite)',
+          coalPort,
+          tryRes,
+          tryPow,
+          tryTapped,
+          corridorAvoidTiles,
+          tryBudget
+        );
+        if (coalTap.ok) {
+          coalActions = coalTap.actions;
+        } else {
+          const drillRes = planFallbackCoalDrillAndBelt(
+            engine,
+            coalPort,
+            tryRes,
+            tryPow,
+            'Plastic Satellite Coal Drill Pole',
+            'Belt Local Coal to Off-Spine Plastic Plant',
+            'Keeping Coal strictly off-bus by feeding a local Coal drill straight into the Plastic satellite.',
+            tryBudget
+          );
+          if (!drillRes.ok) continue;
+          coalActions = drillRes.actions;
+        }
+
+        // Single tidy parallel umbilical: route Sulfur first, then clear 1-tile parallel flanks so
+        // Plastic tracks neatly beside Sulfur instead of looping around the factory!
+        const sulfurStart: GridCoord = {
+          gx: sulfurOutPort.gx + CAPYTORIO_DIR_DX[sulfurOutPort.dir],
+          gz: sulfurOutPort.gz + CAPYTORIO_DIR_DZ[sulfurOutPort.dir],
+        };
+        const sulfurAdj = sulfurStart.gx === blueSulfurPort.gx && sulfurStart.gz === blueSulfurPort.gz;
+        const sulfurBelt = sulfurAdj
+          ? null
+          : buildBeltDragAction(
+              engine,
+              sulfurStart,
+              { gx: blueSulfurPort.gx, gz: blueSulfurPort.gz },
+              blueSulfurPort.dir,
+              tryRes,
+              'Umbilical: Sulfur -> Blue Science',
+              'Parallel Sulfur + Plastic umbilical brings refinery outputs cleanly to the central spine.',
+              true,
+              corridorAvoidTiles
+            );
+        if (!sulfurAdj && !sulfurBelt) continue;
+
+        const plasticAvoid = new Set<string>(corridorAvoidTiles);
+        if (sulfurBelt) {
+          for (let pi = 0; pi < sulfurBelt.path.length; pi++) {
+            const pt = sulfurBelt.path[pi];
+            // Encourage Plastic to hug Sulfur's 1-2 tile parallel flank (except inside fluidChaseBlocked)
+            for (let d = 0; d < 4; d++) {
+              const fk = tileKey(pt.gx + CAPYTORIO_DIR_DX[d], pt.gz + CAPYTORIO_DIR_DZ[d]);
+              if (!fluidChaseBlocked.has(fk)) plasticAvoid.delete(fk);
+            }
+          }
+        }
+        const plasticStart: GridCoord = {
+          gx: plasticOutPort.gx + CAPYTORIO_DIR_DX[plasticOutPort.dir],
+          gz: plasticOutPort.gz + CAPYTORIO_DIR_DZ[plasticOutPort.dir],
+        };
+        const plasticAdj = plasticStart.gx === redPlasticPort.gx && plasticStart.gz === redPlasticPort.gz;
+        const plasticBelt = plasticAdj
+          ? null
+          : buildBeltDragAction(
+              engine,
+              plasticStart,
+              { gx: redPlasticPort.gx, gz: redPlasticPort.gz },
+              redPlasticPort.dir,
+              tryRes,
+              'Umbilical: Plastic -> Spine Red Circuits',
+              'Parallel Plastic lane runs alongside Sulfur from the off-spine Oil satellite directly to Red Circuits (zero Plastic on the Main Bus!).',
+              true,
+              plasticAvoid
+            );
+        if (!plasticAdj && !plasticBelt) continue;
+
+        const refPowerBridge = planPowerLink(
+          engine,
+          tryPow,
+          { gx: refPowerPort.gx, gz: refPowerPort.gz },
+          tryRes,
+          'Oil Satellite Power Pole',
+          tryBudget
+        );
+        appendStampPowerNodes(tryPow, candInst);
+
+        reserved.clear();
+        for (const k of tryRes) {
+          if (!fluidChaseBlocked.has(k)) reserved.add(k);
+        }
+        powerNodes.length = 0;
+        for (let i = 0; i < tryPow.length; i++) powerNodes.push(tryPow[i]);
+        Object.assign(poleBudget, tryBudget);
+        tappedSources.clear();
+        for (const tk of tryTapped) tappedSources.add(tk);
+        registerStampZone(zoneMap, candInst, 'oil_refinery', reserved, {
+          id: 'science_oil_chem_satellite',
+          preferredBufferTiles: DEFAULT_MODULE_CLEARANCE_TILES,
+        });
+
+        chosenSatellite = {
+          inst: candInst,
+          actions: [
+            ...inlinePumpjackActions,
+            ...stampBeltMachinesFirstThenBuildings(candInst),
+            ...refPowerBridge,
+            crudePipe,
+            ...waterActions,
+            ...coalActions,
+          ],
+          sulfurBelt,
+          plasticBelt,
+        };
+        break;
+      }
+    }
+  }
+  if (!chosenSatellite) return null;
+
+  // 5) Power links for all 3 spine bays (after belts so poles never block funnels)
+  const engPower = planPowerLink(
+    engine,
+    powerNodes,
+    getPort(engPlaced.instance, 'power_in'),
+    reserved,
+    'Spine Engine Unit Pole',
+    poleBudget
+  );
+  appendStampPowerNodes(powerNodes, engPlaced.instance);
+  const redPower = planPowerLink(
+    engine,
+    powerNodes,
+    getPort(redPlaced.instance, 'power_in'),
+    reserved,
+    'Spine Red Circuit Pole',
+    poleBudget
+  );
+  appendStampPowerNodes(powerNodes, redPlaced.instance);
+  const bluePower = planPowerLink(
+    engine,
+    powerNodes,
+    getPort(bluePlaced.instance, 'power_in'),
+    reserved,
+    'Spine Blue Science Pole',
+    poleBudget
+  );
+  appendStampPowerNodes(powerNodes, bluePlaced.instance);
+
+  const phases: ScienceTutorialPhase[] = [];
+  if (landfillTiles.length > 0) {
+    phases.push({
+      id: 'chemical_spine_landfill',
+      title: 'Prepare Blue Science Spine Landfill',
+      summary: 'Pave minimal shoreline landfill tiles so the 16-tile Chemical Science spine stays aligned and expandable.',
+      actions: [
+        {
+          kind: 'pave_tiles',
+          tileId: 'landfill',
+          tiles: landfillTiles,
+          label: `Pave ${landfillTiles.length} Spine Landfill tiles`,
+          thought: 'Selectively paving shallow water along the Blue Science spine while keeping offshore pump shorelines intact.',
+        },
+      ],
+    });
+  }
+
+  phases.push({
+    id: 'chemical_oil_refinery_chem',
+    title: 'Build Off-Spine Oil, Sulfur & Plastic Satellite',
+    summary:
+      'Place an expandable Oil Refinery + Sulfur + Plastic satellite near Crude Oil and Water with off-bus Coal and clean underground pipes.',
+    actions: chosenSatellite.actions,
+  });
+
+  phases.push({
+    id: 'chemical_red_circuits',
+    title: 'Build Spine Advanced (Red) Circuit Bay',
+    summary:
+      'Tap Main Bus Green Circuits (t=6) and Copper (t=2) alongside the parallel Plastic umbilical to automate Red Circuits.',
+    actions: [
+      ...mainBusActions,
+      ...stampBeltMachinesFirstThenBuildings(redPlaced.instance),
+      ...redPower,
+      ...redCircuitTap.actions,
+      ...redCopperTap.actions,
+      ...(chosenSatellite.plasticBelt ? [chosenSatellite.plasticBelt] : []),
+    ],
+  });
+
+  phases.push({
+    id: 'chemical_engine_units',
+    title: 'Build Spine Engine Unit Bay',
+    summary: 'Tap Main Bus Iron (t=1) and Steel (t=5) with zero local coal smelting to automate Engine Units flush along the spine.',
+    actions: [
+      ...stampBeltMachinesFirstThenBuildings(engPlaced.instance),
+      ...engPower,
+      ...engIronTap.actions,
+      ...engSteelTap.actions,
+    ],
+  });
+
+  phases.push({
+    id: 'chemical_blue_science_wing',
+    title: 'Automate Chemical (Blue) Science & Feed Labs',
+    summary:
+      'Combine Engine Units, Red Circuits, and the parallel Sulfur umbilical along the 16-tile spine and return Blue Science up lanes t=13..14 to all 4 Labs.',
+    actions: [
+      ...stampBeltMachinesFirstThenBuildings(bluePlaced.instance),
+      ...bluePower,
+      ...engToBlue,
+      ...redToBlue,
+      ...(chosenSatellite.sulfurBelt ? [chosenSatellite.sulfurBelt] : []),
+      ...blueToLabsActions,
+      {
+        kind: 'verify_science_labs',
+        label: 'Verify All 4 Science Packs in Labs',
+        stage: 'all_four',
+        requiredPacks: ['chemical_science_pack'],
+        labAnchors: [...labAnchors],
+        thought:
+          'Chemical (Blue) Science is flowing along your 16-tile central spine with all 4 Main Bus lanes active and the Fluid Chase clear for Foundries!',
+      },
+    ],
+  });
+
+  return {
+    ok: true,
+    plan: {
+      stage: 'blue_science_wing',
+      phases,
+      labAnchors: [...labAnchors],
+      labStampBounds: null,
+      labMilitaryPort: null,
+      labBluePort,
+      powerNodes,
+      targetRatesPerMin: computeScienceTargetRates(),
+    },
+    blockedReason: null,
+  };
+}
+
 export function planChemicalScienceWingForEngine(
   engine: CapytorioFactoryEngine,
   labBluePortOverride: ResolvedStampPort | null = null,
@@ -988,6 +2154,12 @@ export function planChemicalScienceWingForEngine(
       },
       blockedReason: null,
     };
+  }
+
+  // Primary path: 16-tile spine-aligned Blue Science district + expandable off-spine Oil/Sulfur/Plastic satellite
+  const spineBluePlan = tryPlanSpineChemicalScienceWingForEngine(engine, labBluePort, labAnchors);
+  if (spineBluePlan && spineBluePlan.ok) {
+    return spineBluePlan;
   }
 
   const phases: ScienceTutorialPhase[] = [];

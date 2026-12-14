@@ -154,7 +154,17 @@ function findDriestCliffFreePad(
           waterPrefix[z0 * stride + x1] -
           waterPrefix[z1 * stride + x0] +
           waterPrefix[z0 * stride + x0];
-        const score = waterCount * 4 + Math.hypot(gx - cx, gz - cz);
+        let cryoFlankBonus = 0;
+        const flankX1 = Math.min(gridW, x1 + 3);
+        if (flankX1 > x1) {
+          const flankBlocked =
+            blockedPrefix[z1 * stride + flankX1] -
+            blockedPrefix[z0 * stride + flankX1] -
+            blockedPrefix[z1 * stride + x1] +
+            blockedPrefix[z0 * stride + x1];
+          if (flankBlocked === 0) cryoFlankBonus = 6;
+        }
+        const score = waterCount * 4 + Math.hypot(gx - cx, gz - cz) - cryoFlankBonus;
         if (score < bestScore) {
           bestScore = score;
           best = { gx, gz };
@@ -928,11 +938,15 @@ export function buildPenguinWorldTutorialPlan(
     'water'
   );
   initialStocks.push({ gx: ox - 21, gz: oz + 5, buffer: 'input', items: { ice: 100 } });
-  // Pipe Bootstrap water East along z=7 (-15..1, 7) straight into Main heat_exchanger #1 West port (2, 7)!
+  // Pipe Bootstrap water East along z=7 (-15..1, 7) straight into Main heat_exchanger #1 West port (2, 7)
+  // using heated back-to-back underground pipe pairs (every endpoint directly heated by z=6 heat_pipe!).
   // Heated along z=6 ONLY at (-14..0, 6) [ZERO contact with heat_exchangers at -16 & +2!], linked to North Thaw Rail via (0, 1..5)!
-  for (let lx = -15; lx <= 1; lx++) {
-    registerBuild(corePowerAndChem, buildMachine('pipe', 'pipe', ox + lx, oz + 7, 0), 'water');
-  }
+  registerBuild(corePowerAndChem, buildMachine('pipe', 'pipe', ox - 15, oz + 7, 0), 'water');
+  registerBuild(corePowerAndChem, buildMachine('pipe', 'pipe_to_ground', ox - 14, oz + 7, 1), 'water');
+  registerBuild(corePowerAndChem, buildMachine('pipe', 'pipe_to_ground', ox - 7, oz + 7, 3), 'water');
+  registerBuild(corePowerAndChem, buildMachine('pipe', 'pipe_to_ground', ox - 6, oz + 7, 1), 'water');
+  registerBuild(corePowerAndChem, buildMachine('pipe', 'pipe_to_ground', ox + 0, oz + 7, 3), 'water');
+  registerBuild(corePowerAndChem, buildMachine('pipe', 'pipe', ox + 1, oz + 7, 0), 'water');
   for (let lx = -14; lx <= 0; lx++) {
     registerBuild(corePowerAndChem, buildMachine('pipe', 'heat_pipe', ox + lx, oz + 6, 0));
   }
@@ -1252,15 +1266,22 @@ export function buildPenguinWorldTutorialPlan(
   registerBuild(corePowerAndChem, buildMachine('pipe', 'pipe_to_ground', ox + 31, oz + 26, 3), 'ammonia');
   registerBuild(corePowerAndChem, buildMachine('pipe', 'pipe', ox + 32, oz + 26, 0), 'ammonia'); // `fluoroketone` in1 (32,25)
 
-  // Clean `crude_oil` manifold: `z = 29` header (`x = 4..20`) + `pipe_to_ground` pairs `(x, 28) dir=0 -> (x, 26) dir=2` at x=4,8,12,20!
+  // Clean `crude_oil` manifold: `z = 29` header (`x = 4..20`) with heated underground pipe spans between tees x=4,8,12,20!
   for (let i = 0; i < sfPlantXs.length; i++) {
     const cx = sfPlantXs[i] + 2; // 4, 8, 12, 20
     registerBuild(corePowerAndChem, buildMachine('pipe', 'pipe_to_ground', ox + cx, oz + 26, 2), 'crude_oil');
     registerBuild(corePowerAndChem, buildMachine('pipe', 'pipe_to_ground', ox + cx, oz + 28, 0), 'crude_oil');
   }
-  for (let lx = 4; lx <= 20; lx++) {
-    registerBuild(corePowerAndChem, buildMachine('pipe', 'pipe', ox + lx, oz + 29, 0), 'crude_oil');
-  }
+  registerBuild(corePowerAndChem, buildMachine('pipe', 'pipe', ox + 4, oz + 29, 0), 'crude_oil');
+  registerBuild(corePowerAndChem, buildMachine('pipe', 'pipe_to_ground', ox + 5, oz + 29, 1), 'crude_oil');
+  registerBuild(corePowerAndChem, buildMachine('pipe', 'pipe_to_ground', ox + 7, oz + 29, 3), 'crude_oil');
+  registerBuild(corePowerAndChem, buildMachine('pipe', 'pipe', ox + 8, oz + 29, 0), 'crude_oil');
+  registerBuild(corePowerAndChem, buildMachine('pipe', 'pipe_to_ground', ox + 9, oz + 29, 1), 'crude_oil');
+  registerBuild(corePowerAndChem, buildMachine('pipe', 'pipe_to_ground', ox + 11, oz + 29, 3), 'crude_oil');
+  registerBuild(corePowerAndChem, buildMachine('pipe', 'pipe', ox + 12, oz + 29, 0), 'crude_oil');
+  registerBuild(corePowerAndChem, buildMachine('pipe', 'pipe_to_ground', ox + 13, oz + 29, 1), 'crude_oil');
+  registerBuild(corePowerAndChem, buildMachine('pipe', 'pipe_to_ground', ox + 19, oz + 29, 3), 'crude_oil');
+  registerBuild(corePowerAndChem, buildMachine('pipe', 'pipe', ox + 20, oz + 29, 0), 'crude_oil');
   const crudeOilBridgeIntake: GridCoord = { gx: ox + 4, gz: oz + 30 };
   registerBuild(corePowerAndChem, buildMachine('pipe', 'pipe', crudeOilBridgeIntake.gx, crudeOilBridgeIntake.gz, 0), 'crude_oil');
   void crudeOilIntakePos;
@@ -1534,12 +1555,13 @@ export function buildPenguinWorldTutorialPlan(
   registerBuild(lithiumAndCryoBatch, buildMachine('pipe', 'heat_pipe', ox + 34, oz + 19, 0));
   registerBuild(lithiumAndCryoBatch, buildMachine('pipe', 'pipe_to_ground', ox + 38, oz + 18, 1), 'fluoroketone_hot');
   registerBuild(lithiumAndCryoBatch, buildMachine('pipe', 'pipe_to_ground', ox + 40, oz + 18, 3), 'fluoroketone_hot');
-  // Surface port of (40,18) ptg dir=3 faces EAST (41,18)! Turn cleanly North at (41,18)->(41,17)->(40,17..7)
+  // Surface port of (40,18) ptg dir=3 faces EAST (41,18)! Turn cleanly North at (41,18)->(41,17)->(40,17) -> ptg (40,16)->(40,8) -> (40,7)->(39,7)
   registerBuild(lithiumAndCryoBatch, buildMachine('pipe', 'pipe', ox + 41, oz + 18, 0), 'fluoroketone_hot');
   registerBuild(lithiumAndCryoBatch, buildMachine('pipe', 'pipe', ox + 41, oz + 17, 0), 'fluoroketone_hot');
-  for (let lz = 17; lz >= 7; lz--) {
-    registerBuild(lithiumAndCryoBatch, buildMachine('pipe', 'pipe', ox + 40, oz + lz, 0), 'fluoroketone_hot');
-  }
+  registerBuild(lithiumAndCryoBatch, buildMachine('pipe', 'pipe', ox + 40, oz + 17, 0), 'fluoroketone_hot');
+  registerBuild(lithiumAndCryoBatch, buildMachine('pipe', 'pipe_to_ground', ox + 40, oz + 16, 0), 'fluoroketone_hot');
+  registerBuild(lithiumAndCryoBatch, buildMachine('pipe', 'pipe_to_ground', ox + 40, oz + 8, 2), 'fluoroketone_hot');
+  registerBuild(lithiumAndCryoBatch, buildMachine('pipe', 'pipe', ox + 40, oz + 7, 0), 'fluoroketone_hot');
   registerBuild(lithiumAndCryoBatch, buildMachine('pipe', 'pipe', ox + 39, oz + 7, 0), 'fluoroketone_hot');
 
   // === North-East Closed Fluoroketone Cooling Loop + Fusion + Cryogenic Science Pack ===
@@ -1571,14 +1593,13 @@ export function buildPenguinWorldTutorialPlan(
   }
 
   // Fluid Net #9 (`fluoroketone_cold`) along z=13:
-  // (19..26, 13) -> ptg (27,13) E -> ptg (30,13) W [jumps (28..29,13) Cryo Science inserters!] -> (31,13) ->
+  // (19,13) [Fusion Reactor] -> ptg (20,13)->(25,13) -> (26,13) [Cryo Science] -> ptg (27,13) E -> ptg (30,13) W [jumps (28..29,13) Cryo Science inserters!] -> (31,13) ->
   // Cooling #1 internal bridge (31,12)<->(33,12) lets (32,13) be a `heat_pipe` heating (31,13), (33,13) & Cooling #1!
-  // -> (33..38, 13), with Cold Storage Tank at (31..33, 14..16)? Move Cold Tank 1 tile South to (31..33, 15..17)?
-  // Wait: (31..37, 17) is heat_pipe! Put Cold Tank at (31..33, 14..16) with (32, 13) connected to (32, 14)? No, (32, 14) is inside Tank!
-  // Put Cold Tank at `(35..37, 14..16)` (N port `(35, 14)` touches `(35, 13)` cold pipe DIRECTLY!!), leaving `(31..34, 14)` 100% OPEN for `heat_pipe`s!!
-  for (let lx = 19; lx <= 26; lx++) {
-    registerBuild(lithiumAndCryoBatch, buildMachine('pipe', 'pipe', ox + lx, oz + 13, 0), 'fluoroketone_cold');
-  }
+  // -> (33..38, 13), with Cold Storage Tank at `(35..37, 14..16)` (N port `(35, 14)` touches `(35, 13)` cold pipe DIRECTLY!!), leaving `(31..34, 14)` 100% OPEN for `heat_pipe`s!!
+  registerBuild(lithiumAndCryoBatch, buildMachine('pipe', 'pipe', ox + 19, oz + 13, 0), 'fluoroketone_cold');
+  registerBuild(lithiumAndCryoBatch, buildMachine('pipe', 'pipe_to_ground', ox + 20, oz + 13, 1), 'fluoroketone_cold');
+  registerBuild(lithiumAndCryoBatch, buildMachine('pipe', 'pipe_to_ground', ox + 25, oz + 13, 3), 'fluoroketone_cold');
+  registerBuild(lithiumAndCryoBatch, buildMachine('pipe', 'pipe', ox + 26, oz + 13, 0), 'fluoroketone_cold');
   registerBuild(lithiumAndCryoBatch, buildMachine('pipe', 'pipe_to_ground', ox + 27, oz + 13, 1), 'fluoroketone_cold');
   registerBuild(lithiumAndCryoBatch, buildMachine('pipe', 'pipe_to_ground', ox + 30, oz + 13, 3), 'fluoroketone_cold');
   registerBuild(lithiumAndCryoBatch, buildMachine('pipe', 'pipe', ox + 31, oz + 13, 0), 'fluoroketone_cold');

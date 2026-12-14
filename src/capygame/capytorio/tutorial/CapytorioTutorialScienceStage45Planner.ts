@@ -61,7 +61,12 @@ import {
   type SynthesizedBayPlan,
 } from './CapytorioTutorialBayGenerator';
 import {
+  DEFAULT_INTRA_SPINE_BAY_GAP,
+  inferLiveSpineFromEngine,
   planDualSidedSpineLayout,
+  reserveCorridorFluidChase,
+  spineLocalToWorld,
+  worldToSpineLocal,
   type PlacedSpineBay,
   type SpineSegment,
 } from './CapytorioTutorialSpinePlanner';
@@ -70,7 +75,10 @@ import {
   resolveOrExpandSupply,
 } from './CapytorioFactoryLibrary';
 import {
+  planCorridorBusTapOff,
+  planCorridorFluidChasePipe,
   planCorridorHalfBeltMerge,
+  planCorridorMainBusTrunk,
   routeBeltToLabHead,
 } from './CapytorioTutorialCorridorRouter';
 
@@ -513,6 +521,162 @@ function resolveLabTargetPortForPurpleYellow(
   };
 }
 
+interface StageMainBusContext {
+  segment: SpineSegment;
+  activeBusRanges: Map<CapytorioItemId, { minS: number; maxS: number }>;
+  fluidChaseBlocked: ReadonlySet<string>;
+  usedBusSplitterKeys: Set<string>;
+}
+
+function extendLiveMainBusForStage(
+  engine: CapytorioFactoryEngine,
+  rootSegment: SpineSegment | null,
+  maxS: number,
+  reserved: Set<string>
+): { context: StageMainBusContext; busActions: ScienceTutorialAction[] } | null {
+  if (!rootSegment || rootSegment.corridorWidth < 12) return null;
+  const inferred = inferLiveSpineFromEngine(engine);
+  const fluidChaseBlocked = new Set<string>();
+  reserveCorridorFluidChase(rootSegment, -16, maxS + 48, fluidChaseBlocked);
+  const activeBusRanges = new Map<CapytorioItemId, { minS: number; maxS: number }>();
+  const busActions: ScienceTutorialAction[] = [];
+
+  for (const itemId of ['iron_plate', 'copper_plate', 'steel_plate', 'electronic_circuit'] as const) {
+    const live = inferred.activeBusLanes.get(itemId);
+    if (!live) continue;
+    let curMaxS = live.maxS;
+    if (maxS > live.maxS) {
+      for (let tryMaxS = maxS; tryMaxS > live.maxS; tryMaxS -= 8) {
+        const tryRes = new Set<string>(reserved);
+        const ext = planCorridorMainBusTrunk(
+          engine,
+          rootSegment,
+          itemId,
+          live.maxS,
+          tryMaxS,
+          tryRes
+        );
+        if (ext.ok) {
+          reserved.clear();
+          for (const k of tryRes) reserved.add(k);
+          busActions.push(...ext.drags);
+          curMaxS = tryMaxS;
+          break;
+        }
+      }
+    }
+    activeBusRanges.set(itemId, { minS: live.minS, maxS: curMaxS });
+  }
+
+  return {
+    context: {
+      segment: rootSegment,
+      activeBusRanges,
+      fluidChaseBlocked,
+      usedBusSplitterKeys: new Set<string>(),
+    },
+    busActions,
+  };
+}
+
+function withFluidChaseGuard<T>(
+  reserved: Set<string>,
+  fluidChaseBlocked: ReadonlySet<string> | undefined,
+  fn: () => T,
+  isSuccess: (result: T) => boolean
+): T {
+  if (!fluidChaseBlocked || fluidChaseBlocked.size === 0) {
+    return fn();
+  }
+  const added: string[] = [];
+  for (const k of fluidChaseBlocked) {
+    if (!reserved.has(k)) {
+      reserved.add(k);
+      added.push(k);
+    }
+  }
+  const guarded = fn();
+  for (let i = 0; i < added.length; i++) {
+    reserved.delete(added[i]);
+  }
+  if (isSuccess(guarded) || added.length === 0) {
+    return guarded;
+  }
+  return fn();
+}
+
+function tryRouteFluidViaChase(
+  engine: CapytorioFactoryEngine,
+  segment: SpineSegment | null,
+  fluidId: 'sulfuric_acid' | 'lubricant',
+  src: ResolvedStampPort,
+  destinations: ReadonlyArray<{ port: ResolvedStampPort; label: string }>,
+  reserved: Set<string>,
+  softAvoid: ReadonlySet<string>,
+  plannedPipeFluids: Map<string, PlannedFluidTile>
+): { trunkDrag: PlannedPipeDrag; srcSpur: PlannedPipeDrag; dstSpurs: PlannedPipeDrag[] } | null {
+  if (!segment || segment.corridorWidth < 12 || destinations.length === 0) return null;
+  const srcS = worldToSpineLocal(segment, src.gx, src.gz).s;
+  const dstSs = destinations.map((d) => worldToSpineLocal(segment, d.port.gx, d.port.gz).s);
+  const allSs = [srcS, ...dstSs];
+  const minS = Math.min(...allSs);
+  const maxS = Math.max(...allSs);
+  if (maxS - minS < 4) return null;
+
+  const tryRes = new Set<string>(reserved);
+  const tryFluids = new Map<string, PlannedFluidTile>(plannedPipeFluids);
+  const chase = planCorridorFluidChasePipe(
+    engine,
+    segment,
+    fluidId,
+    minS,
+    maxS,
+    allSs,
+    tryRes,
+    `Fluid Chase ${fluidId === 'sulfuric_acid' ? 'Sulfuric Acid' : 'Lubricant'} Trunk`
+  );
+  if (!chase.ok || !chase.pipeDrag) return null;
+  recordPlannedPipeDragFluids(tryFluids, chase.pipeDrag, fluidId);
+
+  const srcTee = spineLocalToWorld(segment, srcS, chase.laneT);
+  const srcSpur = routePipeBetweenPorts(
+    engine,
+    { gx: src.gx, gz: src.gz },
+    srcTee,
+    `Connect ${fluidId === 'sulfuric_acid' ? 'Sulfuric Acid' : 'Lubricant'} Output to Fluid Chase`,
+    tryRes,
+    softAvoid,
+    fluidId,
+    12000,
+    tryFluids
+  );
+  if (!srcSpur) return null;
+
+  const dstSpurs: PlannedPipeDrag[] = [];
+  for (let i = 0; i < destinations.length; i++) {
+    const dstTee = spineLocalToWorld(segment, dstSs[i], chase.laneT);
+    const spur = routePipeBetweenPorts(
+      engine,
+      dstTee,
+      { gx: destinations[i].port.gx, gz: destinations[i].port.gz },
+      destinations[i].label,
+      tryRes,
+      softAvoid,
+      fluidId,
+      12000,
+      tryFluids
+    );
+    if (!spur) return null;
+    dstSpurs.push(spur);
+  }
+
+  reserved.clear();
+  for (const k of tryRes) reserved.add(k);
+  plannedPipeFluids.clear();
+  for (const [k, v] of tryFluids) plannedPipeFluids.set(k, v);
+  return { trunkDrag: chase.pipeDrag, srcSpur, dstSpurs };
+}
+
 function planExternalTapIfLive(
   engine: CapytorioFactoryEngine,
   itemId: CapytorioItemId,
@@ -522,19 +686,46 @@ function planExternalTapIfLive(
   powerNodes: PlannedPowerNode[],
   tappedSources: Set<string>,
   softAvoid: ReadonlySet<string>,
-  poleBudget: ReturnType<typeof createTutorialPoleBudget>
+  poleBudget: ReturnType<typeof createTutorialPoleBudget>,
+  busContext?: StageMainBusContext | null
 ): ScienceTutorialAction[] {
+  const busRange = busContext?.activeBusRanges.get(itemId);
+  if (busContext && busRange) {
+    const busTap = planCorridorBusTapOff(
+      engine,
+      busContext.segment,
+      itemId,
+      busRange.minS,
+      busRange.maxS,
+      destPort,
+      reserved,
+      softAvoid,
+      busContext.fluidChaseBlocked,
+      busContext.usedBusSplitterKeys,
+      `Tap ${displayName} off Main Bus`
+    );
+    if (busTap.ok) {
+      return [...busTap.actions];
+    }
+  }
+
   const actions: ScienceTutorialAction[] = [];
-  const tap = buildPlateSplitterTapAndBeltActions(
-    engine,
-    itemId,
-    displayName,
-    destPort,
+  const tap = withFluidChaseGuard(
     reserved,
-    powerNodes,
-    tappedSources,
-    softAvoid,
-    poleBudget
+    busContext?.fluidChaseBlocked,
+    () =>
+      buildPlateSplitterTapAndBeltActions(
+        engine,
+        itemId,
+        displayName,
+        destPort,
+        reserved,
+        powerNodes,
+        tappedSources,
+        softAvoid,
+        poleBudget
+      ),
+    Boolean
   );
   if (tap) {
     actions.push(...tap.actions);
@@ -557,7 +748,8 @@ function planHalfBeltExternalTapsIfLive(
   powerNodes: PlannedPowerNode[],
   tappedSources: Set<string>,
   softAvoid: ReadonlySet<string>,
-  poleBudget: ReturnType<typeof createTutorialPoleBudget>
+  poleBudget: ReturnType<typeof createTutorialPoleBudget>,
+  busContext?: StageMainBusContext | null
 ): ScienceTutorialAction[] {
   if (!bay) return [];
   const port = findPort(bay.instance, portId);
@@ -648,7 +840,8 @@ function planHalfBeltExternalTapsIfLive(
       powerNodes,
       tappedSources,
       softAvoid,
-      poleBudget
+      poleBudget,
+      busContext
     );
     const tapB = planExternalTapIfLive(
       engine,
@@ -659,7 +852,8 @@ function planHalfBeltExternalTapsIfLive(
       powerNodes,
       tappedSources,
       softAvoid,
-      poleBudget
+      poleBudget,
+      busContext
     );
     if (tapA.length > 0 || tapB.length > 0) {
       return [...chosenMerge.machines, ...tapA, ...tapB];
@@ -680,7 +874,8 @@ function planHalfBeltExternalTapsIfLive(
     powerNodes,
     tappedSources,
     softAvoid,
-    poleBudget
+    poleBudget,
+    busContext
   );
   if (directA.length > 0) return directA;
   return planExternalTapIfLive(
@@ -692,7 +887,8 @@ function planHalfBeltExternalTapsIfLive(
     powerNodes,
     tappedSources,
     softAvoid,
-    poleBudget
+    poleBudget,
+    busContext
   );
 }
 
@@ -1103,7 +1299,7 @@ export function planProductionScienceStageForEngine(
       rootSegment,
       zoneMap,
       reserved,
-      { intraSpineBayGap: 3, foreignZoneBufferTiles: 6 }
+      { intraSpineBayGap: DEFAULT_INTRA_SPINE_BAY_GAP, foreignZoneBufferTiles: 6 }
     );
 
     if (layout.bays.length < baysToPlace.length) {
@@ -1130,15 +1326,31 @@ export function planProductionScienceStageForEngine(
     // Pre-reserve ALL Stage 4 bay footprints first, then all belt+pipe port aprons,
     // BEFORE any power bridging or belt/pipe routing so poles never crush later bays or block port exits.
     const stage4Aprons = new Set<string>();
+    let stage4MaxS = Math.max(rootSegment.nextSA, rootSegment.nextSB);
     for (let i = 0; i < layout.bays.length; i++) {
-      reserveInstantiatedStamp(reserved, layout.bays[i].instance);
+      const bay = layout.bays[i];
+      reserveInstantiatedStamp(reserved, bay.instance);
+      const bayEndS = bay.startS + bay.spanS;
+      if (bay.segmentId === rootSegment.id && bayEndS > stage4MaxS) {
+        stage4MaxS = bayEndS;
+      }
     }
     for (let i = 0; i < layout.bays.length; i++) {
       reserveStampPortAprons(layout.bays[i].instance, reserved, stage4Aprons);
     }
 
+    const stage4Bus = extendLiveMainBusForStage(engine, rootSegment, stage4MaxS + 2, reserved);
+    const stage4BusContext = stage4Bus?.context ?? null;
+    const stage4SoftAvoid = new Set<string>(zoneMap.runwayLogisticsAvoid);
+    if (stage4BusContext) {
+      for (const ck of stage4BusContext.fluidChaseBlocked) stage4SoftAvoid.add(ck);
+    }
+
     // Phase 1: Rail (1:1 DI) + Electric Furnace + Productivity Module bays
     const intermActions: ScienceTutorialAction[] = [];
+    if (stage4Bus && stage4Bus.busActions.length > 0) {
+      intermActions.push(...stage4Bus.busActions);
+    }
     for (const pb of [railPlaced, furnacePlaced, prodModPlaced]) {
       if (!pb) continue;
       intermActions.push(...convertStampToBuildActions(pb.instance, reserved));
@@ -1170,8 +1382,9 @@ export function planProductionScienceStageForEngine(
             reserved,
             powerNodes,
             tappedSources,
-            zoneMap.runwayLogisticsAvoid,
-            poleBudget
+            stage4SoftAvoid,
+            poleBudget,
+            stage4BusContext
           ),
         (acts) => acts.length > 0
       )
@@ -1210,8 +1423,9 @@ export function planProductionScienceStageForEngine(
               reserved,
               powerNodes,
               tappedSources,
-              zoneMap.runwayLogisticsAvoid,
-              poleBudget
+              stage4SoftAvoid,
+              poleBudget,
+              stage4BusContext
             ),
           (acts) => acts.length > 0
         )
@@ -1248,14 +1462,20 @@ export function planProductionScienceStageForEngine(
             stage4Aprons,
             [railOut, purpleIn0],
             () =>
-              routeBeltBetweenPorts(
-                engine,
-                { gx: railOut.gx, gz: railOut.gz },
-                { gx: purpleIn0.gx, gz: purpleIn0.gz },
-                purpleIn0.dir,
-                'Route Rails to Production Science',
+              withFluidChaseGuard(
                 reserved,
-                zoneMap.runwayLogisticsAvoid
+                stage4BusContext?.fluidChaseBlocked,
+                () =>
+                  routeBeltBetweenPorts(
+                    engine,
+                    { gx: railOut.gx, gz: railOut.gz },
+                    { gx: purpleIn0.gx, gz: purpleIn0.gz },
+                    purpleIn0.dir,
+                    'Route Rails to Production Science',
+                    reserved,
+                    stage4SoftAvoid
+                  ),
+                Boolean
               ),
             Boolean
           );
@@ -1276,8 +1496,9 @@ export function planProductionScienceStageForEngine(
                 reserved,
                 powerNodes,
                 tappedSources,
-                zoneMap.runwayLogisticsAvoid,
-                poleBudget
+                stage4SoftAvoid,
+                poleBudget,
+                stage4BusContext
               ),
             (acts) => acts.length > 0
           )
@@ -1291,14 +1512,20 @@ export function planProductionScienceStageForEngine(
             stage4Aprons,
             [furnOut, purpleIn1],
             () =>
-              routeBeltBetweenPorts(
-                engine,
-                { gx: furnOut.gx, gz: furnOut.gz },
-                { gx: purpleIn1.gx, gz: purpleIn1.gz },
-                purpleIn1.dir,
-                'Route Electric Furnaces to Production Science',
+              withFluidChaseGuard(
                 reserved,
-                zoneMap.runwayLogisticsAvoid
+                stage4BusContext?.fluidChaseBlocked,
+                () =>
+                  routeBeltBetweenPorts(
+                    engine,
+                    { gx: furnOut.gx, gz: furnOut.gz },
+                    { gx: purpleIn1.gx, gz: purpleIn1.gz },
+                    purpleIn1.dir,
+                    'Route Electric Furnaces to Production Science',
+                    reserved,
+                    stage4SoftAvoid
+                  ),
+                Boolean
               ),
             Boolean
           );
@@ -1319,8 +1546,9 @@ export function planProductionScienceStageForEngine(
                 reserved,
                 powerNodes,
                 tappedSources,
-                zoneMap.runwayLogisticsAvoid,
-                poleBudget
+                stage4SoftAvoid,
+                poleBudget,
+                stage4BusContext
               ),
             (acts) => acts.length > 0
           )
@@ -1334,14 +1562,20 @@ export function planProductionScienceStageForEngine(
             stage4Aprons,
             [modOut, purpleIn2],
             () =>
-              routeBeltBetweenPorts(
-                engine,
-                { gx: modOut.gx, gz: modOut.gz },
-                { gx: purpleIn2.gx, gz: purpleIn2.gz },
-                purpleIn2.dir,
-                'Route Productivity Modules to Production Science',
+              withFluidChaseGuard(
                 reserved,
-                zoneMap.runwayLogisticsAvoid
+                stage4BusContext?.fluidChaseBlocked,
+                () =>
+                  routeBeltBetweenPorts(
+                    engine,
+                    { gx: modOut.gx, gz: modOut.gz },
+                    { gx: purpleIn2.gx, gz: purpleIn2.gz },
+                    purpleIn2.dir,
+                    'Route Productivity Modules to Production Science',
+                    reserved,
+                    stage4SoftAvoid
+                  ),
+                Boolean
               ),
             Boolean
           );
@@ -1362,8 +1596,9 @@ export function planProductionScienceStageForEngine(
                 reserved,
                 powerNodes,
                 tappedSources,
-                zoneMap.runwayLogisticsAvoid,
-                poleBudget
+                stage4SoftAvoid,
+                poleBudget,
+                stage4BusContext
               ),
             (acts) => acts.length > 0
           )
@@ -1377,16 +1612,22 @@ export function planProductionScienceStageForEngine(
       const purpleOut = findPort(purplePlaced.instance, 'out_0');
       const labTargetPort = labInfo.targetPort;
       if (purpleOut && labTargetPort) {
-        const labRouted = routeBeltToLabHead(
-          engine,
-          { gx: purpleOut.gx, gz: purpleOut.gz },
-          labTargetPort,
-          0,
-          'production_science_pack',
-          'utility_science_pack',
-          'Route Production (Purple) Science to Labs',
+        const labRouted = withFluidChaseGuard(
           reserved,
-          zoneMap.runwayLogisticsAvoid
+          stage4BusContext?.fluidChaseBlocked,
+          () =>
+            routeBeltToLabHead(
+              engine,
+              { gx: purpleOut.gx, gz: purpleOut.gz },
+              labTargetPort,
+              0,
+              'production_science_pack',
+              'utility_science_pack',
+              'Route Production (Purple) Science to Labs',
+              reserved,
+              stage4SoftAvoid
+            ),
+          (r) => r.ok
         );
         if (labRouted.ok) {
           purpleActions.push(...labRouted.actions);
@@ -1707,7 +1948,7 @@ export function planUtilityScienceStageForEngine(
       rootSegment,
       zoneMap,
       reserved,
-      { intraSpineBayGap: 3, foreignZoneBufferTiles: 6 }
+      { intraSpineBayGap: DEFAULT_INTRA_SPINE_BAY_GAP, foreignZoneBufferTiles: 6 }
     );
 
     if (layout.bays.length < baysToPlace.length) {
@@ -1735,16 +1976,32 @@ export function planUtilityScienceStageForEngine(
     // and seed intra-plan fluid pipe occupancy across every Stage 5 bay BEFORE routing any pipes.
     const stage5Aprons = new Set<string>();
     const plannedPipeFluids = new Map<string, PlannedFluidTile>();
+    let stage5MaxS = Math.max(rootSegment.nextSA, rootSegment.nextSB);
     for (let i = 0; i < layout.bays.length; i++) {
-      reserveInstantiatedStamp(reserved, layout.bays[i].instance);
-      seedBayPlannedPipeFluids(layout.bays[i].instance, plannedPipeFluids);
+      const bay = layout.bays[i];
+      reserveInstantiatedStamp(reserved, bay.instance);
+      seedBayPlannedPipeFluids(bay.instance, plannedPipeFluids);
+      const bayEndS = bay.startS + bay.spanS;
+      if (bay.segmentId === rootSegment.id && bayEndS > stage5MaxS) {
+        stage5MaxS = bayEndS;
+      }
     }
     for (let i = 0; i < layout.bays.length; i++) {
       reserveStampPortAprons(layout.bays[i].instance, reserved, stage5Aprons);
     }
 
+    const stage5Bus = extendLiveMainBusForStage(engine, rootSegment, stage5MaxS + 2, reserved);
+    const stage5BusContext = stage5Bus?.context ?? null;
+    const stage5SoftAvoid = new Set<string>(zoneMap.runwayLogisticsAvoid);
+    if (stage5BusContext) {
+      for (const ck of stage5BusContext.fluidChaseBlocked) stage5SoftAvoid.add(ck);
+    }
+
     // Phase 1: Non-mixing Lubricant + Sulfuric Acid + Battery + Electric Engine chemistry
     const chemActions: ScienceTutorialAction[] = [];
+    if (stage5Bus && stage5Bus.busActions.length > 0) {
+      chemActions.push(...stage5Bus.busActions);
+    }
     for (const rid of ['lubricant', 'sulfuric_acid', 'battery', 'electric_engine_unit'] as CapytorioRecipeId[]) {
       const pb = byRecipe.get(rid);
       if (!pb) continue;
@@ -1760,34 +2017,111 @@ export function planUtilityScienceStageForEngine(
     const elecEngPb = byRecipe.get('electric_engine_unit');
     const blueCircPb = byRecipe.get('processing_unit');
 
-    // Route short intra-spine non-mixing chemical pipes FIRST so external taps never obstruct them
+    // Route short intra-spine non-mixing chemical pipes FIRST (preferring reserved Fluid Chase t=11/12 when longitudinal!)
     if (lubePb && elecEngPb) {
       const src = findPort(lubePb.instance, 'fluid_out_0');
       const dst = findPort(elecEngPb.instance, 'fluid_in_0');
       if (src && dst) {
-        const pipe = withReleasedPortAprons(
+        const lubeChase =
+          lubePb.segmentId === rootSegment.id && elecEngPb.segmentId === rootSegment.id
+            ? withReleasedPortAprons(
+                reserved,
+                stage5Aprons,
+                [src, dst],
+                () =>
+                  tryRouteFluidViaChase(
+                    engine,
+                    rootSegment,
+                    'lubricant',
+                    src,
+                    [{ port: dst, label: 'Pipe Lubricant to Electric Engines' }],
+                    reserved,
+                    zoneMap.runwayLogisticsAvoid,
+                    plannedPipeFluids
+                  ),
+                Boolean
+              )
+            : null;
+        if (lubeChase) {
+          chemActions.push(lubeChase.trunkDrag, lubeChase.srcSpur, ...lubeChase.dstSpurs);
+        } else {
+          const pipe = withReleasedPortAprons(
+            reserved,
+            stage5Aprons,
+            [src, dst],
+            () =>
+              routePipeBetweenPorts(
+                engine,
+                { gx: src.gx, gz: src.gz },
+                { gx: dst.gx, gz: dst.gz },
+                'Pipe Lubricant to Electric Engines',
+                reserved,
+                zoneMap.runwayLogisticsAvoid,
+                'lubricant',
+                12000,
+                plannedPipeFluids
+              ),
+            Boolean
+          );
+          if (pipe) chemActions.push(pipe);
+        }
+      }
+    }
+    let acidToBattPipe: PlannedPipeDrag | null = null;
+    let acidToPuPipe: PlannedPipeDrag | null = null;
+    let acidRoutedViaChase = false;
+    if (acidPb && (battPb || blueCircPb)) {
+      const acidSrc = findPort(acidPb.instance, 'fluid_out_0');
+      const battDst = battPb ? findPort(battPb.instance, 'fluid_in_0') : null;
+      const puDst = blueCircPb ? findPort(blueCircPb.instance, 'fluid_in_0') : null;
+      const chaseDests: Array<{ port: ResolvedStampPort; label: string; target: 'batt' | 'pu' }> = [];
+      if (battPb && battDst && battPb.segmentId === rootSegment.id) {
+        chaseDests.push({
+          port: battDst,
+          label: 'Pipe Sulfuric Acid to Batteries',
+          target: 'batt',
+        });
+      }
+      if (blueCircPb && puDst && blueCircPb.segmentId === rootSegment.id) {
+        chaseDests.push({
+          port: puDst,
+          label: 'Pipe Sulfuric Acid to Processing Units',
+          target: 'pu',
+        });
+      }
+      if (acidSrc && acidPb.segmentId === rootSegment.id && chaseDests.length > 0) {
+        const chaseRes = withReleasedPortAprons(
           reserved,
           stage5Aprons,
-          [src, dst],
+          [acidSrc, ...chaseDests.map((d) => d.port)],
           () =>
-            routePipeBetweenPorts(
+            tryRouteFluidViaChase(
               engine,
-              { gx: src.gx, gz: src.gz },
-              { gx: dst.gx, gz: dst.gz },
-              'Pipe Lubricant to Electric Engines',
+              rootSegment,
+              'sulfuric_acid',
+              acidSrc,
+              chaseDests,
               reserved,
               zoneMap.runwayLogisticsAvoid,
-              'lubricant',
-              12000,
               plannedPipeFluids
             ),
           Boolean
         );
-        if (pipe) chemActions.push(pipe);
+        if (chaseRes) {
+          acidRoutedViaChase = true;
+          chemActions.push(chaseRes.trunkDrag, chaseRes.srcSpur);
+          for (let di = 0; di < chaseDests.length; di++) {
+            if (chaseDests[di].target === 'batt') {
+              acidToBattPipe = chaseRes.dstSpurs[di];
+              chemActions.push(chaseRes.dstSpurs[di]);
+            } else {
+              acidToPuPipe = chaseRes.dstSpurs[di];
+            }
+          }
+        }
       }
     }
-    let acidToBattPipe: PlannedPipeDrag | null = null;
-    if (acidPb && battPb) {
+    if (!acidRoutedViaChase && acidPb && battPb) {
       const src = findPort(acidPb.instance, 'fluid_out_0');
       const dst = findPort(battPb.instance, 'fluid_in_0');
       if (src && dst) {
@@ -1814,8 +2148,7 @@ export function planUtilityScienceStageForEngine(
     // Also route short intra-spine `acid->pu` BEFORE long external water/heavy_oil taps so
     // long shoreline water pipelines never wrap around `blueCircPb`'s `fluid_in_0` port apron.
     // The resulting drag executes in Phase 2 (`yellowActions`) right after `blueCircPb` is stamped.
-    let acidToPuPipe: PlannedPipeDrag | null = null;
-    if (acidPb && blueCircPb) {
+    if (!acidRoutedViaChase && acidPb && blueCircPb) {
       const src = findPort(acidPb.instance, 'fluid_out_0');
       const dst = findPort(blueCircPb.instance, 'fluid_in_0');
       if (src && dst) {
@@ -1972,8 +2305,9 @@ export function planUtilityScienceStageForEngine(
               reserved,
               powerNodes,
               tappedSources,
-              zoneMap.runwayLogisticsAvoid,
-              poleBudget
+              stage5SoftAvoid,
+              poleBudget,
+              stage5BusContext
             ),
           (acts) => acts.length > 0
         )
@@ -2022,8 +2356,9 @@ export function planUtilityScienceStageForEngine(
               reserved,
               powerNodes,
               tappedSources,
-              zoneMap.runwayLogisticsAvoid,
-              poleBudget
+              stage5SoftAvoid,
+              poleBudget,
+              stage5BusContext
             ),
           (acts) => acts.length > 0
         )
@@ -2051,8 +2386,9 @@ export function planUtilityScienceStageForEngine(
               reserved,
               powerNodes,
               tappedSources,
-              zoneMap.runwayLogisticsAvoid,
-              poleBudget
+              stage5SoftAvoid,
+              poleBudget,
+              stage5BusContext
             ),
           (acts) => acts.length > 0
         )
@@ -2102,14 +2438,20 @@ export function planUtilityScienceStageForEngine(
         stage5Aprons,
         [src, dst],
         () =>
-          routeBeltBetweenPorts(
-            engine,
-            { gx: src.gx, gz: src.gz },
-            { gx: dst.gx, gz: dst.gz },
-            dst.dir,
-            label,
+          withFluidChaseGuard(
             reserved,
-            zoneMap.runwayLogisticsAvoid
+            stage5BusContext?.fluidChaseBlocked,
+            () =>
+              routeBeltBetweenPorts(
+                engine,
+                { gx: src.gx, gz: src.gz },
+                { gx: dst.gx, gz: dst.gz },
+                dst.dir,
+                label,
+                reserved,
+                stage5SoftAvoid
+              ),
+            Boolean
           ),
         Boolean
       );
@@ -2145,8 +2487,9 @@ export function planUtilityScienceStageForEngine(
               reserved,
               powerNodes,
               tappedSources,
-              zoneMap.runwayLogisticsAvoid,
-              poleBudget
+              stage5SoftAvoid,
+              poleBudget,
+              stage5BusContext
             ),
           (acts) => acts.length > 0
         )
@@ -2174,8 +2517,9 @@ export function planUtilityScienceStageForEngine(
               reserved,
               powerNodes,
               tappedSources,
-              zoneMap.runwayLogisticsAvoid,
-              poleBudget
+              stage5SoftAvoid,
+              poleBudget,
+              stage5BusContext
             ),
           (acts) => acts.length > 0
         )
@@ -2204,8 +2548,9 @@ export function planUtilityScienceStageForEngine(
                 reserved,
                 powerNodes,
                 tappedSources,
-                zoneMap.runwayLogisticsAvoid,
-                poleBudget
+                stage5SoftAvoid,
+                poleBudget,
+                stage5BusContext
               ),
             (acts) => acts.length > 0
           )
@@ -2222,16 +2567,22 @@ export function planUtilityScienceStageForEngine(
       const yellowOut = findPort(yellowPb.instance, 'out_0');
       const labTargetPort = labInfo.targetPort;
       if (yellowOut && labTargetPort) {
-        const labRouted = routeBeltToLabHead(
-          engine,
-          { gx: yellowOut.gx, gz: yellowOut.gz },
-          labTargetPort,
-          1,
-          'production_science_pack',
-          'utility_science_pack',
-          'Route Utility (Yellow) Science to Labs',
+        const labRouted = withFluidChaseGuard(
           reserved,
-          zoneMap.runwayLogisticsAvoid
+          stage5BusContext?.fluidChaseBlocked,
+          () =>
+            routeBeltToLabHead(
+              engine,
+              { gx: yellowOut.gx, gz: yellowOut.gz },
+              labTargetPort,
+              1,
+              'production_science_pack',
+              'utility_science_pack',
+              'Route Utility (Yellow) Science to Labs',
+              reserved,
+              stage5SoftAvoid
+            ),
+          (r) => r.ok
         );
         if (labRouted.ok) {
           yellowActions.push(...labRouted.actions);

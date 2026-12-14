@@ -19,6 +19,7 @@ import type { PlanetTutorialHost, StarterTutorialHost } from '../CapytorioTutori
 import { CapytorioSwampTutorialRunner } from './swamp/CapytorioSwampTutorialRunner';
 import { CapytorioPenguinTutorialRunner } from './penguin/CapytorioPenguinTutorialRunner';
 import { parseTutorialEntityHeatingEnergyKw } from './CapytorioPlanetTutorialBase';
+import { isSolidOreTile } from '../CapytorioTutorialSpatialCore';
 
 before(async () => {
   await ensureCapytorioCatalogLoaded();
@@ -383,6 +384,71 @@ function hydratePenguinSeed1337Checkpoint(): {
   return { engine: built.engine, kernel: built.kernel };
 }
 
+function assertNoSolidOreOverlap(engine: CapytorioFactoryEngine, label: string): void {
+  const machines = engine.getMachineListReadonly();
+  for (let i = 0; i < machines.length; i++) {
+    const m = machines[i];
+    if (m.type === 'drill' && m.variantItemId !== 'offshore_pump') continue;
+    assert.equal(
+      isSolidOreTile(m.gx, m.gz),
+      false,
+      `${label}: non-mining ${m.variantItemId} at (${m.gx},${m.gz}) overlapped solid ore`
+    );
+  }
+}
+
+function assertNoLongUnbranchedSurfacePipes(
+  engine: CapytorioFactoryEngine,
+  label: string,
+  maxRunLimit = 5
+): void {
+  const pipes = engine.getMachineListReadonly().filter((m) => m.variantItemId === 'pipe');
+  const byCoord = new Map<string, (typeof pipes)[number]>();
+  for (const p of pipes) byCoord.set(`${p.gx},${p.gz}`, p);
+  const isFluidNeighbor = (gx: number, gz: number): boolean => {
+    const nb = engine.getMachineAt(gx, gz);
+    if (!nb) return false;
+    return (
+      nb.variantItemId === 'pipe' ||
+      nb.variantItemId === 'pipe_to_ground' ||
+      (Array.isArray(nb.fluidBoxes) && nb.fluidBoxes.length > 0)
+    );
+  };
+  let maxRun = 0;
+  for (const p of pipes) {
+    if (!byCoord.has(`${p.gx - 1},${p.gz}`)) {
+      let run = 0;
+      let x = p.gx;
+      while (byCoord.has(`${x},${p.gz}`)) {
+        if (!isFluidNeighbor(x, p.gz - 1) && !isFluidNeighbor(x, p.gz + 1)) {
+          run++;
+          if (run > maxRun) maxRun = run;
+        } else {
+          run = 0;
+        }
+        x++;
+      }
+    }
+    if (!byCoord.has(`${p.gx},${p.gz - 1}`)) {
+      let run = 0;
+      let z = p.gz;
+      while (byCoord.has(`${p.gx},${z}`)) {
+        if (!isFluidNeighbor(p.gx - 1, z) && !isFluidNeighbor(p.gx + 1, z)) {
+          run++;
+          if (run > maxRun) maxRun = run;
+        } else {
+          run = 0;
+        }
+        z++;
+      }
+    }
+  }
+  assert.ok(
+    maxRun <= maxRunLimit,
+    `${label}: found ${maxRun} consecutive unbranched surface pipes (expected <= ${maxRunLimit})`
+  );
+}
+
 // =============================================================================
 // SWAMP WORLD MULTI-SEED & SOAK TESTS (6 tests)
 // =============================================================================
@@ -394,6 +460,8 @@ test('F15-T1-03a: Swamp World multi-seed determinism & marsh shoreline routing o
     assert.ok(engine.powerEfficiency >= 0.99);
     assert.ok(engine.getMachineListReadonly().filter((m) => m.variantItemId === 'biochamber').length >= 6);
     assertZeroFluidMixing(engine, 'Swamp seed 42');
+    assertNoSolidOreOverlap(engine, 'Swamp seed 42');
+    assertNoLongUnbranchedSurfacePipes(engine, 'Swamp seed 42', 5);
   } finally {
     runner.stop();
     setActiveCapytorioPlanet('capys_world');
@@ -408,6 +476,8 @@ test('F15-T1-03b: Swamp World multi-seed determinism & marsh shoreline routing o
     assert.ok(engine.powerEfficiency >= 0.99);
     assert.ok(engine.getMachineListReadonly().filter((m) => m.variantItemId === 'biochamber').length >= 6);
     assertZeroFluidMixing(engine, 'Swamp seed 2026');
+    assertNoSolidOreOverlap(engine, 'Swamp seed 2026');
+    assertNoLongUnbranchedSurfacePipes(engine, 'Swamp seed 2026', 5);
   } finally {
     runner.stop();
     setActiveCapytorioPlanet('capys_world');
@@ -421,6 +491,8 @@ test('F15-T1-04 & F15-T1-05: Swamp World seed 1337 180s self-sustaining seed, nu
     const packsBeforeSoak = countOutputItem(engine, 'agricultural_science_pack');
     assert.ok(packsBeforeSoak > 0, 'Expected agricultural_science_pack > 0 before 180s soak');
     assertZeroFluidMixing(engine, 'Swamp seed 1337 pre-soak');
+    assertNoSolidOreOverlap(engine, 'Swamp seed 1337');
+    assertNoLongUnbranchedSurfacePipes(engine, 'Swamp seed 1337', 5);
 
     // Save validated atomic checkpoint BEFORE the 180s soak so downstream consumers start from fresh completed state
     const saveJson = JSON.stringify(engine.serialize());
@@ -581,6 +653,8 @@ test('F16-T1-03a & F16-T2-01b: Penguin World multi-seed ocean bridging & strict 
     assert.ok(countOutputItem(engine, 'cryogenic_science_pack') > 0);
     assert.ok(collectLiveFluidTypes(engine).size >= 9);
     assertZeroFluidMixing(engine, 'Penguin seed 42');
+    assertNoSolidOreOverlap(engine, 'Penguin seed 42');
+    assertNoLongUnbranchedSurfacePipes(engine, 'Penguin seed 42', 5);
     assertPenguinOrthogonalThawAudit(engine, 'Penguin seed 42');
   } finally {
     runner.stop();
@@ -598,6 +672,8 @@ test('F16-T1-03b: Penguin World multi-seed ocean bridging & thaw lattice on seed
     assert.ok(countOutputItem(engine, 'cryogenic_science_pack') > 0);
     assert.ok(collectLiveFluidTypes(engine).size >= 9);
     assertZeroFluidMixing(engine, 'Penguin seed 2026');
+    assertNoSolidOreOverlap(engine, 'Penguin seed 2026');
+    assertNoLongUnbranchedSurfacePipes(engine, 'Penguin seed 2026', 5);
   } finally {
     runner.stop();
     setActiveCapytorioPlanet('capys_world');
@@ -614,6 +690,8 @@ test('F16-T1-04 & F16-T1-05: Penguin World seed 1337 180s closed fluoroketone co
     assert.ok(telBefore.fusionOutputMw >= 50);
     assert.ok(packsBefore > 0);
     assertZeroFluidMixing(engine, 'Penguin seed 1337 pre-soak');
+    assertNoSolidOreOverlap(engine, 'Penguin seed 1337');
+    assertNoLongUnbranchedSurfacePipes(engine, 'Penguin seed 1337', 5);
 
     // Save validated atomic checkpoint BEFORE the 180s soak
     const saveJson = JSON.stringify(engine.serialize());

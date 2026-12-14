@@ -31,6 +31,7 @@ import {
   routePipeWithUndergrounds,
 } from '../../CapytorioTutorialRouters';
 import {
+  findClearBuildPadWithLandfill,
   findClearDryBuildPad,
   findNearestPlanetaryShorelineSite,
   type PlanetTutorialStepAction,
@@ -135,7 +136,8 @@ function findMarshShorelineWithDryOutput(
     const outGx = site.pumpGx + CAPYTORIO_DIR_DX[site.pumpDir];
     const outGz = site.pumpGz + CAPYTORIO_DIR_DZ[site.pumpDir];
     if (
-      canPlaceDryRect(engine, outGx, outGz, 1, 1, reserved, false) &&
+      !isSolidOreTile(site.pumpGx, site.pumpGz) &&
+      canPlaceDryRect(engine, outGx, outGz, 1, 1, reserved, true) &&
       sampleCapytorioCliffAt(outGx, outGz) <= 0
     ) {
       return {
@@ -170,14 +172,14 @@ function findMarshShorelineWithDryOutput(
         const gx = cx + dx;
         const gz = cz + dz;
         if (isMarsh(gx, gz) || sampleCapytorioCliffAt(gx, gz) > 0) continue;
-        if (!isRectAvailable(engine, reserved, gx, gz, 1, 1, false)) continue;
+        if (!isRectAvailable(engine, reserved, gx, gz, 1, 1, true)) continue;
         for (let c = 0; c < cardinals.length; c++) {
           const step = cardinals[c];
           if (!isMarsh(gx + step.dx, gz + step.dz)) continue;
           const outGx = gx + CAPYTORIO_DIR_DX[step.outDir];
           const outGz = gz + CAPYTORIO_DIR_DZ[step.outDir];
           if (isMarsh(outGx, outGz) || sampleCapytorioCliffAt(outGx, outGz) > 0) continue;
-          if (!isRectAvailable(engine, reserved, outGx, outGz, 1, 1, false)) continue;
+          if (!isRectAvailable(engine, reserved, outGx, outGz, 1, 1, true)) continue;
           return {
             pumpGx: gx,
             pumpGz: gz,
@@ -192,14 +194,14 @@ function findMarshShorelineWithDryOutput(
         const gx = cx + dx;
         const gz = cz + dz;
         if (isMarsh(gx, gz) || sampleCapytorioCliffAt(gx, gz) > 0) continue;
-        if (!isRectAvailable(engine, reserved, gx, gz, 1, 1, false)) continue;
+        if (!isRectAvailable(engine, reserved, gx, gz, 1, 1, true)) continue;
         for (let c = 0; c < cardinals.length; c++) {
           const step = cardinals[c];
           if (!isMarsh(gx + step.dx, gz + step.dz)) continue;
           const outGx = gx + CAPYTORIO_DIR_DX[step.outDir];
           const outGz = gz + CAPYTORIO_DIR_DZ[step.outDir];
           if (isMarsh(outGx, outGz) || sampleCapytorioCliffAt(outGx, outGz) > 0) continue;
-          if (!isRectAvailable(engine, reserved, outGx, outGz, 1, 1, false)) continue;
+          if (!isRectAvailable(engine, reserved, outGx, outGz, 1, 1, true)) continue;
           return {
             pumpGx: gx,
             pumpGz: gz,
@@ -325,26 +327,70 @@ export function buildSwampWorldTutorialPlan(
     return emptyFail('Unable to locate a marsh water shoreline on Swamp World within 140 tiles.');
   }
 
-  // 2. Find a clear 38x25 dry, cliff-free, stone-free pad biased slightly toward the marsh shore
+  // 2. Find a clear 38x25 dry, cliff-free, stone-free pad biased slightly toward the marsh shore,
+  //    preferring a 2-tile outward Biochamber expansion halo first and falling back to minimal
+  //    conditional `landfill` when marsh lakes constrain dry land (protecting the offshore pump apron).
+  const protectedMarshWater = new Set<string>();
+  for (let dx = -1; dx <= 1; dx++) {
+    for (let dz = -1; dz <= 1; dz++) {
+      protectedMarshWater.add(tileKey(shoreProbe.pumpGx + dx, shoreProbe.pumpGz + dz));
+    }
+  }
+  const padLandfillTiles: GridCoord[] = [];
   const biasGx = Math.round(shoreProbe.pumpGx * 0.3 - SWAMP_PAD_W * 0.5);
   const biasGz = Math.round(shoreProbe.pumpGz * 0.3 - SWAMP_PAD_H * 0.5);
-  const padOrigin =
-    findClearDryBuildPad(engine, SWAMP_PAD_W, SWAMP_PAD_H, biasGx, biasGz, 88, {
+  const expandedPad = findClearDryBuildPad(
+    engine,
+    SWAMP_PAD_W + 4,
+    SWAMP_PAD_H + 4,
+    biasGx - 2,
+    biasGz - 2,
+    72,
+    {
       avoidSolidOres: true,
       reservedKeys: reserved,
-    }) ??
-    findClearDryBuildPad(
+    }
+  );
+  let padOrigin: GridCoord | null = expandedPad
+    ? { gx: expandedPad.gx + 2, gz: expandedPad.gz + 2 }
+    : findClearDryBuildPad(engine, SWAMP_PAD_W, SWAMP_PAD_H, biasGx, biasGz, 88, {
+        avoidSolidOres: true,
+        reservedKeys: reserved,
+      }) ??
+      findClearDryBuildPad(
+        engine,
+        SWAMP_PAD_W,
+        SWAMP_PAD_H,
+        -Math.floor(SWAMP_PAD_W / 2),
+        -Math.floor(SWAMP_PAD_H / 2),
+        96,
+        {
+          avoidSolidOres: true,
+          reservedKeys: reserved,
+        }
+      );
+  if (!padOrigin) {
+    const pavedPad = findClearBuildPadWithLandfill(
       engine,
       SWAMP_PAD_W,
       SWAMP_PAD_H,
-      -Math.floor(SWAMP_PAD_W / 2),
-      -Math.floor(SWAMP_PAD_H / 2),
+      biasGx,
+      biasGz,
       96,
       {
         avoidSolidOres: true,
         reservedKeys: reserved,
+        maxLandfillTiles: 96,
+        protectedWaterTiles: protectedMarshWater,
       }
     );
+    if (pavedPad) {
+      padOrigin = { gx: pavedPad.gx, gz: pavedPad.gz };
+      for (let i = 0; i < pavedPad.paveTiles.length; i++) {
+        padLandfillTiles.push(pavedPad.paveTiles[i]);
+      }
+    }
+  }
 
   if (!padOrigin) {
     return emptyFail(
@@ -579,14 +625,15 @@ export function buildSwampWorldTutorialPlan(
   });
 
   // Pad internal water manifold from heat_exchanger East port (ox+3, oz+12) to Biochambers:
-  // (4..8, 12) -> (8, 13..16) -> pipe_to_ground (9,16)->(17,16) [span 8] -> (18,16)->(18,17) ->
-  // pipe_to_ground (19,17)->(25,17) [span 6] -> (26,17)->(26,16) [swamp_pup] -> (25,16)->(24,16) [rocket_fuel]
-  for (let lx = 4; lx <= 8; lx++) {
-    powerBatch.push(buildMachine('pipe', 'pipe', ox + lx, oz + 12, 0));
-  }
-  for (let lz = 13; lz <= 16; lz++) {
-    powerBatch.push(buildMachine('pipe', 'pipe', ox + 8, oz + lz, 0));
-  }
+  // ptg (4,12)->(7,12) -> corner (8,12) -> ptg (8,13)->(8,15) -> corner (8,16) ->
+  // ptg (9,16)->(17,16) [span 8] -> (18,16)->(18,17) -> ptg (19,17)->(25,17) [span 6] ->
+  // (26,17)->(26,16) [swamp_pup] -> (25,16)->(24,16) [rocket_fuel]
+  powerBatch.push(buildMachine('pipe', 'pipe_to_ground', ox + 4, oz + 12, 1));
+  powerBatch.push(buildMachine('pipe', 'pipe_to_ground', ox + 7, oz + 12, 3));
+  powerBatch.push(buildMachine('pipe', 'pipe', ox + 8, oz + 12, 0));
+  powerBatch.push(buildMachine('pipe', 'pipe_to_ground', ox + 8, oz + 13, 2));
+  powerBatch.push(buildMachine('pipe', 'pipe_to_ground', ox + 8, oz + 15, 0));
+  powerBatch.push(buildMachine('pipe', 'pipe', ox + 8, oz + 16, 0));
   powerBatch.push(buildMachine('pipe', 'pipe_to_ground', ox + 9, oz + 16, 1));
   powerBatch.push(buildMachine('pipe', 'pipe_to_ground', ox + 17, oz + 16, 3));
   powerBatch.push(buildMachine('pipe', 'pipe', ox + 18, oz + 16, 0));
@@ -621,14 +668,22 @@ export function buildSwampWorldTutorialPlan(
       rocket_fuel: 24,
     },
   });
-  for (let i = 0; i < marshPipeLandfillTiles.length; i++) {
+  const allSwampLandfillTiles: GridCoord[] = [];
+  const seenSwampFill = new Set<string>();
+  for (const ft of [...padLandfillTiles, ...marshPipeLandfillTiles]) {
+    const fk = tileKey(ft.gx, ft.gz);
+    if (seenSwampFill.has(fk)) continue;
+    seenSwampFill.add(fk);
+    allSwampLandfillTiles.push(ft);
+  }
+  for (let i = 0; i < allSwampLandfillTiles.length; i++) {
     actions.push({
       kind: 'place_overlay',
       phaseIndex: 0,
-      label: 'Lay Landfill across marsh channel for water line',
-      thought: 'Landfill bridges shallow Swamp World wetlands so our marsh water pipe reaches the Heat exchanger.',
-      gx: marshPipeLandfillTiles[i].gx,
-      gz: marshPipeLandfillTiles[i].gz,
+      label: 'Lay Landfill across marsh channel for pad & water line',
+      thought: 'Landfill bridges shallow Swamp World wetlands so our pad and marsh water pipe stay clear and ore-free.',
+      gx: allSwampLandfillTiles[i].gx,
+      gz: allSwampLandfillTiles[i].gz,
       overlayTileId: 'landfill',
     });
   }

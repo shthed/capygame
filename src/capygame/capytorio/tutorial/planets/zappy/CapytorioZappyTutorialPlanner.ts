@@ -295,6 +295,16 @@ function discoverScrapPlateauIsland(
   return trySeedList(fullScrap);
 }
 
+interface IslandPadOptions {
+  preferOutwardClearance?: boolean;
+  foundationFallback?: {
+    maxTiles: number;
+    protectedWaterTiles: ReadonlySet<string>;
+    outFoundationTiles: GridCoord[];
+    islandTilesMut: Set<string>;
+  };
+}
+
 function findIslandPad(
   engine: CapytorioFactoryEngine,
   reserved: ReadonlySet<string>,
@@ -303,11 +313,14 @@ function findIslandPad(
   w: number,
   h: number,
   preferCenter: GridCoord,
-  preferWideApron = false
+  preferWideApron = false,
+  options?: IslandPadOptions
 ): GridCoord | null {
-  // Prefer a pad with a verified 1-tile (or optional 2-tile for multi-port pad1) dry, cliff-free,
-  // non-ore apron on all 4 sides so edge ports never dead-end against a Scrap patch or cliff;
-  // fall back to exact (w, h) on ultra-tight islands.
+  // Prefer a pad with an outward expansion halo (for EM Plant pads) or verified 2-tile / 1-tile
+  // dry, cliff-free, non-ore apron on all 4 sides so edge ports never dead-end against Scrap or cliffs;
+  // fall back to exact (w, h) dry, and finally minimal conditional `foundation` on ultra-tight islands.
+  let bestWithExpansion: GridCoord | null = null;
+  let bestExpansionScore = Infinity;
   let bestWithWideApron: GridCoord | null = null;
   let bestWideApronScore = Infinity;
   let bestWithApron: GridCoord | null = null;
@@ -320,6 +333,14 @@ function findIslandPad(
     const cx = pt.gx + w * 0.5;
     const cz = pt.gz + h * 0.5;
     const d = Math.hypot(cx - preferCenter.gx, cz - preferCenter.gz);
+    if (
+      options?.preferOutwardClearance &&
+      d < bestExpansionScore &&
+      isDryPlateauAvailable(engine, reserved, islandTiles, pt.gx - 3, pt.gz - 3, w + 6, h + 6, true)
+    ) {
+      bestExpansionScore = d;
+      bestWithExpansion = pt;
+    }
     if (
       preferWideApron &&
       d < bestWideApronScore &&
@@ -340,7 +361,75 @@ function findIslandPad(
       bestPlain = pt;
     }
   }
-  return bestWithWideApron ?? bestWithApron ?? bestPlain;
+  const baselineDry = bestWithWideApron ?? bestWithApron ?? bestPlain;
+  const baselineScore = bestWithWideApron
+    ? bestWideApronScore
+    : bestWithApron
+      ? bestApronScore
+      : bestPlainScore;
+  const dryBest =
+    bestWithExpansion && bestExpansionScore <= baselineScore + 6 ? bestWithExpansion : baselineDry;
+  if (dryBest || !options?.foundationFallback) return dryBest;
+
+  // Conditional `foundation` fallback when a tight Scrap island cannot fit the pad on pure dry land:
+  // pave minimal shallow Heavy oil edge tiles while strictly protecting ore, cliffs, and the offshore pump halo.
+  const fb = options.foundationFallback;
+  let bestPaved: { pt: GridCoord; paveTiles: GridCoord[]; score: number } | null = null;
+  for (let i = 0; i < islandTileList.length; i++) {
+    const pt = islandTileList[i];
+    const cx = pt.gx + w * 0.5;
+    const cz = pt.gz + h * 0.5;
+    const d = Math.hypot(cx - preferCenter.gx, cz - preferCenter.gz);
+    if (bestPaved && d >= bestPaved.score) continue;
+
+    let ok = true;
+    let touchesIsland = false;
+    const paveTiles: GridCoord[] = [];
+    for (let dx = 0; dx < w && ok; dx++) {
+      for (let dz = 0; dz < h; dz++) {
+        const tx = pt.gx + dx;
+        const tz = pt.gz + dz;
+        const tk = tileKey(tx, tz);
+        if (reserved.has(tk) || sampleCapytorioCliffAt(tx, tz) > 0 || hasSolidOreAt(tx, tz)) {
+          ok = false;
+          break;
+        }
+        if (engine.getMachineAt(tx, tz)) {
+          ok = false;
+          break;
+        }
+        if (islandTiles.has(tk)) {
+          touchesIsland = true;
+          continue;
+        }
+        if (fb.protectedWaterTiles.has(tk)) {
+          ok = false;
+          break;
+        }
+        if (!engine.canFootprintFit(tx, tz, 1, 1, undefined, true, false)) {
+          ok = false;
+          break;
+        }
+        paveTiles.push({ gx: tx, gz: tz });
+        if (paveTiles.length > fb.maxTiles) {
+          ok = false;
+          break;
+        }
+      }
+    }
+    if (!ok || !touchesIsland) continue;
+    const score = d + paveTiles.length * 6;
+    if (!bestPaved || score < bestPaved.score) {
+      bestPaved = { pt, paveTiles, score };
+    }
+  }
+  if (!bestPaved) return null;
+  for (let i = 0; i < bestPaved.paveTiles.length; i++) {
+    const ft = bestPaved.paveTiles[i];
+    fb.outFoundationTiles.push(ft);
+    fb.islandTilesMut.add(tileKey(ft.gx, ft.gz));
+  }
+  return bestPaved.pt;
 }
 
 function getDrillDropTile3x3(gx: number, gz: number, dir: CapytorioDirection): GridCoord {
@@ -799,9 +888,22 @@ export function buildZappyWorldTutorialPlan(
   const oreBlocked = new Set<string>();
   for (const pt of island.mainScrapTiles) oreBlocked.add(tileKey(pt.gx, pt.gz));
 
-  // Reserve offshore pump and its immediate output pipe tile
+  // Reserve offshore pump and its immediate output pipe tile, and protect its 3x3 Heavy oil pump apron
   reserved.add(tileKey(island.shoreline.pumpGx, island.shoreline.pumpGz));
   reserved.add(tileKey(island.shoreline.pipeStart.gx, island.shoreline.pipeStart.gz));
+  const protectedOilPumpTiles = new Set<string>();
+  for (let dx = -1; dx <= 1; dx++) {
+    for (let dz = -1; dz <= 1; dz++) {
+      protectedOilPumpTiles.add(tileKey(island.shoreline.pumpGx + dx, island.shoreline.pumpGz + dz));
+    }
+  }
+  const padFoundationTiles: GridCoord[] = [];
+  const padFoundationFallback = {
+    maxTiles: 36,
+    protectedWaterTiles: protectedOilPumpTiles,
+    outFoundationTiles: padFoundationTiles,
+    islandTilesMut: island.islandTiles,
+  };
 
   // 2. Place compact modular sub-pads (all <= 14x14!) on the SAME scrap plateau island
   //    - Sub-Pad 1 (14x13): Scrap Recyclers, Sorting Belt, Secondary Salvage S1/S2 & 3-Recycler Void Loop
@@ -816,7 +918,8 @@ export function buildZappyWorldTutorialPlan(
     14,
     13,
     island.scrapCentroid,
-    preferWideApron
+    preferWideApron,
+    { foundationFallback: padFoundationFallback }
   );
   if (!pad1) {
     return {
@@ -868,7 +971,9 @@ export function buildZappyWorldTutorialPlan(
       island.islandTileList,
       13,
       13,
-      pad1Center
+      pad1Center,
+      false,
+      { foundationFallback: padFoundationFallback }
     );
   if (!pad2A) {
     return {
@@ -886,7 +991,7 @@ export function buildZappyWorldTutorialPlan(
   reserveRect(padMarginReserved, pad2A.gx - 4, pad2A.gz - 4, 21, 21);
   reserveRect(padMarginTight, pad2A.gx - 2, pad2A.gz - 2, 17, 17);
 
-  // Pad 2B-1 (8x14): Electrolyte + Electromagnetic Science Pack (fits narrow cliff canyons on 100% of seeds!)
+  // Pad 2B-1 (8x14): Electrolyte + Electromagnetic Science Pack (preferring outward EM Plant expansion clearance!)
   const pad2B1 =
     findIslandPad(
       engine,
@@ -896,7 +1001,8 @@ export function buildZappyWorldTutorialPlan(
       8,
       14,
       { gx: pad2A.gx + 6, gz: pad2A.gz + 6 },
-      preferWideApron
+      preferWideApron,
+      { preferOutwardClearance: true }
     ) ??
     findIslandPad(
       engine,
@@ -906,7 +1012,8 @@ export function buildZappyWorldTutorialPlan(
       8,
       14,
       { gx: pad2A.gx + 6, gz: pad2A.gz + 6 },
-      preferWideApron
+      preferWideApron,
+      { preferOutwardClearance: true }
     ) ??
     findIslandPad(
       engine,
@@ -915,7 +1022,9 @@ export function buildZappyWorldTutorialPlan(
       island.islandTileList,
       8,
       14,
-      { gx: pad2A.gx + 6, gz: pad2A.gz + 6 }
+      { gx: pad2A.gx + 6, gz: pad2A.gz + 6 },
+      false,
+      { preferOutwardClearance: true, foundationFallback: padFoundationFallback }
     );
   if (!pad2B1) {
     return {
@@ -934,7 +1043,7 @@ export function buildZappyWorldTutorialPlan(
   reserveRect(padMarginReserved, pad2B1.gx - 4, pad2B1.gz - 4, 16, 22);
   reserveRect(padMarginTight, pad2B1.gx - 2, pad2B1.gz - 2, 12, 18);
 
-  // Pad 2B-2 (8x12): Superconductor + Supercapacitor (fits narrow cliff canyons on 100% of seeds!)
+  // Pad 2B-2 (8x12): Superconductor + Supercapacitor (preferring outward EM Plant expansion clearance!)
   const pad2B2 =
     findIslandPad(
       engine,
@@ -944,7 +1053,8 @@ export function buildZappyWorldTutorialPlan(
       8,
       12,
       { gx: pad2B1.gx + 4, gz: pad2B1.gz + 4 },
-      preferWideApron
+      preferWideApron,
+      { preferOutwardClearance: true }
     ) ??
     findIslandPad(
       engine,
@@ -954,7 +1064,8 @@ export function buildZappyWorldTutorialPlan(
       8,
       12,
       { gx: pad2B1.gx + 4, gz: pad2B1.gz + 4 },
-      preferWideApron
+      preferWideApron,
+      { preferOutwardClearance: true }
     ) ??
     findIslandPad(
       engine,
@@ -963,7 +1074,9 @@ export function buildZappyWorldTutorialPlan(
       island.islandTileList,
       8,
       12,
-      { gx: pad2B1.gx + 4, gz: pad2B1.gz + 4 }
+      { gx: pad2B1.gx + 4, gz: pad2B1.gz + 4 },
+      false,
+      { preferOutwardClearance: true, foundationFallback: padFoundationFallback }
     );
   if (!pad2B2) {
     return {
@@ -1009,7 +1122,9 @@ export function buildZappyWorldTutorialPlan(
       island.islandTileList,
       7,
       5,
-      { gx: pad2B1.gx + 2, gz: pad2B1.gz + 2 }
+      { gx: pad2B1.gx + 2, gz: pad2B1.gz + 2 },
+      false,
+      { foundationFallback: padFoundationFallback }
     );
   if (!pad2C) {
     return {
@@ -2100,12 +2215,13 @@ export function buildZappyWorldTutorialPlan(
   reserved.clear();
   for (const k of routed.reserved) reserved.add(k);
   const uniqueFoundationTiles: GridCoord[] = [];
-  if (routed.foundationTiles.length > 0) {
+  const combinedFoundation = [...padFoundationTiles, ...routed.foundationTiles];
+  if (combinedFoundation.length > 0) {
     const seenF = new Set<string>();
-    for (let i = 0; i < routed.foundationTiles.length; i++) {
-      const pt = routed.foundationTiles[i];
+    for (let i = 0; i < combinedFoundation.length; i++) {
+      const pt = combinedFoundation[i];
       const k = tileKey(pt.gx, pt.gz);
-      if (seenF.has(k)) continue;
+      if (seenF.has(k) || protectedOilPumpTiles.has(k)) continue;
       seenF.add(k);
       uniqueFoundationTiles.push(pt);
       island.islandTiles.add(k);

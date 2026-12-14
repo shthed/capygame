@@ -67,6 +67,8 @@ import {
   SCIENCE_LAB_EXTENSION_STAMP,
   SCIENCE_LAB_TARGET_COUNT,
   SCIENCE_LOGISTICS_FEEDER_STAMP,
+  SPINE_MILITARY_GRENADE_WALL_STAMP,
+  SPINE_MILITARY_STEEL_AMMO_STAMP,
   buildBeltDragAction,
   detectLabArrayPortsFromEngine,
   evaluateSciencePowerHeadroom,
@@ -79,10 +81,13 @@ import {
   BLUE_RED_CIRCUIT_STAMP,
   BLUE_SCIENCE_PACK_EXTENSION_STAMP,
   BLUE_SCIENCE_PACK_STAMP,
+  SPINE_BLUE_ENGINE_UNIT_STAMP,
+  SPINE_BLUE_RED_CIRCUIT_STAMP,
   findBestPumpjackPlacement,
   planChemicalScienceWingForEngine,
   planOilGatheringPumpjackForEngine,
 } from './CapytorioTutorialScienceStage3Planner';
+import { isSolidOreTile } from './CapytorioTutorialSpatialCore';
 import {
   planProductionScienceStageForEngine,
   planUtilityScienceStageForEngine,
@@ -601,7 +606,7 @@ test('TutorialCatalog registers Science & Labs autopilot entry in CAPYTORIO_TUTO
   assert.ok(entry.steps.length >= 3, 'Expected descriptive steps for Science & Labs Stages 1-3 + scaling');
 });
 
-test('All 18 Science & Labs declarative stamps (Stages 1-3 + dedicated ingredient lines + repeatable extension slices) have valid footprints, inserter reach, and full pole coverage across all rotations and allowed mirrors', () => {
+test('All 23 Science & Labs declarative stamps (Stages 1-3 + corridor-head spine stamps + repeatable extension slices) have valid footprints, inserter reach, and full pole coverage across all rotations and allowed mirrors', () => {
   const stamps: TutorialStampSpec[] = [
     SCIENCE_LAB_ARRAY_STAMP,
     SCIENCE_LAB_EXTENSION_STAMP,
@@ -615,11 +620,15 @@ test('All 18 Science & Labs declarative stamps (Stages 1-3 + dedicated ingredien
     GREEN_SCIENCE_WING_EXTENSION_STAMP,
     MILITARY_STEEL_AMMO_STAMP,
     MILITARY_GRENADE_WALL_STAMP,
+    SPINE_MILITARY_STEEL_AMMO_STAMP,
+    SPINE_MILITARY_GRENADE_WALL_STAMP,
     MILITARY_SCIENCE_PACK_STAMP,
     MILITARY_SCIENCE_PACK_EXTENSION_STAMP,
     BLUE_OIL_REFINERY_CHEM_STAMP,
     BLUE_RED_CIRCUIT_STAMP,
     BLUE_ENGINE_UNIT_STAMP,
+    SPINE_BLUE_RED_CIRCUIT_STAMP,
+    SPINE_BLUE_ENGINE_UNIT_STAMP,
     BLUE_SCIENCE_PACK_STAMP,
     BLUE_SCIENCE_PACK_EXTENSION_STAMP,
   ];
@@ -1794,6 +1803,282 @@ test('Full Science (all, Red -> Green) achieves exact architectural parity with 
   }
 });
 
+let cachedSeed190201735Starter:
+  | {
+      save: ReturnType<CapytorioFactoryEngine['serialize']>;
+      hero: { x: number; z: number };
+      starterMachineKeys: Set<string>;
+    }
+  | null = null;
 
+function getSeed190201735StarterCheckpoint(): NonNullable<typeof cachedSeed190201735Starter> {
+  if (cachedSeed190201735Starter) return cachedSeed190201735Starter;
+  const seed = 190201735;
+  const baseEngine = createEngineForSeed(seed);
+  baseEngine.freeBuildMode = true;
+  const baseHero = { x: 0, z: 0 };
+  const baseHost = {
+    getHeroLocalPos: (out: { x: number; z: number }) => {
+      out.x = baseHero.x;
+      out.z = baseHero.z;
+    },
+    setSelectedTool: () => {},
+  };
+  const starter = new CapytorioStarterTutorialRunner(baseEngine, baseHost);
+  starter.setSpeed(4);
+  starter.start();
+  for (let i = 0; i < 6000; i++) {
+    stepAutopilot(baseEngine, starter, baseHero, 0.05);
+    if (starter.getStatus() === 'completed' || starter.getStatus() === 'blocked') break;
+  }
+  assert.equal(starter.getStatus(), 'completed', 'Seed 190201735 Starter must complete');
 
+  const coal = new CapytorioCoalPowerTutorialRunner(baseEngine, baseHost);
+  coal.setSpeed(4);
+  coal.start();
+  for (let i = 0; i < 6000; i++) {
+    stepAutopilot(baseEngine, coal, baseHero, 0.05);
+    if (coal.getStatus() === 'completed' || coal.getStatus() === 'blocked') break;
+  }
+  assert.equal(coal.getStatus(), 'completed', 'Seed 190201735 Coal Power must complete');
 
+  const starterMachineKeys = new Set<string>();
+  for (const m of baseEngine.machines.values()) {
+    starterMachineKeys.add(`${m.gx},${m.gz}`);
+  }
+  cachedSeed190201735Starter = {
+    save: baseEngine.serialize(),
+    hero: { x: baseHero.x, z: baseHero.z },
+    starterMachineKeys,
+  };
+  return cachedSeed190201735Starter;
+}
+
+function runSeed190201735ScienceMode(mode: 'full' | 'sequential') {
+  const seed = 190201735;
+  const { save: starterSave, hero: baseHero, starterMachineKeys } =
+    getSeed190201735StarterCheckpoint();
+
+  const assertZeroLongUnbranchedPipes = (engine: CapytorioFactoryEngine, label: string): void => {
+    const pipes = Array.from(engine.machines.values()).filter((m) => m.variantItemId === 'pipe');
+    const byCoord = new Map<string, (typeof pipes)[number]>();
+    for (const p of pipes) byCoord.set(`${p.gx},${p.gz}`, p);
+    const isFluidNeighbor = (gx: number, gz: number): boolean => {
+      const nb = engine.getMachineAt(gx, gz);
+      if (!nb) return false;
+      return (
+        nb.variantItemId === 'pipe' ||
+        nb.variantItemId === 'pipe_to_ground' ||
+        (Array.isArray(nb.fluidBoxes) && nb.fluidBoxes.length > 0)
+      );
+    };
+    let maxRun = 0;
+    for (const p of pipes) {
+      if (!byCoord.has(`${p.gx - 1},${p.gz}`)) {
+        let run = 0;
+        let x = p.gx;
+        while (byCoord.has(`${x},${p.gz}`)) {
+          if (!isFluidNeighbor(x, p.gz - 1) && !isFluidNeighbor(x, p.gz + 1)) {
+            run++;
+            if (run > maxRun) maxRun = run;
+          } else {
+            run = 0;
+          }
+          x++;
+        }
+      }
+      if (!byCoord.has(`${p.gx},${p.gz - 1}`)) {
+        let run = 0;
+        let z = p.gz;
+        while (byCoord.has(`${p.gx},${z}`)) {
+          if (!isFluidNeighbor(p.gx - 1, z) && !isFluidNeighbor(p.gx + 1, z)) {
+            run++;
+            if (run > maxRun) maxRun = run;
+          } else {
+            run = 0;
+          }
+          z++;
+        }
+      }
+    }
+    assert.ok(
+      maxRun <= 4,
+      `${label}: found ${maxRun} consecutive unbranched surface pipes (expected <= 4; long runs must use back-to-back underground pipes)`
+    );
+  };
+
+  const engine = createEngineForSeed(seed);
+  engine.hydrate(starterSave);
+  engine.freeBuildMode = true;
+  const hero = { x: baseHero.x, z: baseHero.z };
+  const host = {
+    getHeroLocalPos: (out: { x: number; z: number }) => {
+      out.x = hero.x;
+      out.z = hero.z;
+    },
+    setSelectedTool: () => {},
+  };
+  let sawRedInLabs = false;
+  let sawGreenInLabs = false;
+  let sawMilInLabs = false;
+  let sawBlueInLabs = false;
+  const drive = (focus: 'all' | 'red' | 'green' | 'military' | 'blue') => {
+    const r = new CapytorioTutorialScienceRunner(engine, host, {
+      focusScience: focus,
+      createStarterRunner: (eng, h) => new CapytorioStarterTutorialRunner(eng, h),
+      createCoalPowerRunner: (eng, h) => new CapytorioCoalPowerTutorialRunner(eng, h),
+    });
+    r.setSpeed(4);
+    r.start();
+    const sampleLabs = () => {
+      const curLabs = r.getSnapshot().science;
+      if ((curLabs?.redInLabs ?? 0) > 0 || engine.getActiveTechDeliveredCount('automation_science_pack') > 0) {
+        sawRedInLabs = true;
+      }
+      if ((curLabs?.greenInLabs ?? 0) > 0 || engine.getActiveTechDeliveredCount('logistic_science_pack') > 0) {
+        sawGreenInLabs = true;
+      }
+      if ((curLabs?.militaryInLabs ?? 0) > 0 || engine.getActiveTechDeliveredCount('military_science_pack') > 0) {
+        sawMilInLabs = true;
+      }
+      if ((curLabs?.blueInLabs ?? 0) > 0 || engine.getActiveTechDeliveredCount('chemical_science_pack') > 0) {
+        sawBlueInLabs = true;
+      }
+    };
+    for (let i = 0; i < 20000; i++) {
+      stepAutopilot(engine, r, hero, 0.05);
+      if ((i & 15) === 0) sampleLabs();
+      const st = r.getStatus();
+      if (st === 'completed' || st === 'blocked') {
+        sampleLabs();
+        break;
+      }
+    }
+    assert.equal(
+      r.getStatus(),
+      'completed',
+      `Seed 190201735 (${mode}/${focus}) must complete (blocked=${r.getSnapshot().blockedReason})`
+    );
+  };
+
+  if (mode === 'full') {
+    drive('all');
+  } else {
+    drive('red');
+    drive('green');
+    drive('military');
+    drive('blue');
+  }
+
+  const inferred = inferLiveSpineFromEngine(engine);
+  const seg = inferred.rootSegment;
+  assert.ok(seg, `Seed 190201735 (${mode}) must maintain a live 16-tile spine`);
+  assert.equal(seg!.corridorWidth, 16, `Seed 190201735 (${mode}) must use 16-tile corridor`);
+  const activeBusList = [...inferred.activeBusLanes.keys()].join(',');
+  assert.ok(inferred.activeBusLanes.has('iron_plate'), `Seed 190201735 (${mode}) must have Iron Main Bus (t=1) [bus=${activeBusList}]`);
+  assert.ok(inferred.activeBusLanes.has('copper_plate'), `Seed 190201735 (${mode}) must have Copper Main Bus (t=2) [bus=${activeBusList}]`);
+  assert.ok(
+    inferred.activeBusLanes.has('steel_plate'),
+    `Seed 190201735 (${mode}) must have Steel Main Bus (t=5) [steelT=${getMainBusLaneTForItem(seg!, 'steel_plate')} bus=${activeBusList}]`
+  );
+  assert.equal(getMainBusLaneTForItem(seg!, 'coal'), null, 'Coal must never be on Main Bus');
+  assert.equal(getMainBusLaneTForItem(seg!, 'plastic_bar'), null, 'Plastic must never be on Main Bus');
+
+  const chase = getFluidChaseRangeT(seg!)!;
+  let chaseSurfaceBelts = 0;
+  const maxS = Math.max(seg!.nextSA, seg!.nextSB);
+  for (let s = 0; s <= maxS; s++) {
+    for (let t = chase.startT; t <= chase.endT; t++) {
+      const w = spineLocalToWorld(seg!, s, t);
+      const m = engine.getMachineAt(w.gx, w.gz);
+      if (m && (m.type === 'belt' || m.type === 'splitter' || m.type === 'tunnel')) {
+        chaseSurfaceBelts++;
+      }
+    }
+  }
+  assert.equal(
+    chaseSurfaceBelts,
+    0,
+    `Seed 190201735 (${mode}): reserved t=9..12 Fluid Chase must have 0 surface belts, found ${chaseSurfaceBelts}`
+  );
+
+  // Zero non-mining Science entities placed on solid ore patches
+  let scienceOreOverlaps = 0;
+  let beltCount = 0;
+  let prodCount = 0;
+  for (const m of engine.machines.values()) {
+    if (m.type === 'belt' || m.type === 'tunnel' || m.type === 'splitter') beltCount++;
+    if (
+      m.type === 'assembler' ||
+      m.type === 'furnace' ||
+      m.type === 'lab' ||
+      m.type === 'drill' ||
+      m.type === 'boiler' ||
+      m.type === 'generator'
+    ) {
+      prodCount++;
+    }
+    if (starterMachineKeys.has(`${m.gx},${m.gz}`)) continue;
+    if (m.type === 'drill') continue;
+    if (isSolidOreTile(m.gx, m.gz)) {
+      scienceOreOverlaps++;
+    }
+  }
+  assert.equal(
+    scienceOreOverlaps,
+    0,
+    `Seed 190201735 (${mode}): Science stages must place 0 non-mining entities on solid ore tiles, found ${scienceOreOverlaps}`
+  );
+  const beltRatio = prodCount > 0 ? beltCount / prodCount : Infinity;
+  assert.ok(
+    beltRatio < 35,
+    `Seed 190201735 (${mode}): belt-to-machine ratio must stay < 35 across 4-tier spine + 250t off-spine Oil satellite, got ${beltRatio.toFixed(2)}`
+  );
+
+  assertZeroLongUnbranchedPipes(engine, `Seed 190201735 (${mode})`);
+
+  const labs = countLabScienceInventory(engine);
+  assert.ok(labs.poweredLabs >= SCIENCE_LAB_TARGET_COUNT, `Seed 190201735 (${mode}) must power >= 4 Labs`);
+  assert.ok(
+    (labs.red > 0 || sawRedInLabs) &&
+      (labs.green > 0 || sawGreenInLabs) &&
+      (labs.military > 0 || sawMilInLabs) &&
+      (labs.blue > 0 || sawBlueInLabs),
+    `Seed 190201735 (${mode}) must deliver Red, Green, Military, and Blue science to Labs: ${JSON.stringify({ labs, sawRedInLabs, sawGreenInLabs, sawMilInLabs, sawBlueInLabs })}`
+  );
+
+  return {
+    originGx: seg!.originGx,
+    originGz: seg!.originGz,
+    spineDir: seg!.spineDir,
+    corridorWidth: seg!.corridorWidth,
+    labs: labs.labs,
+    beltRatio,
+  };
+}
+
+test('Seed 190201735 Full (Red -> Blue) enforces 16-tile spine, Main Bus, zero Fluid Chase belts, zero non-mining ore overlaps, underground pipes, and low belt ratio', () => {
+  try {
+    const full = runSeed190201735ScienceMode('full');
+    assert.equal(full.originGx, 73, 'Seed 190201735 Full spine originGx must match canonical layout');
+    assert.equal(full.originGz, 95, 'Seed 190201735 Full spine originGz must match canonical layout');
+    assert.equal(full.spineDir, 2, 'Seed 190201735 Full spineDir must match canonical layout');
+    assert.equal(full.corridorWidth, 16, 'Seed 190201735 Full corridorWidth must be 16');
+    assert.equal(full.labs, 4, 'Seed 190201735 Full must build 4 Labs');
+  } finally {
+    resetActiveCapytorioMapGenToDefault();
+  }
+});
+
+test('Seed 190201735 Sequential (Red -> Green -> Military -> Blue) matches Full spine geometry and enforces all zero-ore, Fluid Chase, and underground-pipe invariants', () => {
+  try {
+    const sequential = runSeed190201735ScienceMode('sequential');
+    assert.equal(sequential.originGx, 73, 'Seed 190201735 Sequential originGx must match Full');
+    assert.equal(sequential.originGz, 95, 'Seed 190201735 Sequential originGz must match Full');
+    assert.equal(sequential.spineDir, 2, 'Seed 190201735 Sequential spineDir must match Full');
+    assert.equal(sequential.corridorWidth, 16, 'Seed 190201735 Sequential corridorWidth must match Full');
+    assert.equal(sequential.labs, 4, 'Seed 190201735 Sequential Lab count must match Full');
+  } finally {
+    resetActiveCapytorioMapGenToDefault();
+  }
+});
