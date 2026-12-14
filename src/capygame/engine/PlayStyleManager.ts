@@ -237,6 +237,7 @@ import {
   computeRapidUniverseDescentLogSpeed,
   computeUfoApproachY,
   computeUfoRestingY,
+  computeVelocityDynamicFovBoostDeg,
   createAirFlightCameraPoseScratch,
   createCapytorioWalkHomeTargetScratch,
   createUfoFlightSample,
@@ -19191,20 +19192,33 @@ export class PlayStyleManager {
     this.prevHeroWorldX = wx;
     this.prevHeroWorldZ = wz;
 
-    // 1. Velocity-Reactive Dynamic Camera FOV (+0° to +5.4° smoothly damped; steady in Anatomy Explorer)
+    // 1. Velocity-Reactive Dynamic Camera FOV (+0° to +5.4° smoothly damped; steady during
+    // UFO air flight / cinematics, Capytorio oblique tactical view, and Anatomy Explorer)
     const baseFov = this.settings.fov || 58;
-    const totalSpeed = Math.hypot(planarSpeed, this.heroVelocity.y * 0.55);
-    const targetFovBoost = this.heroAnatomyCameraState.active
-      ? 0
-      : THREE.MathUtils.clamp((totalSpeed - 3.5) * 0.42, 0, 5.4);
+    const suppressDynamicFov =
+      this.heroAnatomyCameraState.active ||
+      this.isUfoAirFlightActive() ||
+      this.isUfoSequenceActive() ||
+      (this.currentMode === 'capytorio' && this.getCapytorioCameraMode() === 'oblique');
+    const targetFovBoost = computeVelocityDynamicFovBoostDeg(
+      planarSpeed,
+      this.heroVelocity.y,
+      suppressDynamicFov
+    );
     this.dynamicFovOffset = THREE.MathUtils.lerp(
       this.dynamicFovOffset,
       targetFovBoost,
       1 - Math.exp(-7.5 * dt)
     );
+    if (targetFovBoost === 0 && Math.abs(this.dynamicFovOffset) < 0.001) {
+      this.dynamicFovOffset = 0;
+    }
     const desiredFov = baseFov + this.dynamicFovOffset;
     if (Math.abs(this.camera.fov - desiredFov) > 0.04) {
       this.camera.fov = desiredFov;
+      this.camera.updateProjectionMatrix();
+    } else if (targetFovBoost === 0 && this.dynamicFovOffset === 0 && this.camera.fov !== baseFov) {
+      this.camera.fov = baseFov;
       this.camera.updateProjectionMatrix();
     }
 
