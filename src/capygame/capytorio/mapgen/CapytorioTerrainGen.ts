@@ -3250,11 +3250,15 @@ let cachedOrbitalPlanetMaps: CapytorioOrbitalPlanetMaps | null = null;
 function bakeCenteredOrbitalNauvisTexture(
   k: CompiledWorldKernel,
   scale: number,
-  chunksPerAxis: number
+  chunksPerAxis: number,
+  centerChunkX: number = 0,
+  centerChunkY: number = 0
 ): Uint8Array {
   const size = chunksPerAxis * CHUNK_SIZE;
   const out = new Uint8Array(size * size * 4);
   const halfChunks = chunksPerAxis >> 1;
+  const originCx = Math.trunc(centerChunkX) - halfChunks;
+  const originCy = Math.trunc(centerChunkY) - halfChunks;
   let renderer = k.overviewRenderers.get(scale);
   if (!renderer) {
     renderer = FactorioPreview.renderer(SPACE_AGE_NOISE_DATA, toWasmNoisePlanetName(k.planetId), k.mgs, scale);
@@ -3262,10 +3266,10 @@ function bakeCenteredOrbitalNauvisTexture(
   }
   const treeCoverageScale = k.planetId === 'capys_world' ? Math.max(0, Math.min(2, k.config.treesSize)) : 0;
 
-  for (let cy = -halfChunks; cy < halfChunks; cy++) {
-    const destChunkY = cy + halfChunks;
-    for (let cx = -halfChunks; cx < halfChunks; cx++) {
-      const destChunkX = cx + halfChunks;
+  for (let destChunkY = 0; destChunkY < chunksPerAxis; destChunkY++) {
+    const cy = originCy + destChunkY;
+    for (let destChunkX = 0; destChunkX < chunksPerAxis; destChunkX++) {
+      const cx = originCx + destChunkX;
       const surf = renderer._sampleOverviewSurface!(cx, cy);
       const tileIds = surf.tiles;
       const resIdxArr = surf.resEntityIdx;
@@ -3411,6 +3415,8 @@ export function bakeCapytorioOrbitalPlanetMaps(): CapytorioOrbitalPlanetMaps {
   return cachedOrbitalPlanetMaps;
 }
 
+let cachedWorldGenPreviewKernel: { key: string; kernel: CompiledWorldKernel } | null = null;
+
 /**
  * Renders a crisp 2D top-down preview map (`chunksPerAxis * 32` square) for ANY of the 5 Space Age
  * planets (`capys_world`, `lava_world`, `swamp_world`, `zappy_world`, `penguin_world`) without mutating the active world kernel.
@@ -3419,40 +3425,65 @@ export function renderCapytorioPlanetPreviewRgba(
   planetId: CapytorioPlanetId,
   config: CapytorioMapGenConfig,
   scale: number = 4,
-  chunksPerAxis: number = 6
+  chunksPerAxis: number = 6,
+  centerChunkX: number = 0,
+  centerChunkY: number = 0
 ): { size: number; rgba: Uint8Array } {
   const safePlanet: CapytorioPlanetId = isCapytorioPlanetId(planetId) ? planetId : 'capys_world';
   const sanitized = sanitizeCapytorioMapGenConfig(config);
-  const mgs = buildFactorioMgsFromConfig(sanitized, safePlanet);
-  const renderer = FactorioPreview.renderer(SPACE_AGE_NOISE_DATA, toWasmNoisePlanetName(safePlanet), mgs, Math.max(1, scale));
-  const tileNames = renderer.tileNames.map((name) => normalizeWasmTileName(name));
-  const tileMetaById = tileNames.map((name, idx) =>
-    buildTileMetaForFactorioTile(name, renderer.tileColors[idx])
+  const safeScale = Math.max(1, Math.round(scale));
+  const previewKey = `${safePlanet}:${JSON.stringify(sanitized)}`;
+
+  let tempKernel: CompiledWorldKernel;
+  if (cachedWorldGenPreviewKernel && cachedWorldGenPreviewKernel.key === previewKey) {
+    tempKernel = cachedWorldGenPreviewKernel.kernel;
+  } else {
+    const mgs = buildFactorioMgsFromConfig(sanitized, safePlanet);
+    const renderer = FactorioPreview.renderer(
+      SPACE_AGE_NOISE_DATA,
+      toWasmNoisePlanetName(safePlanet),
+      mgs,
+      safeScale
+    );
+    const tileNames = renderer.tileNames.map((name) => normalizeWasmTileName(name));
+    const tileMetaById = tileNames.map((name, idx) =>
+      buildTileMetaForFactorioTile(name, renderer.tileColors[idx])
+    );
+    tempKernel = {
+      planetId: safePlanet,
+      config: sanitized,
+      mgs,
+      fullRenderer: renderer,
+      cliffElevProg: null,
+      cliffinessProg: null,
+      cliffElev0: 10,
+      cliffElevInterval: 40,
+      overviewRenderers: new Map([[safeScale, renderer]]),
+      tileNames,
+      tileMetaById,
+      safeSolidTileId: Math.max(0, tileMetaById.findIndex((m) => !m.isWater)),
+      fullChunks: new Map(),
+      resourceChunks: new Map(),
+      resourceChunkScanCount: 0,
+      overviewChunks: new Map(),
+      clipmapRgbaChunks: new Map(),
+      lastFullCx: Number.NaN,
+      lastFullCy: Number.NaN,
+      lastFullChunk: null,
+    };
+    cachedWorldGenPreviewKernel = { key: previewKey, kernel: tempKernel };
+  }
+
+  const safeChunks = Math.max(2, Math.min(12, Math.round(chunksPerAxis) & ~1));
+  const safeCenterX = Number.isFinite(centerChunkX) ? Math.trunc(centerChunkX) : 0;
+  const safeCenterY = Number.isFinite(centerChunkY) ? Math.trunc(centerChunkY) : 0;
+  const rgba = bakeCenteredOrbitalNauvisTexture(
+    tempKernel,
+    safeScale,
+    safeChunks,
+    safeCenterX,
+    safeCenterY
   );
-  const tempKernel: CompiledWorldKernel = {
-    planetId: safePlanet,
-    config: sanitized,
-    mgs,
-    fullRenderer: renderer,
-    cliffElevProg: null,
-    cliffinessProg: null,
-    cliffElev0: 10,
-    cliffElevInterval: 40,
-    overviewRenderers: new Map([[Math.max(1, scale), renderer]]),
-    tileNames,
-    tileMetaById,
-    safeSolidTileId: Math.max(0, tileMetaById.findIndex((m) => !m.isWater)),
-    fullChunks: new Map(),
-    resourceChunks: new Map(),
-    resourceChunkScanCount: 0,
-    overviewChunks: new Map(),
-    clipmapRgbaChunks: new Map(),
-    lastFullCx: Number.NaN,
-    lastFullCy: Number.NaN,
-    lastFullChunk: null,
-  };
-  const safeChunks = Math.max(2, Math.min(8, Math.round(chunksPerAxis) & ~1));
-  const rgba = bakeCenteredOrbitalNauvisTexture(tempKernel, Math.max(1, scale), safeChunks);
   for (let p = 3; p < rgba.length; p += 4) rgba[p] = 255;
   return { size: safeChunks * CHUNK_SIZE, rgba };
 }

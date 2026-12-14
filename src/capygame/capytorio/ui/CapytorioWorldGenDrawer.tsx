@@ -5,6 +5,7 @@ import {
   Copy,
   Download,
   Globe,
+  Maximize2,
   RefreshCw,
   Rocket,
   RotateCcw,
@@ -52,6 +53,7 @@ import {
   reconcileWorldGenActiveProp,
   type WorldGenSliderDebouncer,
 } from './CapytorioWorldGenSync';
+import { CapytorioWorldGenPreviewModal } from './CapytorioWorldGenPreviewModal';
 
 type WorldGenSubTab = 'planets' | 'terrain' | 'resources';
 
@@ -128,6 +130,7 @@ export const CapytorioWorldGenDrawer: React.FC<CapytorioWorldGenDrawerProps> = (
   const exchangeDialogRef = useRef<HTMLDialogElement | null>(null);
   const exchangePointerDownOutsideRef = useRef(false);
   const [exchangeModalOpen, setExchangeModalOpen] = useState(false);
+  const [previewModalOpen, setPreviewModalOpen] = useState(false);
   const [draft, setDraft] = useState<CapytorioMapGenConfig>(() =>
     cloneCapytorioMapGenConfig(activeConfig)
   );
@@ -424,6 +427,7 @@ export const CapytorioWorldGenDrawer: React.FC<CapytorioWorldGenDrawerProps> = (
   const handleCloseDrawer = () => {
     cancelPendingSliderApply();
     setExchangeModalOpen(false);
+    setPreviewModalOpen(false);
     onClose();
   };
 
@@ -569,14 +573,14 @@ export const CapytorioWorldGenDrawer: React.FC<CapytorioWorldGenDrawerProps> = (
       >
         {subTab === 'planets' && (
           <>
-            {/* Map Seed at top so randomizing immediately updates the terrain preview below */}
+            {/* Preset + Map Seed on one compact row at top so rolling seeds/presets updates the terrain preview right below */}
             <div className={`${CAPYTORIO_WELL} p-2 space-y-1.5`}>
               <div className="flex items-center justify-between gap-2">
                 <label
                   htmlFor="capytorio-world-seed-input"
                   className="text-[10px] font-mono uppercase text-[#9aa0ac]"
                 >
-                  Map Seed (uint32)
+                  Preset &amp; Seed
                 </label>
                 <button
                   type="button"
@@ -592,10 +596,47 @@ export const CapytorioWorldGenDrawer: React.FC<CapytorioWorldGenDrawerProps> = (
                   <span>Map String...</span>
                 </button>
               </div>
-              <div className="flex items-center gap-1">
+              <div
+                data-testid="capytorio-worldgen-seed-preset-row"
+                className="flex items-center gap-1"
+              >
+                <select
+                  id="capytorio-worldgen-preset-select"
+                  data-testid="capytorio-worldgen-preset-select"
+                  aria-label="World Preset"
+                  title={
+                    activePresetMeta
+                      ? `${activePresetMeta.label}: ${activePresetMeta.description}`
+                      : 'Custom Factorio map generator settings.'
+                  }
+                  value={draft.preset}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    if (val !== 'custom') {
+                      handleSelectPreset(val as CapytorioMapPresetId);
+                    }
+                  }}
+                  className="w-[98px] sm:w-[114px] shrink-0 h-7 px-1.5 rounded-[2px] bg-[#0e1013] border border-[#4a4f5b] focus:border-[#f4b054] focus:outline-none text-[10px] font-mono text-[#e6e8ec] cursor-pointer"
+                >
+                  {CAPYTORIO_MAP_PRESETS.map((preset) => (
+                    <option
+                      key={preset.id}
+                      value={preset.id}
+                      className="bg-[#15181e] text-[#e6e8ec]"
+                    >
+                      {preset.label}
+                    </option>
+                  ))}
+                  {draft.preset === 'custom' && (
+                    <option value="custom" className="bg-[#15181e] text-[#f4b054]">
+                      Custom
+                    </option>
+                  )}
+                </select>
                 <input
                   id="capytorio-world-seed-input"
                   data-testid="capytorio-worldgen-seed-input"
+                  aria-label="Map Seed (uint32)"
                   type="text"
                   inputMode="numeric"
                   value={seedInput}
@@ -607,13 +648,13 @@ export const CapytorioWorldGenDrawer: React.FC<CapytorioWorldGenDrawerProps> = (
                       handleSeedCommit();
                     }
                   }}
-                  className="flex-1 min-w-0 h-7 px-2 rounded-[2px] bg-[#0e1013] border border-[#4a4f5b] focus:border-[#f4b054] focus:outline-none text-[11px] font-mono tabular-nums text-[#e6e8ec]"
+                  className="flex-1 min-w-[74px] h-7 px-1.5 rounded-[2px] bg-[#0e1013] border border-[#4a4f5b] focus:border-[#f4b054] focus:outline-none text-[11px] font-mono tabular-nums text-[#e6e8ec]"
                 />
                 <button
                   type="button"
                   data-testid="capytorio-worldgen-apply-seed-btn"
                   onClick={handleSeedCommit}
-                  className={`h-7 px-2 rounded-[2px] text-[10px] font-mono cursor-pointer ${CAPYTORIO_BTN_IDLE}`}
+                  className={`h-7 px-1.5 rounded-[2px] text-[10px] font-mono cursor-pointer shrink-0 ${CAPYTORIO_BTN_IDLE}`}
                 >
                   Set
                 </button>
@@ -622,15 +663,20 @@ export const CapytorioWorldGenDrawer: React.FC<CapytorioWorldGenDrawerProps> = (
                   data-testid="capytorio-worldgen-randomize-btn"
                   onClick={handleRandomizeSeed}
                   title="Generate a fresh random seed"
-                  className={`h-7 px-2 rounded-[2px] text-[10px] font-mono flex items-center gap-1 cursor-pointer ${CAPYTORIO_BTN_IDLE}`}
+                  className={`h-7 px-1.5 rounded-[2px] text-[10px] font-mono flex items-center gap-1 cursor-pointer shrink-0 ${CAPYTORIO_BTN_IDLE}`}
                 >
-                  <RefreshCw className="w-3 h-3" />
+                  <RefreshCw className="w-3 h-3 shrink-0" />
                   <span>Random</span>
                 </button>
               </div>
+              <p className="text-[9.5px] leading-snug text-[#8e95a3] truncate">
+                {activePresetMeta
+                  ? activePresetMeta.description
+                  : 'Custom Factorio map generator settings.'}
+              </p>
             </div>
 
-            {/* Worlds Selector + Live Terrain Preview */}
+            {/* Worlds Selector + Live Tappable Terrain Preview */}
             <div className={`${CAPYTORIO_WELL} p-2 space-y-2`}>
               <div className="flex items-center justify-between text-[10px] font-mono uppercase text-[#9aa0ac]">
                 <span>Space Age Planet MapGen</span>
@@ -663,7 +709,14 @@ export const CapytorioWorldGenDrawer: React.FC<CapytorioWorldGenDrawerProps> = (
                 })}
               </div>
 
-              <div className="relative rounded-[2px] overflow-hidden border border-[#3e4350] bg-[#0d0f13] aspect-square w-full max-w-[172px] sm:max-w-[204px] mx-auto">
+              <button
+                type="button"
+                data-testid="worldgen-planet-preview-expand-btn"
+                onClick={() => setPreviewModalOpen(true)}
+                title="Tap to open large interactive pan & zoom terrain preview"
+                aria-label={`Open large pan and zoom terrain preview for ${previewPlanetSpec.name}`}
+                className="group relative block rounded-[2px] overflow-hidden border border-[#3e4350] hover:border-[#f4b054] focus-visible:outline-2 focus-visible:outline-[#f4b054] bg-[#0d0f13] aspect-square w-full max-w-[188px] sm:max-w-[210px] mx-auto cursor-zoom-in transition-colors"
+              >
                 <canvas
                   ref={planetPreviewCanvasRef}
                   data-testid="worldgen-planet-preview-canvas"
@@ -671,57 +724,20 @@ export const CapytorioWorldGenDrawer: React.FC<CapytorioWorldGenDrawerProps> = (
                   height={128}
                   className="w-full h-full block [image-rendering:pixelated]"
                 />
-                <div className="absolute bottom-1 left-1 right-1 px-1.5 py-0.5 rounded bg-black/75 text-[9.5px] font-mono text-zinc-200 flex items-center justify-between">
-                  <span>{previewPlanetSpec.name}</span>
-                  <span className="text-zinc-400">
-                    {previewPlanetSpec.semiMajorAu.toFixed(2)} AU · Seed #{draft.seed}
+                <span
+                  aria-hidden="true"
+                  className="absolute top-1 right-1 px-1.5 py-0.5 rounded bg-black/75 group-hover:bg-[#f4b054] text-[9px] font-mono text-zinc-200 group-hover:text-[#151618] flex items-center gap-1 transition-colors"
+                >
+                  <Maximize2 className="w-2.5 h-2.5 shrink-0" />
+                  <span>Zoom</span>
+                </span>
+                <div className="absolute bottom-1 left-1 right-1 px-1.5 py-0.5 rounded bg-black/75 text-[9.5px] font-mono text-zinc-200 flex items-center justify-between gap-1">
+                  <span className="truncate">{previewPlanetSpec.name}</span>
+                  <span className="text-zinc-400 shrink-0">
+                    {previewPlanetSpec.semiMajorAu.toFixed(2)} AU · #{draft.seed}
                   </span>
                 </div>
-              </div>
-
-              {/* World Preset Dropdown */}
-              <div className="space-y-1 pt-0.5 border-t border-[#2c303a]">
-                <div className="flex items-center justify-between gap-2">
-                  <label
-                    htmlFor="capytorio-worldgen-preset-select"
-                    className="text-[10px] font-mono uppercase text-[#9aa0ac] shrink-0"
-                  >
-                    World Preset
-                  </label>
-                  <select
-                    id="capytorio-worldgen-preset-select"
-                    data-testid="capytorio-worldgen-preset-select"
-                    value={draft.preset}
-                    onChange={(e) => {
-                      const val = e.target.value;
-                      if (val !== 'custom') {
-                        handleSelectPreset(val as CapytorioMapPresetId);
-                      }
-                    }}
-                    className="flex-1 max-w-[196px] h-7 px-2 rounded-[2px] bg-[#0e1013] border border-[#4a4f5b] focus:border-[#f4b054] focus:outline-none text-[10.5px] font-mono text-[#e6e8ec] cursor-pointer"
-                  >
-                    {CAPYTORIO_MAP_PRESETS.map((preset) => (
-                      <option
-                        key={preset.id}
-                        value={preset.id}
-                        className="bg-[#15181e] text-[#e6e8ec]"
-                      >
-                        {preset.label}
-                      </option>
-                    ))}
-                    {draft.preset === 'custom' && (
-                      <option value="custom" className="bg-[#15181e] text-[#f4b054]">
-                        Custom
-                      </option>
-                    )}
-                  </select>
-                </div>
-                <p className="text-[10px] leading-snug text-[#9aa0ac]">
-                  {activePresetMeta
-                    ? activePresetMeta.description
-                    : 'Custom Factorio map generator settings.'}
-                </p>
-              </div>
+              </button>
 
               <p className="text-[10px] leading-snug text-[#b7bcc8]">
                 {previewPlanetSpec.subtitle}
@@ -1127,6 +1143,17 @@ export const CapytorioWorldGenDrawer: React.FC<CapytorioWorldGenDrawerProps> = (
           </div>
         </div>
       </dialog>
+
+      {/* Large Interactive Pan & Zoom Planet Terrain Preview Modal */}
+      <CapytorioWorldGenPreviewModal
+        open={previewModalOpen}
+        planetId={previewPlanetId}
+        draft={draft}
+        onSelectPlanet={setPreviewPlanetId}
+        onSelectPreset={handleSelectPreset}
+        onRandomizeSeed={handleRandomizeSeed}
+        onClose={() => setPreviewModalOpen(false)}
+      />
     </aside>
   );
 };

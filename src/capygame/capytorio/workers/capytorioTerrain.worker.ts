@@ -56,6 +56,8 @@ export type CapytorioTerrainWorkerInboundMessage =
       config: CapytorioMapGenConfig;
       scale: number;
       chunksPerAxis: number;
+      centerChunkX?: number;
+      centerChunkY?: number;
     }
   | {
       type: 'bake_planet_map';
@@ -153,7 +155,9 @@ self.onmessage = (ev: MessageEvent<CapytorioTerrainWorkerInboundMessage>) => {
       msg.planetId,
       msg.config,
       msg.scale,
-      msg.chunksPerAxis
+      msg.chunksPerAxis,
+      msg.centerChunkX ?? 0,
+      msg.centerChunkY ?? 0
     );
     const response: CapytorioTerrainWorkerOutboundMessage = {
       type: 'worldgen_preview_ready',

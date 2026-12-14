@@ -151,7 +151,9 @@ export function renderCapytorioPlanetPreviewRgbaAsync(
   planetId: CapytorioPlanetId,
   config: CapytorioMapGenConfig,
   scale: number = 4,
-  chunksPerAxis: number = 4
+  chunksPerAxis: number = 4,
+  centerChunkX: number = 0,
+  centerChunkY: number = 0
 ): Promise<WorldGenPreviewResult> {
   const usingFallback = !activeSharedTerrainBridge && typeof Worker !== 'undefined';
   const bridge =
@@ -161,17 +163,33 @@ export function renderCapytorioPlanetPreviewRgbaAsync(
       : null);
   if (!bridge) {
     return Promise.resolve(
-      renderCapytorioPlanetPreviewRgba(planetId, config, scale, chunksPerAxis)
+      renderCapytorioPlanetPreviewRgba(
+        planetId,
+        config,
+        scale,
+        chunksPerAxis,
+        centerChunkX,
+        centerChunkY
+      )
     );
   }
   if (usingFallback) {
     scheduleFallbackPreviewIdleShutdown();
   }
-  return bridge.renderWorldGenPreviewAsync(planetId, config, scale, chunksPerAxis).finally(() => {
-    if (usingFallback && fallbackPreviewBridge === bridge) {
-      scheduleFallbackPreviewIdleShutdown();
-    }
-  });
+  return bridge
+    .renderWorldGenPreviewAsync(
+      planetId,
+      config,
+      scale,
+      chunksPerAxis,
+      centerChunkX,
+      centerChunkY
+    )
+    .finally(() => {
+      if (usingFallback && fallbackPreviewBridge === bridge) {
+        scheduleFallbackPreviewIdleShutdown();
+      }
+    });
 }
 
 export class CapytorioTerrainWorkerBridge {
@@ -747,19 +765,36 @@ export class CapytorioTerrainWorkerBridge {
     planetId: CapytorioPlanetId,
     config: CapytorioMapGenConfig,
     scale: number = 4,
-    chunksPerAxis: number = 4
+    chunksPerAxis: number = 4,
+    centerChunkX: number = 0,
+    centerChunkY: number = 0
   ): Promise<WorldGenPreviewResult> {
     const worker = this.ensureWorker();
     if (!worker) {
       return Promise.resolve(
-        renderCapytorioPlanetPreviewRgba(planetId, config, scale, chunksPerAxis)
+        renderCapytorioPlanetPreviewRgba(
+          planetId,
+          config,
+          scale,
+          chunksPerAxis,
+          centerChunkX,
+          centerChunkY
+        )
       );
     }
     const requestId = this.nextPreviewRequestId++;
     return new Promise<WorldGenPreviewResult>((resolve) => {
       this.pendingPreviewResolvers.set(requestId, {
         resolve,
-        fallback: () => renderCapytorioPlanetPreviewRgba(planetId, config, scale, chunksPerAxis),
+        fallback: () =>
+          renderCapytorioPlanetPreviewRgba(
+            planetId,
+            config,
+            scale,
+            chunksPerAxis,
+            centerChunkX,
+            centerChunkY
+          ),
       });
       const msg: CapytorioTerrainWorkerInboundMessage = {
         type: 'bake_worldgen_preview',
@@ -768,6 +803,8 @@ export class CapytorioTerrainWorkerBridge {
         config,
         scale,
         chunksPerAxis,
+        centerChunkX,
+        centerChunkY,
       };
       worker.postMessage(msg);
     });
