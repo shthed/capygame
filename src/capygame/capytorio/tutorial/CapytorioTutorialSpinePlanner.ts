@@ -22,13 +22,18 @@ import type { DagLayoutAffinityEdge } from './CapytorioRecipeDagSolver';
 import type { SynthesizedBayPlan } from './CapytorioTutorialBayGenerator';
 import {
   canPlaceDryRect,
+  canUseTutorialLandfill,
+  collectProtectedShorelineWaterTiles,
   computeMachineSizeForDir,
   getMachineVariant,
   isLandingPadApron,
+  isSolidOreTile,
+  isWaterTile,
   manhattan,
   reserveRect,
   tileKey,
   type GridCoord,
+  type TutorialLandfillOptions,
   type WorldRect,
 } from './CapytorioTutorialSpatialCore';
 import {
@@ -49,9 +54,117 @@ import {
   type ReservedFactoryZone,
 } from './CapytorioTutorialZonePlanner';
 
-export const DEFAULT_SPINE_CORRIDOR_WIDTH = 8;
-export const DEFAULT_INTRA_SPINE_BAY_GAP = 3;
+export const DEFAULT_SPINE_CORRIDOR_WIDTH = 16;
+export const DEFAULT_INTRA_SPINE_BAY_GAP = 5;
 export const DEFAULT_ORE_MINER_BUFFER_TILES = 10;
+
+/**
+ * 16-tile Foundry & Electromagnetic Plant ready Central Corridor cross-section (`t = 0 .. 15`):
+ * - `t = 0`: Side B tap margin & half-belt T-mergers
+ * - `t = 1..2`: Main Bus Group 1 (`Iron plate`, `Copper plate`)
+ * - `t = 3..4`: Dedicated 2-tile splitter & hop gap (zero splitter collisions!)
+ * - `t = 5..6`: Main Bus Group 2 (`Steel plate`, `Electronic circuit`)
+ * - `t = 7..8`: Dedicated 2-tile splitter & hop gap (and underground belt launch before Fluid Chase)
+ * - `t = 9..12`: Reserved 4-lane Fluid & Molten Metal Chase (`Molten iron`, `Molten copper`, `Sulfuric acid`, `Lubricant`)
+ *   — intentionally 4 tiles wide so even early yellow underground belts (`maxGap = 4`) jump `t=8 -> t=13` cleanly!
+ * - `t = 13..14`: Science Return tracks (Red+Green, Military+Blue, Purple+Yellow, Space)
+ * - `t = 15`: Side A tap margin & half-belt T-mergers
+ * Coal and Plastic are intentionally kept OFF the Main Bus (produced locally / in an expandable satellite).
+ */
+export const SPINE_CORRIDOR_LANES = {
+  SIDE_B_TAP_MARGIN_T: 0,
+  MAIN_BUS_IRON_T: 1,
+  MAIN_BUS_COPPER_T: 2,
+  BUS_GAP_1_START_T: 3,
+  BUS_GAP_1_END_T: 4,
+  MAIN_BUS_STEEL_T: 5,
+  MAIN_BUS_CIRCUIT_T: 6,
+  BUS_GAP_2_START_T: 7,
+  BUS_GAP_2_END_T: 8,
+  FLUID_CHASE_START_T: 9,
+  FLUID_CHASE_MOLTEN_IRON_T: 9,
+  FLUID_CHASE_MOLTEN_COPPER_T: 10,
+  FLUID_CHASE_SULFURIC_ACID_T: 11,
+  FLUID_CHASE_LUBRICANT_T: 12,
+  FLUID_CHASE_END_T: 12,
+  SCIENCE_RETURN_1_T: 13,
+  SCIENCE_RETURN_2_T: 14,
+  SIDE_A_TAP_MARGIN_T: 15,
+} as const;
+
+export const MAIN_BUS_LANE_BY_ITEM: Partial<Record<CapytorioItemId, number>> = {
+  iron_plate: SPINE_CORRIDOR_LANES.MAIN_BUS_IRON_T,
+  copper_plate: SPINE_CORRIDOR_LANES.MAIN_BUS_COPPER_T,
+  steel_plate: SPINE_CORRIDOR_LANES.MAIN_BUS_STEEL_T,
+  electronic_circuit: SPINE_CORRIDOR_LANES.MAIN_BUS_CIRCUIT_T,
+};
+
+export const FLUID_CHASE_LANE_BY_FLUID: Readonly<Record<string, number>> = {
+  molten_iron: SPINE_CORRIDOR_LANES.FLUID_CHASE_MOLTEN_IRON_T,
+  molten_copper: SPINE_CORRIDOR_LANES.FLUID_CHASE_MOLTEN_COPPER_T,
+  sulfuric_acid: SPINE_CORRIDOR_LANES.FLUID_CHASE_SULFURIC_ACID_T,
+  lubricant: SPINE_CORRIDOR_LANES.FLUID_CHASE_LUBRICANT_T,
+};
+
+/**
+ * Resolves the cross-axis lane `t` for a Main Bus item on `segment`, scaling gracefully if a
+ * water-locked seed stepped down to a 12-tile corridor. Returns `null` for non-bus items (e.g. Coal/Plastic).
+ */
+export function getMainBusLaneTForItem(
+  segment: SpineSegment,
+  itemId: CapytorioItemId
+): number | null {
+  const base = MAIN_BUS_LANE_BY_ITEM[itemId];
+  if (typeof base !== 'number') return null;
+  if (segment.corridorWidth >= 14) return base;
+  if (segment.corridorWidth >= 12) {
+    // 12-tile graceful step-down: [1 Iron | 2 Copper], gap 3, [4 Steel | 5 Circuit], chase 6..9, return 10
+    if (itemId === 'iron_plate') return 1;
+    if (itemId === 'copper_plate') return 2;
+    if (itemId === 'steel_plate') return 4;
+    if (itemId === 'electronic_circuit') return 5;
+  }
+  return null;
+}
+
+/**
+ * Resolves the cross-axis lane `t` for a Fluid & Molten Metal Chase fluid on `segment`.
+ */
+export function getFluidChaseRangeT(segment: SpineSegment): { startT: number; endT: number } | null {
+  if (segment.corridorWidth >= 14) {
+    return {
+      startT: SPINE_CORRIDOR_LANES.FLUID_CHASE_START_T,
+      endT: SPINE_CORRIDOR_LANES.FLUID_CHASE_END_T,
+    };
+  }
+  if (segment.corridorWidth >= 12) {
+    return { startT: 6, endT: 9 };
+  }
+  return null;
+}
+
+/**
+ * Marks the Reserved Fluid & Molten Metal Chase tiles (`t = 9..12` on 16-tile corridors) into
+ * `targetSet` across `[sStart .. sEnd]` so surface belts hop cleanly underneath via underground
+ * tunnels rather than occupying future Molten Iron / Molten Copper / Acid / Lubricant lanes.
+ */
+export function reserveCorridorFluidChase(
+  segment: SpineSegment,
+  sStart: number,
+  sEnd: number,
+  targetSet: Set<string>
+): void {
+  const range = getFluidChaseRangeT(segment);
+  if (!range) return;
+  const lo = Math.min(sStart, sEnd);
+  const hi = Math.max(sStart, sEnd);
+  for (let s = lo; s <= hi; s++) {
+    for (let t = range.startT; t <= range.endT; t++) {
+      const w = spineLocalToWorld(segment, s, t);
+      targetSet.add(tileKey(w.gx, w.gz));
+    }
+  }
+}
 
 export type SpineSide = 'A' | 'B';
 
@@ -100,6 +213,8 @@ export interface FactorySpinePlan {
   bays: PlacedSpineBay[];
   /** World tiles reserved by all placed bays and their protected outward runways. */
   reservedTiles: Set<string>;
+  /** Optional conditional landfill tiles needed to pave water pockets inside the chosen spine corridor. */
+  landfillTiles?: GridCoord[];
   /** Total estimated weighted corridor belt distance across producer -> consumer edges. */
   totalWeightedProximityScore: number;
   /** Number of bays placed via skew, bend, or relocate fallbacks. */
@@ -125,6 +240,13 @@ export interface InferredLiveBay {
   machines: CapytorioMachine[];
 }
 
+export interface InferredLiveBusLane {
+  itemId: CapytorioItemId;
+  trackT: number;
+  minS: number;
+  maxS: number;
+}
+
 export interface InferredLiveSpine {
   /** Inferred root spine segment if aligned production rows were found (null on blank starter maps). */
   rootSegment: SpineSegment | null;
@@ -136,6 +258,8 @@ export interface InferredLiveSpine {
   liveLabCount: number;
   /** Existing belt tiles carrying surplus intermediates (e.g. gears, circuits) tappable near the corridor. */
   intermediateBeltTaps: Map<CapytorioItemId, GridCoord[]>;
+  /** Detected active Main Bus trunk belts already running along the inferred spine corridor (`t = 1, 2, 5, 6`). */
+  activeBusLanes: Map<CapytorioItemId, InferredLiveBusLane>;
 }
 
 // ---------------------------------------------------------------------------
@@ -336,18 +460,20 @@ export interface SpineAnchorSearchOptions {
   searchCenter: GridCoord;
   /** Optional weighted anchor targets (e.g. Starter Iron & Copper plate outputs). */
   feederTargets?: readonly GridCoord[];
-  /** Width of the central logistics corridor (defaults to `DEFAULT_SPINE_CORRIDOR_WIDTH = 8`). */
+  /** Width of the central logistics corridor (defaults to `DEFAULT_SPINE_CORRIDOR_WIDTH = 16`). */
   corridorWidth?: number;
-  /** Probe length along the spine to evaluate open buildable space (defaults to 48 tiles). */
+  /** Probe length along the spine to evaluate open buildable space (defaults to 40 tiles). */
   probeLengthS?: number;
-  /** Probe outward depth on each side of the corridor (defaults to 22 tiles per side). */
+  /** Probe outward depth on each side of the corridor (defaults to 18 tiles per side). */
   probeSideDepthT?: number;
-  /** Search radius around `searchCenter` (defaults to 56 tiles). */
+  /** Search radius around `searchCenter` (defaults to 84 tiles). */
   searchRadius?: number;
   /** Minimum clearance around raw ore patches for miners (defaults to `DEFAULT_ORE_MINER_BUFFER_TILES`). */
   oreMinerBufferTiles?: number;
   /** Minimum clearance from foreign zones like Coal Power & Starter Mall (defaults to `DEFAULT_MODULE_CLEARANCE_TILES`). */
   foreignZoneBufferTiles?: number;
+  /** Optional conditional landfill paving for water-locked seeds (strongly cost-penalized vs dry land). */
+  landfillOptions?: TutorialLandfillOptions;
 }
 
 export interface SpineAnchorCandidate {
@@ -357,12 +483,15 @@ export interface SpineAnchorCandidate {
   openTilesB: number;
   corridorClearRatio: number;
   feederDist: number;
+  landfillTiles?: GridCoord[];
 }
 
 /**
  * Evaluates all 4 cardinal spine directions equally (ZERO directional bias!) across candidate anchor
  * points around `searchCenter`, choosing the orientation and origin that maximizes open dry dual-sided
  * expansion area while strictly avoiding ore patches (+ miner aprons), water, cliffs, and foreign zones.
+ * When `landfillOptions.enabled` is set, allows paving minimal non-protected water pockets inside the
+ * head corridor at a steep score penalty so dry corridors always win first.
  */
 export function selectOptimalSpineAnchorAndDirection(
   engine: CapytorioFactoryEngine,
@@ -371,12 +500,16 @@ export function selectOptimalSpineAnchorAndDirection(
   options: SpineAnchorSearchOptions
 ): SpineAnchorCandidate | null {
   const corridorWidth = options.corridorWidth ?? DEFAULT_SPINE_CORRIDOR_WIDTH;
-  const probeS = options.probeLengthS ?? 48;
-  const probeT = options.probeSideDepthT ?? 22;
-  const radius = options.searchRadius ?? 56;
+  const probeS = options.probeLengthS ?? 40;
+  const probeT = options.probeSideDepthT ?? 18;
+  const radius = options.searchRadius ?? 84;
   const oreBuffer = options.oreMinerBufferTiles ?? DEFAULT_ORE_MINER_BUFFER_TILES;
   const foreignBuffer = options.foreignZoneBufferTiles ?? DEFAULT_MODULE_CLEARANCE_TILES;
   const feederTargets = options.feederTargets ?? [options.searchCenter];
+  const allowLandfill = Boolean(options.landfillOptions?.enabled);
+  const landfillTileCost = options.landfillOptions?.tileCost ?? 24;
+  const landfillMaxTiles = options.landfillOptions?.maxTiles ?? 48;
+  const protectedWater = options.landfillOptions?.protectedWaterTiles;
 
   const oreZones = zoneMap.zones.filter((z) => z.kind === 'ore_patch');
   const foreignZones = zoneMap.zones.filter(
@@ -393,7 +526,7 @@ export function selectOptimalSpineAnchorAndDirection(
 
   // Flat lazy per-tile bitmask cache so terrain/ore/zone probes execute at most once per world tile
   // across all 4 cardinal orientations and candidate origins (>20x faster with identical zero-bias math).
-  const maxExtent = radius + probeS + probeT + corridorWidth + 8;
+  const maxExtent = radius + probeS + probeT + corridorWidth + 16;
   const minGx = options.searchCenter.gx - maxExtent;
   const minGz = options.searchCenter.gz - maxExtent;
   const span = maxExtent * 2 + 1;
@@ -404,6 +537,7 @@ export function selectOptimalSpineAnchorAndDirection(
   const FLAG_ORE_CLEAR_FULL = 8;
   const FLAG_FOREIGN_FULL = 16;
   const FLAG_FOREIGN_6 = 32;
+  const FLAG_WATER_FILLABLE = 64;
   const hasForeign = foreignZones.length > 0;
   const headOreBuf = Math.max(4, oreBuffer - 2);
   const headForeignBuf = Math.min(foreignBuffer, 8);
@@ -418,12 +552,19 @@ export function selectOptimalSpineAnchorAndDirection(
     if (f !== 0) return f;
 
     f = FLAG_COMPUTED;
-    if (
-      !isLandingPadApron(gx, gz) &&
-      !reserved.has(tileKey(gx, gz)) &&
-      engine.canFootprintFit(gx, gz, 1, 1, undefined, false, false)
-    ) {
+    const key = tileKey(gx, gz);
+    const blockedHere = isLandingPadApron(gx, gz) || reserved.has(key);
+    if (!blockedHere && engine.canFootprintFit(gx, gz, 1, 1, undefined, false, false)) {
       f |= FLAG_DRY_1X1;
+    } else if (
+      allowLandfill &&
+      !blockedHere &&
+      !(protectedWater && protectedWater.has(key)) &&
+      !isSolidOreTile(gx, gz) &&
+      isWaterTile(gx, gz) &&
+      engine.canFootprintFit(gx, gz, 1, 1, undefined, true, false)
+    ) {
+      f |= FLAG_WATER_FILLABLE;
     }
 
     const res = sampleCapytorioBaseResource(gx, gz);
@@ -454,7 +595,8 @@ export function selectOptimalSpineAnchorAndDirection(
     return f;
   };
 
-  const tcStep = Math.max(2, Math.floor(corridorWidth / 2));
+  const tcStep = Math.max(2, Math.floor(corridorWidth / 4));
+  const passableMask = allowLandfill ? FLAG_DRY_1X1 | FLAG_WATER_FILLABLE : FLAG_DRY_1X1;
 
   // Evaluate all 4 cardinal directions with zero compass preference
   for (let d = 0 as CapytorioDirection; d < 4; d = (d + 1) as CapytorioDirection) {
@@ -471,29 +613,30 @@ export function selectOptimalSpineAnchorAndDirection(
         const originGx = options.searchCenter.gx + dx;
         const originGz = options.searchCenter.gz + dz;
 
-        // Fast 4-point head corridor pre-rejection via cached tile flags
+        // Fast 3-point head corridor pre-rejection via cached tile flags
         const h0 = getTileFlags(originGx, originGz);
-        if ((h0 & (FLAG_DRY_1X1 | FLAG_ORE_CLEAR_4)) !== (FLAG_DRY_1X1 | FLAG_ORE_CLEAR_4)) {
+        if ((h0 & passableMask) === 0 || (h0 & FLAG_ORE_CLEAR_4) === 0) {
           continue;
         }
         const h1 = getTileFlags(
           originGx + 15 * sdx + (corridorWidth - 1) * tdx,
           originGz + 15 * sdz + (corridorWidth - 1) * tdz
         );
-        if ((h1 & (FLAG_DRY_1X1 | FLAG_ORE_CLEAR_4)) !== (FLAG_DRY_1X1 | FLAG_ORE_CLEAR_4)) {
+        if ((h1 & passableMask) === 0 || (h1 & FLAG_ORE_CLEAR_4) === 0) {
           continue;
         }
         const h2 = getTileFlags(
           originGx + 8 * sdx + corrMidT * tdx,
           originGz + 8 * sdz + corrMidT * tdz
         );
-        if ((h2 & (FLAG_DRY_1X1 | FLAG_ORE_CLEAR_4)) !== (FLAG_DRY_1X1 | FLAG_ORE_CLEAR_4)) {
+        if ((h2 & passableMask) === 0 || (h2 & FLAG_ORE_CLEAR_4) === 0) {
           continue;
         }
 
         // Probe corridor continuity + Side A & Side B open dry buildable area (ore-buffer safe!)
         let corrSamples = 0;
         let corrOk = 0;
+        let corrFillSamples = 0;
         let openTilesA = 0;
         let openTilesB = 0;
         let oreViolations = 0;
@@ -506,8 +649,13 @@ export function selectOptimalSpineAnchorAndDirection(
           for (let tc = 0; tc < corridorWidth; tc += tcStep) {
             corrSamples++;
             const f = getTileFlags(baseGx + tc * tdx, baseGz + tc * tdz);
-            if ((f & (FLAG_DRY_1X1 | FLAG_ORE_CLEAR_4)) === (FLAG_DRY_1X1 | FLAG_ORE_CLEAR_4)) {
-              corrOk++;
+            if ((f & FLAG_ORE_CLEAR_4) !== 0) {
+              if ((f & FLAG_DRY_1X1) !== 0) {
+                corrOk++;
+              } else if (allowLandfill && (f & FLAG_WATER_FILLABLE) !== 0) {
+                corrOk += 0.85;
+                corrFillSamples++;
+              }
             }
           }
 
@@ -541,6 +689,18 @@ export function selectOptimalSpineAnchorAndDirection(
         const corridorClearRatio = corrSamples > 0 ? corrOk / corrSamples : 0;
         if (corridorClearRatio < 0.72) continue;
 
+        // Gentle Foundry Melting Head Reserve bonus (`s in [-12 .. -4]` behind the spine head)
+        // so late-game 5x5 Foundries have open land to pump Molten Iron & Molten Copper into t=9..10.
+        let headFoundryBonus = 0;
+        for (const hs of [-12, -6]) {
+          for (const ht of [2, corrMidT, corridorWidth - 3]) {
+            const fh = getTileFlags(originGx + hs * sdx + ht * tdx, originGz + hs * sdz + ht * tdz);
+            if ((fh & (FLAG_DRY_1X1 | FLAG_ORE_CLEAR_4)) === (FLAG_DRY_1X1 | FLAG_ORE_CLEAR_4)) {
+              headFoundryBonus += 18;
+            }
+          }
+        }
+
         let feederDist = 0;
         const headGx = originGx + corrMidT * tdx;
         const headGz = originGz + corrMidT * tdz;
@@ -549,22 +709,25 @@ export function selectOptimalSpineAnchorAndDirection(
         }
         feederDist /= Math.max(1, feederTargets.length);
 
-        // Reward balanced dual-sided open space + corridor clarity + reasonable proximity to Starter smelters
+        // Reward balanced dual-sided open space + corridor clarity + Foundry head room + reasonable proximity
         // Zero compass bias: all 4 `d` values use identical scoring math!
         const dualSideBalance = Math.min(openTilesA, openTilesB) * 0.45;
         const totalOpen = openTilesA + openTilesB;
-        const score =
+        const prelimScore =
           totalOpen * 1.0 +
           dualSideBalance +
-          corridorClearRatio * 600 -
+          corridorClearRatio * 600 +
+          headFoundryBonus -
           oreViolations * 14 -
+          corrFillSamples * landfillTileCost -
           feederDist * 5.5;
 
-        if (best && score <= best.score) continue;
+        if (best && prelimScore <= best.score) continue;
 
         // Exact verification of head corridor rectangle `[0..15, 0..corridorWidth-1]` ONLY when score improves
         const seg = createSpineSegment('spine_root', originGx, originGz, d, corridorWidth, 'root');
         const headCorr = spineLocalRectToWorld(seg, 0, 15, 0, corridorWidth - 1);
+        let headLandfillTiles: GridCoord[] | undefined;
         if (
           !isRectCompletelyDryAndFree(
             engine,
@@ -576,16 +739,58 @@ export function selectOptimalSpineAnchorAndDirection(
             headForeignBuf
           )
         ) {
-          continue;
+          if (!allowLandfill) continue;
+          // Verify headCorr is ore/foreign/cliff clear and only contains <= landfillMaxTiles fillable water tiles
+          if (
+            !isRectClearOfOrePatches(headCorr, oreZones, headOreBuf) ||
+            computeMinZoneClearance(headCorr, foreignZones) < headForeignBuf
+          ) {
+            continue;
+          }
+          const neededFill: GridCoord[] = [];
+          let validWithFill = true;
+          for (let hz = headCorr.gz; hz < headCorr.gz + headCorr.height && validWithFill; hz++) {
+            for (let hx = headCorr.gx; hx < headCorr.gx + headCorr.width; hx++) {
+              const hk = tileKey(hx, hz);
+              if (isLandingPadApron(hx, hz) || reserved.has(hk) || isSolidOreTile(hx, hz)) {
+                validWithFill = false;
+                break;
+              }
+              if (engine.canFootprintFit(hx, hz, 1, 1, undefined, false, false)) continue;
+              if (
+                !(protectedWater && protectedWater.has(hk)) &&
+                isWaterTile(hx, hz) &&
+                engine.canFootprintFit(hx, hz, 1, 1, undefined, true, false)
+              ) {
+                neededFill.push({ gx: hx, gz: hz });
+                if (neededFill.length > landfillMaxTiles) {
+                  validWithFill = false;
+                  break;
+                }
+              } else {
+                validWithFill = false;
+                break;
+              }
+            }
+          }
+          if (!validWithFill) continue;
+          if (neededFill.length > 0) headLandfillTiles = neededFill;
         }
+
+        const finalScore =
+          prelimScore - (headLandfillTiles ? headLandfillTiles.length * landfillTileCost : 0);
+        if (best && finalScore <= best.score) continue;
 
         best = {
           segment: seg,
-          score,
+          score: finalScore,
           openTilesA,
           openTilesB,
           corridorClearRatio,
           feederDist,
+          ...(headLandfillTiles && headLandfillTiles.length > 0
+            ? { landfillTiles: headLandfillTiles }
+            : {}),
         };
       }
     }
@@ -965,18 +1170,15 @@ export function planDualSidedSpineLayout(
     // Compute weighted ideal along-spine coordinate `targetIdealS` from already-placed consumers/producers
     let weightedS = 0;
     let totalW = 0;
-    let preferredSide: SpineSide | null = null;
+    const isSciencePackBay = bay.outputItems.some((it) => it.endsWith('_science_pack'));
+    let preferredSide: SpineSide | null =
+      bay.archetype === 'lab_array' || isSciencePackBay ? 'A' : null;
     for (let j = 0; j < neighbors.length; j++) {
       const nb = placedById.get(neighbors[j].otherBayId);
       if (!nb) continue;
       const nbCenterS = nb.startS + nb.spanS * 0.5;
       weightedS += nbCenterS * neighbors[j].weight;
       totalW += neighbors[j].weight;
-      // Science packs stay neatly stacked on Side A with Labs; shared intermediate feeders naturally prefer
-      // directly across the corridor (Side B) when Side A is already occupied at `targetIdealS`!
-      if (bay.outputItems.some((it) => it.endsWith('_science_pack'))) {
-        preferredSide = 'A';
-      }
     }
     const targetIdealS = totalW > 0 ? weightedS / totalW : 0;
 
@@ -995,11 +1197,16 @@ export function planDualSidedSpineLayout(
       side: SpineSide;
       hit: { instance: InstantiatedTutorialStamp; startS: number; skewOutwardTiles: number; cost: number };
     } | null => {
+      // On >=12-tile Main Bus corridors, Labs & Science pack bays belong on Side A (right beside the
+      // Science Return tracks t=13..14) while intermediate bays (Gears, Circuits, Belts/Inserters, Steel)
+      // belong on Side B (right beside the Main Bus t=1..6)!
+      const effectivePreferredSide: SpineSide | null =
+        preferredSide ?? (seg.corridorWidth >= 12 ? 'B' : null);
       const sidesToTry: SpineSide[] =
         bay.archetype === 'lab_array'
           ? ['A']
-          : preferredSide === 'A'
-            ? ['A', 'B']
+          : effectivePreferredSide === 'B'
+            ? ['B', 'A']
             : ['A', 'B'];
 
       let bestLocal: {
@@ -1025,10 +1232,12 @@ export function planDualSidedSpineLayout(
           options
         );
         if (!hit) continue;
-        // Slight preference for keeping Science Packs on Side A and putting feeders across on Side B
-        // when Side B yields shorter distance to the consumer!
         const sideBias =
-          preferredSide && side !== preferredSide ? 6 : 0;
+          effectivePreferredSide && side !== effectivePreferredSide
+            ? isSciencePackBay
+              ? 40
+              : 24
+            : 0;
         const adjustedCost = hit.cost + sideBias;
         if (!bestLocal || adjustedCost < bestLocal.adjustedCost) {
           bestLocal = { seg, side, hit, adjustedCost };
@@ -1286,7 +1495,7 @@ export function inferLiveSpineFromEngine(engine: CapytorioFactoryEngine): Inferr
         for (let j = 0; j < list.length; j++) {
           if (visited[j]) continue;
           const other = list[j];
-          if (Math.abs(cur.gx - other.gx) <= 6 && Math.abs(cur.gz - other.gz) <= 8) {
+          if (Math.abs(cur.gx - other.gx) <= 8 && Math.abs(cur.gz - other.gz) <= 8) {
             visited[j] = 1;
             queue.push(j);
           }
@@ -1313,18 +1522,32 @@ export function inferLiveSpineFromEngine(engine: CapytorioFactoryEngine): Inferr
         height: maxZ - minZ + 1,
       };
 
-      // Infer dominant expansion axis from belts within/bordering the bay (accurate even for 2x2 bays where width < height),
-      // falling back to bounding-box aspect ratio when no belts exist yet.
+      // Infer dominant expansion axis from belts STRICTLY INSIDE the bay first (so perpendicular
+      // Main Bus trunks 1..2 tiles outside the bay head never flip a compact 2-column bay's axis!),
+      // falling back to a 1-tile border scan only for single-row bays (e.g. Lab arrays) with zero
+      // interior belts, and finally to bounding-box aspect ratio.
       let horizBelts = 0;
       let vertBelts = 0;
       const beltDirCounts = [0, 0, 0, 0];
-      for (let gz = bounds.gz - 2; gz <= bounds.gz + bounds.height + 1; gz++) {
-        for (let gx = bounds.gx - 2; gx <= bounds.gx + bounds.width + 1; gx++) {
+      for (let gz = bounds.gz; gz < bounds.gz + bounds.height; gz++) {
+        for (let gx = bounds.gx; gx < bounds.gx + bounds.width; gx++) {
           const bm = engine.getMachineAt(gx, gz);
           if (bm && (bm.type === 'belt' || bm.type === 'tunnel')) {
             beltDirCounts[bm.dir]++;
             if (bm.dir === 1 || bm.dir === 3) horizBelts++;
             else vertBelts++;
+          }
+        }
+      }
+      if (horizBelts === 0 && vertBelts === 0) {
+        for (let gz = bounds.gz - 2; gz <= bounds.gz + bounds.height + 1; gz++) {
+          for (let gx = bounds.gx - 2; gx <= bounds.gx + bounds.width + 1; gx++) {
+            const bm = engine.getMachineAt(gx, gz);
+            if (bm && (bm.type === 'belt' || bm.type === 'tunnel')) {
+              beltDirCounts[bm.dir]++;
+              if (bm.dir === 1 || bm.dir === 3) horizBelts++;
+              else vertBelts++;
+            }
           }
         }
       }
@@ -1365,10 +1588,14 @@ export function inferLiveSpineFromEngine(engine: CapytorioFactoryEngine): Inferr
     }
   }
 
-  // Infer shared spine alignment when >= 2 bays share a flush corridor-facing head edge!
-  // Evaluate all 4 candidate expansion sides (East minX, West maxX, South minZ, North maxZ) symmetrically.
+  // Infer shared spine alignment when >= 2 real production bays (excluding 1-machine Starter Mall cells!)
+  // share a flush corridor-facing head edge! Evaluate all 4 cardinal expansion sides symmetrically.
+  const spineEligibleBays = bays.filter((b) => b.recipeId === 'lab' || b.machineCount >= 2);
+  const hasRealSpineAnchor = spineEligibleBays.some(
+    (b) => b.recipeId === 'lab' || b.machineCount >= 4
+  );
   let rootSegment: SpineSegment | null = null;
-  if (bays.length >= 2) {
+  if (spineEligibleBays.length >= 2 && hasRealSpineAnchor) {
     type FlushCandidate = {
       expandDir: CapytorioDirection;
       headVal: number;
@@ -1396,8 +1623,8 @@ export function inferLiveSpineFromEngine(engine: CapytorioFactoryEngine): Inferr
       map.set(matchedKey, arr);
     };
 
-    for (let i = 0; i < bays.length; i++) {
-      const b = bays[i];
+    for (let i = 0; i < spineEligibleBays.length; i++) {
+      const b = spineEligibleBays[i];
       if (b.expandDir === 1 || b.expandDir === 3) {
         addToBucket(1, b.bounds.gx, b);
         addToBucket(3, b.bounds.gx + b.bounds.width - 1, b);
@@ -1409,45 +1636,362 @@ export function inferLiveSpineFromEngine(engine: CapytorioFactoryEngine): Inferr
 
     let bestCand: FlushCandidate | null = null;
     for (let dir = 0 as CapytorioDirection; dir < 4; dir = (dir + 1) as CapytorioDirection) {
-      for (const [headVal, members] of bucketsByDir[dir].entries()) {
-        if (members.length < 2) continue;
-        let dirMatchBonus = 0;
-        let openSum = 0;
-        for (let i = 0; i < members.length; i++) {
-          const m = members[i];
-          if (m.expandDir === dir) dirMatchBonus += m.recipeId === 'lab' ? 60 : 20;
-          openSum += computeOpenTailTiles(engine, m.bounds, dir, oreZones);
+      const oppOfDir = ((dir + 2) & 3) as CapytorioDirection;
+      const isVert = dir === 1 || dir === 3;
+      for (const [headVal, rawMembers] of bucketsByDir[dir].entries()) {
+        // Split rawMembers into contiguous along-spine sub-clusters (gap <= 32 tiles)
+        // so distant foreign/Starter rows 50+ tiles away never contaminate the Science Spine!
+        const sorted = [...rawMembers].sort((a, b) =>
+          isVert ? a.bounds.gz - b.bounds.gz : a.bounds.gx - b.bounds.gx
+        );
+        const subClusters: InferredLiveBay[][] = [];
+        for (let si = 0; si < sorted.length; si++) {
+          const item = sorted[si];
+          const prevCluster = subClusters[subClusters.length - 1];
+          if (!prevCluster) {
+            subClusters.push([item]);
+            continue;
+          }
+          const prevEnd = Math.max(
+            ...prevCluster.map((p) => (isVert ? p.bounds.gz + p.bounds.height : p.bounds.gx + p.bounds.width))
+          );
+          const curStart = isVert ? item.bounds.gz : item.bounds.gx;
+          if (curStart - prevEnd <= 32) {
+            prevCluster.push(item);
+          } else {
+            subClusters.push([item]);
+          }
         }
-        const score = members.length * 100 + dirMatchBonus + openSum;
-        if (!bestCand || score > bestCand.score) {
-          bestCand = { expandDir: dir, headVal, members, score };
+
+        for (let ci = 0; ci < subClusters.length; ci++) {
+          const members = subClusters[ci];
+          const hasLab = members.some((m) => m.recipeId === 'lab');
+          // Allow single Lab bay if there are opposite-side bays across the corridor, otherwise require >= 2 bays
+          if (members.length < 2 && !hasLab) continue;
+          let dirMatchBonus = 0;
+          let openSum = 0;
+          for (let i = 0; i < members.length; i++) {
+            const m = members[i];
+            if (m.recipeId === 'lab') {
+              // Lab input belts ALWAYS flow outward along m.expandDir — strongly lock spine orientation to Lab head!
+              if (m.expandDir === dir) dirMatchBonus += 600;
+              else if (m.expandDir === oppOfDir) dirMatchBonus -= 600;
+            } else if (m.expandDir === dir) {
+              dirMatchBonus += 30;
+            }
+            openSum += computeOpenTailTiles(engine, m.bounds, dir, oreZones);
+          }
+          const score = members.length * 100 + dirMatchBonus + openSum;
+          if (!bestCand || score > bestCand.score) {
+            bestCand = { expandDir: dir, headVal, members, score };
+          }
         }
       }
     }
 
     if (bestCand) {
-      const { expandDir, headVal, members } = bestCand;
-      const cw = DEFAULT_SPINE_CORRIDOR_WIDTH;
-      if (expandDir === 1 || expandDir === 3) {
-        // Vertical spine: Side A expands East (spineDir=2) or West (spineDir=0)
-        const expandsEast = expandDir === 1;
-        const minZ = Math.min(...members.map((m) => m.bounds.gz));
-        const maxZ = Math.max(...members.map((m) => m.bounds.gz + m.bounds.height));
-        const spineDir: CapytorioDirection = expandsEast ? 2 : 0;
-        const originGx = expandsEast ? headVal - cw : headVal + cw;
-        const originGz = expandsEast ? minZ : maxZ - 1;
-        rootSegment = createSpineSegment('inferred_live_spine', originGx, originGz, spineDir, cw, 'root');
-        rootSegment.nextSA = maxZ - minZ + DEFAULT_INTRA_SPINE_BAY_GAP;
-      } else {
-        // Horizontal spine: Side A expands South (spineDir=3) or North (spineDir=1)
-        const expandsSouth = expandDir === 2;
-        const minX = Math.min(...members.map((m) => m.bounds.gx));
-        const maxX = Math.max(...members.map((m) => m.bounds.gx + m.bounds.width));
-        const spineDir: CapytorioDirection = expandsSouth ? 3 : 1;
-        const originGx = expandsSouth ? maxX - 1 : minX;
-        const originGz = expandsSouth ? headVal - cw : headVal + cw;
-        rootSegment = createSpineSegment('inferred_live_spine', originGx, originGz, spineDir, cw, 'root');
-        rootSegment.nextSA = maxX - minX + DEFAULT_INTRA_SPINE_BAY_GAP;
+      let { expandDir, headVal, members } = bestCand;
+      let oppositeDir = ((expandDir + 2) & 3) as CapytorioDirection;
+      let memberSet = new Set<InferredLiveBay>(members);
+
+      // Prefer the Lab bay's exact corridor-facing head coordinate (Labs sit flush at lx=0, whereas
+      // dual-row assemblers can sit 1 tile deeper behind their lx=0 feed belts).
+      const resolveExactHead = (dir: CapytorioDirection, baysList: readonly InferredLiveBay[], fallback: number): number => {
+        const labM = baysList.find((m) => m.recipeId === 'lab');
+        if (!labM) return fallback;
+        return dir === 1
+          ? labM.bounds.gx
+          : dir === 3
+            ? labM.bounds.gx + labM.bounds.width - 1
+            : dir === 2
+              ? labM.bounds.gz
+              : labM.bounds.gz + labM.bounds.height - 1;
+      };
+      const exactHeadVal = resolveExactHead(expandDir, members, headVal);
+
+      // Compute along-spine span of `members` to filter opposite-side bays to the same spine cluster (within 32 tiles)
+      const isVerticalSpine = expandDir === 1 || expandDir === 3;
+      const memberAxisMin = Math.min(...members.map((m) => (isVerticalSpine ? m.bounds.gz : m.bounds.gx)));
+      const memberAxisMax = Math.max(
+        ...members.map((m) => (isVerticalSpine ? m.bounds.gz + m.bounds.height : m.bounds.gx + m.bounds.width))
+      );
+
+      // Detect opposite-side (Side B) bays across the corridor to infer exact live corridor width
+      // and reconstruct BOTH `nextSA` and `nextSB`!
+      let inferredCw = DEFAULT_SPINE_CORRIDOR_WIDTH;
+      let oppositeBays: InferredLiveBay[] = [];
+      const oppGapCounts = new Map<number, InferredLiveBay[]>();
+
+      for (let i = 0; i < spineEligibleBays.length; i++) {
+        const b = spineEligibleBays[i];
+        if (memberSet.has(b)) continue;
+
+        // Must be within 32 tiles along the spine axis of `members`
+        const bMin = isVerticalSpine ? b.bounds.gz : b.bounds.gx;
+        const bMax = isVerticalSpine ? b.bounds.gz + b.bounds.height : b.bounds.gx + b.bounds.width;
+        if (bMax < memberAxisMin - 32 || bMin > memberAxisMax + 32) continue;
+
+        // Compute candidate corridor gap between Side A head (`exactHeadVal`) and Side B corridor-facing edge
+        let gap: number;
+        if (expandDir === 1) {
+          gap = exactHeadVal - (b.bounds.gx + b.bounds.width);
+        } else if (expandDir === 3) {
+          gap = b.bounds.gx - exactHeadVal - 1;
+        } else if (expandDir === 2) {
+          gap = exactHeadVal - (b.bounds.gz + b.bounds.height);
+        } else {
+          gap = b.bounds.gz - exactHeadVal - 1;
+        }
+
+        if (gap >= 6 && gap <= 20) {
+          // Snap within +/-2 tiles to standard corridor widths (16, 12, 8) since Side B assemblers
+          // often sit 1-2 tiles behind their lx=0 corridor-edge belts/inserters!
+          let snappedGap = gap;
+          if (Math.abs(gap - DEFAULT_SPINE_CORRIDOR_WIDTH) <= 2) {
+            snappedGap = DEFAULT_SPINE_CORRIDOR_WIDTH;
+          } else if (Math.abs(gap - 12) <= 1) {
+            snappedGap = 12;
+          } else if (Math.abs(gap - 8) <= 1) {
+            snappedGap = 8;
+          }
+          let matchedGap = snappedGap;
+          for (const gKey of oppGapCounts.keys()) {
+            if (Math.abs(gKey - snappedGap) <= 2) {
+              matchedGap = gKey;
+              break;
+            }
+          }
+          const arr = oppGapCounts.get(matchedGap) ?? [];
+          arr.push(b);
+          oppGapCounts.set(matchedGap, arr);
+        }
+      }
+
+      // Choose the best opposite-side cluster (prefer bays facing `oppositeDir` and standard widths)
+      let bestOppGap = -1;
+      let bestOppScore = -1;
+      for (const [gKey, oppMembers] of oppGapCounts.entries()) {
+        let sc = oppMembers.length * 100;
+        for (let i = 0; i < oppMembers.length; i++) {
+          if (oppMembers[i].expandDir === oppositeDir) sc += 30;
+          if (oppMembers[i].recipeId === 'lab') sc += 80;
+        }
+        if (gKey === DEFAULT_SPINE_CORRIDOR_WIDTH) sc += 40;
+        else if (gKey === 12 || gKey === 8) sc += 20;
+        if (sc > bestOppScore) {
+          bestOppScore = sc;
+          bestOppGap = gKey;
+        }
+      }
+      if (bestOppGap >= 6) {
+        inferredCw = bestOppGap;
+        const chosenOpp = oppGapCounts.get(bestOppGap) ?? [];
+        for (let i = 0; i < chosenOpp.length; i++) oppositeBays.push(chosenOpp[i]);
+      }
+
+      // Require >= 2 total spine bays (either >= 2 on Side A or 1 Lab on Side A + >= 1 bay on Side B)
+      if (members.length + oppositeBays.length >= 2) {
+        // Canonical orientation check: if Side B has the Labs (and Side A does not), swap Side A <-> Side B
+        // so Labs ALWAYS anchor Side A with the true original `spineDir`!
+        const membersHasLab = members.some((m) => m.recipeId === 'lab');
+        const oppHasLab = oppositeBays.some((m) => m.recipeId === 'lab');
+        if (!membersHasLab && oppHasLab) {
+          const tmpMembers = members;
+          members = oppositeBays;
+          oppositeBays = tmpMembers;
+          expandDir = oppositeDir;
+          oppositeDir = ((expandDir + 2) & 3) as CapytorioDirection;
+          memberSet = new Set<InferredLiveBay>(members);
+        }
+
+        const buildSegmentForSides = (
+          sideADirVal: CapytorioDirection,
+          sideABays: readonly InferredLiveBay[],
+          sideBBays: readonly InferredLiveBay[]
+        ): SpineSegment => {
+          const vert = sideADirVal === 1 || sideADirVal === 3;
+          const pos = sideADirVal === 1 || sideADirVal === 2;
+          const headCoordinate = resolveExactHead(
+            sideADirVal,
+            sideABays,
+            sideADirVal === 1
+              ? Math.min(...sideABays.map((m) => m.bounds.gx))
+              : sideADirVal === 3
+                ? Math.max(...sideABays.map((m) => m.bounds.gx + m.bounds.width - 1))
+                : sideADirVal === 2
+                  ? Math.min(...sideABays.map((m) => m.bounds.gz))
+                  : Math.max(...sideABays.map((m) => m.bounds.gz + m.bounds.height - 1))
+          );
+          const allBays = [...sideABays, ...sideBBays];
+          if (vert) {
+            const minZ = Math.min(...allBays.map((m) => m.bounds.gz));
+            const maxZ = Math.max(...allBays.map((m) => m.bounds.gz + m.bounds.height));
+            const spineDir: CapytorioDirection = pos ? 2 : 0;
+            const originGx = pos ? headCoordinate - inferredCw : headCoordinate + inferredCw;
+            const originGz = pos ? minZ : maxZ - 1;
+            const seg = createSpineSegment(
+              'inferred_live_spine',
+              originGx,
+              originGz,
+              spineDir,
+              inferredCw,
+              'root'
+            );
+            const maxSA = Math.max(
+              ...sideABays.map((m) =>
+                pos ? m.bounds.gz + m.bounds.height - originGz : originGz - m.bounds.gz + 1
+              )
+            );
+            seg.nextSA = Math.max(0, maxSA + DEFAULT_INTRA_SPINE_BAY_GAP);
+            if (sideBBays.length > 0) {
+              const maxSB = Math.max(
+                ...sideBBays.map((m) =>
+                  pos ? m.bounds.gz + m.bounds.height - originGz : originGz - m.bounds.gz + 1
+                )
+              );
+              seg.nextSB = Math.max(0, maxSB + DEFAULT_INTRA_SPINE_BAY_GAP);
+            }
+            return seg;
+          } else {
+            const minX = Math.min(...allBays.map((m) => m.bounds.gx));
+            const maxX = Math.max(...allBays.map((m) => m.bounds.gx + m.bounds.width));
+            const spineDir: CapytorioDirection = pos ? 3 : 1;
+            const originGx = pos ? maxX - 1 : minX;
+            const originGz = pos ? headCoordinate - inferredCw : headCoordinate + inferredCw;
+            const seg = createSpineSegment(
+              'inferred_live_spine',
+              originGx,
+              originGz,
+              spineDir,
+              inferredCw,
+              'root'
+            );
+            const maxSA = Math.max(
+              ...sideABays.map((m) =>
+                pos ? originGx - m.bounds.gx + 1 : m.bounds.gx + m.bounds.width - originGx
+              )
+            );
+            seg.nextSA = Math.max(0, maxSA + DEFAULT_INTRA_SPINE_BAY_GAP);
+            if (sideBBays.length > 0) {
+              const maxSB = Math.max(
+                ...sideBBays.map((m) =>
+                  pos ? originGx - m.bounds.gx + 1 : m.bounds.gx + m.bounds.width - originGx
+                )
+              );
+              seg.nextSB = Math.max(0, maxSB + DEFAULT_INTRA_SPINE_BAY_GAP);
+            }
+            return seg;
+          }
+        };
+
+        rootSegment = buildSegmentForSides(expandDir, members, oppositeBays);
+
+        // Verify live Main Bus belt direction: if `oppositeBays` exist and the mirrored Side B -> Side A
+        // frame finds live Main Bus belts flowing along `spineDir` while the current frame finds none,
+        // flip to the Main Bus canonical orientation!
+        if (oppositeBays.length > 0 && inferredCw >= 12) {
+          const countLiveBusHits = (seg: SpineSegment): number => {
+            let hits = 0;
+            const scanMax = Math.max(seg.nextSA, seg.nextSB) + 12;
+            for (const item of ['iron_plate', 'copper_plate'] as const) {
+              const lt = getMainBusLaneTForItem(seg, item);
+              if (lt === null) continue;
+              for (let s = -4; s <= scanMax; s++) {
+                const w = spineLocalToWorld(seg, s, lt);
+                const m = engine.getMachineAt(w.gx, w.gz);
+                if (m && (m.type === 'belt' || m.type === 'tunnel' || m.type === 'splitter') && m.dir === seg.spineDir) {
+                  hits++;
+                }
+              }
+            }
+            return hits;
+          };
+          const flippedSeg = buildSegmentForSides(oppositeDir, oppositeBays, members);
+          if (countLiveBusHits(flippedSeg) > countLiveBusHits(rootSegment) + 4) {
+            rootSegment = flippedSeg;
+          }
+        }
+      }
+    }
+  }
+
+  // Scan live Main Bus trunks on the inferred spine so subsequent stages (Green, Military, Blue, ...)
+  // extend and tap existing Iron/Copper/Steel/Circuit bus lanes instead of running duplicate lines!
+  // Detect active Main Bus trunk spans on >=12-tile corridors (`t = 1, 2, 5, 6`) using contiguous
+  // pure runs (allowing gaps <= 6 for underground belt crossings) so unrelated distant belts past
+  // the bus end never invalidate a live Main Bus lane.
+  const activeBusLanes = new Map<CapytorioItemId, InferredLiveBusLane>();
+  if (rootSegment && rootSegment.corridorWidth >= 12) {
+    const busItems: readonly CapytorioItemId[] = [
+      'iron_plate',
+      'copper_plate',
+      'steel_plate',
+      'electronic_circuit',
+    ];
+    const scanMaxS = Math.max(rootSegment.nextSA, rootSegment.nextSB) + 24;
+    for (let bi = 0; bi < busItems.length; bi++) {
+      const itemId = busItems[bi];
+      const laneT = getMainBusLaneTForItem(rootSegment, itemId);
+      if (laneT === null) continue;
+
+      let bestMinS = Infinity;
+      let bestMaxS = -Infinity;
+      let bestCount = 0;
+
+      let runMinS = Infinity;
+      let runMaxS = -Infinity;
+      let runCount = 0;
+
+      const flushRun = (): void => {
+        if (runCount >= 3 && runCount > bestCount) {
+          bestCount = runCount;
+          bestMinS = runMinS;
+          bestMaxS = runMaxS;
+        }
+        runMinS = Infinity;
+        runMaxS = -Infinity;
+        runCount = 0;
+      };
+
+      for (let s = -4; s <= scanMaxS; s++) {
+        const w = spineLocalToWorld(rootSegment, s, laneT);
+        const m = engine.getMachineAt(w.gx, w.gz);
+        if (
+          !m ||
+          (m.type !== 'belt' && m.type !== 'tunnel' && m.type !== 'splitter') ||
+          m.dir !== rootSegment.spineDir
+        ) {
+          if (runCount > 0 && s - runMaxS > 6) {
+            flushRun();
+          }
+          continue;
+        }
+        let hasForeignItem = false;
+        for (let k = 0; k < m.beltItems.length; k++) {
+          if (m.beltItems[k].item !== itemId) {
+            hasForeignItem = true;
+            break;
+          }
+        }
+        if (hasForeignItem) {
+          flushRun();
+          continue;
+        }
+        if (runCount === 0) {
+          runMinS = s;
+        }
+        runMaxS = s;
+        runCount++;
+      }
+      flushRun();
+
+      if (bestCount >= 3 && Number.isFinite(bestMinS) && Number.isFinite(bestMaxS)) {
+        activeBusLanes.set(itemId, {
+          itemId,
+          trackT: laneT,
+          minS: bestMinS,
+          maxS: bestMaxS,
+        });
       }
     }
   }
@@ -1458,12 +2002,14 @@ export function inferLiveSpineFromEngine(engine: CapytorioFactoryEngine): Inferr
     adoptedMachineCounts,
     liveLabCount,
     intermediateBeltTaps,
+    activeBusLanes,
   };
 }
 
 /**
  * Convenience helper to run `detectLiveFactoryZones` + `inferLiveSpineFromEngine` + `selectOptimalSpineAnchorAndDirection`
- * in one deterministic call.
+ * in one deterministic call. Tries dry `corridorWidth` first, then conditional `landfill` (when unlocked &
+ * preserving active offshore pump water aprons), then graceful width step-downs (`12` -> `8`) on water-locked seeds.
  */
 export function resolveOrSelectRootSpineSegment(
   engine: CapytorioFactoryEngine,
@@ -1474,25 +2020,79 @@ export function resolveOrSelectRootSpineSegment(
   inferred: InferredLiveSpine;
   zoneMap: FactoryZoneMap;
   rootSegment: SpineSegment | null;
+  landfillTiles?: GridCoord[];
 } {
   const zoneMap = detectLiveFactoryZones(engine);
   const inferred = inferLiveSpineFromEngine(engine);
   if (inferred.rootSegment) {
     return { inferred, zoneMap, rootSegment: inferred.rootSegment };
   }
-  const cand = selectOptimalSpineAnchorAndDirection(
-    engine,
-    zoneMap,
-    zoneMap.hardReservedRunways,
-    {
-      searchCenter,
-      feederTargets,
-      corridorWidth,
+
+  const landfillUnlocked = canUseTutorialLandfill(engine, 'landfill');
+  const protectedWater = landfillUnlocked ? collectProtectedShorelineWaterTiles(engine, 3) : undefined;
+  const makeLandfillOpts = (): TutorialLandfillOptions | undefined =>
+    landfillUnlocked
+      ? {
+          enabled: true,
+          tileId: 'landfill',
+          protectedWaterTiles: protectedWater,
+          tileCost: 24,
+          maxTiles: 48,
+        }
+      : undefined;
+
+  // Ordered width ladder: requested (16) -> 12 -> 8, trying pure dry land before conditional landfill at each tier.
+  const widthsToTry: number[] = [corridorWidth];
+  if (corridorWidth > 12) widthsToTry.push(12);
+  if (corridorWidth > 8) widthsToTry.push(8);
+
+  for (let wi = 0; wi < widthsToTry.length; wi++) {
+    const w = widthsToTry[wi];
+    const dryCand = selectOptimalSpineAnchorAndDirection(
+      engine,
+      zoneMap,
+      zoneMap.hardReservedRunways,
+      {
+        searchCenter,
+        feederTargets,
+        corridorWidth: w,
+      }
+    );
+    if (dryCand) {
+      return {
+        inferred,
+        zoneMap,
+        rootSegment: dryCand.segment,
+      };
     }
-  );
+
+    if (landfillUnlocked && w >= 12) {
+      const fillCand = selectOptimalSpineAnchorAndDirection(
+        engine,
+        zoneMap,
+        zoneMap.hardReservedRunways,
+        {
+          searchCenter,
+          feederTargets,
+          corridorWidth: w,
+          landfillOptions: makeLandfillOpts(),
+        }
+      );
+      if (fillCand) {
+        return {
+          inferred,
+          zoneMap,
+          rootSegment: fillCand.segment,
+          landfillTiles: fillCand.landfillTiles,
+        };
+      }
+    }
+  }
+
   return {
     inferred,
     zoneMap,
-    rootSegment: cand?.segment ?? null,
+    rootSegment: null,
   };
 }
+

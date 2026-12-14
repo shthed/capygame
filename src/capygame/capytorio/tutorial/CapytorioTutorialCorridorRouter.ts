@@ -9,17 +9,25 @@ import type { CapytorioDirection, CapytorioItemId } from '../core/CapytorioData'
 import { CAPYTORIO_DIR_DX, CAPYTORIO_DIR_DZ } from '../core/CapytorioLogisticsMath';
 import type { CapytorioFactoryEngine } from '../sim/CapytorioFactoryEngine';
 import {
+  compactStraightPipeRunWithUndergrounds,
   routeBeltWithTunnels,
   reserveBeltTunnelSpans,
   type BeltRouteWithTunnelsResult,
 } from './CapytorioTutorialRouters';
 import {
+  isSolidOreTile,
   tileKey,
   type GridCoord,
   type PlannedBeltDrag,
   type PlannedMachineBuild,
+  type PlannedPipeDrag,
+  type PlannedTunnelPair,
 } from './CapytorioTutorialSpatialCore';
 import {
+  FLUID_CHASE_LANE_BY_FLUID,
+  getFluidChaseRangeT,
+  getMainBusLaneTForItem,
+  SPINE_CORRIDOR_LANES,
   spineLocalToWorld,
   worldToSpineLocal,
   type SpineSegment,
@@ -38,6 +46,8 @@ export interface CorridorEndpoint {
   t: number;
   /** Direction of flow entering (for consumer) or exiting (for producer). */
   dir: CapytorioDirection;
+  /** True when `coord` already holds a belt (e.g. half-belt T-merger entry) so tap stops 1 tile before `coord`. */
+  targetTileOccupied?: boolean;
 }
 
 export interface CorridorStreamRequest {
@@ -81,6 +91,8 @@ export interface CorridorRoutingResult {
   halfBeltMerges: CorridorHalfBeltMergePlan[];
   machines: PlannedMachineBuild[];
   beltDrags: PlannedBeltDrag[];
+  /** Per-stream ordered belt drags keyed by `stream.id`, allowing callers to emit drags in the exact right build phase. */
+  dragsByStreamId: Map<string, PlannedBeltDrag[]>;
   /** Number of distinct corridor track columns actually used (slimness metric). */
   peakTracksUsed: number;
   /** Number of streams that reused a track column shared with an earlier non-overlapping stream. */
@@ -178,6 +190,7 @@ export function planCorridorHalfBeltMerge(
       s: mergeS - 1,
       t: mergeT,
       dir: dirA,
+      targetTileOccupied: true,
     },
     itemA,
     entryB: {
@@ -186,10 +199,20 @@ export function planCorridorHalfBeltMerge(
       s: mergeS + 1,
       t: mergeT,
       dir: dirB,
+      targetTileOccupied: true,
     },
     itemB,
     machines,
   };
+}
+
+export interface CorridorTrackOptions {
+  /** Optional explicit cross-axis track columns `t` available for interval-allocated streams. */
+  allowedTracks?: readonly number[];
+  /** Optional world tiles hard-blocked from surface belts (e.g. Reserved Fluid Chase `t = 9..12`), hopped via undergrounds. */
+  fluidChaseBlocked?: ReadonlySet<string>;
+  /** Optional water tiles scheduled to be landfilled in Phase 0 before corridor tracks are laid. */
+  virtualDryTiles?: ReadonlySet<string>;
 }
 
 /**
@@ -197,25 +220,45 @@ export function planCorridorHalfBeltMerge(
  * - Each stream occupies `[sMin, sMax]` along `s` on a single straight track column `trackT`.
  * - Non-overlapping streams separated by `>= CORRIDOR_STREAM_VERTICAL_GAP` (2 tiles) cleanly REUSE
  *   the exact same track column — keeping the corridor narrow instead of expanding like a mega-bus!
- * - Side-A-only streams bias toward the Side-A side of the corridor; Side-B-only streams bias toward
- *   Side B; head-fed raw streams prefer outer tracks.
+ * - On 16-tile Foundry-ready corridors (`corridorWidth >= 14`), defaults to Science Return (`t=13..14`)
+ *   and bus-gap helper tracks (`t=3,4,7,8`), strictly preserving Main Bus (`1,2,5,6`) and Fluid Chase (`9..12`).
  */
 export function assignCorridorBeltTracks(
   segment: SpineSegment,
-  streams: readonly CorridorStreamRequest[]
+  streams: readonly CorridorStreamRequest[],
+  options?: CorridorTrackOptions
 ): {
   assigned: AssignedCorridorTrack[];
   overflow: CorridorStreamRequest[];
   peakTracksUsed: number;
   reusedTrackCount: number;
 } {
-  // Reserve t=0 (Side B tap margin) and t=corridorWidth-1 (Side A tap margin) when corridorWidth >= 4
-  const minTrackT = segment.corridorWidth >= 4 ? 1 : 0;
-  const maxTrackT = segment.corridorWidth >= 4 ? segment.corridorWidth - 2 : segment.corridorWidth - 1;
-  const availableTracks: number[] = [];
-  for (let t = minTrackT; t <= maxTrackT; t++) {
-    availableTracks.push(t);
+  let availableTracks: number[];
+  if (options?.allowedTracks && options.allowedTracks.length > 0) {
+    availableTracks = [...options.allowedTracks];
+  } else if (segment.corridorWidth >= 14) {
+    availableTracks = [
+      SPINE_CORRIDOR_LANES.SCIENCE_RETURN_1_T,
+      SPINE_CORRIDOR_LANES.SCIENCE_RETURN_2_T,
+      SPINE_CORRIDOR_LANES.BUS_GAP_1_START_T,
+      SPINE_CORRIDOR_LANES.BUS_GAP_1_END_T,
+      SPINE_CORRIDOR_LANES.BUS_GAP_2_START_T,
+      SPINE_CORRIDOR_LANES.BUS_GAP_2_END_T,
+    ].filter((t) => t >= 1 && t <= segment.corridorWidth - 2);
+  } else if (segment.corridorWidth >= 12) {
+    availableTracks = [10, 3].filter((t) => t >= 1 && t <= segment.corridorWidth - 2);
+  } else {
+    // Reserve t=0 (Side B tap margin) and t=corridorWidth-1 (Side A tap margin) when corridorWidth >= 4
+    const minTrackT = segment.corridorWidth >= 4 ? 1 : 0;
+    const maxTrackT =
+      segment.corridorWidth >= 4 ? segment.corridorWidth - 2 : segment.corridorWidth - 1;
+    availableTracks = [];
+    for (let t = minTrackT; t <= maxTrackT; t++) {
+      availableTracks.push(t);
+    }
   }
+  const minTrackT = availableTracks.length > 0 ? Math.min(...availableTracks) : 0;
+  const maxTrackT = availableTracks.length > 0 ? Math.max(...availableTracks) : 0;
 
   // Compute exact active [sMin, sMax] span per stream
   const enriched = streams.map((stream) => {
@@ -316,9 +359,148 @@ export function assignCorridorBeltTracks(
 }
 
 /**
+ * Helper: builds a straight longitudinal belt run along `(sStart .. sEnd, trackT)` flowing in `dir`,
+ * adopting any existing matching-direction live belt/tunnel/splitter tiles (idempotent extension)
+ * and automatically inserting straight `underground_belt` hops (`gap = 1..4`, zero ore spans)
+ * cleanly under any perpendicular occupied crossing tiles!
+ */
+function planStraightTrackWithTunnels(
+  engine: CapytorioFactoryEngine,
+  segment: SpineSegment,
+  trackT: number,
+  sStart: number,
+  sEnd: number,
+  dir: CapytorioDirection,
+  label: string,
+  reserved: Set<string>,
+  adoptExistingLive: boolean = false,
+  finalDirAtEnd?: CapytorioDirection,
+  virtualDryTiles?: ReadonlySet<string>
+): { ok: boolean; drags: PlannedBeltDrag[]; newlyReserved: string[] } {
+  const step = sEnd >= sStart ? 1 : -1;
+  const drags: PlannedBeltDrag[] = [];
+  const newlyReserved: string[] = [];
+
+  let curPath: GridCoord[] = [];
+  let curTunnels: PlannedTunnelPair[] = [];
+
+  const flushDrag = (isFinal: boolean): void => {
+    if (curPath.length > 0) {
+      drags.push({
+        kind: 'drag_belt_line',
+        label,
+        path: curPath,
+        tunnels: curTunnels.length > 0 ? curTunnels : undefined,
+        finalDirOverride: isFinal && finalDirAtEnd !== undefined ? finalDirAtEnd : dir,
+      });
+      curPath = [];
+      curTunnels = [];
+    }
+  };
+
+  const isFreeDryNonOre = (gx: number, gz: number): boolean => {
+    const k = tileKey(gx, gz);
+    if (reserved.has(k)) return false;
+    if (isSolidOreTile(gx, gz)) return false;
+    if (virtualDryTiles?.has(k)) {
+      return !engine.getMachineAt(gx, gz) && engine.canFootprintFit(gx, gz, 1, 1, undefined, true, false);
+    }
+    return engine.canFootprintFit(gx, gz, 1, 1, undefined, false, false);
+  };
+
+  const isMatchingLiveBelt = (gx: number, gz: number): boolean => {
+    if (!adoptExistingLive) return false;
+    const m = engine.getMachineAt(gx, gz);
+    return Boolean(
+      m &&
+        (m.type === 'belt' || m.type === 'tunnel' || m.type === 'splitter') &&
+        m.dir === dir
+    );
+  };
+
+  const inBounds = (s: number): boolean => (step > 0 ? s <= sEnd : s >= sEnd);
+
+  let s = sStart;
+  while (inBounds(s)) {
+    const w = spineLocalToWorld(segment, s, trackT);
+    const k = tileKey(w.gx, w.gz);
+
+    if (isMatchingLiveBelt(w.gx, w.gz)) {
+      flushDrag(false);
+      s += step;
+      continue;
+    }
+
+    if (isFreeDryNonOre(w.gx, w.gz)) {
+      curPath.push(w);
+      reserved.add(k);
+      newlyReserved.push(k);
+      s += step;
+      continue;
+    }
+
+    // Tile (s, trackT) is obstructed: try hopping cleanly under it from the previous tile `s - step`!
+    if (curPath.length === 0) {
+      return { ok: false, drags: [], newlyReserved };
+    }
+    const enterCoord = curPath[curPath.length - 1];
+    // Never turn an existing tunnel exit into an entrance on the same tile
+    if (
+      curTunnels.length > 0 &&
+      curTunnels[curTunnels.length - 1].exit.gx === enterCoord.gx &&
+      curTunnels[curTunnels.length - 1].exit.gz === enterCoord.gz
+    ) {
+      return { ok: false, drags: [], newlyReserved };
+    }
+
+    const enterS = s - step;
+    let hopped = false;
+    for (let gap = 1; gap <= 4; gap++) {
+      const exitS = enterS + (gap + 1) * step;
+      if (!inBounds(exitS)) break;
+      // An underground belt exit hood cannot turn 90 degrees; if `sEnd` must turn toward
+      // `finalDirAtEnd`, `sEnd` MUST be a surface belt (not a tunnel exit)!
+      if (exitS === sEnd && finalDirAtEnd !== undefined && finalDirAtEnd !== dir) {
+        break;
+      }
+
+      // Verify zero solid ore tiles strictly inside the tunnel span
+      let oreInGap = false;
+      for (let g = 1; g <= gap; g++) {
+        const mid = spineLocalToWorld(segment, enterS + g * step, trackT);
+        if (isSolidOreTile(mid.gx, mid.gz)) {
+          oreInGap = true;
+          break;
+        }
+      }
+      if (oreInGap) break;
+
+      const exitW = spineLocalToWorld(segment, exitS, trackT);
+      if (isFreeDryNonOre(exitW.gx, exitW.gz)) {
+        const exitK = tileKey(exitW.gx, exitW.gz);
+        curTunnels.push({ entry: enterCoord, exit: exitW, dir });
+        curPath.push(exitW);
+        reserved.add(exitK);
+        newlyReserved.push(exitK);
+        s = exitS + step;
+        hopped = true;
+        break;
+      }
+    }
+
+    if (!hopped) {
+      return { ok: false, drags: [], newlyReserved };
+    }
+  }
+
+  flushDrag(true);
+  return { ok: true, drags, newlyReserved };
+}
+
+/**
  * Routes a straight orthogonal horizontal/cross-corridor leg from `(s, fromT)` to `(s, toT)`
  * along row `s`, using plain surface belts across open tiles and inserting single straight
- * `underground_belt` hops cleanly under any perpendicular occupied longitudinal track!
+ * `underground_belt` hops cleanly under any perpendicular occupied longitudinal track or Fluid Chase!
  */
 function buildOrthogonalTapLeg(
   engine: CapytorioFactoryEngine,
@@ -329,17 +511,30 @@ function buildOrthogonalTapLeg(
   flowTowardPositiveT: boolean,
   label: string,
   reserved: Set<string>,
-  corridorOccupied: Set<string>
+  corridorOccupied: Set<string>,
+  fluidChaseBlocked?: ReadonlySet<string>,
+  allowStartPortApron: boolean = false,
+  allowGoalPortApron: boolean = false,
+  finalDirOverride?: CapytorioDirection
 ): PlannedBeltDrag | null {
   const startWorld = spineLocalToWorld(segment, s, fromT);
-  const dir: CapytorioDirection = flowTowardPositiveT ? segment.sideADir : segment.sideBDir;
+  const dir: CapytorioDirection =
+    finalDirOverride ?? (flowTowardPositiveT ? segment.sideADir : segment.sideBDir);
 
   if (fromT === toT) {
     const k = tileKey(startWorld.gx, startWorld.gz);
-    if (reserved.has(k) || !engine.canFootprintFit(startWorld.gx, startWorld.gz, 1, 1, undefined, false, false)) {
+    const blockedByReserved =
+      reserved.has(k) && !(allowStartPortApron && !corridorOccupied.has(k));
+    if (
+      blockedByReserved ||
+      fluidChaseBlocked?.has(k) ||
+      isSolidOreTile(startWorld.gx, startWorld.gz) ||
+      !engine.canFootprintFit(startWorld.gx, startWorld.gz, 1, 1, undefined, false, false)
+    ) {
       return null;
     }
     reserved.add(k);
+    corridorOccupied.add(k);
     return {
       kind: 'drag_belt_line',
       label,
@@ -349,16 +544,30 @@ function buildOrthogonalTapLeg(
   }
 
   const goalWorld = spineLocalToWorld(segment, s, toT);
+  const startK = tileKey(startWorld.gx, startWorld.gz);
+  const goalK = tileKey(goalWorld.gx, goalWorld.gz);
+  const routeReserved = new Set<string>(reserved);
+  if (allowStartPortApron && !corridorOccupied.has(startK)) {
+    routeReserved.delete(startK);
+  }
+  if (allowGoalPortApron && !corridorOccupied.has(goalK)) {
+    routeReserved.delete(goalK);
+  }
+  if (fluidChaseBlocked) {
+    for (const fk of fluidChaseBlocked) {
+      if (fk !== startK && fk !== goalK) routeReserved.add(fk);
+    }
+  }
 
-  // Use the battle-tested directional A* tunnel router strictly constrained to a tight 3-tile band
-  // around row `s` so the tap stays crisp, straight, and weaves single straight underground tunnels!
+  // Use the battle-tested directional A* tunnel router strictly constrained so the tap stays crisp,
+  // straight, weaves single straight underground tunnels, and NEVER places a surface belt on Fluid Chase!
   const routed: BeltRouteWithTunnelsResult | null = routeBeltWithTunnels(
     engine,
     startWorld,
     goalWorld,
-    reserved,
+    routeReserved,
     true,
-    4000,
+    5000,
     4,
     corridorOccupied,
     14
@@ -373,7 +582,9 @@ function buildOrthogonalTapLeg(
     finalDirOverride: dir,
   };
   for (let i = 0; i < routed.path.length; i++) {
-    reserved.add(tileKey(routed.path[i].gx, routed.path[i].gz));
+    const pk = tileKey(routed.path[i].gx, routed.path[i].gz);
+    reserved.add(pk);
+    corridorOccupied.add(pk);
   }
   if (routed.tunnels.length > 0) {
     reserveBeltTunnelSpans(reserved, routed.tunnels);
@@ -386,18 +597,21 @@ function buildOrthogonalTapLeg(
  * T-mergers for a `SpineSegment`!
  * Guarantees:
  * - Longitudinal corridor streams occupy straight non-overlapping interval tracks (`trackT`)
- * - Perpendicular bay taps hop cleanly under crossing tracks with straight underground tunnels
- * - Zero diagonal staircases or messy spaghetti inside the corridor
+ * - Longitudinal tracks hop cleanly under crossing perpendicular taps with straight underground tunnels
+ * - Perpendicular bay taps hop cleanly under crossing tracks & Reserved Fluid Chase (`t = 9..12`)
+ * - Streams that cannot be routed cleanly are rolled back and returned in `overflowStreams`
  */
 export function routeSlimCorridorStreams(
   engine: CapytorioFactoryEngine,
   segment: SpineSegment,
   streams: readonly CorridorStreamRequest[],
   halfBeltMerges: readonly CorridorHalfBeltMergePlan[],
-  reserved: Set<string>
+  reserved: Set<string>,
+  options?: CorridorTrackOptions
 ): CorridorRoutingResult {
   const machines: PlannedMachineBuild[] = [];
   const beltDrags: PlannedBeltDrag[] = [];
+  const dragsByStreamId = new Map<string, PlannedBeltDrag[]>();
   const corridorOccupied = new Set<string>();
 
   // 1. Place half-belt T-mergers in the corridor tap margins first so track endpoints connect cleanly
@@ -412,48 +626,68 @@ export function routeSlimCorridorStreams(
     }
   }
 
-  // 2. Assign slim interval-allocated tracks
+  // 2. Assign slim interval-allocated tracks (never colliding with Main Bus or Fluid Chase on >=12 corridors)
   const { assigned, overflow, peakTracksUsed, reusedTrackCount } = assignCorridorBeltTracks(
     segment,
-    streams
+    streams,
+    options
   );
 
-  // 3. Emit straight longitudinal track spines first so perpendicular taps weave cleanly under them
+  // 3. Emit each assigned stream atomically (longitudinal track + entry + target taps), rolling back
+  // into `overflow` if any leg is obstructed by existing terrain or corridor geometry.
+  const succeededTracks: AssignedCorridorTrack[] = [];
+  const finalOverflow: CorridorStreamRequest[] = [...overflow];
+
   for (let i = 0; i < assigned.length; i++) {
     const tr = assigned[i];
     const dir = tr.flowsForward ? segment.spineDir : oppositeDir(segment.spineDir);
     const sStart = tr.flowsForward ? tr.sMin : tr.sMax;
     const sEnd = tr.flowsForward ? tr.sMax : tr.sMin;
-    const step = tr.flowsForward ? 1 : -1;
 
-    const path: GridCoord[] = [];
-    for (let s = sStart; tr.flowsForward ? s <= sEnd : s >= sEnd; s += step) {
-      const w = spineLocalToWorld(segment, s, tr.trackT);
-      const k = tileKey(w.gx, w.gz);
-      if (reserved.has(k) || !engine.canFootprintFit(w.gx, w.gz, 1, 1, undefined, false, false)) {
-        continue;
+    const tryReserved = new Set<string>(reserved);
+    const tryOccupied = new Set<string>(corridorOccupied);
+    const streamDrags: PlannedBeltDrag[] = [];
+
+    // When a single-target stream terminates at `sEnd` perpendicular to `trackT`, turn the final
+    // track tile 90 degrees directly toward `tg.t` so items flow cleanly off the track into the tap/merger!
+    let finalTrackDir: CapytorioDirection | undefined;
+    if (tr.stream.targets.length === 1) {
+      const singleTg = tr.stream.targets[0];
+      if (singleTg.s === sEnd && singleTg.t !== tr.trackT) {
+        finalTrackDir = singleTg.t > tr.trackT ? segment.sideADir : segment.sideBDir;
       }
-      path.push(w);
-      reserved.add(k);
-      corridorOccupied.add(k);
     }
 
-    if (path.length > 0) {
-      beltDrags.push({
-        kind: 'drag_belt_line',
-        label: `Corridor ${tr.stream.itemId} Track #${tr.trackT}`,
-        path,
-        finalDirOverride: dir,
-      });
+    const trackRes = planStraightTrackWithTunnels(
+      engine,
+      segment,
+      tr.trackT,
+      sStart,
+      sEnd,
+      dir,
+      `Corridor ${tr.stream.itemId} Track #${tr.trackT}`,
+      tryReserved,
+      false,
+      finalTrackDir,
+      options?.virtualDryTiles
+    );
+    if (!trackRes.ok || trackRes.drags.length === 0) {
+      finalOverflow.push(tr.stream);
+      continue;
     }
-  }
+    for (let d = 0; d < trackRes.drags.length; d++) {
+      streamDrags.push(trackRes.drags[d]);
+      const drag = trackRes.drags[d];
+      for (let p = 0; p < drag.path.length; p++) {
+        tryOccupied.add(tileKey(drag.path[p].gx, drag.path[p].gz));
+      }
+      if (drag.tunnels && drag.tunnels.length > 0) {
+        reserveBeltTunnelSpans(tryReserved, drag.tunnels);
+      }
+    }
 
-  // 4. Emit crisp perpendicular source-entry and target-tap legs crossing straight under longitudinal tracks
-  for (let i = 0; i < assigned.length; i++) {
-    const tr = assigned[i];
+    let legsOk = true;
     const src = tr.stream.source;
-
-    // Source -> Track leg (if source is on Side A or Side B rather than already on trackT)
     if (src.t !== tr.trackT) {
       const dirToTrack = tr.trackT > src.t ? 1 : -1;
       const startT = src.t;
@@ -466,42 +700,562 @@ export function routeSlimCorridorStreams(
         goalT,
         dirToTrack > 0,
         `${tr.stream.itemId} Corridor Entry`,
-        reserved,
-        corridorOccupied
+        tryReserved,
+        tryOccupied,
+        options?.fluidChaseBlocked,
+        true,
+        false
       );
-      if (leg) beltDrags.push(leg);
+      if (!leg) {
+        legsOk = false;
+      } else {
+        streamDrags.push(leg);
+      }
     }
 
-    // Track -> Target leg(s)
-    for (let ti = 0; ti < tr.stream.targets.length; ti++) {
-      const tg = tr.stream.targets[ti];
-      if (tg.t === tr.trackT) continue;
-      const dirToTarget = tg.t > tr.trackT ? 1 : -1;
-      const startT = tr.trackT + dirToTarget;
-      const goalT = tg.t;
-      const leg = buildOrthogonalTapLeg(
-        engine,
-        segment,
-        tg.s,
-        startT,
-        goalT,
-        dirToTarget > 0,
-        `${tr.stream.itemId} Corridor Tap`,
-        reserved,
-        corridorOccupied
-      );
-      if (leg) beltDrags.push(leg);
+    if (legsOk) {
+      for (let ti = 0; ti < tr.stream.targets.length; ti++) {
+        const tg = tr.stream.targets[ti];
+        if (tg.t === tr.trackT) continue;
+        const dirToTarget = tg.t > tr.trackT ? 1 : -1;
+        const tgKey = tileKey(tg.coord.gx, tg.coord.gz);
+        const tgOccupied =
+          tg.targetTileOccupied !== undefined
+            ? tg.targetTileOccupied
+            : Boolean(tryOccupied.has(tgKey) || engine.getMachineAt(tg.coord.gx, tg.coord.gz));
+
+        // If `tg` is immediately adjacent to `trackT` and already holds a belt (T-merger entry),
+        // our turned final track tile already feeds directly into `tg`!
+        if (
+          tgOccupied &&
+          Math.abs(tg.t - tr.trackT) === 1 &&
+          finalTrackDir !== undefined &&
+          tg.s === sEnd
+        ) {
+          continue;
+        }
+        const startT = tr.trackT + dirToTarget;
+        const goalT = tgOccupied ? tg.t - dirToTarget : tg.t;
+        if ((dirToTarget > 0 && startT > goalT) || (dirToTarget < 0 && startT < goalT)) {
+          continue;
+        }
+        const leg = buildOrthogonalTapLeg(
+          engine,
+          segment,
+          tg.s,
+          startT,
+          goalT,
+          dirToTarget > 0,
+          `${tr.stream.itemId} Corridor Tap`,
+          tryReserved,
+          tryOccupied,
+          options?.fluidChaseBlocked,
+          !tgOccupied && startT === tg.t,
+          !tgOccupied,
+          !tgOccupied ? tg.dir : undefined
+        );
+        if (!leg) {
+          legsOk = false;
+          break;
+        }
+        streamDrags.push(leg);
+      }
     }
+
+    if (!legsOk) {
+      finalOverflow.push(tr.stream);
+      continue;
+    }
+
+    // Commit stream!
+    reserved.clear();
+    for (const k of tryReserved) reserved.add(k);
+    corridorOccupied.clear();
+    for (const k of tryOccupied) corridorOccupied.add(k);
+    for (let d = 0; d < streamDrags.length; d++) {
+      beltDrags.push(streamDrags[d]);
+    }
+    dragsByStreamId.set(tr.stream.id, streamDrags);
+    succeededTracks.push(tr);
   }
 
   return {
-    tracks: assigned,
+    tracks: succeededTracks,
     halfBeltMerges: [...halfBeltMerges],
     machines,
     beltDrags,
+    dragsByStreamId,
     peakTracksUsed,
     reusedTrackCount,
-    overflowStreams: overflow,
+    overflowStreams: finalOverflow,
+  };
+}
+
+// ============================================================================
+// 16-Tile Foundry-Ready Main Bus & Fluid Chase Corridor Planners
+// ============================================================================
+
+/**
+ * Returns the dedicated zero-collision splitter spill column `spillT` adjacent to `itemId`'s
+ * Main Bus lane on `segment`:
+ * - On 16-tile corridors (`[1 Iron | 2 Copper]`, gap `[3,4]`, `[5 Steel | 6 Circuit]`, gap `[7,8]`):
+ *   Iron (`t=1`) -> `spillT = 0`, Copper (`t=2`) -> `spillT = 3`,
+ *   Steel (`t=5`) -> `spillT = 4`, Circuit (`t=6`) -> `spillT = 7`.
+ *   Zero two Main Bus items ever share a spill lane or collide!
+ */
+export function getMainBusSpillT(
+  segment: SpineSegment,
+  itemId: CapytorioItemId
+): number | null {
+  const laneT = getMainBusLaneTForItem(segment, itemId);
+  if (laneT === null) return null;
+  if (segment.corridorWidth >= 14) {
+    if (itemId === 'iron_plate') return SPINE_CORRIDOR_LANES.SIDE_B_TAP_MARGIN_T; // 0
+    if (itemId === 'copper_plate') return SPINE_CORRIDOR_LANES.BUS_GAP_1_START_T; // 3
+    if (itemId === 'steel_plate') return SPINE_CORRIDOR_LANES.BUS_GAP_1_END_T; // 4
+    if (itemId === 'electronic_circuit') return SPINE_CORRIDOR_LANES.BUS_GAP_2_START_T; // 7
+    return null;
+  }
+  if (segment.corridorWidth >= 12) {
+    if (itemId === 'iron_plate') return 0;
+    if (itemId === 'copper_plate') return 3;
+    if (itemId === 'steel_plate') return 3;
+    return null;
+  }
+  return null;
+}
+
+export interface MainBusTrunkPlanResult {
+  ok: boolean;
+  laneT: number;
+  fromS: number;
+  toS: number;
+  headEntryTile: GridCoord;
+  headEntryDir: CapytorioDirection;
+  drags: PlannedBeltDrag[];
+}
+
+/**
+ * Builds or extends a straight longitudinal Main Bus trunk belt along `itemId`'s dedicated lane
+ * (`t = 1 Iron, t = 2 Copper, t = 5 Steel, t = 6 Electronic circuit`) flowing along `+s` (`spineDir`).
+ * Idempotently adopts any existing live trunk tiles and hops straight under perpendicular crossings.
+ */
+export function planCorridorMainBusTrunk(
+  engine: CapytorioFactoryEngine,
+  segment: SpineSegment,
+  itemId: CapytorioItemId,
+  fromS: number,
+  toS: number,
+  reserved: Set<string>,
+  virtualDryTiles?: ReadonlySet<string>
+): MainBusTrunkPlanResult {
+  const laneT = getMainBusLaneTForItem(segment, itemId);
+  if (laneT === null || toS < fromS) {
+    return {
+      ok: false,
+      laneT: -1,
+      fromS,
+      toS,
+      headEntryTile: spineLocalToWorld(segment, fromS, 0),
+      headEntryDir: segment.spineDir,
+      drags: [],
+    };
+  }
+
+  const headEntryTile = spineLocalToWorld(segment, fromS, laneT);
+  const tryReserved = new Set<string>(reserved);
+  const res = planStraightTrackWithTunnels(
+    engine,
+    segment,
+    laneT,
+    fromS,
+    toS,
+    segment.spineDir,
+    `Main Bus ${itemId} Trunk (t=${laneT})`,
+    tryReserved,
+    true,
+    undefined,
+    virtualDryTiles
+  );
+  if (!res.ok) {
+    return {
+      ok: false,
+      laneT,
+      fromS,
+      toS,
+      headEntryTile,
+      headEntryDir: segment.spineDir,
+      drags: [],
+    };
+  }
+
+  for (let d = 0; d < res.drags.length; d++) {
+    const drag = res.drags[d];
+    if (drag.tunnels && drag.tunnels.length > 0) {
+      reserveBeltTunnelSpans(tryReserved, drag.tunnels);
+    }
+  }
+  reserved.clear();
+  for (const k of tryReserved) reserved.add(k);
+
+  return {
+    ok: true,
+    laneT,
+    fromS,
+    toS,
+    headEntryTile,
+    headEntryDir: segment.spineDir,
+    drags: res.drags,
+  };
+}
+
+export interface CorridorBusTapOffResult {
+  ok: boolean;
+  tapS: number;
+  laneT: number;
+  spillT: number;
+  actions: Array<PlannedMachineBuild | PlannedBeltDrag>;
+}
+
+/**
+ * Places a collision-free `2x1` splitter on `(tapS, laneT) + (tapS, spillT)` along the Main Bus
+ * (always spilling into the lane's dedicated gap — NEVER colliding with an adjacent bus lane!)
+ * and routes a crisp perpendicular tap leg into `destPort`, hopping cleanly under crossing bus
+ * lanes and under the 4-tile Reserved Fluid Chase (`t = 9..12`) via early yellow underground belts!
+ */
+export function planCorridorBusTapOff(
+  engine: CapytorioFactoryEngine,
+  segment: SpineSegment,
+  itemId: CapytorioItemId,
+  busMinS: number,
+  busMaxS: number,
+  destPort: { gx: number; gz: number; dir: CapytorioDirection },
+  reserved: Set<string>,
+  softAvoid?: ReadonlySet<string>,
+  fluidChaseBlocked?: ReadonlySet<string>,
+  usedBusSplitterKeys?: Set<string>,
+  label?: string,
+  virtualDryTiles?: ReadonlySet<string>
+): CorridorBusTapOffResult {
+  const laneT = getMainBusLaneTForItem(segment, itemId);
+  const spillT = getMainBusSpillT(segment, itemId);
+  if (laneT === null || spillT === null || busMaxS - busMinS < 2) {
+    return { ok: false, tapS: -1, laneT: -1, spillT: -1, actions: [] };
+  }
+
+  const canTileFit = (gx: number, gz: number, key: string): boolean => {
+    if (engine.canFootprintFit(gx, gz, 1, 1, undefined, false, false)) return true;
+    return Boolean(
+      virtualDryTiles?.has(key) && !engine.getMachineAt(gx, gz) && !engine.hasCliffAt(gx, gz)
+    );
+  };
+
+  const destLocal = worldToSpineLocal(segment, destPort.gx, destPort.gz);
+  const anchorS = Math.max(busMinS + 1, Math.min(busMaxS - 1, destLocal.s));
+  const candidateOffsets = [
+    0, -1, 1, -2, 2, -3, 3, -4, 4, -5, 5, -6, 6, -7, 7, -8, 8, -9, 9, -10, 10, -12, 12, -16, 16,
+  ];
+  const triedS = new Set<number>();
+  const destKey = tileKey(destPort.gx, destPort.gz);
+
+  for (let oi = 0; oi < candidateOffsets.length; oi++) {
+    const tapS = anchorS + candidateOffsets[oi];
+    if (tapS < busMinS + 1 || tapS > busMaxS - 1) continue;
+    if (triedS.has(tapS)) continue;
+    triedS.add(tapS);
+
+    const laneWorld = spineLocalToWorld(segment, tapS, laneT);
+    const spillWorld = spineLocalToWorld(segment, tapS, spillT);
+    const branchExitWorld = spineLocalToWorld(segment, tapS + 1, spillT);
+    const laneKey = tileKey(laneWorld.gx, laneWorld.gz);
+    const spillKey = tileKey(spillWorld.gx, spillWorld.gz);
+    const exitKey = tileKey(branchExitWorld.gx, branchExitWorld.gz);
+
+    if (usedBusSplitterKeys?.has(laneKey)) continue;
+    if (isSolidOreTile(laneWorld.gx, laneWorld.gz) || isSolidOreTile(spillWorld.gx, spillWorld.gz)) {
+      continue;
+    }
+
+    // Lane tile must either be a live straight belt flowing along spineDir OR empty (newly planned trunk)
+    const liveLaneM = engine.getMachineAt(laneWorld.gx, laneWorld.gz);
+    if (liveLaneM) {
+      if (liveLaneM.type !== 'belt' || liveLaneM.dir !== segment.spineDir) continue;
+    } else if (!canTileFit(laneWorld.gx, laneWorld.gz, laneKey)) {
+      continue;
+    }
+
+    // Spill tile must be completely free & unreserved
+    if (
+      reserved.has(spillKey) ||
+      fluidChaseBlocked?.has(spillKey) ||
+      engine.getMachineAt(spillWorld.gx, spillWorld.gz) ||
+      !canTileFit(spillWorld.gx, spillWorld.gz, spillKey)
+    ) {
+      continue;
+    }
+
+    // Also avoid placing two splitters back-to-back on the exact same lane (keep >= 1 belt tile between)
+    const prevLaneWorld = spineLocalToWorld(segment, tapS - 1, laneT);
+    const nextLaneWorld = spineLocalToWorld(segment, tapS + 1, laneT);
+    const prevLive = engine.getMachineAt(prevLaneWorld.gx, prevLaneWorld.gz);
+    const nextLive = engine.getMachineAt(nextLaneWorld.gx, nextLaneWorld.gz);
+    if (
+      prevLive?.type === 'splitter' ||
+      nextLive?.type === 'splitter' ||
+      usedBusSplitterKeys?.has(tileKey(prevLaneWorld.gx, prevLaneWorld.gz)) ||
+      usedBusSplitterKeys?.has(tileKey(nextLaneWorld.gx, nextLaneWorld.gz))
+    ) {
+      continue;
+    }
+
+    // Route from `branchExitWorld` to `destPort` (allowing `goal - dir` inline entry into occupied port)
+    const approachTile: GridCoord = {
+      gx: destPort.gx - CAPYTORIO_DIR_DX[destPort.dir],
+      gz: destPort.gz - CAPYTORIO_DIR_DZ[destPort.dir],
+    };
+    const destOccupied = Boolean(engine.getMachineAt(destPort.gx, destPort.gz) || reserved.has(destKey));
+    const goalTarget = destOccupied ? approachTile : { gx: destPort.gx, gz: destPort.gz };
+    const goalTargetKey = tileKey(goalTarget.gx, goalTarget.gz);
+
+    // Branch exit tile `(tapS + 1, spillT)` must be free (unless it already equals destPort or goalTarget apron)
+    const exitIsDest = exitKey === destKey;
+    const exitIsGoalTarget = exitKey === goalTargetKey;
+    if (
+      !exitIsDest &&
+      ((!exitIsGoalTarget && reserved.has(exitKey)) ||
+        fluidChaseBlocked?.has(exitKey) ||
+        isSolidOreTile(branchExitWorld.gx, branchExitWorld.gz) ||
+        engine.getMachineAt(branchExitWorld.gx, branchExitWorld.gz) ||
+        !canTileFit(branchExitWorld.gx, branchExitWorld.gz, exitKey))
+    ) {
+      continue;
+    }
+
+    const splitterOriginGx = Math.min(laneWorld.gx, spillWorld.gx);
+    const splitterOriginGz = Math.min(laneWorld.gz, spillWorld.gz);
+
+    const splitterAction: PlannedMachineBuild = {
+      kind: 'place_machine',
+      label: label ? `${label} (Main Bus Splitter)` : `Tap ${itemId} Main Bus`,
+      machineType: 'splitter',
+      toolId: 'splitter',
+      gx: splitterOriginGx,
+      gz: splitterOriginGz,
+      dir: segment.spineDir,
+      thought: `Tapping ${itemId} cleanly off the Main Bus into its dedicated gap column with zero splitter collisions!`,
+    };
+
+    if (exitIsDest) {
+      reserved.add(laneKey);
+      reserved.add(spillKey);
+      usedBusSplitterKeys?.add(laneKey);
+      return {
+        ok: true,
+        tapS,
+        laneT,
+        spillT,
+        actions: [splitterAction],
+      };
+    }
+
+    const tryReserved = new Set<string>(reserved);
+    if (fluidChaseBlocked) {
+      for (const fk of fluidChaseBlocked) {
+        if (fk !== exitKey && fk !== goalTargetKey) tryReserved.add(fk);
+      }
+    }
+    tryReserved.add(laneKey);
+    tryReserved.add(spillKey);
+    tryReserved.delete(exitKey);
+    tryReserved.delete(goalTargetKey);
+
+    if (
+      branchExitWorld.gx === goalTarget.gx &&
+      branchExitWorld.gz === goalTarget.gz
+    ) {
+      reserved.add(laneKey);
+      reserved.add(spillKey);
+      reserved.add(exitKey);
+      usedBusSplitterKeys?.add(laneKey);
+      return {
+        ok: true,
+        tapS,
+        laneT,
+        spillT,
+        actions: [
+          splitterAction,
+          {
+            kind: 'drag_belt_line',
+            label: label ?? `Main Bus ${itemId} -> Bay`,
+            path: [branchExitWorld],
+            finalDirOverride: destPort.dir,
+          },
+        ],
+      };
+    }
+
+    const tapSpanDist =
+      Math.abs(branchExitWorld.gx - goalTarget.gx) + Math.abs(branchExitWorld.gz - goalTarget.gz);
+    const tapBudget = tapSpanDist > 50 ? 64000 : tapSpanDist > 25 ? 40000 : 20000;
+    const routed = routeBeltWithTunnels(
+      engine,
+      branchExitWorld,
+      goalTarget,
+      tryReserved,
+      true,
+      tapBudget,
+      4,
+      softAvoid,
+      14,
+      undefined,
+      undefined,
+      destOccupied ? destPort.dir : undefined
+    );
+    if (!routed || routed.path.length === 0) continue;
+
+    reserved.add(laneKey);
+    reserved.add(spillKey);
+    usedBusSplitterKeys?.add(laneKey);
+    for (let p = 0; p < routed.path.length; p++) {
+      reserved.add(tileKey(routed.path[p].gx, routed.path[p].gz));
+    }
+    if (routed.tunnels.length > 0) {
+      reserveBeltTunnelSpans(reserved, routed.tunnels);
+    }
+
+    return {
+      ok: true,
+      tapS,
+      laneT,
+      spillT,
+      actions: [
+        splitterAction,
+        {
+          kind: 'drag_belt_line',
+          label: label ?? `Main Bus ${itemId} -> Bay`,
+          path: routed.path,
+          tunnels: routed.tunnels.length > 0 ? routed.tunnels : undefined,
+          finalDirOverride: destPort.dir,
+          thought: `Perpendicular tap from the Main Bus hopping cleanly underneath crossing lanes and the reserved Fluid Chase!`,
+        },
+      ],
+    };
+  }
+
+  return { ok: false, tapS: -1, laneT, spillT, actions: [] };
+}
+
+export interface CorridorFluidChasePipeResult {
+  ok: boolean;
+  laneT: number;
+  pipeDrag: PlannedPipeDrag | null;
+}
+
+/**
+ * Plans a dedicated longitudinal Fluid & Molten Metal Chase pipeline along `t = 9..12`
+ * (`molten_iron`, `molten_copper`, `sulfuric_acid`, `lubricant`), using continuous back-to-back
+ * `pipe_to_ground` spans (`maxGap = 9`) and staggered surface tee tiles only at `tapPointsS` so
+ * parallel fluids never merge orthogonally!
+ */
+export function planCorridorFluidChasePipe(
+  engine: CapytorioFactoryEngine,
+  segment: SpineSegment,
+  fluidId: 'molten_iron' | 'molten_copper' | 'sulfuric_acid' | 'lubricant',
+  fromS: number,
+  toS: number,
+  tapPointsS: readonly number[],
+  reserved: Set<string>,
+  label?: string
+): CorridorFluidChasePipeResult {
+  const chaseRange = getFluidChaseRangeT(segment);
+  const rawLaneT = FLUID_CHASE_LANE_BY_FLUID[fluidId];
+  if (!chaseRange || typeof rawLaneT !== 'number' || toS < fromS) {
+    return { ok: false, laneT: -1, pipeDrag: null };
+  }
+  const offsetInChase = rawLaneT - SPINE_CORRIDOR_LANES.FLUID_CHASE_START_T;
+  const laneT = chaseRange.startT + offsetInChase;
+  if (laneT < chaseRange.startT || laneT > chaseRange.endT) {
+    return { ok: false, laneT: -1, pipeDrag: null };
+  }
+
+  // Build ordered surface tee waypoints along [fromS .. toS]
+  const teeSet = new Set<number>([fromS, toS]);
+  for (let i = 0; i < tapPointsS.length; i++) {
+    const ts = tapPointsS[i];
+    if (ts >= fromS && ts <= toS) teeSet.add(ts);
+  }
+  const orderedTees = [...teeSet].sort((a, b) => a - b);
+
+  // Verify every surface tee tile and straight path tile is clear of solid ore & existing obstacles
+  const fullPath: GridCoord[] = [];
+  const allTunnels: PlannedTunnelPair[] = [];
+  const tryReserved = new Set<string>(reserved);
+
+  for (let ti = 0; ti < orderedTees.length; ti++) {
+    const sCur = orderedTees[ti];
+    const wCur = spineLocalToWorld(segment, sCur, laneT);
+    const kCur = tileKey(wCur.gx, wCur.gz);
+    if (
+      isSolidOreTile(wCur.gx, wCur.gz) ||
+      tryReserved.has(kCur) ||
+      !engine.canFootprintFit(wCur.gx, wCur.gz, 1, 1, undefined, false, false)
+    ) {
+      return { ok: false, laneT, pipeDrag: null };
+    }
+
+    if (ti === 0) {
+      fullPath.push(wCur);
+      tryReserved.add(kCur);
+      continue;
+    }
+
+    const sPrev = orderedTees[ti - 1];
+    const subSpan: GridCoord[] = [];
+    for (let s = sPrev; s <= sCur; s++) {
+      const ws = spineLocalToWorld(segment, s, laneT);
+      if (isSolidOreTile(ws.gx, ws.gz)) {
+        return { ok: false, laneT, pipeDrag: null };
+      }
+      subSpan.push(ws);
+    }
+
+    const compacted = compactStraightPipeRunWithUndergrounds(
+      engine,
+      { path: subSpan, tunnels: [] },
+      new Set<string>(),
+      10
+    );
+    // Append compacted span (skip index 0 which is already the previous tee tile in fullPath)
+    for (let p = 1; p < compacted.path.length; p++) {
+      const pt = compacted.path[p];
+      const pk = tileKey(pt.gx, pt.gz);
+      if (
+        (p < compacted.path.length - 1 && tryReserved.has(pk)) ||
+        !engine.canFootprintFit(pt.gx, pt.gz, 1, 1, undefined, false, false)
+      ) {
+        return { ok: false, laneT, pipeDrag: null };
+      }
+      fullPath.push(pt);
+      tryReserved.add(pk);
+    }
+    for (let u = 0; u < compacted.tunnels.length; u++) {
+      allTunnels.push(compacted.tunnels[u]);
+    }
+  }
+
+  reserved.clear();
+  for (const k of tryReserved) reserved.add(k);
+
+  return {
+    ok: true,
+    laneT,
+    pipeDrag: {
+      kind: 'drag_pipe_line',
+      label: label ?? `Fluid Chase ${fluidId} Pipeline (t=${laneT})`,
+      path: fullPath,
+      tunnels: allTunnels,
+      thought: `Routing ${fluidId} cleanly down the reserved Fluid Chase using continuous back-to-back underground pipes!`,
+    },
   };
 }
 

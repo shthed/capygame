@@ -207,7 +207,8 @@ export function routeBeltWithTunnels(
   softAvoidSet?: ReadonlySet<string>,
   softAvoidPenalty: number = 14,
   allowedOreTiles?: ReadonlySet<string>,
-  landfillOptions?: TutorialLandfillOptions
+  landfillOptions?: TutorialLandfillOptions,
+  goalTunnelExitDir?: CapytorioDirection
 ): BeltRouteWithTunnelsResult | null {
   if (start.gx === goal.gx && start.gz === goal.gz) {
     return { path: [{ gx: start.gx, gz: start.gz }], tunnels: [] };
@@ -572,7 +573,9 @@ export function routeBeltWithTunnels(
         const node = reversedNodes[i];
         if (node.tunnelFrom) {
           tunnels.push(node.tunnelFrom);
-          path.push({ gx: node.tunnelFrom.exit.gx, gz: node.tunnelFrom.exit.gz });
+          if (node.tunnelFrom.exit.gx !== node.gx || node.tunnelFrom.exit.gz !== node.gz) {
+            path.push({ gx: node.tunnelFrom.exit.gx, gz: node.tunnelFrom.exit.gz });
+          }
         }
         path.push({ gx: node.gx, gz: node.gz });
         if (node.usedLandfillHere) {
@@ -657,100 +660,166 @@ export function routeBeltWithTunnels(
         for (let gap = 1; gap <= maxTunnelGap; gap++) {
           const exitGx = cur.gx + dx * (gap + 1);
           const exitGz = cur.gz + dz * (gap + 1);
-          const afterGx = exitGx + dx;
-          const afterGz = exitGz + dz;
-          if (
-            exitGx < minGx ||
-            exitGx > maxGx ||
-            exitGz < minGz ||
-            exitGz > maxGz ||
-            afterGx < minGx ||
-            afterGx > maxGx ||
-            afterGz < minGz ||
-            afterGz > maxGz
-          ) {
+          if (exitGx < minGx || exitGx > maxGx || exitGz < minGz || exitGz > maxGz) {
             break;
           }
 
-          const afterIdx = (afterGz - minGz) * spanX + (afterGx - minGx);
-          const ng = cur.g + gap + 2 + 4.5 + turnCost;
-          const afterState = afterIdx * 5 + (d + 1);
-          if (bestGStamp[afterState] === stamp && ng >= bestG[afterState] - 1e-6) continue;
-
           const exitIdx = (exitGz - minGz) * spanX + (exitGx - minGx);
-          if (exitIdx === goalIdx || !isClearCached(exitGx, exitGz, exitIdx)) continue;
-          if (afterIdx !== goalIdx && !isClearCached(afterGx, afterGz, afterIdx)) continue;
+          const isDirectGoalExit =
+            exitIdx === goalIdx && goalTunnelExitDir !== undefined && d === goalTunnelExitDir;
 
-          if (
-            (hasAnyTdBlocked && tdStamp[exitIdx] === stamp && (tdMask[exitIdx] & dBit) !== 0) ||
-            (hasLiveInterleave &&
-              liveInterleaveStamp[exitIdx] === stamp &&
-              (liveInterleaveMask[exitIdx] & dBit) !== 0)
-          ) {
-            continue;
-          }
-
-          let spanValid = true;
-          let hasObstacle = false;
-          for (let step = 1; step <= gap; step++) {
-            const sx = cur.gx + dx * step;
-            const sz = cur.gz + dz * step;
-            if ((sx === goal.gx && sz === goal.gz) || isLandingPadCenter(sx, sz)) {
-              spanValid = false;
+          if (!isDirectGoalExit) {
+            const afterGx = exitGx + dx;
+            const afterGz = exitGz + dz;
+            if (afterGx < minGx || afterGx > maxGx || afterGz < minGz || afterGz > maxGz) {
               break;
             }
-            const sIdx = (sz - minGz) * spanX + (sx - minGx);
-            // Strictly forbid underground belt spans crossing solid ore patches!
-            if (isSolidOreBlockedCached(sx, sz, sIdx)) {
-              spanValid = false;
-              break;
-            }
+            const afterIdx = (afterGz - minGz) * spanX + (afterGx - minGx);
+            const ng = cur.g + gap + 2 + 4.5 + turnCost;
+            const afterState = afterIdx * 5 + (d + 1);
+            if (bestGStamp[afterState] === stamp && ng >= bestG[afterState] - 1e-6) continue;
+
+            if (exitIdx === goalIdx || !isClearCached(exitGx, exitGz, exitIdx)) continue;
+            if (afterIdx !== goalIdx && !isClearCached(afterGx, afterGz, afterIdx)) continue;
+
             if (
-              (hasLiveTunnels && liveTileStamp[sIdx] === stamp && (liveTileMask[sIdx] & dBit) !== 0) ||
-              (hasAnyTdBlocked && tdStamp[sIdx] === stamp && (tdMask[sIdx] & dBit) !== 0) ||
-              (curPrevTunnel !== null && hasSameDirAncestorTunnelHood(curPrevTunnel, sx, sz, d))
+              (hasAnyTdBlocked && tdStamp[exitIdx] === stamp && (tdMask[exitIdx] & dBit) !== 0) ||
+              (hasLiveInterleave &&
+                liveInterleaveStamp[exitIdx] === stamp &&
+                (liveInterleaveMask[exitIdx] & dBit) !== 0)
             ) {
-              spanValid = false;
-              break;
+              continue;
             }
-            if (!isClearCached(sx, sz, sIdx)) {
-              hasObstacle = true;
+
+            let spanValid = true;
+            let hasObstacle = false;
+            for (let step = 1; step <= gap; step++) {
+              const sx = cur.gx + dx * step;
+              const sz = cur.gz + dz * step;
+              if ((sx === goal.gx && sz === goal.gz) || isLandingPadCenter(sx, sz)) {
+                spanValid = false;
+                break;
+              }
+              const sIdx = (sz - minGz) * spanX + (sx - minGx);
+              // Strictly forbid underground belt spans crossing solid ore patches!
+              if (isSolidOreBlockedCached(sx, sz, sIdx)) {
+                spanValid = false;
+                break;
+              }
+              if (
+                (hasLiveTunnels && liveTileStamp[sIdx] === stamp && (liveTileMask[sIdx] & dBit) !== 0) ||
+                (hasAnyTdBlocked && tdStamp[sIdx] === stamp && (tdMask[sIdx] & dBit) !== 0) ||
+                (curPrevTunnel !== null && hasSameDirAncestorTunnelHood(curPrevTunnel, sx, sz, d))
+              ) {
+                spanValid = false;
+                break;
+              }
+              if (!isClearCached(sx, sz, sIdx)) {
+                hasObstacle = true;
+              }
             }
-          }
-          if (!spanValid || !hasObstacle) continue;
+            if (!spanValid || !hasObstacle) continue;
 
-          if (
-            (visitedStamp[exitIdx] === stamp && isTileOnAncestorChain(cur, exitGx, exitGz)) ||
-            (visitedStamp[afterIdx] === stamp && isTileOnAncestorChain(cur, afterGx, afterGz))
-          ) {
-            continue;
-          }
+            if (
+              (visitedStamp[exitIdx] === stamp && isTileOnAncestorChain(cur, exitGx, exitGz)) ||
+              (visitedStamp[afterIdx] === stamp && isTileOnAncestorChain(cur, afterGx, afterGz))
+            ) {
+              continue;
+            }
 
-          bestGStamp[afterState] = stamp;
-          bestG[afterState] = ng;
-          visitedStamp[exitIdx] = stamp;
-          visitedStamp[afterIdx] = stamp;
+            bestGStamp[afterState] = stamp;
+            bestG[afterState] = ng;
+            visitedStamp[exitIdx] = stamp;
+            visitedStamp[afterIdx] = stamp;
 
-          const h = Math.abs(goal.gx - afterGx) + Math.abs(goal.gz - afterGz);
-          const nf = ng + h * hWeight;
-          open.push(
-            {
-              gx: afterGx,
-              gz: afterGz,
-              dir: d,
-              g: ng,
-              f: nf,
-              parent: cur,
-              prevTunnel: curPrevTunnel,
-              landfillUsed: curLandfillUsed,
-              tunnelFrom: {
-                entry: { gx: cur.gx, gz: cur.gz },
-                exit: { gx: exitGx, gz: exitGz },
-                dir: d as CapytorioDirection,
+            const h = Math.abs(goal.gx - afterGx) + Math.abs(goal.gz - afterGz);
+            const nf = ng + h * hWeight;
+            open.push(
+              {
+                gx: afterGx,
+                gz: afterGz,
+                dir: d,
+                g: ng,
+                f: nf,
+                parent: cur,
+                prevTunnel: curPrevTunnel,
+                landfillUsed: curLandfillUsed,
+                tunnelFrom: {
+                  entry: { gx: cur.gx, gz: cur.gz },
+                  exit: { gx: exitGx, gz: exitGz },
+                  dir: d as CapytorioDirection,
+                },
               },
-            },
-            nf
-          );
+              nf
+            );
+          } else {
+            // Direct tunnel exit onto `goal` facing `goalTunnelExitDir` (discharging directly into a port)
+            const ng = cur.g + gap + 1 + 4.5 + turnCost;
+            const exitState = exitIdx * 5 + (d + 1);
+            if (bestGStamp[exitState] === stamp && ng >= bestG[exitState] - 1e-6) continue;
+            if (!isClearCached(exitGx, exitGz, exitIdx)) continue;
+            if (
+              (hasAnyTdBlocked && tdStamp[exitIdx] === stamp && (tdMask[exitIdx] & dBit) !== 0) ||
+              (hasLiveInterleave &&
+                liveInterleaveStamp[exitIdx] === stamp &&
+                (liveInterleaveMask[exitIdx] & dBit) !== 0)
+            ) {
+              continue;
+            }
+
+            let spanValid = true;
+            let hasObstacle = false;
+            for (let step = 1; step <= gap; step++) {
+              const sx = cur.gx + dx * step;
+              const sz = cur.gz + dz * step;
+              if ((sx === goal.gx && sz === goal.gz) || isLandingPadCenter(sx, sz)) {
+                spanValid = false;
+                break;
+              }
+              const sIdx = (sz - minGz) * spanX + (sx - minGx);
+              if (isSolidOreBlockedCached(sx, sz, sIdx)) {
+                spanValid = false;
+                break;
+              }
+              if (
+                (hasLiveTunnels && liveTileStamp[sIdx] === stamp && (liveTileMask[sIdx] & dBit) !== 0) ||
+                (hasAnyTdBlocked && tdStamp[sIdx] === stamp && (tdMask[sIdx] & dBit) !== 0) ||
+                (curPrevTunnel !== null && hasSameDirAncestorTunnelHood(curPrevTunnel, sx, sz, d))
+              ) {
+                spanValid = false;
+                break;
+              }
+              if (!isClearCached(sx, sz, sIdx)) {
+                hasObstacle = true;
+              }
+            }
+            if (!spanValid || !hasObstacle) continue;
+            if (visitedStamp[exitIdx] === stamp && isTileOnAncestorChain(cur, exitGx, exitGz)) {
+              continue;
+            }
+
+            bestGStamp[exitState] = stamp;
+            bestG[exitState] = ng;
+            visitedStamp[exitIdx] = stamp;
+            open.push(
+              {
+                gx: exitGx,
+                gz: exitGz,
+                dir: d,
+                g: ng,
+                f: ng,
+                parent: cur,
+                prevTunnel: curPrevTunnel,
+                landfillUsed: curLandfillUsed,
+                tunnelFrom: {
+                  entry: { gx: cur.gx, gz: cur.gz },
+                  exit: { gx: exitGx, gz: exitGz },
+                  dir: d as CapytorioDirection,
+                },
+              },
+              ng
+            );
+          }
         }
       }
     }

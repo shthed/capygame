@@ -1,8 +1,14 @@
 # Changelog
 
-## [1.131.7] - 2026-12-14 ([#225](https://github.com/shthed/capygame/pull/225))
+## [1.132.1] - 2026-12-14 ([#225](https://github.com/shthed/capygame/pull/225))
 
 - **Complete Full-Screen Map Search Coverage & Distant Scanning:** Fixed a hidden regional scan cap (`640` tiles) and removed the 5-second search timeout so **Map Search** now continues sweeping off-thread across distant areas until the entire visible map has been searched or the maximum result limit (`128`) is reached—especially helpful when zooming far out to hunt rare Crude Oil fields or Uranium patches. Boosted background worker batch throughput and added a live scan completion percentage indicator so distant sweeps finish smoothly without stalling gameplay (see the [Capytorio Reference](./CAPYTORIO.md)). *(Est. ~3h by hand / ~10m AI)*
+
+## [1.132.0] - 2026-12-14 ([#224](https://github.com/shthed/capygame/pull/224))
+
+- **16-Tile Central Spine Corridor with Main Bus & Reserved Fluid Chase:** Expanded the Capytorio factory spine from a narrow aisle into a wide 16-tile central corridor featuring dedicated Feed-Once Main Bus tracks for **Iron Plates**, **Copper Plates**, **Steel Plates**, and **Electronic Circuits**, plus a clear 4-tile **Fluid Chase** reserved for future **Foundry** molten-metal pipelines and fluid mains—keeping Coal and Plastic cleanly off the main bus so they never crowd shared corridors (see the [Capytorio Reference](./CAPYTORIO.md)). *(Est. ~4d by hand / ~2h AI)*
+- **Exact Parity Between Full Science Spine & Individual Red/Green Tutorials:** Unified the **Full Science & Labs Spine** autopilot to run the exact same sequential **Red Science -> Green Science** spine pipeline as launching each science tutorial one by one—producing identical lab arrays, main bus layout, and clean outward-expanding production bays with zero spaghetti crossover belts inside the Fluid Chase. *(Est. ~2d by hand / ~1h AI)*
+- **Conditional Spine Landfill & Protected Fluid Nozzles:** Allowed the spine layout planner to place minimal **Landfill** when ponds clip an otherwise ideal corridor (while preserving 3-tile water aprons around Offshore Pumps), and protected open **Oil Refinery** and **Offshore Pump** output nozzles during Production Science builds so downstream Utility Science pipelines always connect cleanly. *(Est. ~1d by hand / ~30m AI)*
 
 ## [1.131.6] - 2026-12-14 ([#223](https://github.com/shthed/capygame/pull/223))
 
