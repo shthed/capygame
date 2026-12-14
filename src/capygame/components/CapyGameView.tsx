@@ -4038,9 +4038,6 @@ export const CapyGameView: React.FC = () => {
         }
         altTapCandidateRef.current = false;
 
-        if (e.key === 'Shift') {
-          managerRef.current.setUfoAirBoost(true);
-        }
         if ((e.key === 'Shift' || (key === 'q' && !inCapytorioActive)) && !e.repeat) {
           if (
             !managerRef.current.isUfoAirFlightActive() &&
@@ -4530,9 +4527,6 @@ export const CapyGameView: React.FC = () => {
           return;
         }
         const key = e.key.toLowerCase();
-        if (e.key === 'Shift') {
-          managerRef.current.setUfoAirBoost(false);
-        }
         if (heldMoveKeys.delete(key)) {
           syncMoveInput();
         }
@@ -9339,9 +9333,7 @@ export const CapyGameView: React.FC = () => {
             onLandUfo={() => {
               managerRef.current?.landAirFlightUfo();
             }}
-            onUfoBoostChange={(held) => {
-              managerRef.current?.setUfoAirBoost(held);
-            }}
+            onEnterOrbitFromUfo={handleEnterOrbitFromUfo}
           />
         )}
 

@@ -867,7 +867,6 @@ export class PlayStyleManager {
   private orbitalAscentAnchorX: number | null = null;
   private orbitalAscentAnchorZ: number | null = null;
   private capytorioAirDescentCoastLogVel: number = 0;
-  private ufoAirBoostHeld: boolean = false;
   private ufoAirFlightTargetX: number | null = null;
   private ufoAirFlightTargetZ: number | null = null;
   private customCapytorioUfoSite: UfoLandingSiteSpec | null = null;
@@ -2818,10 +2817,6 @@ export class PlayStyleManager {
     return this.ufoFlightState.phase === 'air_flight';
   }
 
-  public setUfoAirBoost(held: boolean): void {
-    this.ufoAirBoostHeld = held;
-  }
-
   public setUfoAirFlightDestination(wx: number, wz: number): boolean {
     if (this.ufoFlightState.phase !== 'air_flight') return false;
     if (!Number.isFinite(wx) || !Number.isFinite(wz)) return false;
@@ -3938,8 +3933,8 @@ export class PlayStyleManager {
         )
       : null;
     const maxSpeed = isCapytorio
-      ? computeAirFlightSpeedForAltitude(preLivePose?.altitudeRadius ?? 55, this.ufoAirBoostHeld)
-      : 38 * (this.ufoAirBoostHeld ? 1.75 : 1.0);
+      ? computeAirFlightSpeedForAltitude(preLivePose?.altitudeRadius ?? 55, false)
+      : 38;
 
     // 2. Determine planar flight steering (manual WASD/joystick overrides click-to-fly autopilot)
     let inputX = 0;
@@ -5530,8 +5525,7 @@ export class PlayStyleManager {
       this.ufoCanLandHereCached =
         startEval.canLand &&
         (!isCapytorio || (startLivePose ? isUfoCloseEnoughToLand(startLivePose.altitudeRadius) : true));
-      this.ufoCanEnterOrbitCached =
-        isCapytorio && startLivePose ? isUfoHighEnoughForOrbit(startLivePose.altitudeRadius) : false;
+      this.ufoCanEnterOrbitCached = true;
       this.ufoFlyingHomeActive = false;
       this.ufoAirFlightTargetX = null;
       this.ufoAirFlightTargetZ = null;
@@ -6198,20 +6192,22 @@ export class PlayStyleManager {
         !this.seamlessZoomActive && nearRefDist < 4.2
           ? Math.max(0.012, Math.min(0.1, nearRefDist * 0.022))
           : 0.1;
-      if (
-        Math.abs(this.camera.far - farInfo.cameraFar) > 0.5 ||
-        (!this.seamlessZoomActive && Math.abs(this.camera.near - desiredSurfaceNear) > 0.002)
-      ) {
-        if (!this.seamlessZoomActive) {
+      if (!this.seamlessZoomActive) {
+        if (
+          Math.abs(this.camera.far - farInfo.cameraFar) > 0.5 ||
+          Math.abs(this.camera.near - desiredSurfaceNear) > 0.002
+        ) {
           this.camera.near = desiredSurfaceNear;
+          this.camera.far = farInfo.cameraFar;
+          this.camera.updateProjectionMatrix();
         }
-        this.camera.far = farInfo.cameraFar;
-        this.camera.updateProjectionMatrix();
       }
 
       if (this.worldEnv) {
         this.worldEnv.skyMesh.position.set(this.camera.position.x, 0, this.camera.position.z);
-        this.worldEnv.skyMesh.scale.setScalar(farInfo.skyScale);
+        if (!this.seamlessZoomActive) {
+          this.worldEnv.skyMesh.scale.setScalar(farInfo.skyScale);
+        }
         // Forest World sits on the opposite hemisphere: never render Sanctuary's mountain ring on Capytorio's map
         this.worldEnv.mountainMesh.visible =
           isSurfaceVisible &&
