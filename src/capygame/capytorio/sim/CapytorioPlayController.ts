@@ -300,6 +300,8 @@ export class CapytorioPlayController {
   private remoteViewActive: boolean = false;
   private remoteCamLocalX: number = 0;
   private remoteCamLocalZ: number = 0;
+  private remoteCamTargetLocalX: number | null = null;
+  private remoteCamTargetLocalZ: number | null = null;
   private savedPhysicalHeroX: number = 0;
   private savedPhysicalHeroZ: number = 4.35;
   private readonly perSurfaceRemoteCam = new Map<string, { x: number; z: number }>();
@@ -685,6 +687,8 @@ export class CapytorioPlayController {
     this.savedPhysicalHeroZ = this.host.heroLocalPos.z;
     this.remoteCamLocalX = this.host.heroLocalPos.x;
     this.remoteCamLocalZ = this.host.heroLocalPos.z;
+    this.remoteCamTargetLocalX = null;
+    this.remoteCamTargetLocalZ = null;
     this.remoteViewActive = true;
     this.viewedSurfaceId = this.physicalSurfaceId;
     this.emitCapytorioSnapshot();
@@ -692,8 +696,8 @@ export class CapytorioPlayController {
   }
 
   /**
-   * Jumps the Remote View camera directly to grid tile `(gx, gz)` on the currently viewed surface
-   * (automatically opening Remote View if not already active so the physical Capybara stays put).
+   * Smoothly glides the Remote View camera toward grid tile `(gx, gz)` on the currently viewed surface
+   * (automatically opening Remote View from the hero's position if not already active so the physical Capybara stays put).
    */
   public focusMapTile(
     gx: number,
@@ -706,11 +710,13 @@ export class CapytorioPlayController {
     if (!this.remoteViewActive && options?.openRemoteView !== false) {
       this.savedPhysicalHeroX = this.host.heroLocalPos.x;
       this.savedPhysicalHeroZ = this.host.heroLocalPos.z;
+      this.remoteCamLocalX = this.host.heroLocalPos.x;
+      this.remoteCamLocalZ = this.host.heroLocalPos.z;
       this.remoteViewActive = true;
       this.viewedSurfaceId = this.physicalSurfaceId;
     }
-    this.remoteCamLocalX = gx * CAPYTORIO_TILE_SIZE;
-    this.remoteCamLocalZ = gz * CAPYTORIO_TILE_SIZE;
+    this.remoteCamTargetLocalX = gx * CAPYTORIO_TILE_SIZE;
+    this.remoteCamTargetLocalZ = gz * CAPYTORIO_TILE_SIZE;
     // Gently pull back camera distance if zoomed very tight so the whole resource patch / factory block is clear
     if (typeof this.host.targetCameraDist === 'number' && this.host.targetCameraDist < 42) {
       this.host.targetCameraDist = 48;
@@ -922,6 +928,8 @@ export class CapytorioPlayController {
       this.remoteCamLocalX = 0;
       this.remoteCamLocalZ = 0;
     }
+    this.remoteCamTargetLocalX = null;
+    this.remoteCamTargetLocalZ = null;
 
     // Hide physical Capybara body when remotely viewing a different surface
     if (surfaceId !== this.physicalSurfaceId) {
@@ -947,6 +955,8 @@ export class CapytorioPlayController {
     if (!this.remoteViewActive && this.viewedSurfaceId === this.physicalSurfaceId) {
       return false;
     }
+    this.remoteCamTargetLocalX = null;
+    this.remoteCamTargetLocalZ = null;
     this.perSurfaceRemoteCam.set(this.viewedSurfaceId, {
       x: this.remoteCamLocalX,
       z: this.remoteCamLocalZ,
@@ -998,6 +1008,8 @@ export class CapytorioPlayController {
     }
     this.perSurfaceRemoteCam.clear();
     this.railPlannerAnchor = null;
+    this.remoteCamTargetLocalX = null;
+    this.remoteCamTargetLocalZ = null;
 
     const targetViewed: CapytorioSurfaceId =
       hydratedRemoteActive && universe.getSurfaceEngine(hydratedViewedId)
@@ -1510,6 +1522,8 @@ export class CapytorioPlayController {
     this.physicalSurfaceId = planetId;
     this.viewedSurfaceId = planetId;
     this.remoteViewActive = false;
+    this.remoteCamTargetLocalX = null;
+    this.remoteCamTargetLocalZ = null;
     this.host.activeCapytorioPlanetId = planetId;
     this.host.activeOrbitalPlanetId = planetId;
     this.host.lastSyncedNauvisPlanetRev = -1;
@@ -5667,14 +5681,34 @@ export class CapytorioPlayController {
       if (this.heroPathActive) {
         this.cancelHeroPath();
       }
-      const panSpeed = computeCapytorioWalkSpeedForAltitude(
-        this.host.getCapytorioCameraMode() === 'oblique'
-          ? evaluateCapytorioAltitudePose(this.host.capytorioObliqueZoomDist).altitudeRadius
-          : 26,
-        18.0
-      );
-      this.remoteCamLocalX += this.host.moveInput.x * panSpeed * dt;
-      this.remoteCamLocalZ += this.host.moveInput.z * panSpeed * dt;
+      const hasManualPan =
+        Math.abs(this.host.moveInput.x) > 0.04 || Math.abs(this.host.moveInput.z) > 0.04;
+      if (hasManualPan) {
+        this.remoteCamTargetLocalX = null;
+        this.remoteCamTargetLocalZ = null;
+        const panSpeed = computeCapytorioWalkSpeedForAltitude(
+          this.host.getCapytorioCameraMode() === 'oblique'
+            ? evaluateCapytorioAltitudePose(this.host.capytorioObliqueZoomDist).altitudeRadius
+            : 26,
+          18.0
+        );
+        this.remoteCamLocalX += this.host.moveInput.x * panSpeed * dt;
+        this.remoteCamLocalZ += this.host.moveInput.z * panSpeed * dt;
+      } else if (this.remoteCamTargetLocalX !== null && this.remoteCamTargetLocalZ !== null) {
+        const dx = this.remoteCamTargetLocalX - this.remoteCamLocalX;
+        const dz = this.remoteCamTargetLocalZ - this.remoteCamLocalZ;
+        const distSq = dx * dx + dz * dz;
+        if (distSq <= 0.0225) {
+          this.remoteCamLocalX = this.remoteCamTargetLocalX;
+          this.remoteCamLocalZ = this.remoteCamTargetLocalZ;
+          this.remoteCamTargetLocalX = null;
+          this.remoteCamTargetLocalZ = null;
+        } else {
+          const blend = 1 - Math.exp(-6.5 * Math.min(0.1, Math.max(0.001, dt)));
+          this.remoteCamLocalX += dx * blend;
+          this.remoteCamLocalZ += dz * blend;
+        }
+      }
       const nowAway = this.isActivelyRemoteViewing();
       if (nowAway !== this.lastRemoteAwayFromHero) {
         this.lastRemoteAwayFromHero = nowAway;

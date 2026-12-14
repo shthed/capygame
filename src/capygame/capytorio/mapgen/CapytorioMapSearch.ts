@@ -328,13 +328,13 @@ export function computeMapSearchHighlightVisualMetrics(
     return out;
   }
 
-  const safeRadiusTiles = Number.isFinite(radiusTiles) ? Math.max(0.5, radiusTiles) : 1.0;
+  const safeRadiusTiles = Number.isFinite(radiusTiles) ? Math.max(0.6, radiusTiles) : 1.0;
   const safeTileSize = Number.isFinite(tileSizeM) && tileSizeM > 0 ? tileSizeM : 2.5;
 
-  // Compact footprint-hugging radius close-up so 1x1 buildings never cover neighboring tiles
-  const patchRadiusM = Math.max(1.1, safeRadiusTiles * safeTileSize * 0.84);
-  // Smooth transition from subtle close-up factory framing (<=85m) to vivid map overview (>=280m)
-  const mapOverviewT = safeAlt <= 85 ? 0 : Math.min(1, (safeAlt - 85) / (280 - 85));
+  // Compact footprint-encircling radius close-up so buildings remain clear inside a noticeable ring
+  const patchRadiusM = Math.max(1.55, safeRadiusTiles * safeTileSize * 0.9);
+  // Smooth transition from translucent close-up factory framing (<=85m) to vivid map overview (>=240m)
+  const mapOverviewT = safeAlt <= 85 ? 0 : Math.min(1, (safeAlt - 85) / (240 - 85));
   // Gently taper screen-space angular size from 1.0x at <=600m down to 0.56x at >=12km
   // so zoomed-out circles stay compact without overlapping while growing monotonically in world meters.
   const farZoomT =
@@ -343,7 +343,7 @@ export function computeMapSearchHighlightVisualMetrics(
       : Math.min(1, Math.log10(safeAlt / 600) / Math.log10(12_000 / 600));
   const angularScale = 1.0 - 0.44 * farZoomT;
   const screenRadiusFrac =
-    (pinned ? 0.0068 : 0.0046) + mapOverviewT * (pinned ? 0.0067 : 0.0059);
+    (pinned ? 0.011 : 0.0078) + mapOverviewT * (pinned ? 0.0025 : 0.0027);
   const minScreenRadiusM = safeAlt * screenRadiusFrac * angularScale;
   const ringRadiusM = Math.max(patchRadiusM, minScreenRadiusM);
 
@@ -354,9 +354,9 @@ export function computeMapSearchHighlightVisualMetrics(
   // Center spikes permanently removed so buildings and patches inside circles are never obstructed
   out.beaconHeightM = 0;
   out.beaconWidthM = 0;
-  // Semi-transparent close-up over buildings (~0.46 ring / ~0.30 rim), bold & crisp when zoomed out
-  out.ringOpacity = pinned ? 0.72 + mapOverviewT * 0.28 : 0.46 + mapOverviewT * 0.52;
-  out.haloOpacity = pinned ? 0.45 + mapOverviewT * 0.49 : 0.3 + mapOverviewT * 0.62;
+  // Noticeable yet translucent close-up over buildings (~0.72 ring / ~0.58 rim), bold & vivid zoomed out
+  out.ringOpacity = pinned ? 0.88 + mapOverviewT * 0.12 : 0.72 + mapOverviewT * 0.26;
+  out.haloOpacity = pinned ? 0.74 + mapOverviewT * 0.21 : 0.58 + mapOverviewT * 0.34;
   // Anchored cleanly near ground so depthTest:false circles suffer zero oblique parallax drift
   out.elevationYM = 0.35;
   return out;
@@ -1104,7 +1104,7 @@ export function searchCapytorioMap(
             machineId: m.id,
             gx: cx,
             gz: cz,
-            radiusTiles: Math.max(0.6, Math.max(fp.width, fp.height) * 0.44),
+            radiusTiles: Math.max(0.8, Math.max(fp.width, fp.height) * 0.58),
             distanceTiles: dist,
             colorHex: 0x38bdf8,
           };
@@ -1156,7 +1156,7 @@ export function searchCapytorioMap(
               machineId: m.id,
               gx: cx,
               gz: cz,
-              radiusTiles: Math.max(0.56, Math.max(fp.width, fp.height) * 0.42),
+              radiusTiles: Math.max(0.76, Math.max(fp.width, fp.height) * 0.56),
               distanceTiles: dist,
               colorHex: 0xf59e0b,
             };
@@ -1204,7 +1204,7 @@ export function searchCapytorioMap(
             machineId: m.id,
             gx: cx,
             gz: cz,
-            radiusTiles: 0.6,
+            radiusTiles: 0.8,
             distanceTiles: dist,
             remainingAmount: matchedQty,
             colorHex: 0x22c55e,
@@ -1244,7 +1244,7 @@ export function searchCapytorioMap(
           itemId: 'train_stop',
           gx: stop.gx,
           gz: stop.gz,
-          radiusTiles: 1.1,
+          radiusTiles: 1.25,
           distanceTiles: dist,
           colorHex: 0xf43f5e,
         };

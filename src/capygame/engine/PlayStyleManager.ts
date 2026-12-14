@@ -9558,8 +9558,26 @@ export class PlayStyleManager {
     gx: number,
     gz: number,
     options?: { openRemoteView?: boolean }
-  ): boolean {
-    return this.capytorioController ? this.capytorioController.focusMapTile(gx, gz, options) : false;
+  ): 'ufo' | 'remote' | false {
+    if (!Number.isFinite(gx) || !Number.isFinite(gz)) return false;
+    if (
+      this.currentMode === 'capytorio' &&
+      this.isUfoAirFlightActive() &&
+      !this.capytorioController?.isHeroHiddenByRemoteView?.()
+    ) {
+      if (this.capytorioController?.isRemoteViewActive?.()) {
+        this.capytorioController.exitRemoteView();
+      }
+      const wx = capytorioGridToWorldX(gx);
+      const wz = capytorioGridToWorldZ(gz);
+      if (this.setUfoAirFlightDestination(wx, wz)) {
+        this.capytorioAutoLandAirDiveActive = false;
+        this.capytorioAutoLandAirDiveElapsedSec = 0;
+        return 'ufo';
+      }
+    }
+    if (!this.capytorioController) return false;
+    return this.capytorioController.focusMapTile(gx, gz, options) ? 'remote' : false;
   }
 
   public searchCapytorioMap(
