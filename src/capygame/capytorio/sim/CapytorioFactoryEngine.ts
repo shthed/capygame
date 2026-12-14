@@ -493,7 +493,7 @@ import {
   type CapytorioMiningAreaBounds,
 } from '../mapgen/CapytorioTerrainRelief';
 import {
-  CAPYTORIO_MAP_SEARCH_MAX_HIGHLIGHTS,
+  CAPYTORIO_MAP_SEARCH_MAX_RENDERED_HIGHLIGHTS,
   computeVisibleMapSearchBounds,
   isMapSearchWorkerReady,
   refreshCapytorioMapPin,
@@ -8313,7 +8313,7 @@ export class CapytorioFactoryEngine {
 
   public setMapSearchHighlights(highlights: ReadonlyArray<CapytorioMapSearchHighlight>): void {
     this.mapSearchHighlights = highlights
-      .slice(0, CAPYTORIO_MAP_SEARCH_MAX_HIGHLIGHTS)
+      .slice(0, CAPYTORIO_MAP_SEARCH_MAX_RENDERED_HIGHLIGHTS)
       .map((h) => ({ ...h }));
   }
 

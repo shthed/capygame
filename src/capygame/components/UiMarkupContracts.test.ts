@@ -134,9 +134,11 @@ describe('UiMarkupContracts — TelemetryReadout (React 19 renderToStaticMarkup)
         onEnterOrbitFromUfo: noop,
       })
     );
-    assert.ok(blockedWithOrbitHtml.includes('data-testid="enter-orbit-ufo-prompt-btn"'));
-    assert.equal(blockedWithOrbitHtml.includes('data-testid="land-ufo-btn"'), false);
-    assert.equal(blockedWithOrbitHtml.includes('data-testid="ufo-boost-btn"'), false);
+    assert.equal(
+      blockedWithOrbitHtml,
+      '',
+      'ufo_prompt must not render duplicate center Orbit button when landing is blocked'
+    );
 
     const storeCanLand = createLiveTelemetryStore({
       ...DEFAULT_LIVE_TELEMETRY,
@@ -155,7 +157,7 @@ describe('UiMarkupContracts — TelemetryReadout (React 19 renderToStaticMarkup)
         onEnterOrbitFromUfo: noop,
       })
     );
-    assert.ok(landHtml.includes('data-testid="enter-orbit-ufo-prompt-btn"'));
+    assert.equal(landHtml.includes('data-testid="enter-orbit-ufo-prompt-btn"'), false);
     assert.ok(landHtml.includes('data-testid="land-ufo-btn"'));
     assert.equal(landHtml.includes('data-testid="ufo-boost-btn"'), false);
     assert.equal(landHtml.includes('Fly Over Dry Land to Land'), false);

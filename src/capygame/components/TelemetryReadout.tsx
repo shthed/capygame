@@ -405,41 +405,24 @@ export const TelemetryReadout: React.FC<TelemetryReadoutProps> = React.memo((pro
 
     if (telemetry.ufoFlightPhase === 'air_flight') {
       const canLand = telemetry.ufoCanLandHere === true;
-      const canEnterOrbit =
-        telemetry.ufoCanEnterOrbit !== false && Boolean(props.onEnterOrbitFromUfo);
-      if (!canLand && !canEnterOrbit) return null;
+      if (!canLand) return null;
       return (
         <div
           data-testid="ufo-air-flight-controls"
           className={`fixed left-1/2 -translate-x-1/2 ${bottomClass} z-20 pointer-events-auto flex items-center justify-center gap-2`}
         >
-          {canEnterOrbit && props.onEnterOrbitFromUfo && (
-            <button
-              type="button"
-              data-testid="enter-orbit-ufo-prompt-btn"
-              onClick={props.onEnterOrbitFromUfo}
-              title="Enter planet orbit"
-              aria-label="Enter Orbit"
-              className="min-h-11 px-4 py-2 rounded-xl border shadow-2xl flex items-center gap-2 text-xs font-semibold cursor-pointer transition-colors whitespace-nowrap bg-zinc-950/95 hover:bg-zinc-900 border-cyan-400/75 text-cyan-100"
-            >
-              <Orbit className="w-4 h-4 shrink-0 text-cyan-300" />
-              <span>Orbit</span>
-            </button>
-          )}
-          {canLand && (
-            <button
-              type="button"
-              data-testid="land-ufo-btn"
-              onClick={props.onLandUfo}
-              className="min-h-11 px-4 py-2 rounded-xl border shadow-2xl flex items-center gap-2 text-xs font-semibold cursor-pointer transition-colors whitespace-nowrap bg-zinc-950/95 hover:bg-zinc-900 border-emerald-400/75 text-emerald-100"
-            >
-              <ChevronDown className="w-4 h-4 shrink-0 text-emerald-300" />
-              <span>Land UFO</span>
-              <span className="hidden sm:inline px-1.5 py-0.5 rounded bg-emerald-500/20 border border-emerald-400/45 text-[10px] font-mono text-emerald-200">
-                E
-              </span>
-            </button>
-          )}
+          <button
+            type="button"
+            data-testid="land-ufo-btn"
+            onClick={props.onLandUfo}
+            className="min-h-11 px-4 py-2 rounded-xl border shadow-2xl flex items-center gap-2 text-xs font-semibold cursor-pointer transition-colors whitespace-nowrap bg-zinc-950/95 hover:bg-zinc-900 border-emerald-400/75 text-emerald-100"
+          >
+            <ChevronDown className="w-4 h-4 shrink-0 text-emerald-300" />
+            <span>Land UFO</span>
+            <span className="hidden sm:inline px-1.5 py-0.5 rounded bg-emerald-500/20 border border-emerald-400/45 text-[10px] font-mono text-emerald-200">
+              E
+            </span>
+          </button>
         </div>
       );
     }
