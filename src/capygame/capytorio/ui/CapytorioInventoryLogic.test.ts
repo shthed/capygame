@@ -1826,8 +1826,101 @@ test('Smelting and machine-only recipes (Steel plate, Iron plate, Plastic bar, f
   assert.ok(drawerSrc.includes("accent={handCraftable ? (canAfford ? 'craftable' : 'missing') : 'machine'}"));
 });
 
+test('Map Search Crude Oil highlights stay vivid and visible when zoomed out, and panel supports minimize/expand while preserving highlights', async () => {
+  const fs = await import('node:fs');
+  const path = await import('node:path');
+  const {
+    CAPYTORIO_MAP_SEARCH_MAX_ALTITUDE_M,
+    CAPYTORIO_MAP_SEARCH_MAX_HIGHLIGHTS,
+    computeMapSearchHighlightVisualMetrics,
+    getMapSearchResourceColorHex,
+  } = await import('../mapgen/CapytorioMapSearch');
+  const { CapytorioFactoryEngine } = await import('../sim/CapytorioFactoryEngine');
 
+  // 1. Crude Oil highlight color is vivid electric magenta (not low-contrast pastel lavender)
+  assert.equal(getMapSearchResourceColorHex('crude_oil'), 0xf02eff);
 
+  // 2. Single-spot Crude Oil patch (radiusTiles=2.5) scales with altitude up to 36 km without vanishing
+  const m = {
+    visible: false,
+    ringRadiusM: 0,
+    haloRadiusM: 0,
+    coreRadiusM: 0,
+    beaconWidthM: 0,
+    beaconHeightM: 0,
+    elevationYM: 0,
+  };
 
+  // Close-up ground view: hugs the patch cleanly and hides unpinned center dot so oil well stays visible
+  computeMapSearchHighlightVisualMetrics(2.5, 26, false, 0, 2.5, m);
+  assert.equal(m.visible, true);
+  assert.ok(m.ringRadiusM >= 5.0 && m.ringRadiusM <= 7.0, `close-up ring radius should hug 1-spot oil patch, got ${m.ringRadiusM}`);
+  assert.equal(m.coreRadiusM, 0, 'unpinned close-up highlight should not cover ground oil well');
 
+  // Mid & far map zoom-out (1.5 km, 5 km, 20 km, 36 km): stays visible with constant angular size + glowing bullseye core
+  const zoomedAltitudes = [1_500, 5_000, 20_000, CAPYTORIO_MAP_SEARCH_MAX_ALTITUDE_M];
+  let prevRadius = m.ringRadiusM;
+  for (const alt of zoomedAltitudes) {
+    computeMapSearchHighlightVisualMetrics(2.5, alt, false, 0, 2.5, m);
+    assert.equal(m.visible, true, `highlight must stay visible at altitude ${alt}m`);
+    assert.ok(
+      m.ringRadiusM >= alt * 0.017,
+      `ringRadiusM (${m.ringRadiusM}) must preserve minimum screen-space angular size at ${alt}m`
+    );
+    assert.ok(
+      m.ringRadiusM > prevRadius,
+      `ringRadiusM must grow monotonically as camera zooms out (${alt}m)`
+    );
+    assert.ok(
+      m.coreRadiusM >= m.ringRadiusM * 0.35,
+      `zoomed-out highlight at ${alt}m must show a solid bullseye core dot`
+    );
+    assert.equal(m.elevationYM, 0.35, 'depthTest:false highlight stays anchored at ground elevation to avoid parallax');
+    prevRadius = m.ringRadiusM;
+  }
 
+  // Pinned / active highlight is emphasized larger than unpinned at the same zoomed-out altitude
+  const unpinnedAt3k = computeMapSearchHighlightVisualMetrics(2.5, 3_000, false, 0, 2.5, { ...m });
+  const pinnedAt3k = computeMapSearchHighlightVisualMetrics(2.5, 3_000, true, 0, 2.5, { ...m });
+  assert.ok(pinnedAt3k.ringRadiusM > unpinnedAt3k.ringRadiusM, 'pinned/active highlight ring must be larger');
+  assert.ok(pinnedAt3k.coreRadiusM > unpinnedAt3k.coreRadiusM, 'pinned/active highlight core must be larger');
+
+  // Beyond planetary map-view ceiling (orbital globe handoff), highlights hide cleanly
+  computeMapSearchHighlightVisualMetrics(2.5, CAPYTORIO_MAP_SEARCH_MAX_ALTITUDE_M + 100, false, 0, 2.5, m);
+  assert.equal(m.visible, false);
+
+  // 3. Engine retains up to CAPYTORIO_MAP_SEARCH_MAX_HIGHLIGHTS (128) simultaneous highlights
+  const engine = new CapytorioFactoryEngine(null);
+  const manyHighlights = Array.from({ length: CAPYTORIO_MAP_SEARCH_MAX_HIGHLIGHTS + 20 }, (_, i) => ({
+    gx: i * 4,
+    gz: i * 2,
+    radiusTiles: 2.5,
+    colorHex: 0xf02eff,
+    pinned: i === 0,
+  }));
+  engine.setMapSearchHighlights(manyHighlights);
+  assert.equal(engine.mapSearchHighlights.length, CAPYTORIO_MAP_SEARCH_MAX_HIGHLIGHTS);
+
+  // 4. Minimize/expand panel UI and un-tonemapped high-contrast 3D highlight contracts
+  const panelSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/capygame/capytorio/ui/CapytorioMapSearchPanel.tsx'),
+    'utf8'
+  );
+  assert.ok(panelSrc.includes('data-testid="capytorio-map-search-minimize-btn"'));
+  assert.ok(panelSrc.includes('data-testid="capytorio-map-search-minimized"'));
+  assert.ok(panelSrc.includes('data-testid="capytorio-map-search-expand-btn"'));
+  assert.ok(panelSrc.includes('data-testid="capytorio-map-search-prev-btn"'));
+  assert.ok(panelSrc.includes('data-testid="capytorio-map-search-next-btn"'));
+  assert.ok(
+    panelSrc.includes('if (open && response && (query.trim().length > 0 || category !== \'all\' || activeResultId))'),
+    'highlights must stay synced while panel is open & minimized'
+  );
+
+  const meshBuilderSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/capygame/capytorio/render/CapytorioMeshBuilder.ts'),
+    'utf8'
+  );
+  assert.ok(meshBuilderSrc.includes('this.mapSearchHaloInstanced = new THREE.InstancedMesh('));
+  assert.ok(meshBuilderSrc.includes('this.mapSearchCoreInstanced = new THREE.InstancedMesh('));
+  assert.ok(meshBuilderSrc.includes('computeMapSearchHighlightVisualMetrics('));
+});

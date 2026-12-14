@@ -1,15 +1,29 @@
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
-import { Crosshair, Pin, PinOff, Radar, Search, X } from 'lucide-react';
-import type {
-  CapytorioMapSearchCategory,
-  CapytorioMapSearchHighlight,
-  CapytorioMapSearchPin,
-  CapytorioMapSearchResponse,
-  CapytorioMapSearchResult,
+import {
+  ChevronLeft,
+  ChevronRight,
+  Crosshair,
+  Maximize2,
+  Minimize2,
+  Pin,
+  PinOff,
+  Radar,
+  Search,
+  X,
+} from 'lucide-react';
+import {
+  CAPYTORIO_MAP_SEARCH_MAX_HIGHLIGHTS,
+  type CapytorioMapSearchCategory,
+  type CapytorioMapSearchHighlight,
+  type CapytorioMapSearchPin,
+  type CapytorioMapSearchResponse,
+  type CapytorioMapSearchResult,
 } from '../mapgen/CapytorioMapSearch';
 
 export interface CapytorioMapSearchPanelProps {
   open: boolean;
+  minimized?: boolean;
+  onMinimizedChange?: (minimized: boolean) => void;
   surfaceId: string;
   remoteViewActive: boolean;
   pins: ReadonlyArray<CapytorioMapSearchPin>;
@@ -56,6 +70,8 @@ function kindBadgeLabel(kind: CapytorioMapSearchResult['kind']): string {
 
 export const CapytorioMapSearchPanel: React.FC<CapytorioMapSearchPanelProps> = ({
   open,
+  minimized,
+  onMinimizedChange,
   surfaceId,
   remoteViewActive,
   pins,
@@ -67,32 +83,52 @@ export const CapytorioMapSearchPanel: React.FC<CapytorioMapSearchPanelProps> = (
   onSyncHighlights,
 }) => {
   const inputId = useId();
+  const panelBodyId = useId();
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const [internalMinimized, setInternalMinimized] = useState(false);
   const [query, setQuery] = useState('');
   const [category, setCategory] = useState<CapytorioMapSearchCategory>('all');
   const [scanRadiusTiles, setScanRadiusTiles] = useState<number>(192);
   const [response, setResponse] = useState<CapytorioMapSearchResponse | null>(null);
   const [activeResultId, setActiveResultId] = useState<string | null>(null);
 
+  const isMinimized = minimized !== undefined ? minimized : internalMinimized;
+  const setMinimized = useCallback(
+    (next: boolean) => {
+      if (minimized === undefined) {
+        setInternalMinimized(next);
+      }
+      onMinimizedChange?.(next);
+    },
+    [minimized, onMinimizedChange]
+  );
+
+  // Reset internal minimized state when search is closed
+  useEffect(() => {
+    if (!open && minimized === undefined) {
+      setInternalMinimized(false);
+    }
+  }, [open, minimized]);
+
   const pinnedIdSet = useMemo(() => new Set(pins.map((p) => p.id)), [pins]);
 
   const runSearch = useCallback(
     (q: string, cat: CapytorioMapSearchCategory, radius: number) => {
-      const res = onSearchMap(q, { category: cat, scanRadiusTiles: radius, maxResults: 48 });
+      const res = onSearchMap(q, { category: cat, scanRadiusTiles: radius, maxResults: 96 });
       setResponse(res);
     },
     [onSearchMap]
   );
 
-  // Focus input when opened and run search
+  // Focus input when opened or restored from minimized
   useEffect(() => {
-    if (!open) return;
+    if (!open || isMinimized) return;
     const raf = requestAnimationFrame(() => {
       inputRef.current?.focus();
       inputRef.current?.select();
     });
     return () => cancelAnimationFrame(raf);
-  }, [open]);
+  }, [open, isMinimized]);
 
   // Re-run search when panel is open and query, category, radius, or surface changes
   useEffect(() => {
@@ -100,7 +136,7 @@ export const CapytorioMapSearchPanel: React.FC<CapytorioMapSearchPanelProps> = (
     runSearch(query, category, scanRadiusTiles);
   }, [open, query, category, scanRadiusTiles, surfaceId, runSearch]);
 
-  // Sync 3D pulsing highlights (search results while open + always-on pinned beacons)
+  // Sync 3D pulsing highlights (stays active while minimized so players can inspect results on the map)
   useEffect(() => {
     const highlights: CapytorioMapSearchHighlight[] = [];
     const seen = new Set<string>();
@@ -118,7 +154,11 @@ export const CapytorioMapSearchPanel: React.FC<CapytorioMapSearchPanelProps> = (
     }
     if (open && response && (query.trim().length > 0 || category !== 'all' || activeResultId)) {
       const list = response.results;
-      for (let i = 0; i < list.length && highlights.length < 64; i++) {
+      for (
+        let i = 0;
+        i < list.length && highlights.length < CAPYTORIO_MAP_SEARCH_MAX_HIGHLIGHTS;
+        i++
+      ) {
         const r = list[i];
         const key = `${r.gx},${r.gz}`;
         if (seen.has(key)) continue;
@@ -143,6 +183,29 @@ export const CapytorioMapSearchPanel: React.FC<CapytorioMapSearchPanelProps> = (
     [onFocusTile]
   );
 
+  const resultsList = response?.results ?? [];
+  const activeResultIndex = useMemo(() => {
+    if (!activeResultId || resultsList.length === 0) return -1;
+    return resultsList.findIndex((r) => r.id === activeResultId);
+  }, [activeResultId, resultsList]);
+
+  const handleStepResult = useCallback(
+    (delta: -1 | 1) => {
+      if (resultsList.length === 0) return;
+      const nextIdx =
+        activeResultIndex < 0
+          ? delta > 0
+            ? 0
+            : resultsList.length - 1
+          : (activeResultIndex + delta + resultsList.length) % resultsList.length;
+      const target = resultsList[nextIdx];
+      if (target) {
+        handleJump(target.gx, target.gz, target.id);
+      }
+    },
+    [activeResultIndex, handleJump, resultsList]
+  );
+
   if (!open && pins.length === 0) {
     return null;
   }
@@ -152,9 +215,103 @@ export const CapytorioMapSearchPanel: React.FC<CapytorioMapSearchPanelProps> = (
     ? 'left-2 top-[calc(3.5rem+1px)] sm:left-[252px]'
     : 'left-2 top-14';
 
+  const activeCategoryLabel =
+    CATEGORY_TABS.find((t) => t.id === category)?.label ?? 'Map Search';
+  const minimizedSummaryLabel = query.trim()
+    ? query.trim()
+    : category !== 'all'
+      ? activeCategoryLabel
+      : 'Map Search';
+  const minimizedAccentHex =
+    (activeResultIndex >= 0 ? resultsList[activeResultIndex]?.colorHex : resultsList[0]?.colorHex) ??
+    null;
+  const minimizedCountBadge =
+    activeResultIndex >= 0 && resultsList.length > 0
+      ? `${activeResultIndex + 1}/${response?.totalMatched ?? resultsList.length}`
+      : response
+        ? String(response.totalMatched)
+        : '...';
+
   return (
     <>
-      {open && (
+      {open && isMinimized && (
+        <section
+          data-testid="capytorio-map-search-minimized"
+          aria-label="Minimized Map Search"
+          className={`pointer-events-auto fixed ${panelPositionClass} z-40 inline-flex items-center gap-1 max-w-[calc(100vw-1rem)] rounded-sm border border-sky-400/65 bg-[#1e2127]/95 px-1.5 py-1 text-[#e2e8f0] shadow-[0_8px_22px_rgba(0,0,0,0.68)] backdrop-blur-sm`}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') {
+              e.stopPropagation();
+              onClose();
+            }
+          }}
+        >
+          <button
+            type="button"
+            data-testid="capytorio-map-search-expand-btn"
+            aria-expanded={false}
+            onClick={() => setMinimized(false)}
+            title="Expand Map Search window"
+            className="flex min-h-6 min-w-0 items-center gap-1.5 rounded-[2px] px-1 text-left hover:bg-[#2a2f3a] cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-sky-400"
+          >
+            <span className="sr-only">Expand Map Search: </span>
+            {minimizedAccentHex !== null && (query.trim().length > 0 || category !== 'all') ? (
+              <span
+                className="w-2.5 h-2.5 rounded-full shrink-0 border border-white/40"
+                style={{ backgroundColor: hexToCss(minimizedAccentHex) }}
+                aria-hidden="true"
+              />
+            ) : (
+              <Search className="w-3.5 h-3.5 text-sky-300 shrink-0" aria-hidden="true" />
+            )}
+            <span className="max-w-[118px] truncate text-[11px] font-semibold text-slate-100">
+              {minimizedSummaryLabel}
+            </span>
+            <span className="shrink-0 rounded bg-[#14171d] px-1 py-0.5 font-mono text-[9.5px] font-semibold text-sky-200">
+              {minimizedCountBadge}
+            </span>
+            <Maximize2 className="w-3 h-3 text-sky-300 shrink-0" aria-hidden="true" />
+          </button>
+
+          {resultsList.length > 1 && (
+            <div className="flex items-center gap-0.5 shrink-0 border-l border-[#3a3f48] pl-1">
+              <button
+                type="button"
+                data-testid="capytorio-map-search-prev-btn"
+                onClick={() => handleStepResult(-1)}
+                aria-label="Previous search match"
+                title="Jump to previous search match"
+                className="h-6 w-6 rounded-[2px] border border-[#4a5160] bg-[#2d323d] hover:bg-[#3a404e] flex items-center justify-center cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-sky-400"
+              >
+                <ChevronLeft className="w-3.5 h-3.5" aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                data-testid="capytorio-map-search-next-btn"
+                onClick={() => handleStepResult(1)}
+                aria-label="Next search match"
+                title="Jump to next search match"
+                className="h-6 w-6 rounded-[2px] border border-[#4a5160] bg-[#2d323d] hover:bg-[#3a404e] flex items-center justify-center cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-sky-400"
+              >
+                <ChevronRight className="w-3.5 h-3.5" aria-hidden="true" />
+              </button>
+            </div>
+          )}
+
+          <button
+            type="button"
+            data-testid="capytorio-map-search-close-btn"
+            onClick={onClose}
+            aria-label="Close Map Search"
+            title="Close Map Search [Esc]"
+            className="h-6 w-6 shrink-0 rounded-[2px] border border-[#4a5160] bg-[#2d323d] hover:bg-[#3a404e] flex items-center justify-center cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-sky-400"
+          >
+            <X className="w-3.5 h-3.5" aria-hidden="true" />
+          </button>
+        </section>
+      )}
+
+      {open && !isMinimized && (
         <section
           data-testid="capytorio-map-search-panel"
           aria-label="Map Resource and Factory Search"
@@ -171,7 +328,7 @@ export const CapytorioMapSearchPanel: React.FC<CapytorioMapSearchPanelProps> = (
             <div className="flex items-center gap-1.5 min-w-0">
               <Search className="w-3.5 h-3.5 text-sky-300 shrink-0" aria-hidden="true" />
               <span className="text-[11px] font-bold uppercase tracking-wider text-sky-300 truncate">
-                Map Search [Ctrl+F]
+                Map Search <span className="hidden sm:inline">[Ctrl+F]</span>
               </span>
             </div>
             <div className="flex items-center gap-1 shrink-0">
@@ -184,7 +341,7 @@ export const CapytorioMapSearchPanel: React.FC<CapytorioMapSearchPanelProps> = (
                     ? 'Scanning wide radius (320 tiles) — click for standard 192t'
                     : 'Scan wider map area (320-tile radius)'
                 }
-                className={`h-5 px-1.5 rounded-[2px] border text-[9px] font-mono font-semibold flex items-center gap-1 cursor-pointer focus-visible:outline-2 focus-visible:outline-sky-400 ${
+                className={`h-6 px-1.5 rounded-[2px] border text-[9px] font-mono font-semibold flex items-center gap-1 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-sky-400 ${
                   scanRadiusTiles >= 320
                     ? 'border-sky-400 bg-sky-500/20 text-sky-200'
                     : 'border-[#4a5160] bg-[#2d323d] text-slate-300 hover:border-sky-400/70'
@@ -195,18 +352,30 @@ export const CapytorioMapSearchPanel: React.FC<CapytorioMapSearchPanelProps> = (
               </button>
               <button
                 type="button"
+                data-testid="capytorio-map-search-minimize-btn"
+                aria-expanded={true}
+                aria-controls={panelBodyId}
+                onClick={() => setMinimized(true)}
+                aria-label="Minimize Map Search"
+                title="Minimize search window to see results on map"
+                className="h-6 w-6 rounded-[2px] border border-[#4a5160] bg-[#2d323d] hover:bg-[#3a404e] flex items-center justify-center cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-sky-400"
+              >
+                <Minimize2 className="w-3 h-3" aria-hidden="true" />
+              </button>
+              <button
+                type="button"
                 data-testid="capytorio-map-search-close-btn"
                 onClick={onClose}
                 aria-label="Close Map Search"
                 title="Close Map Search [Esc]"
-                className="h-5 w-5 rounded-[2px] border border-[#4a5160] bg-[#2d323d] hover:bg-[#3a404e] flex items-center justify-center cursor-pointer focus-visible:outline-2 focus-visible:outline-sky-400"
+                className="h-6 w-6 rounded-[2px] border border-[#4a5160] bg-[#2d323d] hover:bg-[#3a404e] flex items-center justify-center cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-sky-400"
               >
-                <X className="w-3 h-3" aria-hidden="true" />
+                <X className="w-3.5 h-3.5" aria-hidden="true" />
               </button>
             </div>
           </div>
 
-          <div className="p-2 space-y-2">
+          <div id={panelBodyId} className="p-2 space-y-2">
             {/* Semantic search landmark */}
             <search>
               <form

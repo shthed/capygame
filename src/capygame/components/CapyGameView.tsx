@@ -1970,13 +1970,25 @@ export const CapyGameView: React.FC = () => {
   }, [showToast]);
 
   const [capytorioMapSearchOpen, setCapytorioMapSearchOpen] = useState(false);
+  const [capytorioMapSearchMinimized, setCapytorioMapSearchMinimized] = useState(false);
 
   const handleToggleMapSearch = useCallback(() => {
-    setCapytorioMapSearchOpen((prev) => !prev);
-  }, []);
+    if (!capytorioMapSearchOpen) {
+      setCapytorioMapSearchOpen(true);
+      setCapytorioMapSearchMinimized(false);
+      return;
+    }
+    if (capytorioMapSearchMinimized) {
+      setCapytorioMapSearchMinimized(false);
+      return;
+    }
+    setCapytorioMapSearchOpen(false);
+    setCapytorioMapSearchMinimized(false);
+  }, [capytorioMapSearchOpen, capytorioMapSearchMinimized]);
 
   const handleCloseMapSearch = useCallback(() => {
     setCapytorioMapSearchOpen(false);
+    setCapytorioMapSearchMinimized(false);
   }, []);
 
   const [capytorioGraphsOpen, setCapytorioGraphsOpen] = useState(false);
@@ -4202,6 +4214,7 @@ export const CapyGameView: React.FC = () => {
           if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.repeat && key === 'f') {
             e.preventDefault();
             setCapytorioMapSearchOpen(true);
+            setCapytorioMapSearchMinimized(false);
             return;
           }
           if (key >= '0' && key <= '9') {
@@ -9551,6 +9564,8 @@ export const CapyGameView: React.FC = () => {
               onOpenRemoteViewSurface={handleOpenRemoteViewSurface}
               onExitRemoteView={handleExitRemoteView}
               mapSearchOpen={capytorioMapSearchOpen}
+              mapSearchMinimized={capytorioMapSearchMinimized}
+              onMapSearchMinimizedChange={setCapytorioMapSearchMinimized}
               onToggleMapSearch={handleToggleMapSearch}
               onCloseMapSearch={handleCloseMapSearch}
               graphsOpen={capytorioGraphsOpen}

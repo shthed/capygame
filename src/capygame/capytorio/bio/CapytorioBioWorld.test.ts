@@ -1238,10 +1238,10 @@ test('13. Living Bio-World belt-lift parity across GPU straight-belt items, zoom
     const mat4 = new THREE.Matrix4();
     const pos = new THREE.Vector3();
 
-    // Altitude 165m with viewportHeightPx=900 -> itemScreenPx ≈ 2.7 < 4.0 while useDetailedBelts remains true
+    // Altitude 320m with viewportHeightPx=900 -> itemScreenPx ≈ 1.4 < 1.8 while useDetailedBelts remains true
     engine.applyBioWorldSettings({ visualTheme: 'bio' });
     renderer.setVisualTheme('bio');
-    renderer.sync(engine, camX, camZ, 1 / 60, 1.0, true, 165, undefined, 58, 900);
+    renderer.sync(engine, camX, camZ, 1 / 60, 1.0, true, 320, undefined, 58, 900);
     assert.ok(renderer.getBeltLaneRibbonCount() >= 1, 'Expected wide-zoom lane ribbon in bio mode');
     internal.beltLaneRibbonInstanced.getMatrixAt(0, mat4);
     pos.setFromMatrixPosition(mat4);
@@ -1249,7 +1249,7 @@ test('13. Living Bio-World belt-lift parity across GPU straight-belt items, zoom
 
     engine.applyBioWorldSettings({ visualTheme: 'classic' });
     renderer.setVisualTheme('classic');
-    renderer.sync(engine, camX, camZ, 1 / 60, 1.0, true, 165, undefined, 58, 900);
+    renderer.sync(engine, camX, camZ, 1 / 60, 1.0, true, 320, undefined, 58, 900);
     assert.ok(renderer.getBeltLaneRibbonCount() >= 1, 'Expected wide-zoom lane ribbon in classic mode');
     internal.beltLaneRibbonInstanced.getMatrixAt(0, mat4);
     pos.setFromMatrixPosition(mat4);
