@@ -1586,12 +1586,15 @@ test('Capytorio3DRenderer: Auto Ultra 1024px hardware gating, close-range opaque
     assert.equal(deckMat.transparent, false, 'Close groundDeck must keep transparent=false to preserve depthWrite');
     assert.equal(deckMat.depthWrite, true, 'Close groundDeck must keep depthWrite=true');
 
-    // Oblique mid-altitude (340 m, portrait mobile aspect): groundDeck biases northward (-Z)
-    renderer.sync(engine, focusX, focusZ, 0.016, 1.0, true, 340, undefined, 58, 1080, 0.48);
+    // Oblique mid-altitude (210 m, portrait mobile aspect): groundDeck biases northward (-Z)
+    renderer.sync(engine, focusX, focusZ, 0.016, 1.0, true, 210, undefined, 58, 1080, 0.48);
     assert.ok(
       rInternals.groundDeck.position.z < focusZ - 10,
       `Expected northward groundDeck bias at oblique mid-altitude (got z=${rInternals.groundDeck.position.z}, focusZ=${focusZ})`
     );
+    // By 340 m, groundDeck has completed crossfade cleanly into crisp 2.5 m/texel Ring 0
+    renderer.sync(engine, focusX, focusZ, 0.016, 1.0, true, 340, undefined, 58, 1080, 0.48);
+    assert.equal(rInternals.groundDeck.visible, false, 'groundDeck should finish handing off to Ring 0 by 340 m');
 
     // Ore plates use polygonOffset to avoid Z-fighting and hide cleanly above groundDeck handoff (~450 m)
     const rProps = renderer as unknown as {

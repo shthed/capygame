@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.129.1] - 2026-12-14 ([#TBD](https://github.com/shthed/capygame/pull/TBD))
+
+- **Seamless Planetary Orbit Without Concentric Texture Circles (`300 km`--`10,000 km`):** Eliminated the visible bullseye rings and central gray disc that appeared over the landing zone when zooming far out into Capytorio orbit. High-orbit detail layers now fade out smoothly with altitude using natural, organic shoreline blending instead of sharp geometric circles, while the regional and continental orbital maps are upgraded to `4x` denser anti-aliased textures aligned seamlessly to the planet's continents (see the [Capytorio Reference](./CAPYTORIO.md)). *(Est. ~2d by hand / ~35m AI)*
+- **High-Resolution Continental Planet Globes & Smooth Sunset Shading:** Upgraded full-planet maps for all five Capytorio worlds to `4x` higher resolution (`1024x512`) with continuous, seed-faithful continents across the entire sphere and replaced blocky pixel-edge bump shading with smooth 3D planetary relief—removing the raised square-block look across the planet face and along the dark sunset terminator. *(Est. ~1.5d by hand / ~25m AI)*
+- **Smoother High-Altitude Map Layers & Mid-Zoom Ground Sharpness:** Added multi-sample anti-aliasing to the four highest orbital map layers (`65 km`--`300 km`) to replace sparkling color confetti with smooth blended coastlines, kept close-range 3D terrain at full sharpness through `135 m` before handing off cleanly to the high-resolution map layer, and faded out repeated grass micro-detail at mid-zoom to eliminate faint diagonal striping. *(Est. ~1d by hand / ~20m AI)*
+
 ## [1.129.0] - 2026-12-14 ([#215](https://github.com/shthed/capygame/pull/215))
 
 - **Minimizable Map Search Window with Quick Match Stepping:** You can now minimize the **Map Search** window (`Ctrl+F`) into a compact single-row bar at the top-left of the screen so the map stays unobstructed while you inspect every highlighted resource patch or building—especially helpful on mobile screens. All search highlights remain live while minimized, previous/next buttons let you step straight between matching patches without reopening the full list, and tapping the pill or pressing `Ctrl+F` expands your search right back where you left off (see the [Capytorio Reference](./CAPYTORIO.md)). *(Est. ~3h by hand / ~12m AI)*
