@@ -1260,7 +1260,8 @@ test('Capytorio desktop mouse-only controls: floating joystick movement, right-d
     'utf8'
   );
   assert.doesNotMatch(telemetrySrc, /data-testid="ufo-boost-btn"/);
-  assert.match(telemetrySrc, /data-testid="enter-orbit-ufo-prompt-btn"/);
+  assert.doesNotMatch(telemetrySrc, /data-testid="enter-orbit-ufo-prompt-btn"/);
+  assert.match(telemetrySrc, /data-testid="enter-orbit-ufo-btn"/);
 
   const hudSrc = fs.readFileSync(
     path.resolve(process.cwd(), 'src/capygame/capytorio/ui/CapytorioHud.tsx'),

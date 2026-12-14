@@ -775,6 +775,8 @@ export class CapytorioPlayController {
     return {
       centerGx: Math.round((centerWorldX - CAPYTORIO_WORLD_ORIGIN_X) / CAPYTORIO_TILE_SIZE),
       centerGz: Math.round((centerWorldZ - CAPYTORIO_WORLD_ORIGIN_Z) / CAPYTORIO_TILE_SIZE),
+      altitudeRadius,
+      factoryRevision: engine.topologyRevision * 1_000_003 + engine.machines.size,
       ...bounds,
     };
   }
@@ -791,13 +793,15 @@ export class CapytorioPlayController {
   ) {
     const engine = this.host.capytorioEngine;
     if (!engine) return null;
+    const category = options?.category ?? 'all';
     const minRadius = options?.scanRadiusTiles ?? 192;
     const vp = this.getMapSearchViewportInfo(minRadius);
     const camLx = this.remoteViewActive ? this.remoteCamLocalX : this.host.heroLocalPos.x;
     const camLz = this.remoteViewActive ? this.remoteCamLocalZ : this.host.heroLocalPos.z;
     const workerReady = engine.isMapSearchWorkerReady();
+    const defaultMaxResults = category === 'resource' ? 128 : 4_096;
     return engine.searchMap(query, {
-      category: options?.category ?? 'all',
+      category,
       centerGx: vp ? vp.centerGx : Math.round(camLx / CAPYTORIO_TILE_SIZE),
       centerGz: vp ? vp.centerGz : Math.round(camLz / CAPYTORIO_TILE_SIZE),
       scanRadiusTiles: vp ? vp.effectiveRadiusTiles : minRadius,
@@ -806,7 +810,7 @@ export class CapytorioPlayController {
       autoExpanded: vp ? vp.autoExpanded : false,
       clampedToLimit: vp ? vp.clampedToLimit : false,
       maxNewChunksPerScan: workerReady ? 0 : (options?.maxNewChunksPerScan ?? 32),
-      maxResults: options?.maxResults ?? 128,
+      maxResults: options?.maxResults ?? defaultMaxResults,
       timeBudgetExceeded: Boolean(options?.timeBudgetExceeded),
     });
   }

@@ -1831,7 +1831,8 @@ test('Map Search Crude Oil highlights stay vivid and visible when zoomed out, an
   const path = await import('node:path');
   const {
     CAPYTORIO_MAP_SEARCH_MAX_ALTITUDE_M,
-    CAPYTORIO_MAP_SEARCH_MAX_HIGHLIGHTS,
+    CAPYTORIO_MAP_SEARCH_MAX_FACTORY_RESULTS,
+    CAPYTORIO_MAP_SEARCH_MAX_RENDERED_HIGHLIGHTS,
     computeMapSearchHighlightVisualMetrics,
     getMapSearchResourceColorHex,
   } = await import('../mapgen/CapytorioMapSearch');
@@ -1849,14 +1850,24 @@ test('Map Search Crude Oil highlights stay vivid and visible when zoomed out, an
     beaconWidthM: 0,
     beaconHeightM: 0,
     elevationYM: 0,
+    ringOpacity: 0,
+    haloOpacity: 0,
   };
 
-  // Close-up ground view: hugs the patch cleanly, zero solid center dot, shows 3D beacon pillar
+  // Close-up ground view: zero center spikes, compact footprint-hugging building circles, semi-transparent
+  computeMapSearchHighlightVisualMetrics(0.56, 35, false, 0, 2.5, m);
+  assert.equal(m.visible, true);
+  assert.ok(m.ringRadiusM >= 1.1 && m.ringRadiusM <= 1.5, `close-up 1x1 building circle must stay compact, got ${m.ringRadiusM}`);
+  assert.equal(m.coreRadiusM, 0, 'hollow circle must never draw a solid interior core');
+  assert.equal(m.beaconHeightM, 0, 'center spikes must be completely removed even close-up');
+  assert.ok((m.ringOpacity ?? 1) <= 0.55, 'close-up building ring must be semi-transparent so buildings stay visible');
+  assert.ok((m.haloOpacity ?? 1) <= 0.4, 'close-up black rim must be subtle and transparent');
+
+  // Close-up oil patch still hugs patch cleanly without spikes
   computeMapSearchHighlightVisualMetrics(2.5, 26, false, 0, 2.5, m);
   assert.equal(m.visible, true);
-  assert.ok(m.ringRadiusM >= 5.0 && m.ringRadiusM <= 7.0, `close-up ring radius should hug 1-spot oil patch, got ${m.ringRadiusM}`);
-  assert.equal(m.coreRadiusM, 0, 'hollow circle must never draw a solid interior core');
-  assert.ok(m.beaconHeightM > 0, 'close-up highlight should retain ground beacon pillar');
+  assert.ok(m.ringRadiusM >= 4.5 && m.ringRadiusM <= 6.5, `close-up ring radius should hug 1-spot oil patch, got ${m.ringRadiusM}`);
+  assert.equal(m.beaconHeightM, 0, 'center spikes must never appear on close-up patches');
 
   // Static ring contract: identical geometry across timeSec values (zero pulsing or animation)
   const t0 = computeMapSearchHighlightVisualMetrics(2.5, 1_500, false, 0.0, 2.5, { ...m });
@@ -1866,9 +1877,11 @@ test('Map Search Crude Oil highlights stay vivid and visible when zoomed out, an
   assert.equal(t0.ringRadiusM, t1.ringRadiusM, 'unpinned ring radius must not pulse over time');
   assert.equal(t2.ringRadiusM, t3.ringRadiusM, 'pinned ring radius must not pulse over time');
 
-  // Mid & far map zoom-out (1.5 km, 5 km, 20 km, 36 km): crisp hollow bold circle with open interior,
+  // Mid & far map zoom-out (1.5 km, 5 km, 20 km, 36 km): crisp hollow vivid circle with open interior,
   // gently shrinking in screen-space angular size at far zoom while growing monotonically in world meters
   const at600 = computeMapSearchHighlightVisualMetrics(2.5, 600, false, 0, 2.5, { ...m });
+  assert.ok((at600.ringOpacity ?? 0) >= 0.95, 'zoomed-out map circles must be crisp and vivid');
+  assert.ok((at600.haloOpacity ?? 0) >= 0.88, 'zoomed-out map border must be crisp');
   const zoomedAltitudes = [1_500, 5_000, 20_000, CAPYTORIO_MAP_SEARCH_MAX_ALTITUDE_M];
   let prevRadius = at600.ringRadiusM;
   let prevAngular = at600.ringRadiusM / 600;
@@ -1889,7 +1902,7 @@ test('Map Search Crude Oil highlights stay vivid and visible when zoomed out, an
       `ringRadiusM must grow monotonically in world meters as camera zooms out (${alt}m)`
     );
     assert.equal(m.coreRadiusM, 0, `zoomed-out hollow circle at ${alt}m must leave ore/oil visible inside`);
-    assert.equal(m.beaconHeightM, 0, `zoomed-out highlight at ${alt}m must hide vertical beacon to avoid obscuring interior`);
+    assert.equal(m.beaconHeightM, 0, `zoomed-out highlight at ${alt}m must have zero center spikes`);
     assert.equal(m.elevationYM, 0.35, 'depthTest:false highlight stays anchored at ground elevation to avoid parallax');
     prevRadius = m.ringRadiusM;
     prevAngular = angular;
@@ -1909,9 +1922,10 @@ test('Map Search Crude Oil highlights stay vivid and visible when zoomed out, an
   computeMapSearchHighlightVisualMetrics(2.5, CAPYTORIO_MAP_SEARCH_MAX_ALTITUDE_M + 100, false, 0, 2.5, m);
   assert.equal(m.visible, false);
 
-  // 3. Engine retains up to CAPYTORIO_MAP_SEARCH_MAX_HIGHLIGHTS (128) simultaneous highlights
+  // 3. Engine retains up to CAPYTORIO_MAP_SEARCH_MAX_RENDERED_HIGHLIGHTS (4096) simultaneous highlights
+  assert.ok(CAPYTORIO_MAP_SEARCH_MAX_FACTORY_RESULTS >= 4096);
   const engine = new CapytorioFactoryEngine(null);
-  const manyHighlights = Array.from({ length: CAPYTORIO_MAP_SEARCH_MAX_HIGHLIGHTS + 20 }, (_, i) => ({
+  const manyHighlights = Array.from({ length: CAPYTORIO_MAP_SEARCH_MAX_RENDERED_HIGHLIGHTS + 20 }, (_, i) => ({
     gx: i * 4,
     gz: i * 2,
     radiusTiles: 2.5,
@@ -1919,9 +1933,9 @@ test('Map Search Crude Oil highlights stay vivid and visible when zoomed out, an
     pinned: i === 0,
   }));
   engine.setMapSearchHighlights(manyHighlights);
-  assert.equal(engine.mapSearchHighlights.length, CAPYTORIO_MAP_SEARCH_MAX_HIGHLIGHTS);
+  assert.equal(engine.mapSearchHighlights.length, CAPYTORIO_MAP_SEARCH_MAX_RENDERED_HIGHLIGHTS);
 
-  // 4. Minimize/expand panel UI, default compact mode, removed radius button, and black-bordered hollow rings
+  // 4. Minimize/expand panel UI, default compact mode, removed radius button, and slim black-bordered hollow rings
   const panelSrc = fs.readFileSync(
     path.resolve(process.cwd(), 'src/capygame/capytorio/ui/CapytorioMapSearchPanel.tsx'),
     'utf8'
@@ -1945,6 +1959,11 @@ test('Map Search Crude Oil highlights stay vivid and visible when zoomed out, an
       panelSrc.includes('if (shouldHighlightResults)'),
     'highlights must stay synced while panel is open & minimized (including when a type group is selected)'
   );
+  assert.ok(
+    panelSrc.includes('CAPYTORIO_MAP_SEARCH_MAX_FACTORY_RESULTS') &&
+      panelSrc.includes('CAPYTORIO_MAP_SEARCH_MAX_RENDERED_HIGHLIGHTS'),
+    'panel must use massively increased factory search & highlight caps'
+  );
 
   const meshBuilderSrc = fs.readFileSync(
     path.resolve(process.cwd(), 'src/capygame/capytorio/render/CapytorioMeshBuilder.ts'),
@@ -1952,12 +1971,13 @@ test('Map Search Crude Oil highlights stay vivid and visible when zoomed out, an
   );
   assert.ok(meshBuilderSrc.includes('this.mapSearchHaloInstanced = new THREE.InstancedMesh('));
   assert.ok(
-    meshBuilderSrc.includes('color: 0x000000') && meshBuilderSrc.includes('RingGeometry(0.64, 1.09'),
-    'hollow map search circles must have a crisp pure-black inner and outer border'
+    meshBuilderSrc.includes('color: 0x000000') && meshBuilderSrc.includes('RingGeometry(0.82, 1.03'),
+    'hollow map search circles must have a slim crisp black border'
   );
   assert.ok(
-    !meshBuilderSrc.includes('mapSearchCoreInstanced'),
-    'solid center disc instanced mesh must be removed so hollow circles leave patches visible'
+    !meshBuilderSrc.includes('mapSearchCoreInstanced') &&
+      !meshBuilderSrc.includes('mapSearchBeaconInstanced'),
+    'solid center disc and center spike beacon meshes must be removed'
   );
   assert.ok(meshBuilderSrc.includes('computeMapSearchHighlightVisualMetrics('));
 
@@ -2272,23 +2292,28 @@ test('Map Search groups buildings and recipes by type with exact counts, relevan
     },
   };
 
-  // 1. Buildings tab with empty query: groups by machine type, keeps belts hidden, preserves rare 1-item rocket silo
-  // even when 140 drills exceed maxResults=128, and sorts by count descending then alphabetical tie-break.
+  // 1. Buildings tab with empty query: groups by machine type, keeps belts hidden, returns ALL 140 drills
+  // (massively raised 4,096 factory result limit, zero terrain chunk scanning), preserves rare 1-item rocket silo,
+  // and sorts by count descending then alphabetical tie-break.
   const bldEmpty = searchCapytorioMap(fakeEngine, '', {
     category: 'building',
-    maxResults: CAPYTORIO_MAP_SEARCH_MAX_HIGHLIGHTS,
-    overrideScannedTiles: [],
   });
+  assert.equal(bldEmpty.pendingScanChunks, 0, 'Building search must skip terrain chunk scanning for instant results');
   assert.ok(
     !bldEmpty.groups.some((g) => g.groupKey === 'bld:transport_belt'),
     'Bulk connectors (belts) must stay hidden on empty query'
   );
   assert.equal(bldEmpty.groups[0]?.groupKey, 'bld:electric_mining_drill');
-  assert.equal(bldEmpty.groups[0]?.totalCount, 140, 'Exact totalCount must not be truncated by maxResults');
+  assert.equal(bldEmpty.groups[0]?.totalCount, 140, 'Exact totalCount must not be truncated');
   assert.equal(
     bldEmpty.groups[0]?.items.length,
-    CAPYTORIO_MAP_SEARCH_MAX_HIGHLIGHTS,
-    'Individual items inside a huge group cap at CAPYTORIO_MAP_SEARCH_MAX_HIGHLIGHTS'
+    140,
+    'All 140 drills must be returned for full-factory highlighting under the 4096 factory cap'
+  );
+  assert.equal(
+    bldEmpty.results.length,
+    148,
+    'All 148 non-belt factory buildings & train stops must be returned without 128 truncation'
   );
   assert.equal(bldEmpty.groups[1]?.groupKey, 'bld:assembling_machine_1');
   assert.equal(bldEmpty.groups[1]?.totalCount, 3);

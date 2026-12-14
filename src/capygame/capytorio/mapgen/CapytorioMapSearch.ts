@@ -200,6 +200,9 @@ export interface CapytorioMapSearchOptions {
 }
 
 export const CAPYTORIO_MAP_SEARCH_MAX_HIGHLIGHTS = 128;
+/** High result & 3D highlight capacity for fast in-memory building/recipe searches across large factories. */
+export const CAPYTORIO_MAP_SEARCH_MAX_FACTORY_RESULTS = 4_096;
+export const CAPYTORIO_MAP_SEARCH_MAX_RENDERED_HIGHLIGHTS = CAPYTORIO_MAP_SEARCH_MAX_FACTORY_RESULTS;
 export const CAPYTORIO_MAP_SEARCH_MAX_ALTITUDE_M = 36_000;
 export const CAPYTORIO_MAP_SEARCH_MAX_AUTO_EXTENT_TILES = 6_144;
 export const CAPYTORIO_MAP_SEARCH_MAX_SCAN_CHUNKS = 49_152;
@@ -216,6 +219,8 @@ export interface CapytorioVisibleMapSearchBounds {
 export interface CapytorioMapSearchViewportInfo extends CapytorioVisibleMapSearchBounds {
   centerGx: number;
   centerGz: number;
+  altitudeRadius?: number;
+  factoryRevision?: number;
 }
 
 /**
@@ -223,7 +228,7 @@ export interface CapytorioMapSearchViewportInfo extends CapytorioVisibleMapSearc
  * visible camera frustum on the ground plane, never shrinking below `minRadiusTiles`.
  * Always covers the visible map extents up to orbital overview handoff; background scanning
  * runs until the entire visible map has been searched or `CAPYTORIO_MAP_SEARCH_MAX_HIGHLIGHTS`
- * matches have been found.
+ * resource matches have been found.
  */
 export function computeVisibleMapSearchBounds(
   altitudeRadius: number,
@@ -289,14 +294,17 @@ export interface MapSearchHighlightVisualMetrics {
   beaconWidthM: number;
   beaconHeightM: number;
   elevationYM: number;
+  ringOpacity?: number;
+  haloOpacity?: number;
 }
 
 /**
  * Pure, zero-allocation visual scaling math for static hollow 3D map search circles across all
  * camera zoom altitudes (ground close-up through 36 km planetary map overview).
- * Renders crisp non-pulsing hollow circles with an open interior so ore and Crude Oil patches
- * remain clearly visible inside each ring, and gently shrinks screen-space circle size at far
- * map zoom so dense regional overviews stay clean and uncluttered.
+ * Renders crisp non-pulsing hollow circles with zero center spikes: compact, thin, and
+ * semi-transparent when zoomed in close over buildings so structures remain clearly visible,
+ * smoothly becoming bold and vivid at regional map overview zoom for ore and Crude Oil fields,
+ * and gently tapering screen-space circle size at far orbital zoom.
  */
 export function computeMapSearchHighlightVisualMetrics(
   radiusTiles: number,
@@ -315,13 +323,18 @@ export function computeMapSearchHighlightVisualMetrics(
     out.beaconWidthM = 0;
     out.beaconHeightM = 0;
     out.elevationYM = 0.35;
+    out.ringOpacity = 0;
+    out.haloOpacity = 0;
     return out;
   }
 
-  const safeRadiusTiles = Number.isFinite(radiusTiles) ? Math.max(radiusTiles, 1.4) : 1.4;
+  const safeRadiusTiles = Number.isFinite(radiusTiles) ? Math.max(0.5, radiusTiles) : 1.0;
   const safeTileSize = Number.isFinite(tileSizeM) && tileSizeM > 0 ? tileSizeM : 2.5;
 
-  const patchRadiusM = Math.max(2.6, safeRadiusTiles * safeTileSize * 0.9);
+  // Compact footprint-hugging radius close-up so 1x1 buildings never cover neighboring tiles
+  const patchRadiusM = Math.max(1.1, safeRadiusTiles * safeTileSize * 0.84);
+  // Smooth transition from subtle close-up factory framing (<=85m) to vivid map overview (>=280m)
+  const mapOverviewT = safeAlt <= 85 ? 0 : Math.min(1, (safeAlt - 85) / (280 - 85));
   // Gently taper screen-space angular size from 1.0x at <=600m down to 0.56x at >=12km
   // so zoomed-out circles stay compact without overlapping while growing monotonically in world meters.
   const farZoomT =
@@ -329,18 +342,21 @@ export function computeMapSearchHighlightVisualMetrics(
       ? 0
       : Math.min(1, Math.log10(safeAlt / 600) / Math.log10(12_000 / 600));
   const angularScale = 1.0 - 0.44 * farZoomT;
-  const minScreenRadiusM = safeAlt * (pinned ? 0.0135 : 0.0105) * angularScale;
+  const screenRadiusFrac =
+    (pinned ? 0.0068 : 0.0046) + mapOverviewT * (pinned ? 0.0067 : 0.0059);
+  const minScreenRadiusM = safeAlt * screenRadiusFrac * angularScale;
   const ringRadiusM = Math.max(patchRadiusM, minScreenRadiusM);
 
-  // Only show vertical 3D beacon pillars close to the ground so zoomed-out circles stay open inside
-  const showBeacon = safeAlt <= 320;
-  const beaconAltScale = Math.max(1.0, Math.min(3.5, safeAlt / 95));
   out.visible = true;
   out.ringRadiusM = ringRadiusM;
   out.haloRadiusM = ringRadiusM;
   out.coreRadiusM = 0;
-  out.beaconHeightM = showBeacon ? (pinned ? 14 : 9) * beaconAltScale : 0;
-  out.beaconWidthM = showBeacon ? (pinned ? 1.25 : 0.85) * Math.max(1.0, beaconAltScale * 0.7) : 0;
+  // Center spikes permanently removed so buildings and patches inside circles are never obstructed
+  out.beaconHeightM = 0;
+  out.beaconWidthM = 0;
+  // Semi-transparent close-up over buildings (~0.46 ring / ~0.30 rim), bold & crisp when zoomed out
+  out.ringOpacity = pinned ? 0.72 + mapOverviewT * 0.28 : 0.46 + mapOverviewT * 0.52;
+  out.haloOpacity = pinned ? 0.45 + mapOverviewT * 0.49 : 0.3 + mapOverviewT * 0.62;
   // Anchored cleanly near ground so depthTest:false circles suffer zero oblique parallax drift
   out.elevationYM = 0.35;
   return out;
@@ -902,9 +918,17 @@ export function searchCapytorioMap(
     )
   );
   const scanRadiusTiles = Math.max(baseScanRadius, scanHalfExtentX, scanHalfExtentZ);
+  const isFactoryOnlyCategory = category === 'building' || category === 'recipe';
+  const maxAllowedResults =
+    category === 'resource'
+      ? CAPYTORIO_MAP_SEARCH_MAX_HIGHLIGHTS
+      : CAPYTORIO_MAP_SEARCH_MAX_FACTORY_RESULTS;
+  const defaultMaxResults = isFactoryOnlyCategory
+    ? CAPYTORIO_MAP_SEARCH_MAX_FACTORY_RESULTS
+    : 48;
   const maxResults = Math.max(
     8,
-    Math.min(CAPYTORIO_MAP_SEARCH_MAX_HIGHLIGHTS, Math.round(options.maxResults ?? 48))
+    Math.min(maxAllowedResults, Math.round(options.maxResults ?? defaultMaxResults))
   );
 
   const isSpacePlatform = engine.surfaceId.startsWith('space_platform');
@@ -912,7 +936,8 @@ export function searchCapytorioMap(
   let totalScanChunks = 0;
   let missingChunkCoords: number[] = [];
   let patches: ClusteredResourcePatch[];
-  if (isSpacePlatform) {
+  if (isSpacePlatform || isFactoryOnlyCategory) {
+    // Pure in-memory machine/recipe search skips terrain chunk scanning for instant (<1 ms) updates
     patches = [];
   } else if (options.overrideScannedTiles) {
     patches = clusterScannedResourcePatches(engine, options.overrideScannedTiles);
@@ -955,6 +980,7 @@ export function searchCapytorioMap(
 
   const scored: Array<{ score: number; result: CapytorioMapSearchResult }> = [];
   const groupMap = new Map<string, CapytorioMapSearchTypeGroup>();
+  let resourceMatchedCount = 0;
 
   const recordGroupItem = (
     groupKey: string,
@@ -1012,6 +1038,7 @@ export function searchCapytorioMap(
         ? `${p.tileCount} spot${p.tileCount === 1 ? '' : 's'} · ${formatCompactResourceAmount(p.remainingAmount)} yield`
         : `${formatCompactResourceAmount(p.remainingAmount)} left · ${p.tileCount} tiles`;
 
+      resourceMatchedCount++;
       scored.push({
         score: matchScore + (queryNorm ? 0.25 : 0),
         result: {
@@ -1077,7 +1104,7 @@ export function searchCapytorioMap(
             machineId: m.id,
             gx: cx,
             gz: cz,
-            radiusTiles: Math.max(1.8, Math.max(fp.width, fp.height) * 0.75),
+            radiusTiles: Math.max(0.6, Math.max(fp.width, fp.height) * 0.44),
             distanceTiles: dist,
             colorHex: 0x38bdf8,
           };
@@ -1129,7 +1156,7 @@ export function searchCapytorioMap(
               machineId: m.id,
               gx: cx,
               gz: cz,
-              radiusTiles: Math.max(1.6, Math.max(fp.width, fp.height) * 0.7),
+              radiusTiles: Math.max(0.56, Math.max(fp.width, fp.height) * 0.42),
               distanceTiles: dist,
               colorHex: 0xf59e0b,
             };
@@ -1177,7 +1204,7 @@ export function searchCapytorioMap(
             machineId: m.id,
             gx: cx,
             gz: cz,
-            radiusTiles: 1.6,
+            radiusTiles: 0.6,
             distanceTiles: dist,
             remainingAmount: matchedQty,
             colorHex: 0x22c55e,
@@ -1217,7 +1244,7 @@ export function searchCapytorioMap(
           itemId: 'train_stop',
           gx: stop.gx,
           gz: stop.gz,
-          radiusTiles: 2.2,
+          radiusTiles: 1.1,
           distanceTiles: dist,
           colorHex: 0xf43f5e,
         };
@@ -1230,8 +1257,9 @@ export function searchCapytorioMap(
     }
   }
 
-  // Finalize grouped buildings/recipes: sort each group's instances nearest-first (capped for map highlights
-  // while preserving exact totalCount), then sort groups by relevance -> count descending -> label ascending.
+  // Finalize grouped buildings/recipes: sort each group's instances nearest-first (capped at the
+  // high factory limit 4096 while preserving exact totalCount), then sort groups by relevance ->
+  // count descending -> label ascending.
   const groups = Array.from(groupMap.values());
   for (let i = 0; i < groups.length; i++) {
     const g = groups[i];
@@ -1239,8 +1267,8 @@ export function searchCapytorioMap(
       if (a.distanceTiles !== b.distanceTiles) return a.distanceTiles - b.distanceTiles;
       return a.id.localeCompare(b.id);
     });
-    if (g.items.length > CAPYTORIO_MAP_SEARCH_MAX_HIGHLIGHTS) {
-      g.items.length = CAPYTORIO_MAP_SEARCH_MAX_HIGHLIGHTS;
+    if (g.items.length > CAPYTORIO_MAP_SEARCH_MAX_FACTORY_RESULTS) {
+      g.items.length = CAPYTORIO_MAP_SEARCH_MAX_FACTORY_RESULTS;
     }
     if (g.kind === 'train_stop' && g.totalCount === 1 && g.items[0]?.title) {
       g.label = g.items[0].title;
@@ -1262,7 +1290,8 @@ export function searchCapytorioMap(
   const workerReady = isSharedCapytorioTerrainWorkerReady();
   let stoppedReason: CapytorioMapSearchStopReason | undefined;
   if (pendingScanChunks > 0) {
-    if (scored.length >= maxResults) {
+    const resourceResultCap = Math.min(maxResults, CAPYTORIO_MAP_SEARCH_MAX_HIGHLIGHTS);
+    if (resourceMatchedCount >= resourceResultCap) {
       stoppedReason = 'result_limit';
     } else if (options.timeBudgetExceeded) {
       stoppedReason = 'time_limit';
