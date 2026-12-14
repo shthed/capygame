@@ -2127,6 +2127,37 @@ test('Map Search Crude Oil highlights stay vivid and visible when zoomed out, an
     false,
     'CapytorioMapSearchPanel must not pass timeBudgetExceeded to cut off visible-map searches early'
   );
+  assert.ok(
+    panelSrcForTimerCheck.includes('lastHighlightSigRef'),
+    'CapytorioMapSearchPanel must deduplicate onSyncHighlights updates while flying'
+  );
+  const bridgeSrcForWorkerCheck = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/capygame/capytorio/mapgen/CapytorioTerrainWorkerBridge.ts'),
+    'utf8'
+  );
+  assert.ok(
+    bridgeSrcForWorkerCheck.includes('pickResourceScanWorker'),
+    'CapytorioTerrainWorkerBridge must route background Map Search scans off Worker 0'
+  );
+
+  // Zero-GC per-chunk summary scanner + Union-Find merger parity & fast repeat performance
+  const { scanCapytorioChunkResourceSummariesInBounds } = await import(
+    '../mapgen/CapytorioTerrainGen'
+  );
+  const { mergeChunkResourceSummaries } = await import('../mapgen/CapytorioMapSearch');
+  const sumPass1 = scanCapytorioChunkResourceSummariesInBounds(0, 0, 256, 256, Infinity);
+  assert.equal(sumPass1.pendingChunks, 0);
+  assert.ok(sumPass1.summaries.length > 0);
+  const summaryT0 = performance.now();
+  const sumPass2 = scanCapytorioChunkResourceSummariesInBounds(0, 0, 1_600, 1_600, 0);
+  const mergedPatches = mergeChunkResourceSummaries(engine, sumPass2.summaries);
+  const elapsedSummaryMs = performance.now() - summaryT0;
+  assert.ok(sumPass2.totalChunks > 9_000);
+  assert.ok(mergedPatches.length > 0);
+  assert.ok(
+    elapsedSummaryMs < 250,
+    `cached chunk-summary scan + Union-Find merge over >9,000 chunks should stay fast (<250ms), took ${elapsedSummaryMs.toFixed(1)}ms`
+  );
   assert.equal(resultCappedRes.pendingScanChunks, 0);
   assert.equal(resultCappedRes.results.length, 8);
 

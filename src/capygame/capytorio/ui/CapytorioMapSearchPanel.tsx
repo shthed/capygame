@@ -196,7 +196,7 @@ export const CapytorioMapSearchPanel: React.FC<CapytorioMapSearchPanelProps> = (
       coalesceTimer = setTimeout(() => {
         coalesceTimer = null;
         runSearch(query, category);
-      }, 150);
+      }, 320);
     });
     return () => {
       unsubscribe();
@@ -213,7 +213,7 @@ export const CapytorioMapSearchPanel: React.FC<CapytorioMapSearchPanelProps> = (
     if (!response || response.stoppedReason || (response.pendingScanChunks ?? 0) <= 0) {
       return;
     }
-    const delayMs = response.backgroundWorkerActive ? 900 : 48;
+    const delayMs = response.backgroundWorkerActive ? 950 : 48;
     const timer = setTimeout(() => {
       runSearch(query, category);
     }, delayMs);
@@ -229,16 +229,18 @@ export const CapytorioMapSearchPanel: React.FC<CapytorioMapSearchPanelProps> = (
       const prev = lastScannedViewportRef.current;
       if (
         !prev ||
-        Math.abs(vp.centerGx - prev.centerGx) >= 64 ||
-        Math.abs(vp.centerGz - prev.centerGz) >= 64 ||
-        Math.abs(vp.halfExtentX - prev.halfExtentX) >= 48 ||
-        Math.abs(vp.halfExtentZ - prev.halfExtentZ) >= 48
+        Math.abs(vp.centerGx - prev.centerGx) >= 96 ||
+        Math.abs(vp.centerGz - prev.centerGz) >= 96 ||
+        Math.abs(vp.halfExtentX - prev.halfExtentX) >= 64 ||
+        Math.abs(vp.halfExtentZ - prev.halfExtentZ) >= 64
       ) {
         runSearch(query, category);
       }
-    }, 500);
+    }, 650);
     return () => clearInterval(interval);
   }, [open, onGetViewportInfo, query, category, runSearch]);
+
+  const lastHighlightSigRef = useRef<string>('');
 
   // Sync 3D static hollow ring highlights (stays active in compact & minimized modes so map results stay visible)
   useEffect(() => {
@@ -276,7 +278,15 @@ export const CapytorioMapSearchPanel: React.FC<CapytorioMapSearchPanelProps> = (
         });
       }
     }
-    onSyncHighlights(highlights);
+    let sig = `${highlights.length}`;
+    for (let i = 0; i < highlights.length; i++) {
+      const h = highlights[i];
+      sig += `|${h.gx},${h.gz},${Math.round(h.radiusTiles * 10)},${h.colorHex},${h.pinned ? 1 : 0}`;
+    }
+    if (sig !== lastHighlightSigRef.current) {
+      lastHighlightSigRef.current = sig;
+      onSyncHighlights(highlights);
+    }
   }, [open, response, query, category, activeResultId, pins, onSyncHighlights]);
 
   const handleJump = useCallback(
