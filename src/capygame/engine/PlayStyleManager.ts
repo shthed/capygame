@@ -9427,9 +9427,16 @@ export class PlayStyleManager {
       category?: 'all' | 'resource' | 'building' | 'recipe';
       scanRadiusTiles?: number;
       maxResults?: number;
+      maxNewChunksPerScan?: number;
     }
   ): CapytorioMapSearchResponse | null {
     return this.capytorioController ? this.capytorioController.searchMap(query, options) : null;
+  }
+
+  public getCapytorioMapSearchViewportInfo(minRadiusTiles?: number) {
+    return this.capytorioController
+      ? this.capytorioController.getMapSearchViewportInfo(minRadiusTiles)
+      : null;
   }
 
   public getCapytorioStatsHistorySnapshot(

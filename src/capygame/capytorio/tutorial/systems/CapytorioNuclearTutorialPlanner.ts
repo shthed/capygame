@@ -242,7 +242,7 @@ export function planCapytorioNuclearTutorial(
           undefined,
           undefined,
           14,
-          false,
+          true,
           'water'
         );
         if (!pipeRoute || pipeRoute.path.length === 0) continue;

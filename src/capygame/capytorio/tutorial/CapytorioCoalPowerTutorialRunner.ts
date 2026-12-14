@@ -1066,7 +1066,20 @@ export class CapytorioCoalPowerTutorialRunner implements CapytorioAutopilotRunne
       this.actionDetail = `${act.label} · placing Pipe to ground (${this.dragCursorIdx + 1}/${act.path.length})`;
       this.actionThought =
         'Pipe to ground plunges Water up to 10 tiles underground so you can walk right across and leap past obstacles cleanly!';
-      if (!this.ensureWalkNear(tunnel.entry.gx, tunnel.entry.gz, PLACE_REACH_TILES, true)) return;
+      if (this.distHeroToTile(tunnel.entry.gx, tunnel.entry.gz) > PLACE_REACH_TILES) {
+        this.ensureWalkNear(tunnel.entry.gx, tunnel.entry.gz, PLACE_REACH_TILES, false);
+        return;
+      }
+      // Look ahead past this underground pair along the pipeline so the hero sprints continuously
+      // instead of braking to a dead stop at every back-to-back Pipe to ground pair.
+      const nextStepIdx =
+        this.dragCursorIdx + 1 < act.path.length &&
+        this.tunnelExitSet.has(tileKey(act.path[this.dragCursorIdx + 1].gx, act.path[this.dragCursorIdx + 1].gz))
+          ? this.dragCursorIdx + 2
+          : this.dragCursorIdx + 1;
+      const walkTarget =
+        nextStepIdx < act.path.length ? act.path[nextStepIdx] : tunnel.exit;
+      this.ensureWalkNear(walkTarget.gx, walkTarget.gz, 2.0, false);
       if (this.actionCooldown > 0) return;
 
       this.host.setSelectedTool?.('pipe_to_ground');
@@ -1087,10 +1100,10 @@ export class CapytorioCoalPowerTutorialRunner implements CapytorioAutopilotRunne
         this.machinesPlaced++;
         this.host.onMachinePlaced?.(tunnel.exit.gx, tunnel.exit.gz, 'chest');
       }
-      // Reset surface drag session after an explicit underground jump
+      // Reset surface drag session after an explicit underground jump and advance past the placed exit.
       this.activePipeSession = null;
-      this.dragCursorIdx++;
-      this.actionCooldown = 0.28;
+      this.dragCursorIdx = nextStepIdx;
+      this.actionCooldown = nextStepIdx < act.path.length ? 0.12 : 0.2;
       return;
     }
 

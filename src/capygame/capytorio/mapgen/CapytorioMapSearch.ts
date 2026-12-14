@@ -23,7 +23,7 @@ import {
 } from '../core/CapytorioExternalIdCodec';
 import type { CapytorioMachine, CapytorioResourceTile } from '../sim/CapytorioFactoryEngine';
 import {
-  scanCapytorioResourceTilesInRadius,
+  scanCapytorioResourceTilesInBounds,
   type CapytorioScannedResourceTile,
 } from './CapytorioTerrainGen';
 
@@ -92,6 +92,13 @@ export interface CapytorioMapSearchResponse {
   query: string;
   category: CapytorioMapSearchCategory;
   scanRadiusTiles: number;
+  scanHalfExtentX?: number;
+  scanHalfExtentZ?: number;
+  autoExpanded?: boolean;
+  clampedToLimit?: boolean;
+  pendingScanChunks?: number;
+  centerGx?: number;
+  centerGz?: number;
   totalMatched: number;
   results: CapytorioMapSearchResult[];
   quickResources: CapytorioMapSearchQuickResource[];
@@ -109,6 +116,7 @@ export interface CapytorioMapSearchEngineLike {
   surfaceId: string;
   machines: Map<string, CapytorioMachine>;
   getResourceAt(gx: number, gz: number): CapytorioResourceTile | null;
+  getScannedResourceRemaining?(gx: number, gz: number, baseAmount: number): number;
   getMachineFootprint(m: CapytorioMachine): { width: number; height: number };
   getDemoOreOverridesSnapshot?(): ReadonlyArray<{
     gx: number;
@@ -131,6 +139,11 @@ export interface CapytorioMapSearchOptions {
   centerGx?: number;
   centerGz?: number;
   scanRadiusTiles?: number;
+  scanHalfExtentX?: number;
+  scanHalfExtentZ?: number;
+  autoExpanded?: boolean;
+  clampedToLimit?: boolean;
+  maxNewChunksPerScan?: number;
   maxResults?: number;
   /** Optional injected tile list for deterministic unit testing without full mapgen scanning. */
   overrideScannedTiles?: ReadonlyArray<CapytorioScannedResourceTile>;
@@ -138,6 +151,83 @@ export interface CapytorioMapSearchOptions {
 
 export const CAPYTORIO_MAP_SEARCH_MAX_HIGHLIGHTS = 128;
 export const CAPYTORIO_MAP_SEARCH_MAX_ALTITUDE_M = 36_000;
+export const CAPYTORIO_MAP_SEARCH_MAX_AUTO_EXTENT_TILES = 640;
+export const CAPYTORIO_MAP_SEARCH_MAX_SCAN_CHUNKS = 900;
+
+export interface CapytorioVisibleMapSearchBounds {
+  halfExtentX: number;
+  halfExtentZ: number;
+  effectiveRadiusTiles: number;
+  autoExpanded: boolean;
+  clampedToLimit: boolean;
+}
+
+export interface CapytorioMapSearchViewportInfo extends CapytorioVisibleMapSearchBounds {
+  centerGx: number;
+  centerGz: number;
+}
+
+/**
+ * Computes the rectangular map search half-extents (in grid tiles) required to cover the current
+ * visible camera frustum on the ground plane, never shrinking below `minRadiusTiles` and bounded
+ * cleanly by `CAPYTORIO_MAP_SEARCH_MAX_AUTO_EXTENT_TILES` and `CAPYTORIO_MAP_SEARCH_MAX_SCAN_CHUNKS`
+ * so zoomed-out portrait and widescreen views stay fast without stalling.
+ */
+export function computeVisibleMapSearchBounds(
+  altitudeRadius: number,
+  fovDeg: number,
+  aspect: number,
+  pitchRad: number,
+  minRadiusTiles: number = 192,
+  tileSizeM: number = 2.5
+): CapytorioVisibleMapSearchBounds {
+  const safeMinR = Math.max(
+    32,
+    Math.min(
+      CAPYTORIO_MAP_SEARCH_MAX_AUTO_EXTENT_TILES,
+      Math.round(Number.isFinite(minRadiusTiles) ? minRadiusTiles : 192)
+    )
+  );
+  const safeAlt = Number.isFinite(altitudeRadius) ? Math.max(10, altitudeRadius) : 26;
+  const safeFov = Number.isFinite(fovDeg) && fovDeg > 5 && fovDeg < 140 ? fovDeg : 58;
+  const safeAspect = Number.isFinite(aspect) && aspect > 0.2 && aspect < 5 ? aspect : 16 / 9;
+  const safePitch = Number.isFinite(pitchRad)
+    ? Math.max(0.45, Math.min(Math.PI * 0.5, pitchRad))
+    : (68 * Math.PI) / 180;
+  const safeTileSize = Number.isFinite(tileSizeM) && tileSizeM > 0 ? tileSizeM : 2.5;
+
+  const halfHeightM =
+    (safeAlt * Math.tan((safeFov * Math.PI) / 360)) / Math.max(0.55, Math.sin(safePitch));
+  const halfWidthM = halfHeightM * safeAspect;
+
+  // Add 12% edge padding so patches right along the screen border are included
+  const rawHalfX = Math.ceil((halfWidthM * 1.12) / safeTileSize);
+  const rawHalfZ = Math.ceil((halfHeightM * 1.12) / safeTileSize);
+
+  let clampedToLimit =
+    rawHalfX > CAPYTORIO_MAP_SEARCH_MAX_AUTO_EXTENT_TILES ||
+    rawHalfZ > CAPYTORIO_MAP_SEARCH_MAX_AUTO_EXTENT_TILES;
+  let halfX = Math.max(safeMinR, Math.min(CAPYTORIO_MAP_SEARCH_MAX_AUTO_EXTENT_TILES, rawHalfX));
+  let halfZ = Math.max(safeMinR, Math.min(CAPYTORIO_MAP_SEARCH_MAX_AUTO_EXTENT_TILES, rawHalfZ));
+
+  // Enforce a total chunk area budget while preserving viewport aspect ratio
+  const chunksX = Math.ceil((halfX * 2) / 32) + 1;
+  const chunksZ = Math.ceil((halfZ * 2) / 32) + 1;
+  if (chunksX * chunksZ > CAPYTORIO_MAP_SEARCH_MAX_SCAN_CHUNKS) {
+    const scale = Math.sqrt(CAPYTORIO_MAP_SEARCH_MAX_SCAN_CHUNKS / (chunksX * chunksZ));
+    halfX = Math.max(safeMinR, Math.floor(halfX * scale));
+    halfZ = Math.max(safeMinR, Math.floor(halfZ * scale));
+    clampedToLimit = true;
+  }
+
+  return {
+    halfExtentX: halfX,
+    halfExtentZ: halfZ,
+    effectiveRadiusTiles: Math.max(halfX, halfZ),
+    autoExpanded: halfX > safeMinR || halfZ > safeMinR,
+    clampedToLimit,
+  };
+}
 
 export interface MapSearchHighlightVisualMetrics {
   visible: boolean;
@@ -307,10 +397,29 @@ export function clusterScannedResourcePatches(
     Map<string, { gx: number; gz: number; remaining: number }>
   >();
 
-  const registerTile = (gx: number, gz: number, fallbackRes: CapytorioItemId): void => {
-    const live = engine.getResourceAt(gx, gz);
-    if (!live || live.richness <= 0) return;
-    const resId = live.resource || fallbackRes;
+  const fastRemaining =
+    typeof engine.getScannedResourceRemaining === 'function'
+      ? engine.getScannedResourceRemaining.bind(engine)
+      : null;
+
+  const registerTile = (
+    gx: number,
+    gz: number,
+    fallbackRes: CapytorioItemId,
+    baseAmount?: number
+  ): void => {
+    let resId: CapytorioItemId;
+    let remaining: number;
+    if (fastRemaining && baseAmount !== undefined) {
+      remaining = fastRemaining(gx, gz, baseAmount);
+      if (remaining <= 0) return;
+      resId = fallbackRes;
+    } else {
+      const live = engine.getResourceAt(gx, gz);
+      if (!live || live.richness <= 0) return;
+      resId = live.resource || fallbackRes;
+      remaining = live.richness;
+    }
     let bucket = tileMapByResource.get(resId);
     if (!bucket) {
       bucket = new Map();
@@ -318,19 +427,19 @@ export function clusterScannedResourcePatches(
     }
     const key = packTileKey(gx, gz);
     if (!bucket.has(key)) {
-      bucket.set(key, { gx, gz, remaining: live.richness });
+      bucket.set(key, { gx, gz, remaining });
     }
   };
 
   for (let i = 0; i < scannedTiles.length; i++) {
     const t = scannedTiles[i];
-    registerTile(t.gx, t.gz, t.resource);
+    registerTile(t.gx, t.gz, t.resource, t.baseAmount);
   }
   const overrides = engine.getDemoOreOverridesSnapshot?.();
   if (overrides) {
     for (let i = 0; i < overrides.length; i++) {
       const o = overrides[i];
-      registerTile(o.gx, o.gz, o.resource);
+      registerTile(o.gx, o.gz, o.resource, o.initialAmount);
     }
   }
 
@@ -474,17 +583,49 @@ export function searchCapytorioMap(
   const category: CapytorioMapSearchCategory = options.category ?? 'all';
   const centerGx = Math.round(options.centerGx ?? 0);
   const centerGz = Math.round(options.centerGz ?? 0);
-  const scanRadiusTiles = Math.max(32, Math.min(352, Math.round(options.scanRadiusTiles ?? 192)));
+  const baseScanRadius = Math.max(
+    32,
+    Math.min(CAPYTORIO_MAP_SEARCH_MAX_AUTO_EXTENT_TILES, Math.round(options.scanRadiusTiles ?? 192))
+  );
+  const scanHalfExtentX = Math.max(
+    32,
+    Math.min(
+      CAPYTORIO_MAP_SEARCH_MAX_AUTO_EXTENT_TILES,
+      Math.round(options.scanHalfExtentX ?? baseScanRadius)
+    )
+  );
+  const scanHalfExtentZ = Math.max(
+    32,
+    Math.min(
+      CAPYTORIO_MAP_SEARCH_MAX_AUTO_EXTENT_TILES,
+      Math.round(options.scanHalfExtentZ ?? baseScanRadius)
+    )
+  );
+  const scanRadiusTiles = Math.max(baseScanRadius, scanHalfExtentX, scanHalfExtentZ);
   const maxResults = Math.max(
     8,
     Math.min(CAPYTORIO_MAP_SEARCH_MAX_HIGHLIGHTS, Math.round(options.maxResults ?? 48))
   );
 
   const isSpacePlatform = engine.surfaceId.startsWith('space_platform');
-  const scannedTiles = isSpacePlatform
-    ? []
-    : options.overrideScannedTiles ??
-      scanCapytorioResourceTilesInRadius(centerGx, centerGz, scanRadiusTiles, true);
+  let pendingScanChunks = 0;
+  let scannedTiles: ReadonlyArray<CapytorioScannedResourceTile>;
+  if (isSpacePlatform) {
+    scannedTiles = [];
+  } else if (options.overrideScannedTiles) {
+    scannedTiles = options.overrideScannedTiles;
+  } else {
+    const scanRes = scanCapytorioResourceTilesInBounds(
+      centerGx,
+      centerGz,
+      scanHalfExtentX,
+      scanHalfExtentZ,
+      true,
+      options.maxNewChunksPerScan ?? Infinity
+    );
+    scannedTiles = scanRes.tiles;
+    pendingScanChunks = scanRes.pendingChunks;
+  }
 
   const patches = clusterScannedResourcePatches(engine, scannedTiles);
 
@@ -745,6 +886,13 @@ export function searchCapytorioMap(
     query: rawQuery,
     category,
     scanRadiusTiles,
+    scanHalfExtentX,
+    scanHalfExtentZ,
+    autoExpanded: Boolean(options.autoExpanded),
+    clampedToLimit: Boolean(options.clampedToLimit),
+    pendingScanChunks,
+    centerGx,
+    centerGz,
     totalMatched: scored.length,
     results,
     quickResources,

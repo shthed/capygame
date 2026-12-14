@@ -1827,16 +1827,42 @@ test('CapytorioCoalPowerTutorialRunner: runs out long straight Water pipe runs r
         simTime += dt;
       }
 
-      assert.ok(pipeLen >= 40, `Expected long Water pipeline on seed 421337, got pipeLen=${pipeLen}`);
+      let pipeSpanTiles = pipeLen;
+      let undergroundPipeCount = 0;
+      let minPipeX = Infinity;
+      let maxPipeX = -Infinity;
+      let minPipeZ = Infinity;
+      let maxPipeZ = -Infinity;
+      for (const m of engine.machines.values()) {
+        if (m.variantItemId === 'pipe' || m.variantItemId === 'pipe_to_ground') {
+          if (m.variantItemId === 'pipe_to_ground') undergroundPipeCount++;
+          if (m.gx < minPipeX) minPipeX = m.gx;
+          if (m.gx > maxPipeX) maxPipeX = m.gx;
+          if (m.gz < minPipeZ) minPipeZ = m.gz;
+          if (m.gz > maxPipeZ) maxPipeZ = m.gz;
+        }
+      }
+      if (minPipeX <= maxPipeX && minPipeZ <= maxPipeZ) {
+        pipeSpanTiles = Math.max(pipeLen, maxPipeX - minPipeX + (maxPipeZ - minPipeZ) + 1);
+      }
+
+      assert.ok(
+        pipeSpanTiles >= 40,
+        `Expected long Water pipeline spanning >= 40 tiles on seed 421337, got pipeSpanTiles=${pipeSpanTiles} (placed=${pipeLen})`
+      );
+      assert.ok(
+        undergroundPipeCount >= 4,
+        `Expected long straight Water pipeline on seed 421337 to compact into back-to-back pipe_to_ground pairs, got ${undergroundPipeCount}`
+      );
       assert.ok(
         pipeEndSec > pipeStartSec,
         `Water pipeline must finish cleanly at 1x (freeBuild=${freeBuild})`
       );
       const durationSec = pipeEndSec - pipeStartSec;
-      const pipesPerSec = pipeLen / durationSec;
+      const spanTilesPerSec = pipeSpanTiles / durationSec;
       assert.ok(
-        pipesPerSec >= 8.0,
-        `Long straight Water pipeline (${pipeLen} tiles, freeBuild=${freeBuild}) must run out quickly at >= 8 pipes/s at 1x, got ${pipesPerSec.toFixed(1)} pipes/s (${durationSec.toFixed(2)}s)`
+        spanTilesPerSec >= 8.0,
+        `Long straight Water pipeline (${pipeSpanTiles} spanned tiles / ${pipeLen} placed, freeBuild=${freeBuild}) must run out quickly at >= 8 tiles/s at 1x, got ${spanTilesPerSec.toFixed(1)} tiles/s (${durationSec.toFixed(2)}s)`
       );
     }
   } finally {

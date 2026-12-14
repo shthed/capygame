@@ -2403,51 +2403,65 @@ export interface CapytorioScannedResourceTile {
   baseAmount: number;
 }
 
+export interface CapytorioResourceBoundsScanResult {
+  tiles: CapytorioScannedResourceTile[];
+  pendingChunks: number;
+}
+
+const MAX_SCAN_BOUNDS_EXTENT_TILES = 640;
+const MAX_SCAN_BOUNDS_CHUNKS = 961; // 31x31 chunks (~992x992 tiles)
+
 /**
- * Fast O(chunks) resource tile scanner for Map Resource Search (FFF-426).
- * Scans every already-cached `32x32` chunk on the active planet PLUS ensures all chunks within
- * `radiusTiles` of `(centerGx, centerGz)` are generated and scanned (capped safely to prevent stalls).
+ * Fast O(chunks) rectangular resource tile scanner for Map Resource Search (FFF-426).
+ * Uses already-cached `fullChunks` directly and falls back to the lightweight sparse
+ * `resourceChunks` cache (`getOrScanChunkResourcesSparse`) so wide visible-extent scans never
+ * allocate terrain/tree arrays or evict the 3D terrain chunk cache.
+ *
+ * Chunks are visited in expanding rings around `(centerGx, centerGz)` so an optional
+ * `maxNewChunks` budget warms the closest visible patches first while remaining outer chunks
+ * stream in cleanly on subsequent passes without stalling the frame.
  */
-export function scanCapytorioResourceTilesInRadius(
+export function scanCapytorioResourceTilesInBounds(
   centerGx: number,
   centerGz: number,
-  radiusTiles: number = 192,
-  includeAllCachedChunks: boolean = true
-): CapytorioScannedResourceTile[] {
+  halfExtentX: number = 192,
+  halfExtentZ: number = 192,
+  includeAllCachedChunks: boolean = true,
+  maxNewChunks: number = Infinity
+): CapytorioResourceBoundsScanResult {
   const k = ensureActiveKernel();
-  const safeRadius = Math.max(16, Math.min(352, Math.floor(radiusTiles)));
-  const minCx = Math.floor((centerGx - safeRadius) / CHUNK_SIZE);
-  const maxCx = Math.floor((centerGx + safeRadius) / CHUNK_SIZE);
-  const minCy = Math.floor((centerGz - safeRadius) / CHUNK_SIZE);
-  const maxCy = Math.floor((centerGz + safeRadius) / CHUNK_SIZE);
+  let safeHalfX = Math.max(16, Math.min(MAX_SCAN_BOUNDS_EXTENT_TILES, Math.floor(halfExtentX)));
+  let safeHalfZ = Math.max(16, Math.min(MAX_SCAN_BOUNDS_EXTENT_TILES, Math.floor(halfExtentZ)));
 
-  // Ensure chunks inside the requested radius exist in the cache
+  // Enforce rectangular area cap so wide zoom scans stay bounded and responsive
+  const estCx = Math.ceil((safeHalfX * 2) / CHUNK_SIZE) + 1;
+  const estCz = Math.ceil((safeHalfZ * 2) / CHUNK_SIZE) + 1;
+  if (estCx * estCz > MAX_SCAN_BOUNDS_CHUNKS) {
+    const scale = Math.sqrt(MAX_SCAN_BOUNDS_CHUNKS / (estCx * estCz));
+    safeHalfX = Math.max(16, Math.floor(safeHalfX * scale));
+    safeHalfZ = Math.max(16, Math.floor(safeHalfZ * scale));
+  }
+
+  const minCx = Math.floor((centerGx - safeHalfX) / CHUNK_SIZE);
+  const maxCx = Math.floor((centerGx + safeHalfX) / CHUNK_SIZE);
+  const minCy = Math.floor((centerGz - safeHalfZ) / CHUNK_SIZE);
+  const maxCy = Math.floor((centerGz + safeHalfZ) / CHUNK_SIZE);
+  const cCx = Math.floor(centerGx / CHUNK_SIZE);
+  const cCy = Math.floor(centerGz / CHUNK_SIZE);
+  const maxRing = Math.max(
+    Math.abs(cCx - minCx),
+    Math.abs(maxCx - cCx),
+    Math.abs(cCy - minCy),
+    Math.abs(maxCy - cCy)
+  );
+
   const visitedChunkKeys = new Set<number>();
-  const chunksToScan: CachedNauvisChunk[] = [];
-
-  for (let cy = minCy; cy <= maxCy; cy++) {
-    for (let cx = minCx; cx <= maxCx; cx++) {
-      const chunk = getOrGenerateFullChunk(k, cx, cy);
-      const key = (cx + 32768) * 65536 + (cy + 32768);
-      if (!visitedChunkKeys.has(key)) {
-        visitedChunkKeys.add(key);
-        chunksToScan.push(chunk);
-      }
-    }
-  }
-
-  if (includeAllCachedChunks) {
-    for (const [key, chunk] of k.fullChunks) {
-      if (!visitedChunkKeys.has(key)) {
-        visitedChunkKeys.add(key);
-        chunksToScan.push(chunk);
-      }
-    }
-  }
-
   const out: CapytorioScannedResourceTile[] = [];
-  for (let ci = 0; ci < chunksToScan.length; ci++) {
-    const chunk = chunksToScan[ci];
+  const budget = Number.isFinite(maxNewChunks) ? Math.max(1, Math.floor(maxNewChunks)) : Infinity;
+  let generatedNewChunks = 0;
+  let pendingChunks = 0;
+
+  const appendFullChunk = (chunk: CachedNauvisChunk): void => {
     const baseGx = chunk.cx * CHUNK_SIZE;
     const baseGz = chunk.cy * CHUNK_SIZE;
     const resKind = chunk.resKind;
@@ -2471,8 +2485,105 @@ export function scanCapytorioResourceTilesInRadius(
         });
       }
     }
+  };
+
+  const appendSparseChunk = (cx: number, cy: number, sparse: Int32Array): void => {
+    if (sparse.length === 0) return;
+    const baseGx = cx * CHUNK_SIZE;
+    const baseGz = cy * CHUNK_SIZE;
+    for (let s = 0; s < sparse.length; s += 3) {
+      const idx = sparse[s];
+      const rk = sparse[s + 1];
+      const amt = sparse[s + 2];
+      if (rk < 0 || amt <= 0) continue;
+      const resId = ALL_SPACE_AGE_RESOURCE_IDS[rk];
+      if (!resId) continue;
+      out.push({
+        gx: baseGx + (idx & (CHUNK_SIZE - 1)),
+        gz: baseGz + (idx >>> 5),
+        resource: resId,
+        baseAmount: amt,
+      });
+    }
+  };
+
+  const visitChunk = (cx: number, cy: number): void => {
+    if (cx < minCx || cx > maxCx || cy < minCy || cy > maxCy) return;
+    const key = (cx + 32768) * 65536 + (cy + 32768);
+    if (visitedChunkKeys.has(key)) return;
+    visitedChunkKeys.add(key);
+
+    const fullCached = k.fullChunks.get(key);
+    if (fullCached) {
+      appendFullChunk(fullCached);
+      return;
+    }
+    const sparseCached = k.resourceChunks.get(key);
+    if (sparseCached) {
+      appendSparseChunk(cx, cy, sparseCached);
+      return;
+    }
+    if (generatedNewChunks < budget) {
+      const sparse = getOrScanChunkResourcesSparse(k, cx, cy);
+      generatedNewChunks++;
+      appendSparseChunk(cx, cy, sparse);
+    } else {
+      pendingChunks++;
+    }
+  };
+
+  // Visit in expanding square rings around camera center so nearest visible patches appear first
+  visitChunk(cCx, cCy);
+  for (let r = 1; r <= maxRing; r++) {
+    for (let cx = cCx - r; cx <= cCx + r; cx++) {
+      visitChunk(cx, cCy - r);
+      visitChunk(cx, cCy + r);
+    }
+    for (let cy = cCy - r + 1; cy <= cCy + r - 1; cy++) {
+      visitChunk(cCx - r, cy);
+      visitChunk(cCx + r, cy);
+    }
   }
-  return out;
+
+  if (includeAllCachedChunks) {
+    for (const [key, chunk] of k.fullChunks) {
+      if (!visitedChunkKeys.has(key)) {
+        visitedChunkKeys.add(key);
+        appendFullChunk(chunk);
+      }
+    }
+    for (const [key, sparse] of k.resourceChunks) {
+      if (!visitedChunkKeys.has(key)) {
+        visitedChunkKeys.add(key);
+        const cy = (key % 65536) - 32768;
+        const cx = Math.floor(key / 65536) - 32768;
+        appendSparseChunk(cx, cy, sparse);
+      }
+    }
+  }
+
+  return { tiles: out, pendingChunks };
+}
+
+/**
+ * Fast O(chunks) resource tile scanner for Map Resource Search (FFF-426).
+ * Scans every already-cached `32x32` chunk on the active planet PLUS ensures all chunks within
+ * `radiusTiles` of `(centerGx, centerGz)` are sparse-scanned and cached without evicting `fullChunks`.
+ */
+export function scanCapytorioResourceTilesInRadius(
+  centerGx: number,
+  centerGz: number,
+  radiusTiles: number = 192,
+  includeAllCachedChunks: boolean = true
+): CapytorioScannedResourceTile[] {
+  return scanCapytorioResourceTilesInBounds(
+    centerGx,
+    centerGz,
+    radiusTiles,
+    radiusTiles,
+    includeAllCachedChunks,
+    Infinity
+  ).tiles;
 }
 
 const _treeScratch: CapytorioTreeSample = {

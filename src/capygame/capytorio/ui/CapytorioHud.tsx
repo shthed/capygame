@@ -401,8 +401,10 @@ export interface CapytorioHudProps {
   onOpenRemoteViewSurface?: (surfaceId: string) => void;
   onExitRemoteView?: () => void;
   mapSearchOpen?: boolean;
-  mapSearchMinimized?: boolean;
-  onMapSearchMinimizedChange?: (minimized: boolean) => void;
+  mapSearchPanelMode?: import('./CapytorioMapSearchPanel').CapytorioMapSearchPanelMode;
+  onMapSearchPanelModeChange?: (
+    mode: import('./CapytorioMapSearchPanel').CapytorioMapSearchPanelMode
+  ) => void;
   onToggleMapSearch?: () => void;
   onCloseMapSearch?: () => void;
   graphsOpen?: boolean;
@@ -419,8 +421,12 @@ export interface CapytorioHudProps {
       category?: CapytorioMapSearchCategory;
       scanRadiusTiles?: number;
       maxResults?: number;
+      maxNewChunksPerScan?: number;
     }
   ) => CapytorioMapSearchResponse | null;
+  onGetMapSearchViewportInfo?: (
+    minRadiusTiles?: number
+  ) => import('../mapgen/CapytorioMapSearch').CapytorioMapSearchViewportInfo | null;
   onFocusMapTile?: (gx: number, gz: number) => void;
   onRefreshMapPins?: (pins: ReadonlyArray<CapytorioMapSearchPin>) => CapytorioMapSearchPin[];
   onSetMapSearchHighlights?: (highlights: ReadonlyArray<CapytorioMapSearchHighlight>) => void;
@@ -595,8 +601,8 @@ const CapytorioHudInner: React.FC<CapytorioHudInnerProps> = React.memo(({
   onOpenRemoteViewSurface,
   onExitRemoteView,
   mapSearchOpen = false,
-  mapSearchMinimized = false,
-  onMapSearchMinimizedChange,
+  mapSearchPanelMode = 'full',
+  onMapSearchPanelModeChange,
   onToggleMapSearch,
   onCloseMapSearch,
   graphsOpen = false,
@@ -605,6 +611,7 @@ const CapytorioHudInner: React.FC<CapytorioHudInnerProps> = React.memo(({
   getStatsHistorySnapshot,
   listCapytorioSurfaces,
   onSearchMap,
+  onGetMapSearchViewportInfo,
   onFocusMapTile,
   onRefreshMapPins,
   onSetMapSearchHighlights,
@@ -1025,13 +1032,14 @@ const CapytorioHudInner: React.FC<CapytorioHudInnerProps> = React.memo(({
           <Suspense fallback={null}>
             <LazyCapytorioMapSearchPanel
               open={mapSearchOpen}
-              minimized={mapSearchMinimized}
-              onMinimizedChange={onMapSearchMinimizedChange}
+              panelMode={mapSearchPanelMode}
+              onPanelModeChange={onMapSearchPanelModeChange}
               surfaceId={activeSearchSurfaceId}
               remoteViewActive={Boolean(snap.remoteView?.active)}
               pins={activeSurfacePins}
               onClose={onCloseMapSearch}
               onSearchMap={onSearchMap}
+              onGetViewportInfo={onGetMapSearchViewportInfo}
               onFocusTile={onFocusMapTile}
               onTogglePin={handleToggleMapPin}
               onRemovePin={handleRemoveMapPin}

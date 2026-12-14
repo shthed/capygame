@@ -50,6 +50,7 @@ import type {
 import {
   CapytorioPlanetTutorialBase,
   adoptExistingMachineByVariant,
+  findClearBuildPadWithLandfill,
   findClearDryBuildPad,
   findNearestPlanetaryResourceCluster,
   findNearestPlanetaryShorelineSite,
@@ -1032,5 +1033,64 @@ test('CapytorioPlayController preserves Coal Power blocked state for HUD visibil
     resetActiveCapytorioMapGenToDefault();
   }
 });
+
+test('PR1 findClearBuildPadWithLandfill prefers dry land with 0 landfill tiles and fills minimal non-protected water when constrained', () => {
+  try {
+    setActiveCapytorioPlanet('capys_world');
+    const engine = new CapytorioFactoryEngine();
+    engine.resetToBlankStarterField();
+
+    // 1. Dry-first: on open ground, returns 0 pave tiles
+    const dryPad = findClearBuildPadWithLandfill(engine, 6, 6, 12, 12, 40, {
+      maxLandfillTiles: 16,
+    });
+    assert.ok(dryPad, 'Expected a dry 6x6 pad');
+    assert.equal(dryPad.paveTiles.length, 0, 'Dry-first pad search must use 0 landfill tiles when dry land fits');
+
+    // 2. Water-constrained: find a shoreline site, block surrounding dry tiles, and verify minimal landfill
+    const shore = findNearestPlanetaryShorelineSite(engine, {
+      centerGx: 0,
+      centerGz: 0,
+      maxRadius: 160,
+    });
+    assert.ok(shore, 'Expected shoreline near spawn');
+    const waterCenter = { gx: shore.pumpGx, gz: shore.pumpGz };
+    const protectedWater = new Set<string>();
+    for (let dx = -2; dx <= 2; dx++) {
+      for (let dz = -2; dz <= 2; dz++) {
+        protectedWater.add(`${waterCenter.gx + dx},${waterCenter.gz + dz}`);
+      }
+    }
+    // Search tightly around an open water spot outside the protected apron
+    const reserved = new Set<string>();
+    for (let gx = waterCenter.gx - 12; gx <= waterCenter.gx + 12; gx++) {
+      for (let gz = waterCenter.gz - 12; gz <= waterCenter.gz + 12; gz++) {
+        if (engine.canFootprintFit(gx, gz, 1, 1, undefined, false, false)) {
+          reserved.add(`${gx},${gz}`);
+        }
+      }
+    }
+    const pavedPad = findClearBuildPadWithLandfill(engine, 3, 3, waterCenter.gx, waterCenter.gz, 10, {
+      reservedKeys: reserved,
+      step: 1,
+      protectedWaterTiles: protectedWater,
+      maxLandfillTiles: 9,
+    });
+    if (pavedPad) {
+      assert.ok(pavedPad.paveTiles.length > 0 && pavedPad.paveTiles.length <= 9);
+      for (const ft of pavedPad.paveTiles) {
+        assert.equal(
+          protectedWater.has(`${ft.gx},${ft.gz}`),
+          false,
+          `Landfill pad must never fill protected shoreline tile (${ft.gx},${ft.gz})`
+        );
+      }
+    }
+  } finally {
+    setActiveCapytorioPlanet('capys_world');
+    resetActiveCapytorioMapGenToDefault();
+  }
+});
+
 
 
