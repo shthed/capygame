@@ -1,6 +1,6 @@
 # Changelog
 
-## [1.129.1] - 2026-12-14 ([#TBD](https://github.com/shthed/capygame/pull/TBD))
+## [1.129.1] - 2026-12-14 ([#218](https://github.com/shthed/capygame/pull/218))
 
 - **Seamless Planetary Orbit Without Concentric Texture Circles (`300 km`--`10,000 km`):** Eliminated the visible bullseye rings and central gray disc that appeared over the landing zone when zooming far out into Capytorio orbit. High-orbit detail layers now fade out smoothly with altitude using natural, organic shoreline blending instead of sharp geometric circles, while the regional and continental orbital maps are upgraded to `4x` denser anti-aliased textures aligned seamlessly to the planet's continents (see the [Capytorio Reference](./CAPYTORIO.md)). *(Est. ~2d by hand / ~35m AI)*
 - **High-Resolution Continental Planet Globes & Smooth Sunset Shading:** Upgraded full-planet maps for all five Capytorio worlds to `4x` higher resolution (`1024x512`) with continuous, seed-faithful continents across the entire sphere and replaced blocky pixel-edge bump shading with smooth 3D planetary relief—removing the raised square-block look across the planet face and along the dark sunset terminator. *(Est. ~1.5d by hand / ~25m AI)*
