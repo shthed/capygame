@@ -1548,5 +1548,52 @@ test('Phase 4 Audit 1: bee construction template disposal, sub-renderer Instance
   }
 });
 
+test('Capytorio3DRenderer: Auto Ultra 1024px hardware gating, close-range opaque groundDeck & northward oblique bias', () => {
+  const engine = new CapytorioFactoryEngine();
+  const renderer = new Capytorio3DRenderer();
+  try {
+    // Desktop-class hardware automatically upgrades Auto mode to Ultra 1024px
+    renderer.setTerrainHardwareCaps({
+      isSoftwareGl: false,
+      maxTextureSize: 8192,
+      hardwareConcurrency: 8,
+      deviceMemoryGb: 16,
+      isMobileDevice: false,
+    });
+    assert.equal(renderer.planetarySurfaceLayer.getTerrainQualityMode(), 'ultra');
+
+    // Software GL falls back cleanly to Standard 512px
+    renderer.setTerrainHardwareCaps({
+      isSoftwareGl: true,
+      maxTextureSize: 8192,
+      hardwareConcurrency: 8,
+      deviceMemoryGb: 16,
+      isMobileDevice: false,
+    });
+    assert.equal(renderer.planetarySurfaceLayer.getTerrainQualityMode(), 'standard');
+
+    // Close ground level (26 m): groundDeck must remain opaque with depthWrite enabled
+    const focusX = CAPYTORIO_WORLD_ORIGIN_X;
+    const focusZ = CAPYTORIO_WORLD_ORIGIN_Z;
+    renderer.sync(engine, focusX, focusZ, 0.016, 1.0, true, 26, undefined, 58, 1080, 0.48);
+    const rInternals = renderer as unknown as {
+      groundDeck: THREE.Mesh;
+      waterDeck: THREE.Mesh;
+    };
+    const deckMat = rInternals.groundDeck.material as THREE.MeshStandardMaterial;
+    assert.equal(deckMat.transparent, false, 'Close groundDeck must keep transparent=false to preserve depthWrite');
+    assert.equal(deckMat.depthWrite, true, 'Close groundDeck must keep depthWrite=true');
+
+    // Oblique mid-altitude (340 m, portrait mobile aspect): groundDeck biases northward (-Z)
+    renderer.sync(engine, focusX, focusZ, 0.016, 1.0, true, 340, undefined, 58, 1080, 0.48);
+    assert.ok(
+      rInternals.groundDeck.position.z < focusZ - 10,
+      `Expected northward groundDeck bias at oblique mid-altitude (got z=${rInternals.groundDeck.position.z}, focusZ=${focusZ})`
+    );
+  } finally {
+    renderer.dispose();
+  }
+});
+
 
 

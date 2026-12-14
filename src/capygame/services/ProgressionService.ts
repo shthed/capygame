@@ -996,6 +996,12 @@ export class ProgressionService {
       rawLod.targetFps === 144
         ? rawLod.targetFps
         : DEFAULT_CAPY_SETTINGS.capytorioLod.targetFps;
+    const lodTerrainQuality: NonNullable<CapyGameSettings['capytorioLod']['terrainQuality']> =
+      rawLod.terrainQuality === 'auto' ||
+      rawLod.terrainQuality === 'standard' ||
+      rawLod.terrainQuality === 'ultra'
+        ? rawLod.terrainQuality
+        : (DEFAULT_CAPY_SETTINGS.capytorioLod.terrainQuality ?? 'auto');
     const cleanNullableAlt = (val: unknown, min: number, max: number): number | null =>
       typeof val === 'number' && Number.isFinite(val)
         ? Math.max(min, Math.min(max, Math.round(val)))
@@ -1007,6 +1013,7 @@ export class ProgressionService {
           ? rawLod.dynamicFpsScaling
           : DEFAULT_CAPY_SETTINGS.capytorioLod.dynamicFpsScaling,
       targetFps: lodTargetFps,
+      terrainQuality: lodTerrainQuality,
       maxFactoryAltitudeM: cleanNullableAlt(rawLod.maxFactoryAltitudeM, 280, 4000),
       maxBeltsItemsAltitudeM: cleanNullableAlt(rawLod.maxBeltsItemsAltitudeM, 260, 3000),
       maxSausageDogsAltitudeM: cleanNullableAlt(rawLod.maxSausageDogsAltitudeM, 420, 4000),

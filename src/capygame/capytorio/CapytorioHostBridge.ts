@@ -60,6 +60,8 @@ export interface CapytorioHostBridge {
   cosmicStage: CosmicStage;
   currentMode: PlayStyle;
   disposed: boolean;
+  readonly isSoftwareGl?: boolean;
+  readonly gpuEngine?: { readonly maxTextureSize: number };
   performanceLog: PerformanceLogTracker;
   physicsBridge: PhysicsWorldBridge;
   proceduralConfig: ProceduralGameConfig;

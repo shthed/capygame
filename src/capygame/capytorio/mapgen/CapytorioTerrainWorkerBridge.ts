@@ -47,20 +47,31 @@ export interface WorldGenPreviewResult {
   readonly rgba: Uint8Array;
 }
 
-const MAX_WORKER_CACHED_CHUNKS = 768;
-const MAX_INFLIGHT_CHUNKS = 36;
-const MAX_INFLIGHT_CHUNKS_PER_SCALE = 10;
-const MAX_INFLIGHT_GAMEPLAY_CHUNKS = 12;
+const MAX_WORKER_CACHED_CHUNKS = 3072;
+const MAX_INFLIGHT_CHUNKS = 64;
+const MAX_INFLIGHT_CHUNKS_PER_SCALE = 24;
+const MAX_INFLIGHT_GAMEPLAY_CHUNKS = 28;
 const GAMEPLAY_CHUNK_SIZE = 32;
 export const DEFAULT_CAPYS_WORLD_PLANET_MAP_WIDTH = 512;
 export const DEFAULT_CAPYS_WORLD_PLANET_MAP_HEIGHT = 256;
 const SOLAR_PLANET_OVERVIEW_WIDTH = 256;
 const SOLAR_PLANET_OVERVIEW_HEIGHT = 128;
 
-// Reusable scratch ordering buffer for lookahead prefetch ring (zero per-frame allocations)
+// Reusable scratch ordering buffers for lookahead & frustum prefetching (zero per-frame allocations)
 const _prefetchOrderCx = new Int32Array(25);
 const _prefetchOrderCy = new Int32Array(25);
 const _prefetchOrderScore = new Float32Array(25);
+const FRUSTUM_PREFETCH_SCRATCH_CAP = 256;
+const _frustumPrefetchCx = new Int32Array(FRUSTUM_PREFETCH_SCRATCH_CAP);
+const _frustumPrefetchCy = new Int32Array(FRUSTUM_PREFETCH_SCRATCH_CAP);
+const _frustumPrefetchScore = new Float32Array(FRUSTUM_PREFETCH_SCRATCH_CAP);
+
+function resolveDesiredTerrainWorkerPoolSize(): number {
+  if (typeof navigator === 'undefined') return 1;
+  const hc = navigator.hardwareConcurrency;
+  if (typeof hc !== 'number' || !Number.isFinite(hc) || hc < 4) return 1;
+  return Math.max(1, Math.min(4, Math.floor(hc / 2)));
+}
 
 let activeSharedTerrainBridge: CapytorioTerrainWorkerBridge | null = null;
 let fallbackPreviewBridge: CapytorioTerrainWorkerBridge | null = null;
@@ -134,6 +145,8 @@ export function renderCapytorioPlanetPreviewRgbaAsync(
 
 export class CapytorioTerrainWorkerBridge {
   private worker: Worker | null = null;
+  private readonly workerPool: Worker[] = [];
+  private nextChunkWorkerIndex = 0;
   private workerBroken = false;
   private syncedRevision = -1;
   private syncedPlanetId: CapytorioPlanetId = 'capys_world';
@@ -152,6 +165,12 @@ export class CapytorioTerrainWorkerBridge {
   private lastPrefetchCy = Number.NaN;
   private lastPrefetchDirX = 0;
   private lastPrefetchDirZ = 0;
+  private lastFrustumMinCx = Number.NaN;
+  private lastFrustumMaxCx = Number.NaN;
+  private lastFrustumMinCz = Number.NaN;
+  private lastFrustumMaxCz = Number.NaN;
+  private lastFrustumRevision = -1;
+  private lastFrustumPlanet: CapytorioPlanetId = 'capys_world';
   private gameplayChunksHydratedCount = 0;
 
   // WorldGen preview request tracking (stale requests resolve cleanly or fall back on crash)
@@ -169,12 +188,9 @@ export class CapytorioTerrainWorkerBridge {
   private readonly requestedPlanetMapKeys = new Set<string>();
   private planetMapListeners: Array<(map: BakedCapysWorldPlanetSurfaceMap) => void> = [];
 
-  private ensureWorker(): Worker | null {
+  private spawnWorkerInstance(): Worker | null {
     if (this.workerBroken || typeof Worker === 'undefined') {
       return null;
-    }
-    if (this.worker) {
-      return this.worker;
     }
     try {
       const worker = new Worker(
@@ -190,23 +206,71 @@ export class CapytorioTerrainWorkerBridge {
         this.inFlightCountByScale.clear();
         this.inFlightGameplayChunkKeys.clear();
         this.rejectPendingPreviewsWithFallback();
-        if (this.worker) {
-          this.worker.onmessage = null;
-          this.worker.onerror = null;
-          try {
-            this.worker.terminate();
-          } catch {
-            // ignore termination errors
-          }
-          this.worker = null;
-        }
+        this.terminateAllWorkers();
       };
-      this.worker = worker;
+      if (this.activeConfig && this.syncedRevision >= 0) {
+        const cfgMsg: CapytorioTerrainWorkerInboundMessage = {
+          type: 'set_config',
+          revision: this.syncedRevision,
+          planetId: this.syncedPlanetId,
+          config: this.activeConfig,
+        };
+        worker.postMessage(cfgMsg);
+      }
+      this.workerPool.push(worker);
+      if (!this.worker) {
+        this.worker = worker;
+      }
       return worker;
     } catch {
-      this.workerBroken = true;
+      if (this.workerPool.length === 0) {
+        this.workerBroken = true;
+      }
       return null;
     }
+  }
+
+  private terminateAllWorkers(): void {
+    for (let i = 0; i < this.workerPool.length; i++) {
+      const w = this.workerPool[i];
+      w.onmessage = null;
+      w.onerror = null;
+      try {
+        w.terminate();
+      } catch {
+        // ignore termination errors
+      }
+    }
+    this.workerPool.length = 0;
+    this.worker = null;
+  }
+
+  private ensureWorker(): Worker | null {
+    if (this.workerBroken || typeof Worker === 'undefined') {
+      return null;
+    }
+    if (this.worker) {
+      return this.worker;
+    }
+    return this.spawnWorkerInstance();
+  }
+
+  private pickChunkWorker(): Worker | null {
+    const primary = this.ensureWorker();
+    if (!primary) return null;
+    const desired = resolveDesiredTerrainWorkerPoolSize();
+    if (this.workerPool.length < desired) {
+      this.spawnWorkerInstance();
+    }
+    const count = this.workerPool.length;
+    if (count <= 1) return primary;
+    const picked = this.workerPool[this.nextChunkWorkerIndex % count];
+    this.nextChunkWorkerIndex = (this.nextChunkWorkerIndex + 1) % count;
+    return picked;
+  }
+
+  public getWorkerPoolSize(): number {
+    return this.workerPool.length;
   }
 
   private rejectPendingPreviewsWithFallback(): void {
@@ -352,6 +416,10 @@ export class CapytorioTerrainWorkerBridge {
     this.requestedPlanetMapKeys.clear();
     this.lastPrefetchCx = Number.NaN;
     this.lastPrefetchCy = Number.NaN;
+    this.lastFrustumMinCx = Number.NaN;
+    this.lastFrustumMaxCx = Number.NaN;
+    this.lastFrustumMinCz = Number.NaN;
+    this.lastFrustumMaxCz = Number.NaN;
     if (configChanged) {
       this.planetMapsByPlanet.clear();
     }
@@ -365,10 +433,12 @@ export class CapytorioTerrainWorkerBridge {
         planetId,
         config,
       };
-      worker.postMessage(msg);
+      for (let i = 0; i < this.workerPool.length; i++) {
+        this.workerPool[i].postMessage(msg);
+      }
       if (autoBakePlanetMap) {
         // Only bake the active planet immediately so off-planet Space Age maps (Lava World/Swamp World/Penguin World)
-        // never clog the single worker for seconds and starve high-altitude macro clipmap chunks!
+        // never clog the primary worker for seconds and starve high-altitude macro clipmap chunks!
         this.requestPlanetMapForPlanet(
           planetId,
           DEFAULT_CAPYS_WORLD_PLANET_MAP_WIDTH,
@@ -496,7 +566,113 @@ export class CapytorioTerrainWorkerBridge {
         cx: tx,
         cy: ty,
       };
-      worker.postMessage(msg);
+      const targetWorker = this.pickChunkWorker() ?? worker;
+      targetWorker.postMessage(msg);
+      queued++;
+    }
+    return queued;
+  }
+
+  /**
+   * Frustum-driven off-thread gameplay/cliff chunk prefetcher so cliffs and terrain props approaching
+   * the screen edges are already hydrated in the main-thread chunk cache before entering the viewport.
+   * Zero per-frame heap allocations; clamps window to <= 256 chunks centered around `(centerCx, centerCz)`.
+   */
+  public prefetchGameplayChunksInBounds(
+    minCx: number,
+    maxCx: number,
+    minCz: number,
+    maxCz: number,
+    centerCx: number,
+    centerCz: number
+  ): number {
+    if (
+      !this.activeConfig ||
+      !Number.isFinite(minCx) ||
+      !Number.isFinite(maxCx) ||
+      !Number.isFinite(minCz) ||
+      !Number.isFinite(maxCz)
+    ) {
+      return 0;
+    }
+    const cMinX = Math.max(centerCx - 7, Math.floor(minCx));
+    const cMaxX = Math.min(centerCx + 7, Math.floor(maxCx));
+    const cMinZ = Math.max(centerCz - 7, Math.floor(minCz));
+    const cMaxZ = Math.min(centerCz + 7, Math.floor(maxCz));
+    if (cMaxX < cMinX || cMaxZ < cMinZ) return 0;
+
+    if (
+      cMinX === this.lastFrustumMinCx &&
+      cMaxX === this.lastFrustumMaxCx &&
+      cMinZ === this.lastFrustumMinCz &&
+      cMaxZ === this.lastFrustumMaxCz &&
+      this.syncedRevision === this.lastFrustumRevision &&
+      this.syncedPlanetId === this.lastFrustumPlanet &&
+      this.inFlightGameplayChunkKeys.size >= MAX_INFLIGHT_GAMEPLAY_CHUNKS
+    ) {
+      return 0;
+    }
+
+    const primaryWorker = this.ensureWorker();
+    if (!primaryWorker) return 0;
+
+    let count = 0;
+    for (let cz = cMinZ; cz <= cMaxZ && count < FRUSTUM_PREFETCH_SCRATCH_CAP; cz++) {
+      const dz = cz - centerCz;
+      for (let cx = cMinX; cx <= cMaxX && count < FRUSTUM_PREFETCH_SCRATCH_CAP; cx++) {
+        if (hasCachedCapytorioGameplayChunk(cx, cz)) continue;
+        const dx = cx - centerCx;
+        const aheadDot = dx * this.lastPrefetchDirX + dz * this.lastPrefetchDirZ;
+        _frustumPrefetchCx[count] = cx;
+        _frustumPrefetchCy[count] = cz;
+        _frustumPrefetchScore[count] = dx * dx + dz * dz - aheadDot * 1.5;
+        count++;
+      }
+    }
+
+    this.lastFrustumMinCx = cMinX;
+    this.lastFrustumMaxCx = cMaxX;
+    this.lastFrustumMinCz = cMinZ;
+    this.lastFrustumMaxCz = cMaxZ;
+    this.lastFrustumRevision = this.syncedRevision;
+    this.lastFrustumPlanet = this.syncedPlanetId;
+
+    if (count === 0) return 0;
+
+    // Insertion sort over <= 256 candidates (zero allocations)
+    for (let i = 1; i < count; i++) {
+      const sc = _frustumPrefetchScore[i];
+      const px = _frustumPrefetchCx[i];
+      const py = _frustumPrefetchCy[i];
+      let j = i - 1;
+      while (j >= 0 && _frustumPrefetchScore[j] > sc) {
+        _frustumPrefetchScore[j + 1] = _frustumPrefetchScore[j];
+        _frustumPrefetchCx[j + 1] = _frustumPrefetchCx[j];
+        _frustumPrefetchCy[j + 1] = _frustumPrefetchCy[j];
+        j--;
+      }
+      _frustumPrefetchScore[j + 1] = sc;
+      _frustumPrefetchCx[j + 1] = px;
+      _frustumPrefetchCy[j + 1] = py;
+    }
+
+    let queued = 0;
+    for (let i = 0; i < count; i++) {
+      if (this.inFlightGameplayChunkKeys.size >= MAX_INFLIGHT_GAMEPLAY_CHUNKS) break;
+      const tx = _frustumPrefetchCx[i];
+      const ty = _frustumPrefetchCy[i];
+      const key = `${this.syncedPlanetId}:${tx},${ty}`;
+      if (this.inFlightGameplayChunkKeys.has(key)) continue;
+      this.inFlightGameplayChunkKeys.add(key);
+      const targetWorker = this.pickChunkWorker() ?? primaryWorker;
+      const msg: CapytorioTerrainWorkerInboundMessage = {
+        type: 'bake_gameplay_chunk',
+        revision: this.syncedRevision,
+        planetId: this.syncedPlanetId,
+        cx: tx,
+        cy: ty,
+      };
+      targetWorker.postMessage(msg);
       queued++;
     }
     return queued;
@@ -566,7 +742,7 @@ export class CapytorioTerrainWorkerBridge {
       return existing;
     }
 
-    const worker = this.ensureWorker();
+    const worker = this.pickChunkWorker();
     if (!worker || !this.activeConfig) {
       return null;
     }
@@ -724,16 +900,7 @@ export class CapytorioTerrainWorkerBridge {
     if (activeSharedTerrainBridge === this) {
       activeSharedTerrainBridge = null;
     }
-    if (this.worker) {
-      this.worker.onmessage = null;
-      this.worker.onerror = null;
-      try {
-        this.worker.terminate();
-      } catch {
-        // ignore termination errors
-      }
-      this.worker = null;
-    }
+    this.terminateAllWorkers();
     this.cachedChunks.clear();
     this.inFlightChunkKeys.clear();
     this.inFlightCountByScale.clear();

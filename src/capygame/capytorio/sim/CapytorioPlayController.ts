@@ -1257,6 +1257,18 @@ export class CapytorioPlayController {
       if (spaceRenderer) {
         renderer.attachSpacePlatformRenderer(spaceRenderer);
       }
+      const navAny =
+        typeof navigator !== 'undefined'
+          ? (navigator as Navigator & { deviceMemory?: number })
+          : null;
+      const ua = navAny?.userAgent ?? '';
+      renderer.setTerrainHardwareCaps({
+        isSoftwareGl: Boolean(this.host.isSoftwareGl),
+        maxTextureSize: this.host.gpuEngine?.maxTextureSize ?? 4096,
+        hardwareConcurrency: navAny?.hardwareConcurrency ?? 4,
+        deviceMemoryGb: typeof navAny?.deviceMemory === 'number' ? navAny.deviceMemory : null,
+        isMobileDevice: /Android|iPhone|iPad|iPod|Mobile/i.test(ua),
+      });
       if (this.host.settings.capytorioLod) {
         renderer.setLodSettings(this.host.settings.capytorioLod);
       }
@@ -7045,10 +7057,17 @@ export class CapytorioPlayController {
       this.host.advanceCapytorioSimRenderTime?.(dt);
     }
     profSubEnd('capy_hero_camera');
-    const activeAltitudeRadius =
+    const targetPose =
       this.host.getCapytorioCameraMode() === 'oblique'
-        ? evaluateCapytorioAltitudePose(this.host.capytorioObliqueZoomDist).altitudeRadius
-        : 26;
+        ? evaluateCapytorioAltitudePose(this.host.capytorioObliqueZoomDist)
+        : null;
+    const livePitchSin = targetPose ? Math.max(0.45, Math.sin(targetPose.pitchRad)) : 1;
+    const camPosY = this.host.camera?.position?.y;
+    const liveCamAlt =
+      targetPose && typeof camPosY === 'number' && Number.isFinite(camPosY) && camPosY > 4
+        ? camPosY / livePitchSin
+        : targetPose?.altitudeRadius ?? 26;
+    const activeAltitudeRadius = targetPose ? Math.max(targetPose.altitudeRadius, liveCamAlt) : 26;
     const simAnimDt = simPaused ? 0 : dt;
     const capyElapsedSec =
       typeof this.host.getCapytorioSimRenderTimeSec === 'function'

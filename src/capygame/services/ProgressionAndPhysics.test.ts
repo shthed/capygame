@@ -1635,12 +1635,14 @@ test('Capytorio Belt End Item Spill: disabled by default and sanitizes cleanly',
   assert.equal(defaultLod.preset, 'auto');
   assert.equal(defaultLod.dynamicFpsScaling, true);
   assert.equal(defaultLod.targetFps, 60);
+  assert.equal(defaultLod.terrainQuality, 'auto');
   assert.equal(defaultLod.maxFactoryAltitudeM, null);
   const customLod = ProgressionService.sanitizeGameSettings({
     capytorioLod: {
       preset: 'custom',
       dynamicFpsScaling: false,
       targetFps: 144,
+      terrainQuality: 'ultra',
       maxFactoryAltitudeM: 2200,
       maxBeltsItemsAltitudeM: 1800,
       maxSausageDogsAltitudeM: 3200,
@@ -1650,6 +1652,7 @@ test('Capytorio Belt End Item Spill: disabled by default and sanitizes cleanly',
   assert.equal(customLod.preset, 'custom');
   assert.equal(customLod.dynamicFpsScaling, false);
   assert.equal(customLod.targetFps, 144);
+  assert.equal(customLod.terrainQuality, 'ultra');
   assert.equal(customLod.maxFactoryAltitudeM, 2200);
   assert.equal(customLod.maxSausageDogsAltitudeM, 3200);
   const autoTargetLod = ProgressionService.sanitizeGameSettings({
@@ -1657,6 +1660,7 @@ test('Capytorio Belt End Item Spill: disabled by default and sanitizes cleanly',
       preset: 'invalid_preset' as unknown as 'auto',
       dynamicFpsScaling: 'yes' as unknown as boolean,
       targetFps: 'auto',
+      terrainQuality: 'invalid_tier' as unknown as 'auto',
       maxFactoryAltitudeM: 999999,
       maxBeltsItemsAltitudeM: -50,
       maxSausageDogsAltitudeM: Number.NaN,
@@ -1666,6 +1670,7 @@ test('Capytorio Belt End Item Spill: disabled by default and sanitizes cleanly',
   assert.equal(autoTargetLod.preset, 'auto');
   assert.equal(autoTargetLod.dynamicFpsScaling, true);
   assert.equal(autoTargetLod.targetFps, 'auto');
+  assert.equal(autoTargetLod.terrainQuality, 'auto');
   assert.equal(autoTargetLod.maxFactoryAltitudeM, 4000);
   assert.equal(autoTargetLod.maxBeltsItemsAltitudeM, 260);
   assert.equal(autoTargetLod.maxSausageDogsAltitudeM, null);

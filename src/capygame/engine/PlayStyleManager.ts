@@ -4192,6 +4192,20 @@ export class PlayStyleManager {
           this.noteCapytorioSimulationStepped(dt);
           this.advanceCapytorioSimRenderTime(dt);
         }
+        const ufoViewportH =
+          typeof window !== 'undefined' &&
+          Number.isFinite(window.innerHeight) &&
+          window.innerHeight > 0
+            ? window.innerHeight
+            : 1080;
+        const ufoViewportAspect =
+          Number.isFinite(this.camera.aspect) && this.camera.aspect > 0
+            ? this.camera.aspect
+            : typeof window !== 'undefined' &&
+                Number.isFinite(window.innerWidth) &&
+                window.innerWidth > 0
+              ? window.innerWidth / ufoViewportH
+              : 16 / 9;
         this.ensureCapytorioRenderer()?.sync(
           this.capytorioEngine,
           state.airPosX,
@@ -4199,7 +4213,12 @@ export class PlayStyleManager {
           this.capytorioSimPaused ? 0 : dt,
           this.capytorioSimRenderTimeSec,
           true,
-          liveAltRadius
+          liveAltRadius,
+          this.camera.quaternion,
+          this.camera.fov,
+          ufoViewportH,
+          ufoViewportAspect,
+          this.camera
         );
         this.capytorioUiAccum += dt;
         if (this.capytorioUiAccum >= (ufoTileChanged ? 0.06 : 0.15)) {
