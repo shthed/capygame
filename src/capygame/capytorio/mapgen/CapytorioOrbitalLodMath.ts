@@ -537,17 +537,17 @@ export function evaluateCapytorioAltitudeLod(
   // 3D groundDeck & waterDeck crossfade:
   // waterDeck MUST reach alpha 0 strictly before groundDeck disables depthWrite (groundDeckAlpha < 1),
   // preventing dry-land tucked water vertices (-8 m) from ever depth-bleeding blue across continents!
+  // Crossfade into tile-exact 2.5 m/texel Ring 0 across ~165 m..285 m while keeping groundDeck at crisp
+  // lodStep=1 (2.5 m/vertex) up to 135 m so zooming out never experiences a temporary lodStep=2 blur dip.
   const groundFadeEnd = hasCustomTerrainCap
-    ? clampRange(terrainMaxAlt * 0.78, 300, 1_100)
-    : clampRange(terrainMaxAlt * 0.78, 300, 440);
-  const groundFadeStart = Math.max(185, groundFadeEnd * 0.58);
-  const waterFadeEnd = Math.max(175, groundFadeStart - 6);
-  const waterFadeStart = Math.max(125, waterFadeEnd * 0.70);
+    ? clampRange(terrainMaxAlt * 0.78, 280, 1_100)
+    : clampRange(terrainMaxAlt * 0.56, 250, 305);
+  const groundFadeStart = Math.max(155, groundFadeEnd * 0.58);
+  const waterFadeEnd = Math.max(145, groundFadeStart - 6);
+  const waterFadeStart = Math.max(102, waterFadeEnd * 0.70);
   out.groundDeckAlpha = 1.0 - smoothstep(groundFadeStart, groundFadeEnd, alt);
   out.waterDeckAlpha = 1.0 - smoothstep(waterFadeStart, waterFadeEnd, alt);
-  // Step to 640 m lodStep=2 cleanly once camera rises past low oblique range so the north deck rim
-  // stays well above the top of tall portrait mobile screens before crossfading to Ring 0.
-  out.groundDeckLodStep = alt <= Math.max(96, groundFadeStart * 0.44) ? 1 : 2;
+  out.groundDeckLodStep = alt <= Math.max(135, groundFadeStart * 0.82) ? 1 : 2;
 
   // Full 3D machines vs single-draw-call stepped industrial silhouettes (with outer-to-inner blend band
   // so distant corner machines simplify before center machines — zero harsh whole-screen snap!)

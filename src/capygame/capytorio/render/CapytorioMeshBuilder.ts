@@ -573,6 +573,7 @@ export class Capytorio3DRenderer {
   private smoothCamVelX = 0;
   private smoothCamVelZ = 0;
   private readonly deckRimFeatherUniform = { value: 0.0 };
+  private readonly deckDetailFadeUniform = { value: 0.0 };
   private readonly waterRimFeatherUniform = { value: 1.0 };
   private terrainHwCaps: CapytorioTerrainHardwareCaps | undefined = undefined;
   private readonly adaptiveLod: CapytorioAdaptiveLodState = createCapytorioAdaptiveLodState();
@@ -1397,6 +1398,7 @@ export class Capytorio3DRenderer {
 
     const deckHalfSizeInv = 1 / (TERRAIN_DECK_BASE_SIZE * 0.5);
     const deckRimUniform = this.deckRimFeatherUniform;
+    const deckDetailFadeUniform = this.deckDetailFadeUniform;
     const deckMat = new THREE.MeshStandardMaterial({
       color: 0xffffff,
       vertexColors: true,
@@ -1410,9 +1412,10 @@ export class Capytorio3DRenderer {
       transparent: false,
       opacity: 1.0,
     });
-    deckMat.customProgramCacheKey = () => 'capytorio-ground-deck-rim-v1';
+    deckMat.customProgramCacheKey = () => 'capytorio-ground-deck-rim-v2';
     deckMat.onBeforeCompile = (shader) => {
       shader.uniforms.uDeckRimFeather = deckRimUniform;
+      shader.uniforms.uDeckDetailFade = deckDetailFadeUniform;
       shader.vertexShader = shader.vertexShader
         .replace('#include <common>', `#include <common>\nvarying vec2 vDeckUnitPos;`)
         .replace(
@@ -1422,7 +1425,14 @@ export class Capytorio3DRenderer {
       shader.fragmentShader = shader.fragmentShader
         .replace(
           '#include <common>',
-          `#include <common>\nuniform float uDeckRimFeather;\nvarying vec2 vDeckUnitPos;`
+          `#include <common>\nuniform float uDeckRimFeather;\nuniform float uDeckDetailFade;\nvarying vec2 vDeckUnitPos;`
+        )
+        .replace(
+          '#include <map_fragment>',
+          `#include <map_fragment>
+  if (uDeckDetailFade > 0.005) {
+    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.76, 0.79, 0.71), uDeckDetailFade);
+  }`
         )
         .replace(
           '#include <tonemapping_fragment>',
@@ -4646,6 +4656,10 @@ export class Capytorio3DRenderer {
       this.deckRimFeatherUniform.value = wantTransparent
         ? Math.min(1, (1 - deckAlpha) * 2.5 + 0.35)
         : 0.0;
+      // Smoothly blend out repeated grass micro-texture between 65 m and 150 m toward calibrated
+      // linear reflectance (0.76, 0.79, 0.71), eliminating diagonal moire and matching Ring 0 exactly.
+      const detailT = Math.max(0, Math.min(1, (altitudeRadius - 65) / 85));
+      this.deckDetailFadeUniform.value = detailT * detailT * (3 - 2 * detailT);
       if (showWaterDeck) {
         this.waterMat.opacity = this.waterMatBaseOpacity * waterAlpha;
         this.waterRimFeatherUniform.value = 1.0;

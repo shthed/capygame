@@ -18739,11 +18739,16 @@ export class PlayStyleManager {
     } else if (bakedPlanetMap && !bakedPlanetMap.regionalRgba) {
       layer.requestPlanetMapForPlanet(activePlanet, true, false);
     }
+    const mapFingerprint = bakedPlanetMap
+      ? bakedPlanetMap.revision * 65536 +
+        bakedPlanetMap.width * 2 +
+        (bakedPlanetMap.regionalRgba ? 1 : 0)
+      : -1;
     if (
       bakedPlanetMap &&
-      (!hasUploadedMap || this.lastSyncedCapysWorldPlanetRev !== bakedPlanetMap.revision)
+      (!hasUploadedMap || this.lastSyncedCapysWorldPlanetRev !== mapFingerprint)
     ) {
-      this.lastSyncedCapysWorldPlanetRev = bakedPlanetMap.revision;
+      this.lastSyncedCapysWorldPlanetRev = mapFingerprint;
       this.seamlessUniverse.setCapytorioPlanetSurfaceMap(
         bakedPlanetMap.rgba,
         bakedPlanetMap.width,

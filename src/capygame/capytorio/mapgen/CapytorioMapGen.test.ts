@@ -1859,6 +1859,28 @@ test('Seed-faithful equirectangular Capys World planet map differentiates preset
       assert.equal(lockedState.planetSurfaceFocusBlend, 1.0, 'High-altitude surface zoom must keep planet surface tangent-locked at blend=1.0');
       assert.equal(lockedState.planetCloudsVisible, false, 'High-altitude planet globe must have zero clouds');
       assert.equal(lockedState.planetRayleighVisible, false, 'Additive Rayleigh shell must be suppressed below 630 km while looking down');
+      assert.ok(lockedState.detailTierFade > 0.85, `Detail tier should stay strong at 260 km (got ${lockedState.detailTierFade})`);
+      assert.equal(lockedState.regionalTierFade, 1.0, 'Regional tier must stay at 1.0 at 260 km');
+      assert.equal(lockedState.continentalTierFade, 1.0, 'Continental tier must stay at 1.0 at 260 km');
+
+      // Mid-orbit (1,200 km, logAlt ~6.079): Ring 9 detail is fully dissolved (0) to avoid central gray coin,
+      // while Regional is smoothly mid-fade and Continental remains active
+      sim.updateForLogScale(6.079, 0.016, 'auto', focal, skyOut, 1.0, false, 'natural', true, true, 'capytorio', true);
+      const midOrbitState = sim.getCapysWorldPlanetSurfaceDebugState();
+      assert.equal(midOrbitState.detailTierFade, 0, 'Ring 9 detail must dissolve completely before 1,200 km');
+      assert.ok(
+        midOrbitState.regionalTierFade > 0.1 && midOrbitState.regionalTierFade < 0.9,
+        `Regional tier should be smoothly mid-fade at 1,200 km (got ${midOrbitState.regionalTierFade})`
+      );
+      assert.equal(midOrbitState.continentalTierFade, 1.0, 'Continental tier should stay active at 1,200 km');
+
+      // Deep orbital globe (4,854 km -> 12,610 km, logAlt 6.686..7.10): all 3 inner pyramid tiers fade to 0
+      // so the unified 1024x512 planetary globe renders with zero concentric texture circles!
+      sim.updateForLogScale(6.686, 0.016, 'auto', focal, skyOut, 1.0, false, 'natural', true, true, 'capytorio', true);
+      const deep4854State = sim.getCapysWorldPlanetSurfaceDebugState();
+      assert.equal(deep4854State.detailTierFade, 0, 'Detail tier must be 0 at 4,854 km');
+      assert.equal(deep4854State.regionalTierFade, 0, 'Regional tier must be 0 at 4,854 km');
+      assert.equal(deep4854State.continentalTierFade, 0, 'Continental tier must be 0 at 4,854 km');
 
       // Continuing smoothly out to full low-orbit globe view (~12,610 km, logAlt 7.10) keeps tangent lock
       // at blend === 1.0, zero clouds, and fades in the sapphire Rayleigh atmospheric limb around the curved horizon
@@ -1867,6 +1889,9 @@ test('Seed-faithful equirectangular Capys World planet map differentiates preset
       assert.equal(lowOrbitState.planetSurfaceFocusBlend, 1.0, 'Low-orbit on-foot view must keep planet surface tangent-locked');
       assert.equal(lowOrbitState.planetCloudsVisible, false, 'Low-orbit globe must remain cloud-free');
       assert.equal(lowOrbitState.planetRayleighVisible, true, 'Curved low-orbit horizon should show sapphire Rayleigh limb glow');
+      assert.equal(lowOrbitState.detailTierFade, 0);
+      assert.equal(lowOrbitState.regionalTierFade, 0);
+      assert.equal(lowOrbitState.continentalTierFade, 0);
       dummyDetailTex.dispose();
 
       // Switching orbital focus to Earth (Forest Games): uCapysWorldBlend resets to 0.0 so Earth stays untouched

@@ -926,11 +926,14 @@ export function createHabitablePlanetMaterial(
       uCapysWorldBlend: { value: 0.0 },
       uCapysWorldContinentalMap: { value: dummyTex },
       uCapysWorldContinentalSpan: { value: 0.0 },
+      uCapysWorldContinentalFade: { value: 1.0 },
       uCapysWorldRegionalMap: { value: dummyTex },
       uCapysWorldRegionalSpan: { value: 0.0 },
+      uCapysWorldRegionalFade: { value: 1.0 },
       uCapysWorldDetailMap: { value: dummyTex },
       uCapysWorldDetailCenter: { value: new THREE.Vector2(0, 0) },
       uCapysWorldDetailSpan: { value: 0.0 },
+      uCapysWorldDetailFade: { value: 1.0 },
       uForestKeepStrength: { value: 1.0 },
       uPolarIceStrength: { value: 1.0 },
       uLavaEmissiveStrength: { value: 0.0 },
@@ -979,11 +982,14 @@ export function createHabitablePlanetMaterial(
       uniform float uCapysWorldBlend;
       uniform sampler2D uCapysWorldContinentalMap;
       uniform float uCapysWorldContinentalSpan;
+      uniform float uCapysWorldContinentalFade;
       uniform sampler2D uCapysWorldRegionalMap;
       uniform float uCapysWorldRegionalSpan;
+      uniform float uCapysWorldRegionalFade;
       uniform sampler2D uCapysWorldDetailMap;
       uniform vec2 uCapysWorldDetailCenter;
       uniform float uCapysWorldDetailSpan;
+      uniform float uCapysWorldDetailFade;
       uniform float uForestKeepStrength;
       uniform float uPolarIceStrength;
       uniform float uLavaEmissiveStrength;
@@ -1032,8 +1038,9 @@ export function createHabitablePlanetMaterial(
         float elev = clamp((cont - seaLevel) / (1.0 - seaLevel), 0.0, 1.0);
         float mountain = pow(ridges, 1.85) * smoothstep(0.04, 0.36, elev);
 
-        // Seed-faithful 4-tier Capys World orbital terrain pyramid (Equirectangular Globe -> Continental 5,243 km
-        // -> Regional 1,311 km -> Live Ring 5 Detail 327.68 km) at exact 1:1 physical tiles/radian scale!
+        // Seed-faithful 4-tier Capys World orbital terrain pyramid (1024x512 Equirectangular Globe ->
+        // Macro-coherent Continental 5,243 km -> 4-tap Regional 1,311 km -> Live Ring 9 Detail)
+        // with altitude-gated fade-outs and fBm-warped organic masks (zero concentric bullseye rings!).
         float nauvisWeight = 0.0;
         vec3 nauvisAlbedo = vec3(0.0);
         float nauvisLand = isLand;
@@ -1048,20 +1055,25 @@ export function createHabitablePlanetMaterial(
           vec3 pyramidCol = pow(max(baseTex.rgb, vec3(0.0)), vec3(2.2));
           float pyramidLand = baseTex.a;
 
-          // Exact azimuthal equidistant physical tile coordinates around uSanctuaryDir aligned to (+X East, +Z South)
+          // Exact azimuthal equidistant coordinates around uSanctuaryDir aligned to (+X East, +Z South)
           float dotS = clamp(dot(p, sDir), -1.0, 1.0);
           float theta = acos(dotS);
           float tx = dot(p, uAnchorEast);
           float tz = dot(p, uAnchorSouth);
           float sinTheta = length(vec2(tx, tz));
           vec2 arcRad = sinTheta > 1e-6 ? (vec2(tx, tz) / sinTheta) * theta : vec2(0.0);
-          vec2 tilePos = arcRad * uPlanetTilesPerRad + uAnchorTileOffset;
+          vec2 planetTilePos = arcRad * uPlanetTilesPerRad;
+          vec2 localTilePos = planetTilePos + uAnchorTileOffset;
 
-          // Tier 3: Continental 5,243 km tangent map (covers entire visible hemisphere ~ +/-0.88 rad)
-          if (uCapysWorldContinentalSpan > 1.0 && theta < 1.05) {
-            vec2 cUv = tilePos / uCapysWorldContinentalSpan + vec2(0.5);
+          // Smooth 3D sphere-space organic radial perturbation breaks up any geometric circle contour
+          float organicEdge = (detail - 0.5) * 0.24 + (cont - 0.5) * 0.16;
+
+          // Tier 3: Continental 5,243 km tangent map (planet-anchored & macro-coherent with uCapysWorldMap)
+          float cFade = clamp(uCapysWorldContinentalFade, 0.0, 1.0);
+          if (uCapysWorldContinentalSpan > 1.0 && cFade > 0.001 && theta < 1.05) {
+            vec2 cUv = planetTilePos / uCapysWorldContinentalSpan + vec2(0.5);
             float cRad = length((cUv - vec2(0.5)) * 2.0);
-            float cMask = 1.0 - smoothstep(0.68, 0.96, cRad);
+            float cMask = (1.0 - smoothstep(0.42, 0.96, cRad + organicEdge * 0.65)) * cFade;
             if (cMask > 0.001) {
               vec4 cTex = texture2D(uCapysWorldContinentalMap, clamp(cUv, vec2(0.002), vec2(0.998)));
               vec3 cLin = pow(max(cTex.rgb, vec3(0.0)), vec3(2.2));
@@ -1070,11 +1082,12 @@ export function createHabitablePlanetMaterial(
             }
           }
 
-          // Tier 2: Regional 1,311 km tangent map (smoothly bridges Ring 5 to Continental)
-          if (uCapysWorldRegionalSpan > 1.0 && theta < 0.30) {
-            vec2 rUv = tilePos / uCapysWorldRegionalSpan + vec2(0.5);
+          // Tier 2: Regional 1,311 km tangent map (4-tap area-averaged 1:1 terrain, fades out smoothly by 1,850 km)
+          float rFade = clamp(uCapysWorldRegionalFade, 0.0, 1.0);
+          if (uCapysWorldRegionalSpan > 1.0 && rFade > 0.001 && theta < 0.32) {
+            vec2 rUv = localTilePos / uCapysWorldRegionalSpan + vec2(0.5);
             float rRad = length((rUv - vec2(0.5)) * 2.0);
-            float rMask = 1.0 - smoothstep(0.68, 0.96, rRad);
+            float rMask = (1.0 - smoothstep(0.36, 0.95, rRad + organicEdge * 0.75)) * rFade;
             if (rMask > 0.001) {
               vec4 rTex = texture2D(uCapysWorldRegionalMap, clamp(rUv, vec2(0.002), vec2(0.998)));
               vec3 rLin = pow(max(rTex.rgb, vec3(0.0)), vec3(2.2));
@@ -1083,26 +1096,29 @@ export function createHabitablePlanetMaterial(
             }
           }
 
-          // Tier 1: Live Clipmap Ring 5 (327.68 km, exact 1:1 pixels + live factory footprint!)
-          if (uCapysWorldDetailSpan > 1.0 && theta < 0.14) {
-            vec2 dUv = (tilePos - uCapysWorldDetailCenter) / uCapysWorldDetailSpan + vec2(0.5);
+          // Tier 1: Live Clipmap Ring 9 Detail (exact 1:1 pixels + live factory footprint; fades cleanly before 760 km)
+          float dFade = clamp(uCapysWorldDetailFade, 0.0, 1.0);
+          if (uCapysWorldDetailSpan > 1.0 && dFade > 0.001 && theta < 0.22) {
+            vec2 dUv = (localTilePos - uCapysWorldDetailCenter) / uCapysWorldDetailSpan + vec2(0.5);
             float dRad = length((dUv - vec2(0.5)) * 2.0);
-            float dMask = 1.0 - smoothstep(0.66, 0.96, dRad);
+            float dMask = (1.0 - smoothstep(0.40, 0.94, dRad + organicEdge * 0.60)) * dFade;
             if (dMask > 0.001) {
               vec4 dTex = texture2D(uCapysWorldDetailMap, clamp(dUv, vec2(0.002), vec2(0.998)));
-              // Ring 5 DataTexture uses SRGBColorSpace (GPU already decodes linear); alpha=0 means unbaked border
+              // Ring 9 DataTexture uses SRGBColorSpace (GPU already decodes linear); alpha=0 means unbaked border
               float validDetail = dMask * clamp(dTex.a, 0.0, 1.0);
               if (validDetail > 0.001) {
-                float dIsWater = step(dTex.g * 1.12, dTex.b) * step(dTex.r * 1.65, dTex.b);
+                float blueExcess = dTex.b - max(dTex.g * 1.06, dTex.r * 1.45);
+                float dIsWater = smoothstep(-0.02, 0.08, blueExcess);
                 pyramidCol = mix(pyramidCol, dTex.rgb, validDetail);
                 pyramidLand = mix(pyramidLand, 1.0 - dIsWater, validDetail);
               }
             }
           }
 
-          // Keep pyramid colors 100% faithful across Detail/Regional/Continental tiers; subtle grain only at far limb
-          float farOrbitGrain = 1.0 + (0.04 * (detail - 0.5)) * smoothstep(0.35, 0.85, theta) * (1.0 - clamp(uSurfaceHandoffBlend, 0.0, 1.0));
-          nauvisAlbedo = pyramidCol * farOrbitGrain;
+          // Subtle organic 3D highland micro-grain on land from mid/high orbit (zero square texel artifacts!)
+          float handoff = clamp(uSurfaceHandoffBlend, 0.0, 1.0);
+          float orbitGrain = 1.0 + (0.065 * (detail - 0.5) + 0.04 * (ridges - 0.45)) * smoothstep(0.20, 0.80, pyramidLand) * (1.0 - handoff);
+          nauvisAlbedo = pyramidCol * orbitGrain;
           nauvisLand = pyramidLand;
 
           // Preserve Forest World Sanctuary continent on Capys World's far hemisphere (22.5N, 138W) only
@@ -1112,13 +1128,17 @@ export function createHabitablePlanetMaterial(
           isLand = mix(isLand, nauvisLand, nauvisWeight);
         }
 
-        // Single-pass hardware derivatives compute crisp terrain normal shading without screen-space sparkle
-        float reliefVal = mix(cont + mountain * 0.28, nauvisLand * 0.36 + detail * 0.06, nauvisWeight);
+        // Smooth continuous 3D sphere-space terrain relief shading: NEVER differentiate 2D texture
+        // nauvisLand inside dFdx/dFdy (product-rule coastline derivatives carve 1-texel stair steps
+        // along the grazing sunset terminator!). Mask bumpStrength onto dry land AFTER dFdx/dFdy.
+        float nauvisSmoothRelief = cont * 0.28 + mountain * 0.22 + detail * 0.12;
+        float reliefVal = mix(cont + mountain * 0.28, nauvisSmoothRelief, nauvisWeight);
         vec3 dPosX = dFdx(vWorldPos);
         vec3 dPosY = dFdy(vWorldPos);
         vec3 gradSurf = vec3(dFdx(reliefVal), dFdy(reliefVal), 0.0);
         float handoffBlend = clamp(uSurfaceHandoffBlend, 0.0, 1.0);
-        float bumpStrength = mix(10.0, 15.0, detailWeight) * isLand * (1.0 - nauvisWeight * (0.55 + 0.38 * handoffBlend));
+        float landBumpMask = smoothstep(0.18, 0.82, isLand);
+        float bumpStrength = mix(10.0, 15.0, detailWeight) * landBumpMask * (1.0 - nauvisWeight * (0.72 + 0.26 * handoffBlend));
         vec3 baseN = normalize(vWorldNormal);
         vec3 tangPerturb = normalize(dPosX + vec3(1e-6)) * (-gradSurf.x * bumpStrength)
                          + normalize(dPosY + vec3(1e-6)) * (-gradSurf.y * bumpStrength);

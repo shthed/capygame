@@ -42,11 +42,27 @@ export const WASM_SAFE_BATCH_SIZE = 2048;
  */
 export const CAPYS_WORLD_PLANET_MACRO_TILES_PER_RAD = 14_000;
 
-/** Tangent pyramid spans (tiles) matching Ring 5 (131,072) -> Regional (524,288) -> Continental (2,097,152) */
-export const CAPYS_WORLD_PYRAMID_REGIONAL_SIZE = 128;
-export const CAPYS_WORLD_PYRAMID_REGIONAL_SCALE = 4096; // 128 * 4096 = 524,288 tiles = 1,310.72 km
-export const CAPYS_WORLD_PYRAMID_CONTINENTAL_SIZE = 128;
-export const CAPYS_WORLD_PYRAMID_CONTINENTAL_SCALE = 16384; // 128 * 16384 = 2,097,152 tiles = 5,242.88 km
+/** Tangent pyramid spans (tiles) matching Ring 9 -> Regional (524,288 = 1,310.72 km) -> Continental (2,097,152 = 5,242.88 km) */
+export const CAPYS_WORLD_PYRAMID_REGIONAL_SIZE = 256;
+export const CAPYS_WORLD_PYRAMID_REGIONAL_SCALE = 2048; // 256 * 2048 = 524,288 tiles = 1,310.72 km (5.12 km/texel)
+export const CAPYS_WORLD_PYRAMID_CONTINENTAL_SIZE = 256;
+export const CAPYS_WORLD_PYRAMID_CONTINENTAL_SCALE = 8192; // 256 * 8192 = 2,097,152 tiles = 5,242.88 km (20.48 km/texel)
+
+/** Coherent planetary macro noise scale (noise tiles per radian) shared by Equirectangular & Continental tiers */
+export function getPlanetMacroTilesPerRad(planetId: CapytorioPlanetId): number {
+  switch (planetId) {
+    case 'zappy_world':
+      return 2_800;
+    case 'penguin_world':
+      return 3_200;
+    case 'lava_world':
+      return 7_200;
+    case 'swamp_world':
+      return 8_400;
+    default:
+      return CAPYS_WORLD_PLANET_MACRO_TILES_PER_RAD;
+  }
+}
 
 /**
  * Near-anchor tangent blend scale so Ring 4/5 (164-328 km) dissolves smoothly into the planet globe
@@ -91,7 +107,7 @@ export interface NauvisPlanetMapResult {
   regionalSize?: number;
   regionalSpanTiles?: number;
   regionalRgba?: Uint8Array;
-  /** 1:1 physical-scale Continental tangent pyramid level (5,242.88 km span, sRGB + landMask Alpha) */
+  /** Macro-coherent Continental tangent pyramid level (5,242.88 km span, sRGB + landMask Alpha) */
   continentalSize?: number;
   continentalSpanTiles?: number;
   continentalRgba?: Uint8Array;
@@ -118,14 +134,15 @@ const _chunkXs = new Float32Array(MACRO_CHUNK_PIXELS);
 const _chunkYs = new Float32Array(MACRO_CHUNK_PIXELS);
 const _batchXs = new Float32Array(WASM_SAFE_BATCH_SIZE);
 const _batchYs = new Float32Array(WASM_SAFE_BATCH_SIZE);
-const _macroElevScratch = new Float32Array(WASM_SAFE_BATCH_SIZE);
-const _macroMoistScratch = new Float32Array(WASM_SAFE_BATCH_SIZE);
-const _macroAuxScratch = new Float32Array(WASM_SAFE_BATCH_SIZE);
-const _macroTempScratch = new Float32Array(WASM_SAFE_BATCH_SIZE);
-const _nearIdxScratch = new Int32Array(WASM_SAFE_BATCH_SIZE);
-const _nearWeightScratch = new Float32Array(WASM_SAFE_BATCH_SIZE);
-const _nearXsScratch = new Float32Array(WASM_SAFE_BATCH_SIZE);
-const _nearYsScratch = new Float32Array(WASM_SAFE_BATCH_SIZE);
+const _aaAccumR = new Float32Array(WASM_SAFE_BATCH_SIZE);
+const _aaAccumG = new Float32Array(WASM_SAFE_BATCH_SIZE);
+const _aaAccumB = new Float32Array(WASM_SAFE_BATCH_SIZE);
+const _aaAccumA = new Float32Array(WASM_SAFE_BATCH_SIZE);
+const _aaTapRgba = new Uint8Array(4);
+
+// Stratified 2x2 sub-texel offsets for area-averaged coarse clipmap & orbital pyramid supersampling
+const STRATIFIED_2X2_DX = [-0.25, 0.25, -0.25, 0.25] as const;
+const STRATIFIED_2X2_DZ = [-0.25, -0.25, 0.25, 0.25] as const;
 
 // Precomputed linear -> sRGB 1024-entry LUT for fast, zero-Math.pow pixel shading
 const SRGB_LUT_SIZE = 1024;
@@ -135,6 +152,16 @@ const LINEAR_TO_SRGB_LUT = (() => {
     const c = i / SRGB_LUT_SIZE;
     const s = c <= 0.0031308 ? c * 12.92 : 1.055 * Math.pow(c, 1 / 2.4) - 0.055;
     lut[i] = Math.max(0, Math.min(255, Math.round(s * 255)));
+  }
+  return lut;
+})();
+
+// Precomputed sRGB byte -> linear float LUT for physically accurate multi-tap area averaging
+const SRGB_BYTE_TO_LINEAR_LUT = (() => {
+  const lut = new Float32Array(256);
+  for (let i = 0; i < 256; i++) {
+    const s = i / 255;
+    lut[i] = s <= 0.04045 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
   }
   return lut;
 })();
@@ -672,6 +699,8 @@ function shadePlanetMacroSample(
 /**
  * Bakes a 32x32 sRGB RGBA coarse clipmap chunk (`scale >= 64`) using the fast 3/4-channel
  * WASM SIMD program for the given CapySol planet (`capys_world`, `lava_world`, `swamp_world`, `zappy_world`, `penguin_world`).
+ * Uses 2x2 stratified linear-RGB area averaging for `scale >= 64` (Rings 6-9) to eliminate
+ * high-altitude salt-and-pepper confetti aliasing!
  */
 export function bakeCapytorioMacroClipmapChunkRGBA(
   config: CapytorioMapGenConfig,
@@ -684,6 +713,62 @@ export function bakeCapytorioMacroClipmapChunkRGBA(
   const safeScale = Math.max(1, Math.round(scale));
   const baseTileX = cx * MACRO_CHUNK_SIZE * safeScale;
   const baseTileZ = cy * MACRO_CHUNK_SIZE * safeScale;
+  const treeCoverageScale = Math.max(0, Math.min(2, kernel.config.treesSize));
+  const rgba = new Uint8Array(MACRO_CHUNK_PIXELS * 4);
+
+  if (safeScale >= 64) {
+    const tapCount = safeScale >= 128 ? 4 : 2;
+    const invTapCount = 1 / tapCount;
+    _aaAccumR.fill(0, 0, MACRO_CHUNK_PIXELS);
+    _aaAccumG.fill(0, 0, MACRO_CHUNK_PIXELS);
+    _aaAccumB.fill(0, 0, MACRO_CHUNK_PIXELS);
+
+    for (let tap = 0; tap < tapCount; tap++) {
+      const idx = tapCount === 4 ? tap : tap === 0 ? 0 : 3;
+      const offX = (0.5 + STRATIFIED_2X2_DX[idx]) * safeScale;
+      const offZ = (0.5 + STRATIFIED_2X2_DZ[idx]) * safeScale;
+      for (let ly = 0; ly < MACRO_CHUNK_SIZE; ly++) {
+        const gz = baseTileZ + ly * safeScale + offZ;
+        const rowOff = ly * MACRO_CHUNK_SIZE;
+        for (let lx = 0; lx < MACRO_CHUNK_SIZE; lx++) {
+          _chunkXs[rowOff + lx] = baseTileX + lx * safeScale + offX;
+          _chunkYs[rowOff + lx] = gz;
+        }
+      }
+      const out = kernel.prog.run(_chunkXs, _chunkYs, null);
+      const elevArr = out[0];
+      const moistArr = out[1];
+      const auxArr = out[2];
+      const tempArr = kernel.hasTemperature ? out[3] : null;
+      for (let i = 0; i < MACRO_CHUNK_PIXELS; i++) {
+        shadePlanetMacroSample(
+          planetId,
+          elevArr[i],
+          moistArr[i],
+          auxArr[i],
+          tempArr ? tempArr[i] : 15,
+          _chunkXs[i],
+          _chunkYs[i],
+          treeCoverageScale,
+          'opaque',
+          _aaTapRgba,
+          0
+        );
+        _aaAccumR[i] += SRGB_BYTE_TO_LINEAR_LUT[_aaTapRgba[0]];
+        _aaAccumG[i] += SRGB_BYTE_TO_LINEAR_LUT[_aaTapRgba[1]];
+        _aaAccumB[i] += SRGB_BYTE_TO_LINEAR_LUT[_aaTapRgba[2]];
+      }
+    }
+
+    for (let i = 0; i < MACRO_CHUNK_PIXELS; i++) {
+      const off = i * 4;
+      rgba[off] = linearToSrgbByteFast(_aaAccumR[i] * invTapCount);
+      rgba[off + 1] = linearToSrgbByteFast(_aaAccumG[i] * invTapCount);
+      rgba[off + 2] = linearToSrgbByteFast(_aaAccumB[i] * invTapCount);
+      rgba[off + 3] = 255;
+    }
+    return rgba;
+  }
 
   for (let ly = 0; ly < MACRO_CHUNK_SIZE; ly++) {
     const gz = baseTileZ + ly * safeScale;
@@ -699,9 +784,7 @@ export function bakeCapytorioMacroClipmapChunkRGBA(
   const moistArr = out[1];
   const auxArr = out[2];
   const tempArr = kernel.hasTemperature ? out[3] : null;
-  const treeCoverageScale = Math.max(0, Math.min(2, kernel.config.treesSize));
 
-  const rgba = new Uint8Array(MACRO_CHUNK_PIXELS * 4);
   for (let i = 0; i < MACRO_CHUNK_PIXELS; i++) {
     shadePlanetMacroSample(
       planetId,
@@ -722,7 +805,9 @@ export function bakeCapytorioMacroClipmapChunkRGBA(
 
 /**
  * Bakes a centered square tangent-plane orbital pyramid level (`size x size`, sRGB RGB + landMask Alpha)
- * at exact 1:1 physical Factorio tile coordinates `(centerTileX, centerTileZ)` for any CapySol planet.
+ * with 2x2 stratified linear-RGB + landMask supersampling for any CapySol planet.
+ * Pass `coordScaleMultiplier = 1.0` for exact 1:1 physical tile scale (Regional) or
+ * `macroTilesPerRad / CAPYTORIO_PLANET_TILES_PER_RAD` for macro-coherent planetary alignment (Continental).
  */
 export function bakeNauvisOrbitalPyramidLevel(
   config: CapytorioMapGenConfig,
@@ -730,7 +815,8 @@ export function bakeNauvisOrbitalPyramidLevel(
   size: number = CAPYS_WORLD_PYRAMID_REGIONAL_SIZE,
   centerTileX: number = 0,
   centerTileZ: number = 0,
-  planetId: CapytorioPlanetId = 'capys_world'
+  planetId: CapytorioPlanetId = 'capys_world',
+  coordScaleMultiplier: number = 1.0
 ): { size: number; spanTiles: number; rgba: Uint8Array } {
   const safeSize = Math.max(16, Math.min(256, Math.round(size)));
   const safeScale = Math.max(64, Math.round(scale));
@@ -740,67 +826,65 @@ export function bakeNauvisOrbitalPyramidLevel(
   const kernel = ensureMacroKernel(config, planetId);
   const treeCoverageScale = Math.max(0, Math.min(2, kernel.config.treesSize));
   const rgba = new Uint8Array(totalPixels * 4);
-  const useDiagonalAA = safeScale >= 4096;
-  const aaOffset = safeScale * 0.25;
+  const tapCount = safeSize >= 64 ? 4 : 1;
+  const invTapCount = 1 / tapCount;
 
   for (let start = 0; start < totalPixels; start += WASM_SAFE_BATCH_SIZE) {
     const count = Math.min(WASM_SAFE_BATCH_SIZE, totalPixels - start);
     const xs = count === WASM_SAFE_BATCH_SIZE ? _batchXs : new Float32Array(count);
     const ys = count === WASM_SAFE_BATCH_SIZE ? _batchYs : new Float32Array(count);
 
-    for (let i = 0; i < count; i++) {
-      const pIdx = start + i;
-      const ix = pIdx % safeSize;
-      const iy = (pIdx / safeSize) | 0;
-      const baseX = centerTileX - halfSpan + (ix + 0.5) * safeScale;
-      const baseZ = centerTileZ - halfSpan + (iy + 0.5) * safeScale;
-      xs[i] = useDiagonalAA ? baseX - aaOffset : baseX;
-      ys[i] = useDiagonalAA ? baseZ - aaOffset : baseZ;
-    }
+    _aaAccumR.fill(0, 0, count);
+    _aaAccumG.fill(0, 0, count);
+    _aaAccumB.fill(0, 0, count);
+    _aaAccumA.fill(0, 0, count);
 
-    const outA = kernel.prog.run(xs, ys, null);
-    _macroElevScratch.set(outA[0].subarray(0, count), 0);
-    _macroMoistScratch.set(outA[1].subarray(0, count), 0);
-    _macroAuxScratch.set(outA[2].subarray(0, count), 0);
-    if (kernel.hasTemperature && outA[3]) {
-      _macroTempScratch.set(outA[3].subarray(0, count), 0);
-    }
-
-    if (useDiagonalAA) {
+    for (let tap = 0; tap < tapCount; tap++) {
+      const subDx = tapCount === 4 ? STRATIFIED_2X2_DX[tap] : 0;
+      const subDz = tapCount === 4 ? STRATIFIED_2X2_DZ[tap] : 0;
       for (let i = 0; i < count; i++) {
-        xs[i] += aaOffset * 2;
-        ys[i] += aaOffset * 2;
+        const pIdx = start + i;
+        const ix = pIdx % safeSize;
+        const iy = (pIdx / safeSize) | 0;
+        const worldX = centerTileX - halfSpan + (ix + 0.5 + subDx) * safeScale;
+        const worldZ = centerTileZ - halfSpan + (iy + 0.5 + subDz) * safeScale;
+        xs[i] = worldX * coordScaleMultiplier;
+        ys[i] = worldZ * coordScaleMultiplier;
       }
-      const outB = kernel.prog.run(xs, ys, null);
-      const bElev = outB[0];
-      const bMoist = outB[1];
-      const bAux = outB[2];
-      const bTemp = kernel.hasTemperature ? outB[3] : null;
+
+      const out = kernel.prog.run(xs, ys, null);
+      const elevArr = out[0];
+      const moistArr = out[1];
+      const auxArr = out[2];
+      const tempArr = kernel.hasTemperature ? out[3] : null;
+
       for (let i = 0; i < count; i++) {
-        _macroElevScratch[i] = (_macroElevScratch[i] + bElev[i]) * 0.5;
-        _macroMoistScratch[i] = (_macroMoistScratch[i] + bMoist[i]) * 0.5;
-        _macroAuxScratch[i] = (_macroAuxScratch[i] + bAux[i]) * 0.5;
-        if (bTemp) {
-          _macroTempScratch[i] = (_macroTempScratch[i] + bTemp[i]) * 0.5;
-        }
+        shadePlanetMacroSample(
+          planetId,
+          elevArr[i],
+          moistArr[i],
+          auxArr[i],
+          tempArr ? tempArr[i] : 15,
+          xs[i],
+          ys[i],
+          treeCoverageScale,
+          'land_mask',
+          _aaTapRgba,
+          0
+        );
+        _aaAccumR[i] += SRGB_BYTE_TO_LINEAR_LUT[_aaTapRgba[0]];
+        _aaAccumG[i] += SRGB_BYTE_TO_LINEAR_LUT[_aaTapRgba[1]];
+        _aaAccumB[i] += SRGB_BYTE_TO_LINEAR_LUT[_aaTapRgba[2]];
+        _aaAccumA[i] += _aaTapRgba[3];
       }
     }
 
     for (let i = 0; i < count; i++) {
       const off = (start + i) * 4;
-      shadePlanetMacroSample(
-        planetId,
-        _macroElevScratch[i],
-        _macroMoistScratch[i],
-        _macroAuxScratch[i],
-        kernel.hasTemperature ? _macroTempScratch[i] : 15,
-        xs[i],
-        ys[i],
-        treeCoverageScale,
-        'land_mask',
-        rgba,
-        off
-      );
+      rgba[off] = linearToSrgbByteFast(_aaAccumR[i] * invTapCount);
+      rgba[off + 1] = linearToSrgbByteFast(_aaAccumG[i] * invTapCount);
+      rgba[off + 2] = linearToSrgbByteFast(_aaAccumB[i] * invTapCount);
+      rgba[off + 3] = Math.max(0, Math.min(255, Math.round(_aaAccumA[i] * invTapCount)));
     }
   }
 
@@ -809,15 +893,16 @@ export function bakeNauvisOrbitalPyramidLevel(
 
 /**
  * Bakes a complete, seed-faithful equirectangular planetary surface map (`width x height`)
- * plus optional 1:1 physical-scale Regional (1,310 km) and Continental (5,243 km) tangent pyramid
- * maps directly from the active mapgen configuration for ANY Space Age planet
+ * using coherent planetary macro continents across the entire 360-degree sphere (eliminating
+ * aliased front-hemisphere pixel static) plus optional 256x256 Regional (1,311 km, 4-tap 1:1)
+ * and Continental (5,243 km, 4-tap macro-coherent) tangent pyramid maps for ANY Space Age planet
  * (`capys_world`, `lava_world`, `swamp_world`, `zappy_world`, `penguin_world`).
  */
 export function bakePlanetEquirectangularMap(
   planetId: CapytorioPlanetId,
   config: CapytorioMapGenConfig,
-  width: number = 512,
-  height: number = 256,
+  width: number = 1024,
+  height: number = 512,
   includeOrbitalPyramid: boolean = width >= 256
 ): NauvisPlanetMapResult {
   const safeW = Math.max(16, Math.min(1024, Math.round(width)));
@@ -826,17 +911,10 @@ export function bakePlanetEquirectangularMap(
   const kernel = ensureMacroKernel(config, planetId);
   const treeCoverageScale = Math.max(0, Math.min(2, kernel.config.treesSize));
   const rgba = new Uint8Array(totalPixels * 4);
-  // Smaller macro frequency on Zappy World/Penguin World makes islands/oceans read crisply at globe scale
-  const macroTilesPerRad =
-    planetId === 'zappy_world'
-      ? 2_800
-      : planetId === 'penguin_world'
-        ? 3_200
-        : planetId === 'lava_world'
-          ? 7_200
-          : planetId === 'swamp_world'
-            ? 8_400
-            : CAPYS_WORLD_PLANET_MACRO_TILES_PER_RAD;
+  const macroTilesPerRad = getPlanetMacroTilesPerRad(planetId);
+  const useDiagonalAA = safeW >= 256;
+  const tapCount = useDiagonalAA ? 2 : 1;
+  const invTapCount = 1 / tapCount;
 
   let sumR = 0;
   let sumG = 0;
@@ -848,93 +926,85 @@ export function bakePlanetEquirectangularMap(
     const count = Math.min(WASM_SAFE_BATCH_SIZE, totalPixels - start);
     const xs = count === WASM_SAFE_BATCH_SIZE ? _batchXs : new Float32Array(count);
     const ys = count === WASM_SAFE_BATCH_SIZE ? _batchYs : new Float32Array(count);
-    let nearCount = 0;
 
-    for (let i = 0; i < count; i++) {
-      const pIdx = start + i;
-      const ix = pIdx % safeW;
-      const iy = (pIdx / safeW) | 0;
+    _aaAccumR.fill(0, 0, count);
+    _aaAccumG.fill(0, 0, count);
+    _aaAccumB.fill(0, 0, count);
+    _aaAccumA.fill(0, 0, count);
 
-      const u = (ix + 0.5) / safeW;
-      const v = (iy + 0.5) / safeH;
-      const lon = (u - 0.5) * Math.PI * 2;
-      const lat = (v - 0.5) * Math.PI;
+    for (let tap = 0; tap < tapCount; tap++) {
+      const subOff = useDiagonalAA ? (tap === 0 ? -0.25 : 0.25) : 0;
+      for (let i = 0; i < count; i++) {
+        const pIdx = start + i;
+        const ix = pIdx % safeW;
+        const iy = (pIdx / safeW) | 0;
 
-      const cosLat = Math.cos(lat);
-      const px = cosLat * Math.sin(lon);
-      const py = Math.sin(lat);
-      const pz = cosLat * Math.cos(lon);
+        const u = (ix + 0.5 + subOff) / safeW;
+        const v = Math.max(0.001, Math.min(0.999, (iy + 0.5 + subOff) / safeH));
+        const lon = (u - 0.5) * Math.PI * 2;
+        const lat = (v - 0.5) * Math.PI;
 
-      // Azimuthal equidistant coordinates centered on the Capytorio landing anchor (22.5 N, 42.0 E)
-      const dotS = Math.max(-1, Math.min(1, px * ANCHOR_DIR_X + py * ANCHOR_DIR_Y + pz * ANCHOR_DIR_Z));
-      const theta = Math.acos(dotS);
-      const tx = px * ANCHOR_EAST_X + py * ANCHOR_EAST_Y + pz * ANCHOR_EAST_Z;
-      const tz = px * ANCHOR_SOUTH_X + py * ANCHOR_SOUTH_Y + pz * ANCHOR_SOUTH_Z;
-      const sinTheta = Math.hypot(tx, tz);
+        const cosLat = Math.cos(lat);
+        const px = cosLat * Math.sin(lon);
+        const py = Math.sin(lat);
+        const pz = cosLat * Math.cos(lon);
 
-      const ax = sinTheta > 1e-6 ? (tx / sinTheta) * theta : 0;
-      const az = sinTheta > 1e-6 ? (tz / sinTheta) * theta : 0;
+        // Azimuthal equidistant coordinates centered on the Capytorio landing anchor (22.5 N, 42.0 E)
+        const dotS = Math.max(-1, Math.min(1, px * ANCHOR_DIR_X + py * ANCHOR_DIR_Y + pz * ANCHOR_DIR_Z));
+        const theta = Math.acos(dotS);
+        const tx = px * ANCHOR_EAST_X + py * ANCHOR_EAST_Y + pz * ANCHOR_EAST_Z;
+        const tz = px * ANCHOR_SOUTH_X + py * ANCHOR_SOUTH_Y + pz * ANCHOR_SOUTH_Z;
+        const sinTheta = Math.hypot(tx, tz);
 
-      xs[i] = ax * macroTilesPerRad;
-      ys[i] = az * macroTilesPerRad;
+        const ax = sinTheta > 1e-6 ? (tx / sinTheta) * theta : 0;
+        const az = sinTheta > 1e-6 ? (tz / sinTheta) * theta : 0;
 
-      const localW = includeOrbitalPyramid ? 1.0 - smoothstep01(0.55, 0.98, theta) : 0;
-      if (localW > 0.001) {
-        _nearIdxScratch[nearCount] = i;
-        _nearWeightScratch[nearCount] = localW;
-        _nearXsScratch[nearCount] = ax * CAPYTORIO_PLANET_TILES_PER_RAD;
-        _nearYsScratch[nearCount] = az * CAPYTORIO_PLANET_TILES_PER_RAD;
-        nearCount++;
+        xs[i] = ax * macroTilesPerRad;
+        ys[i] = az * macroTilesPerRad;
       }
-    }
 
-    const macroOut = kernel.prog.run(xs, ys, null);
-    _macroElevScratch.set(macroOut[0].subarray(0, count), 0);
-    _macroMoistScratch.set(macroOut[1].subarray(0, count), 0);
-    _macroAuxScratch.set(macroOut[2].subarray(0, count), 0);
-    if (kernel.hasTemperature && macroOut[3]) {
-      _macroTempScratch.set(macroOut[3].subarray(0, count), 0);
-    }
+      const macroOut = kernel.prog.run(xs, ys, null);
+      const elevArr = macroOut[0];
+      const moistArr = macroOut[1];
+      const auxArr = macroOut[2];
+      const tempArr = kernel.hasTemperature ? macroOut[3] : null;
 
-    if (nearCount > 0) {
-      const lxs = _nearXsScratch.subarray(0, nearCount);
-      const lys = _nearYsScratch.subarray(0, nearCount);
-      const localOut = kernel.prog.run(lxs, lys, null);
-      const lElev = localOut[0];
-      const lMoist = localOut[1];
-      const lAux = localOut[2];
-      const lTemp = kernel.hasTemperature ? localOut[3] : null;
-      for (let k = 0; k < nearCount; k++) {
-        const idx = _nearIdxScratch[k];
-        const lw = _nearWeightScratch[k];
-        _macroElevScratch[idx] = _macroElevScratch[idx] * (1 - lw) + lElev[k] * lw;
-        _macroMoistScratch[idx] = _macroMoistScratch[idx] * (1 - lw) + lMoist[k] * lw;
-        _macroAuxScratch[idx] = _macroAuxScratch[idx] * (1 - lw) + lAux[k] * lw;
-        if (lTemp) {
-          _macroTempScratch[idx] = _macroTempScratch[idx] * (1 - lw) + lTemp[k] * lw;
+      for (let i = 0; i < count; i++) {
+        const isLand = shadePlanetMacroSample(
+          planetId,
+          elevArr[i],
+          moistArr[i],
+          auxArr[i],
+          tempArr ? tempArr[i] : 15,
+          xs[i],
+          ys[i],
+          treeCoverageScale,
+          'land_mask',
+          _aaTapRgba,
+          0
+        );
+        _aaAccumR[i] += SRGB_BYTE_TO_LINEAR_LUT[_aaTapRgba[0]];
+        _aaAccumG[i] += SRGB_BYTE_TO_LINEAR_LUT[_aaTapRgba[1]];
+        _aaAccumB[i] += SRGB_BYTE_TO_LINEAR_LUT[_aaTapRgba[2]];
+        _aaAccumA[i] += _aaTapRgba[3];
+        if (tap === 0) {
+          landPixels += isLand;
         }
       }
     }
 
     for (let i = 0; i < count; i++) {
       const off = (start + i) * 4;
-      const isLand = shadePlanetMacroSample(
-        planetId,
-        _macroElevScratch[i],
-        _macroMoistScratch[i],
-        _macroAuxScratch[i],
-        kernel.hasTemperature ? _macroTempScratch[i] : 15,
-        xs[i],
-        ys[i],
-        treeCoverageScale,
-        'land_mask',
-        rgba,
-        off
-      );
-      sumR += rgba[off];
-      sumG += rgba[off + 1];
-      sumB += rgba[off + 2];
-      landPixels += isLand;
+      const r = linearToSrgbByteFast(_aaAccumR[i] * invTapCount);
+      const g = linearToSrgbByteFast(_aaAccumG[i] * invTapCount);
+      const b = linearToSrgbByteFast(_aaAccumB[i] * invTapCount);
+      rgba[off] = r;
+      rgba[off + 1] = g;
+      rgba[off + 2] = b;
+      rgba[off + 3] = Math.max(0, Math.min(255, Math.round(_aaAccumA[i] * invTapCount)));
+      sumR += r;
+      sumG += g;
+      sumB += b;
     }
   }
 
@@ -959,15 +1029,20 @@ export function bakePlanetEquirectangularMap(
       CAPYS_WORLD_PYRAMID_REGIONAL_SIZE,
       0,
       0,
-      planetId
+      planetId,
+      1.0
     );
+    // Lock Continental's sampling coordinates to the exact same planetary macro field as the
+    // equirectangular globe (at 2x higher tangent resolution) so zero circular seam ever forms!
+    const continentalCoordMul = macroTilesPerRad / CAPYTORIO_PLANET_TILES_PER_RAD;
     const continental = bakeNauvisOrbitalPyramidLevel(
       config,
       CAPYS_WORLD_PYRAMID_CONTINENTAL_SCALE,
       CAPYS_WORLD_PYRAMID_CONTINENTAL_SIZE,
       0,
       0,
-      planetId
+      planetId,
+      continentalCoordMul
     );
     result.regionalSize = regional.size;
     result.regionalSpanTiles = regional.spanTiles;
@@ -983,8 +1058,8 @@ export function bakePlanetEquirectangularMap(
 /** Backwards-compatible wrapper defaulting to Capys World (or any specified planetId). */
 export function bakeNauvisPlanetEquirectangularMap(
   config: CapytorioMapGenConfig,
-  width: number = 512,
-  height: number = 256,
+  width: number = 1024,
+  height: number = 512,
   includeOrbitalPyramid: boolean = width >= 256,
   planetId: CapytorioPlanetId = 'capys_world'
 ): NauvisPlanetMapResult {

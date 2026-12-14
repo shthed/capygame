@@ -5382,6 +5382,11 @@ export class SeamlessUniverseSimulator {
 
         const desiredCapysWorldBlend =
           !isEarthFocused && this.hasCapysWorldPlanetMap ? 1.0 : 0.0;
+        // Altitude-gated fade-outs for inner orbital pyramid tiers so Ring 9, Regional, and Continental
+        // dissolve cleanly BEFORE shrinking into sub-pixel coins or concentric circles on the globe!
+        const detailTierFade = 1.0 - smoothstep01(5.38, 5.86, logScaleMeters);
+        const regionalTierFade = 1.0 - smoothstep01(5.78, 6.26, logScaleMeters);
+        const continentalTierFade = 1.0 - smoothstep01(6.24, 6.62, logScaleMeters);
         const surfaceHandoffBlend =
           !isEarthFocused && suppressWoodlandSurfaceLayers
             ? smoothstep01(5.78, 4.92, logScaleMeters)
@@ -5403,6 +5408,9 @@ export class SeamlessUniverseSimulator {
           const u = this.planetLodMats[lm]?.uniforms;
           if (!u) continue;
           if (u.uCapysWorldBlend) u.uCapysWorldBlend.value = desiredCapysWorldBlend;
+          if (u.uCapysWorldDetailFade) u.uCapysWorldDetailFade.value = detailTierFade;
+          if (u.uCapysWorldRegionalFade) u.uCapysWorldRegionalFade.value = regionalTierFade;
+          if (u.uCapysWorldContinentalFade) u.uCapysWorldContinentalFade.value = continentalTierFade;
           if (u.uSurfaceHandoffBlend) u.uSurfaceHandoffBlend.value = surfaceHandoffBlend;
           if (u.uHazeStrength) u.uHazeStrength.value = planetHazeStrength;
           if (u.uHazeColor?.value?.copy) u.uHazeColor.value.copy(_scratchColorA);
@@ -5426,6 +5434,15 @@ export class SeamlessUniverseSimulator {
           }
           if (gU?.uCapysWorldBlend) {
             gU.uCapysWorldBlend.value = desiredCapysWorldBlend;
+          }
+          if (gU?.uCapysWorldDetailFade) {
+            gU.uCapysWorldDetailFade.value = detailTierFade;
+          }
+          if (gU?.uCapysWorldRegionalFade) {
+            gU.uCapysWorldRegionalFade.value = regionalTierFade;
+          }
+          if (gU?.uCapysWorldContinentalFade) {
+            gU.uCapysWorldContinentalFade.value = continentalTierFade;
           }
           if (gU?.uSurfaceHandoffBlend) {
             gU.uSurfaceHandoffBlend.value = surfaceHandoffBlend;
@@ -6349,6 +6366,9 @@ export class SeamlessUniverseSimulator {
     hasRegionalPyramid: boolean;
     hasContinentalPyramid: boolean;
     detailSpanTiles: number;
+    detailTierFade: number;
+    regionalTierFade: number;
+    continentalTierFade: number;
     planetSurfaceFocusBlend: number;
     planetCloudsVisible: boolean;
     planetRayleighVisible: boolean;
@@ -6369,6 +6389,12 @@ export class SeamlessUniverseSimulator {
       hasContinentalPyramid:
         this.nauvisContinentalTex !== null && this.nauvisContinentalSpanTiles > 0,
       detailSpanTiles: this.nauvisDetailSpanTiles,
+      detailTierFade:
+        (this.planetGlobeMat?.uniforms?.uCapysWorldDetailFade?.value as number | undefined) ?? 1,
+      regionalTierFade:
+        (this.planetGlobeMat?.uniforms?.uCapysWorldRegionalFade?.value as number | undefined) ?? 1,
+      continentalTierFade:
+        (this.planetGlobeMat?.uniforms?.uCapysWorldContinentalFade?.value as number | undefined) ?? 1,
       planetSurfaceFocusBlend: this.lastPlanetSurfaceFocusBlend,
       planetCloudsVisible: anyCloudVisible,
       planetRayleighVisible: Boolean(this.planetRayleighMesh?.visible),
