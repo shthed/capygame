@@ -1089,6 +1089,9 @@ export const CapyGameView: React.FC = () => {
   const [capytorioMapSearchActiveResultId, setCapytorioMapSearchActiveResultId] = useState<
     string | null
   >(() => initialWindowState?.capytorioMapSearchActiveResultId ?? null);
+  const [capytorioMapSearchSelectedGroupKey, setCapytorioMapSearchSelectedGroupKey] = useState<
+    string | null
+  >(() => initialWindowState?.capytorioMapSearchSelectedGroupKey ?? null);
   const [capytorioGraphsOpen, setCapytorioGraphsOpen] = useState<boolean>(
     () => initialWindowState?.isCapytorioGraphsOpen ?? false
   );
@@ -1177,6 +1180,7 @@ export const CapyGameView: React.FC = () => {
       capytorioMapSearchQuery,
       capytorioMapSearchCategory,
       capytorioMapSearchActiveResultId,
+      capytorioMapSearchSelectedGroupKey,
       isCapytorioRemoteViewOpen,
       isCapytorioGraphsOpen: capytorioGraphsOpen,
       ufoBoarded: Boolean(liveUfo?.ufoBoarded && ufoSiteId !== null),
@@ -1221,6 +1225,7 @@ export const CapyGameView: React.FC = () => {
     capytorioMapSearchQuery,
     capytorioMapSearchCategory,
     capytorioMapSearchActiveResultId,
+    capytorioMapSearchSelectedGroupKey,
     isCapytorioRemoteViewOpen,
     capytorioGraphsOpen,
     isMenuOpen,
@@ -2058,11 +2063,15 @@ export const CapyGameView: React.FC = () => {
       query: string;
       category: 'all' | 'resource' | 'building' | 'recipe';
       activeResultId: string | null;
+      selectedGroupKey: string | null;
     }) => {
       setCapytorioMapSearchQuery((prev) => (prev === next.query ? prev : next.query));
       setCapytorioMapSearchCategory((prev) => (prev === next.category ? prev : next.category));
       setCapytorioMapSearchActiveResultId((prev) =>
         prev === next.activeResultId ? prev : next.activeResultId
+      );
+      setCapytorioMapSearchSelectedGroupKey((prev) =>
+        prev === next.selectedGroupKey ? prev : next.selectedGroupKey
       );
     },
     []
@@ -9715,6 +9724,7 @@ export const CapyGameView: React.FC = () => {
               mapSearchInitialQuery={capytorioMapSearchQuery}
               mapSearchInitialCategory={capytorioMapSearchCategory}
               mapSearchInitialActiveResultId={capytorioMapSearchActiveResultId}
+              mapSearchInitialSelectedGroupKey={capytorioMapSearchSelectedGroupKey}
               onMapSearchStateChange={handleMapSearchStateChange}
               onToggleMapSearch={handleToggleMapSearch}
               onCloseMapSearch={handleCloseMapSearch}

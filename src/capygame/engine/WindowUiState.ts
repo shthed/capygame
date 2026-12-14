@@ -63,6 +63,7 @@ export interface PersistedGameWindowState {
   capytorioMapSearchQuery?: string;
   capytorioMapSearchCategory?: PersistedMapSearchCategory;
   capytorioMapSearchActiveResultId?: string | null;
+  capytorioMapSearchSelectedGroupKey?: string | null;
   isCapytorioRemoteViewOpen?: boolean;
   isCapytorioGraphsOpen?: boolean;
   ufoBoarded?: boolean;
@@ -266,6 +267,7 @@ export function createDefaultPersistedGameWindowState(
     capytorioMapSearchQuery: '',
     capytorioMapSearchCategory: 'all',
     capytorioMapSearchActiveResultId: null,
+    capytorioMapSearchSelectedGroupKey: null,
     isCapytorioRemoteViewOpen: false,
     isCapytorioGraphsOpen: false,
     ufoBoarded: false,
@@ -351,6 +353,9 @@ export function sanitizePersistedGameWindowState(raw: unknown): PersistedGameWin
     : 'all';
   base.capytorioMapSearchActiveResultId = sanitizeNullableResultId(
     rec.capytorioMapSearchActiveResultId
+  );
+  base.capytorioMapSearchSelectedGroupKey = sanitizeNullableResultId(
+    rec.capytorioMapSearchSelectedGroupKey
   );
   base.isCapytorioRemoteViewOpen = asBool(rec.isCapytorioRemoteViewOpen);
   base.isCapytorioGraphsOpen = asBool(rec.isCapytorioGraphsOpen);

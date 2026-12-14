@@ -50,6 +50,8 @@ export type CapytorioMapSearchResultKind =
 export interface CapytorioMapSearchResult {
   id: string;
   kind: CapytorioMapSearchResultKind;
+  /** Stable grouping key for building, recipe, chest_item, and train_stop results. */
+  groupKey?: string;
   title: string;
   subtitle: string;
   itemId?: CapytorioItemId;
@@ -67,6 +69,25 @@ export interface CapytorioMapSearchResult {
   maxGx?: number;
   minGz?: number;
   maxGz?: number;
+}
+
+export type CapytorioMapSearchGroupKind = Exclude<CapytorioMapSearchResultKind, 'resource'>;
+
+export interface CapytorioMapSearchTypeGroup {
+  groupKey: string;
+  kind: CapytorioMapSearchGroupKind;
+  label: string;
+  itemId?: CapytorioItemId;
+  recipeId?: CapytorioRecipeId;
+  colorHex: number;
+  /** Exact total count of matching instances across the surface (never truncated by maxResults). */
+  totalCount: number;
+  /** Best text-match relevance score across instances in this group. */
+  bestScore: number;
+  /** Nearest matching instance distance in grid tiles. */
+  nearestDistanceTiles: number;
+  /** Individual matching instances sorted nearest-first (capped at CAPYTORIO_MAP_SEARCH_MAX_HIGHLIGHTS). */
+  items: CapytorioMapSearchResult[];
 }
 
 export interface CapytorioMapSearchPin {
@@ -118,6 +139,8 @@ export interface CapytorioMapSearchResponse {
   centerGz?: number;
   totalMatched: number;
   results: CapytorioMapSearchResult[];
+  /** Grouped building, recipe, chest_item, and train_stop results sorted by relevance then count descending. */
+  groups: CapytorioMapSearchTypeGroup[];
   quickResources: CapytorioMapSearchQuickResource[];
 }
 
@@ -931,6 +954,38 @@ export function searchCapytorioMap(
   );
 
   const scored: Array<{ score: number; result: CapytorioMapSearchResult }> = [];
+  const groupMap = new Map<string, CapytorioMapSearchTypeGroup>();
+
+  const recordGroupItem = (
+    groupKey: string,
+    kind: CapytorioMapSearchGroupKind,
+    label: string,
+    rawScore: number,
+    result: CapytorioMapSearchResult
+  ): void => {
+    const existing = groupMap.get(groupKey);
+    if (existing) {
+      existing.totalCount += 1;
+      if (rawScore > existing.bestScore) existing.bestScore = rawScore;
+      if (result.distanceTiles < existing.nearestDistanceTiles) {
+        existing.nearestDistanceTiles = result.distanceTiles;
+      }
+      existing.items.push(result);
+    } else {
+      groupMap.set(groupKey, {
+        groupKey,
+        kind,
+        label,
+        itemId: result.itemId,
+        recipeId: result.recipeId,
+        colorHex: result.colorHex,
+        totalCount: 1,
+        bestScore: rawScore,
+        nearestDistanceTiles: result.distanceTiles,
+        items: [result],
+      });
+    }
+  };
 
   // 1. Resource Patches (Ore, Oil, Scrap, Geysers, Vents)
   if (category === 'all' || category === 'resource') {
@@ -1010,23 +1065,27 @@ export function searchCapytorioMap(
           'recipe crafting active'
         );
         if (recipeScore > 0) {
+          const groupKey = `rec:${activeRecipe.id}`;
+          const recResult: CapytorioMapSearchResult = {
+            id: `rec:${m.id}`,
+            kind: 'recipe',
+            groupKey,
+            title: activeRecipe.name,
+            subtitle: `${machineLabel} at (${cx}, ${cz})`,
+            itemId: activeRecipe.result,
+            recipeId: activeRecipe.id,
+            machineId: m.id,
+            gx: cx,
+            gz: cz,
+            radiusTiles: Math.max(1.8, Math.max(fp.width, fp.height) * 0.75),
+            distanceTiles: dist,
+            colorHex: 0x38bdf8,
+          };
           scored.push({
             score: recipeScore + 0.15,
-            result: {
-              id: `rec:${m.id}`,
-              kind: 'recipe',
-              title: activeRecipe.name,
-              subtitle: `${machineLabel} at (${cx}, ${cz})`,
-              itemId: activeRecipe.result,
-              recipeId: activeRecipe.id,
-              machineId: m.id,
-              gx: cx,
-              gz: cz,
-              radiusTiles: Math.max(1.8, Math.max(fp.width, fp.height) * 0.75),
-              distanceTiles: dist,
-              colorHex: 0x38bdf8,
-            },
+            result: recResult,
           });
+          recordGroupItem(groupKey, 'recipe', activeRecipe.name, recipeScore, recResult);
         }
       }
 
@@ -1058,23 +1117,27 @@ export function searchCapytorioMap(
               subParts.push('Low power');
             }
             if (subParts.length === 0) subParts.push(`(${cx}, ${cz})`);
+            const groupKey = `bld:${variantId ?? m.type}`;
+            const bldResult: CapytorioMapSearchResult = {
+              id: `bld:${m.id}`,
+              kind: 'building',
+              groupKey,
+              title: machineLabel,
+              subtitle: subParts.join(' · '),
+              itemId: variantId,
+              recipeId: m.recipeId,
+              machineId: m.id,
+              gx: cx,
+              gz: cz,
+              radiusTiles: Math.max(1.6, Math.max(fp.width, fp.height) * 0.7),
+              distanceTiles: dist,
+              colorHex: 0xf59e0b,
+            };
             scored.push({
               score: buildingScore,
-              result: {
-                id: `bld:${m.id}`,
-                kind: 'building',
-                title: machineLabel,
-                subtitle: subParts.join(' · '),
-                itemId: variantId,
-                recipeId: m.recipeId,
-                machineId: m.id,
-                gx: cx,
-                gz: cz,
-                radiusTiles: Math.max(1.6, Math.max(fp.width, fp.height) * 0.7),
-                distanceTiles: dist,
-                colorHex: 0xf59e0b,
-              },
+              result: bldResult,
             });
+            recordGroupItem(groupKey, 'building', machineLabel, buildingScore, bldResult);
           }
         }
       }
@@ -1103,23 +1166,33 @@ export function searchCapytorioMap(
         }
         if (bestChestScore > 0 && matchedItem) {
           const storedMeta = getCapytorioItemMeta(matchedItem);
+          const groupKey = `chest:${matchedItem}`;
+          const chestResult: CapytorioMapSearchResult = {
+            id: `chest:${m.id}:${matchedItem}`,
+            kind: 'chest_item',
+            groupKey,
+            title: `${storedMeta.name} (${formatCompactResourceAmount(matchedQty)})`,
+            subtitle: `${machineLabel} at (${cx}, ${cz})`,
+            itemId: matchedItem,
+            machineId: m.id,
+            gx: cx,
+            gz: cz,
+            radiusTiles: 1.6,
+            distanceTiles: dist,
+            remainingAmount: matchedQty,
+            colorHex: 0x22c55e,
+          };
           scored.push({
             score: bestChestScore - 0.1,
-            result: {
-              id: `chest:${m.id}:${matchedItem}`,
-              kind: 'chest_item',
-              title: `${storedMeta.name} (${formatCompactResourceAmount(matchedQty)})`,
-              subtitle: `${machineLabel} at (${cx}, ${cz})`,
-              itemId: matchedItem,
-              machineId: m.id,
-              gx: cx,
-              gz: cz,
-              radiusTiles: 1.6,
-              distanceTiles: dist,
-              remainingAmount: matchedQty,
-              colorHex: 0x22c55e,
-            },
+            result: chestResult,
           });
+          recordGroupItem(
+            groupKey,
+            'chest_item',
+            `${storedMeta.name} (Chests)`,
+            bestChestScore,
+            chestResult
+          );
         }
       }
     }
@@ -1134,24 +1207,50 @@ export function searchCapytorioMap(
         const s = scoreTextMatch(queryNorm, stop.name, 'train stop station rail');
         if (s <= 0) continue;
         const dist = Math.round(Math.hypot(stop.gx - centerGx, stop.gz - centerGz));
+        const groupKey = 'stop:train_stop';
+        const stopResult: CapytorioMapSearchResult = {
+          id: `stop:${stop.id}`,
+          kind: 'train_stop',
+          groupKey,
+          title: stop.name || `Train stop #${stop.id}`,
+          subtitle: `Train stop at (${stop.gx}, ${stop.gz})`,
+          itemId: 'train_stop',
+          gx: stop.gx,
+          gz: stop.gz,
+          radiusTiles: 2.2,
+          distanceTiles: dist,
+          colorHex: 0xf43f5e,
+        };
         scored.push({
           score: s + 0.1,
-          result: {
-            id: `stop:${stop.id}`,
-            kind: 'train_stop',
-            title: stop.name || `Train stop #${stop.id}`,
-            subtitle: `Train stop at (${stop.gx}, ${stop.gz})`,
-            itemId: 'train_stop',
-            gx: stop.gx,
-            gz: stop.gz,
-            radiusTiles: 2.2,
-            distanceTiles: dist,
-            colorHex: 0xf43f5e,
-          },
+          result: stopResult,
         });
+        recordGroupItem(groupKey, 'train_stop', 'Train stop', s, stopResult);
       }
     }
   }
+
+  // Finalize grouped buildings/recipes: sort each group's instances nearest-first (capped for map highlights
+  // while preserving exact totalCount), then sort groups by relevance -> count descending -> label ascending.
+  const groups = Array.from(groupMap.values());
+  for (let i = 0; i < groups.length; i++) {
+    const g = groups[i];
+    g.items.sort((a, b) => {
+      if (a.distanceTiles !== b.distanceTiles) return a.distanceTiles - b.distanceTiles;
+      return a.id.localeCompare(b.id);
+    });
+    if (g.items.length > CAPYTORIO_MAP_SEARCH_MAX_HIGHLIGHTS) {
+      g.items.length = CAPYTORIO_MAP_SEARCH_MAX_HIGHLIGHTS;
+    }
+    if (g.kind === 'train_stop' && g.totalCount === 1 && g.items[0]?.title) {
+      g.label = g.items[0].title;
+    }
+  }
+  groups.sort((a, b) => {
+    if (b.bestScore !== a.bestScore) return b.bestScore - a.bestScore;
+    if (b.totalCount !== a.totalCount) return b.totalCount - a.totalCount;
+    return a.label.localeCompare(b.label);
+  });
 
   // Sort by match relevance descending, then nearest distance ascending
   scored.sort((a, b) => {
@@ -1193,6 +1292,7 @@ export function searchCapytorioMap(
     centerGz,
     totalMatched: scored.length,
     results,
+    groups,
     quickResources,
   };
 }

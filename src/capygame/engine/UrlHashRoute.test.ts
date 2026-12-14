@@ -467,6 +467,7 @@ describe('WindowUiState (Exact Game Window & Menu Persistence)', () => {
       capytorioMapSearchQuery: 'Crude oil',
       capytorioMapSearchCategory: 'resource' as const,
       capytorioMapSearchActiveResultId: 'res:crude_oil:120,-84',
+      capytorioMapSearchSelectedGroupKey: 'bld:assembling_machine_1',
       isCapytorioRemoteViewOpen: true,
       isCapytorioGraphsOpen: true,
       ufoBoarded: true,
@@ -483,6 +484,7 @@ describe('WindowUiState (Exact Game Window & Menu Persistence)', () => {
     assert.equal(restoredSearchUfo?.capytorioMapSearchQuery, 'Crude oil');
     assert.equal(restoredSearchUfo?.capytorioMapSearchCategory, 'resource');
     assert.equal(restoredSearchUfo?.capytorioMapSearchActiveResultId, 'res:crude_oil:120,-84');
+    assert.equal(restoredSearchUfo?.capytorioMapSearchSelectedGroupKey, 'bld:assembling_machine_1');
     assert.equal(restoredSearchUfo?.isCapytorioRemoteViewOpen, true);
     assert.equal(restoredSearchUfo?.isCapytorioGraphsOpen, true);
     assert.equal(restoredSearchUfo?.ufoBoarded, true);
