@@ -1854,14 +1854,31 @@ test('Map Search Crude Oil highlights stay vivid and visible when zoomed out, an
     haloOpacity: 0,
   };
 
-  // Close-up ground view: zero center spikes, compact footprint-hugging building circles, semi-transparent
-  computeMapSearchHighlightVisualMetrics(0.56, 35, false, 0, 2.5, m);
+  // Close-up ground view: zero center spikes, clearly noticeable hollow ring with clean interior framing buildings
+  computeMapSearchHighlightVisualMetrics(0.76, 35, false, 0, 2.5, m);
   assert.equal(m.visible, true);
-  assert.ok(m.ringRadiusM >= 1.1 && m.ringRadiusM <= 1.5, `close-up 1x1 building circle must stay compact, got ${m.ringRadiusM}`);
+  assert.ok(m.ringRadiusM >= 1.55 && m.ringRadiusM <= 2.0, `close-up 1x1 building circle must stay compact and clearly visible, got ${m.ringRadiusM}`);
   assert.equal(m.coreRadiusM, 0, 'hollow circle must never draw a solid interior core');
   assert.equal(m.beaconHeightM, 0, 'center spikes must be completely removed even close-up');
-  assert.ok((m.ringOpacity ?? 1) <= 0.55, 'close-up building ring must be semi-transparent so buildings stay visible');
-  assert.ok((m.haloOpacity ?? 1) <= 0.4, 'close-up black rim must be subtle and transparent');
+  assert.ok(
+    (m.ringOpacity ?? 0) >= 0.65 && (m.ringOpacity ?? 1) <= 0.8,
+    `close-up building ring must be clearly noticeable while staying translucent, got ${m.ringOpacity}`
+  );
+  assert.ok(
+    (m.haloOpacity ?? 0) >= 0.5 && (m.haloOpacity ?? 1) <= 0.68,
+    `close-up black rim must provide clean contrast over busy factory tiles, got ${m.haloOpacity}`
+  );
+
+  // Mid-low altitude (~150m): rings scale smoothly and gain opacity so building/ore results read easily at a glance
+  const at150 = computeMapSearchHighlightVisualMetrics(1.12, 150, false, 0, 2.5, { ...m });
+  assert.ok(
+    (at150.ringOpacity ?? 0) > (m.ringOpacity ?? 0) && (at150.ringOpacity ?? 0) >= 0.8,
+    `mid-low 150m ring must be bold and noticeable, got ${at150.ringOpacity}`
+  );
+  assert.ok(
+    (at150.haloOpacity ?? 0) > (m.haloOpacity ?? 0) && (at150.haloOpacity ?? 0) >= 0.7,
+    `mid-low 150m black contrast border must be clear, got ${at150.haloOpacity}`
+  );
 
   // Close-up oil patch still hugs patch cleanly without spikes
   computeMapSearchHighlightVisualMetrics(2.5, 26, false, 0, 2.5, m);
@@ -1890,7 +1907,7 @@ test('Map Search Crude Oil highlights stay vivid and visible when zoomed out, an
     assert.equal(m.visible, true, `highlight must stay visible at altitude ${alt}m`);
     const angular = m.ringRadiusM / alt;
     assert.ok(
-      angular >= 0.0055 && angular <= 0.011,
+      angular >= 0.0055 && angular <= 0.012,
       `angular radius (${angular.toFixed(5)}) must stay compact and crisp at ${alt}m`
     );
     assert.ok(
@@ -1908,7 +1925,7 @@ test('Map Search Crude Oil highlights stay vivid and visible when zoomed out, an
     prevAngular = angular;
   }
   assert.ok(
-    prevAngular < (at600.ringRadiusM / 600) * 0.7,
+    prevAngular < (at600.ringRadiusM / 600) * 0.72,
     'far-zoom circles must be noticeably smaller on screen than mid-zoom circles'
   );
 
@@ -1935,7 +1952,7 @@ test('Map Search Crude Oil highlights stay vivid and visible when zoomed out, an
   engine.setMapSearchHighlights(manyHighlights);
   assert.equal(engine.mapSearchHighlights.length, CAPYTORIO_MAP_SEARCH_MAX_RENDERED_HIGHLIGHTS);
 
-  // 4. Minimize/expand panel UI, default compact mode, removed radius button, and slim black-bordered hollow rings
+  // 4. Minimize/expand panel UI, default compact mode, removed radius button, and clear black-bordered hollow rings
   const panelSrc = fs.readFileSync(
     path.resolve(process.cwd(), 'src/capygame/capytorio/ui/CapytorioMapSearchPanel.tsx'),
     'utf8'
@@ -1971,8 +1988,10 @@ test('Map Search Crude Oil highlights stay vivid and visible when zoomed out, an
   );
   assert.ok(meshBuilderSrc.includes('this.mapSearchHaloInstanced = new THREE.InstancedMesh('));
   assert.ok(
-    meshBuilderSrc.includes('color: 0x000000') && meshBuilderSrc.includes('RingGeometry(0.82, 1.03'),
-    'hollow map search circles must have a slim crisp black border'
+    meshBuilderSrc.includes('color: 0x000000') &&
+      meshBuilderSrc.includes('RingGeometry(0.74, 1.05') &&
+      meshBuilderSrc.includes('RingGeometry(0.8, 0.99'),
+    'hollow map search circles must have a crisp noticeable ring and black contrast border'
   );
   assert.ok(
     !meshBuilderSrc.includes('mapSearchCoreInstanced') &&
@@ -1980,6 +1999,36 @@ test('Map Search Crude Oil highlights stay vivid and visible when zoomed out, an
     'solid center disc and center spike beacon meshes must be removed'
   );
   assert.ok(meshBuilderSrc.includes('computeMapSearchHighlightVisualMetrics('));
+
+  // 4b. Tapping a single result or pinned result flies the UFO when airborne, or smoothly glides Remote View
+  const managerSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/capygame/engine/PlayStyleManager.ts'),
+    'utf8'
+  );
+  const controllerSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/capygame/capytorio/sim/CapytorioPlayController.ts'),
+    'utf8'
+  );
+  const gameViewSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/capygame/components/CapyGameView.tsx'),
+    'utf8'
+  );
+  assert.ok(
+    managerSrc.includes("this.isUfoAirFlightActive()") &&
+      managerSrc.includes('this.setUfoAirFlightDestination(wx, wz)') &&
+      managerSrc.includes("return 'ufo';"),
+    'focusCapytorioMapTile must steer the UFO toward the clicked/pinned target when airborne'
+  );
+  assert.ok(
+    controllerSrc.includes('private remoteCamTargetLocalX: number | null = null;') &&
+      controllerSrc.includes('this.remoteCamTargetLocalX = gx * CAPYTORIO_TILE_SIZE;') &&
+      controllerSrc.includes('if (hasManualPan)'),
+    'CapytorioPlayController.focusMapTile must smoothly glide Remote View toward the target with manual pan override'
+  );
+  assert.ok(
+    gameViewSrc.includes('Flying UFO to (') && gameViewSrc.includes('Flying Remote View to ('),
+    'CapyGameView must display clear UFO vs Remote View fly-to toast notifications'
+  );
 
   // 5. Close Crude Oil wells group together under a single enclosing circle
   const groupedOilRes = searchCapytorioMap(engine, 'oil', {

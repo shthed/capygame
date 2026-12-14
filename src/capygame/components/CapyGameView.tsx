@@ -2150,9 +2150,11 @@ export const CapyGameView: React.FC = () => {
 
   const handleFocusMapTile = useCallback(
     (gx: number, gz: number) => {
-      const ok = managerRef.current?.focusCapytorioMapTile(gx, gz, { openRemoteView: true });
-      if (ok) {
-        showToast(`Centered Remote View on (${gx}, ${gz}) · Press M or Esc to return`);
+      const mode = managerRef.current?.focusCapytorioMapTile(gx, gz, { openRemoteView: true });
+      if (mode === 'ufo') {
+        showToast(`Flying UFO to (${gx}, ${gz})…`);
+      } else if (mode === 'remote') {
+        showToast(`Flying Remote View to (${gx}, ${gz}) · Press M or Esc to return`);
       }
     },
     [showToast]
