@@ -187,7 +187,7 @@ export interface PlannedTilePave {
 export interface TutorialLandfillOptions {
   /** Allow paving eligible water/marsh tiles when dry space or tunnels are constrained. */
   enabled: boolean;
-  /** Surface tile overlay to lay (`'landfill'` on Nauvis/Swamp, `'foundation'` on Lava/Zappy). */
+  /** Surface tile overlay to lay (`'landfill'` on Capys World/Swamp, `'foundation'` on Lava/Zappy). */
   tileId?: TutorialPaveTileId;
   /** Water tiles that MUST remain unfilled (e.g., >= 2-tile apron around existing Offshore pumps). */
   protectedWaterTiles?: ReadonlySet<string>;
