@@ -1,5 +1,10 @@
 # Changelog
 
+## [1.131.6] - 2026-12-14 ([#223](https://github.com/shthed/capygame/pull/223))
+
+- **Inline World Preset & Seed Row:** Moved the **World Preset** dropdown onto the same compact top line as the **Map Seed**, **Set**, and **Random** controls in the **Worlds & Seed** generator tab—trimming extra blank space from the numeric seed field so the planet selector, terrain preview, and planet stats fit cleanly together on screen (see the [Capytorio Reference](./CAPYTORIO.md)). *(Est. ~1h by hand / ~5m AI)*
+- **Interactive Pan & Zoom Planet Terrain Preview Modal:** Tapping the planet terrain preview image now opens a large interactive preview modal where you can drag to pan across the procedural world, pinch or scroll to zoom smoothly from close-up ore patches to wide continental coastlines, switch between all five planets, roll new random seeds or presets directly inside the viewer, and recenter on Spawn `(0, 0)` at any time. *(Est. ~1d by hand / ~15m AI)*
+
 ## [1.131.5] - 2026-12-14 ([#222](https://github.com/shthed/capygame/pull/222))
 
 - **Cleaner Main Menu with FPS & Tech Display Toggles:** Added quick **FPS** and **Tech** visibility toggles directly to the main menu (styled like **Alt-Mode** and saved across sessions) so you can show or hide the top-right FPS readout and Tech progress badge with a single tap, swapped **Pause** to the top-left and **Settings** to the top-right for faster access, and removed the cluttering **DNA** telemetry strip and **JSON Config** button from the main menu (JSON Config remains available inside Settings). *(Est. ~2h by hand / ~10m AI)*

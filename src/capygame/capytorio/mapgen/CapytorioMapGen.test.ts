@@ -2433,33 +2433,37 @@ test('Seed 190201735 directional 3D-shaded cliffs bake cleanly into Ring 0 (scal
   }
 });
 
-test('CapytorioWorldGenDrawer merges Seed & Worlds with Seed above terrain preview, uses World Preset dropdown, and isolates Map Exchange String in a native dialog modal', () => {
+test('CapytorioWorldGenDrawer puts World Preset inline with Seed above tappable preview and hosts pan/zoom & Map Exchange modals', () => {
   const drawerPath = path.resolve(
     process.cwd(),
     'src/capygame/capytorio/ui/CapytorioWorldGenDrawer.tsx'
   );
+  const modalPath = path.resolve(
+    process.cwd(),
+    'src/capygame/capytorio/ui/CapytorioWorldGenPreviewModal.tsx'
+  );
   const drawerSrc = fs.readFileSync(drawerPath, 'utf8');
+  const modalSrc = fs.readFileSync(modalPath, 'utf8');
 
   // 1. Combined 3-tab structure (Worlds & Seed, Terrain, Ores) with no separate seed tab
   assert.ok(drawerSrc.includes("type WorldGenSubTab = 'planets' | 'terrain' | 'resources';"));
   assert.ok(drawerSrc.includes("{ id: 'planets', label: 'Worlds & Seed' }"));
   assert.equal(drawerSrc.includes("{ id: 'seed'"), false);
 
-  // 2. Map Seed controls appear BEFORE the live planet preview canvas in the Worlds & Seed tab
-  const seedInputIdx = drawerSrc.indexOf('data-testid="capytorio-worldgen-seed-input"');
-  const randomBtnIdx = drawerSrc.indexOf('data-testid="capytorio-worldgen-randomize-btn"');
+  // 2. World Preset dropdown sits on the same inline row as Map Seed, Set, and Random above the preview canvas
+  const rowStart = drawerSrc.indexOf('data-testid="capytorio-worldgen-seed-preset-row"');
+  const previewExpandIdx = drawerSrc.indexOf('data-testid="worldgen-planet-preview-expand-btn"');
   const previewCanvasIdx = drawerSrc.indexOf('data-testid="worldgen-planet-preview-canvas"');
-  assert.ok(
-    seedInputIdx > 0 && randomBtnIdx > seedInputIdx && randomBtnIdx < previewCanvasIdx,
-    'Map Seed input and Random button must appear above the live planet terrain preview canvas'
-  );
-
-  // 3. World Preset uses a native <select> dropdown instead of a multi-button preset grid
-  assert.ok(drawerSrc.includes('<select'));
-  assert.ok(drawerSrc.includes('data-testid="capytorio-worldgen-preset-select"'));
+  assert.ok(rowStart > 0 && previewExpandIdx > rowStart && previewCanvasIdx > previewExpandIdx);
+  const rowSlice = drawerSrc.slice(rowStart, previewExpandIdx);
+  assert.ok(rowSlice.includes('<select'));
+  assert.ok(rowSlice.includes('data-testid="capytorio-worldgen-preset-select"'));
+  assert.ok(rowSlice.includes('data-testid="capytorio-worldgen-seed-input"'));
+  assert.ok(rowSlice.includes('data-testid="capytorio-worldgen-apply-seed-btn"'));
+  assert.ok(rowSlice.includes('data-testid="capytorio-worldgen-randomize-btn"'));
   assert.equal(drawerSrc.includes('data-testid={`capytorio-worldgen-preset-${preset.id}`}'), false);
 
-  // 4. Map Exchange String field lives in a separate native <dialog> popup modal with light-dismiss
+  // 3. Map Exchange String field lives in a separate native <dialog> popup modal with light-dismiss
   const modalStart = drawerSrc.indexOf('<dialog');
   const modalEnd = drawerSrc.indexOf('</dialog>', modalStart);
   assert.ok(modalStart > 0 && modalEnd > modalStart, 'Must render a native <dialog> popup modal');
@@ -2471,7 +2475,86 @@ test('CapytorioWorldGenDrawer merges Seed & Worlds with Seed above terrain previ
   assert.ok(modalSlice.includes('data-testid="capytorio-worldgen-export-btn"'));
   assert.ok(modalSlice.includes("closedby: 'any'"));
   assert.ok(drawerSrc.includes('dlg.showModal()'));
+
+  // 4. Tapping preview opens large interactive pan/zoom native <dialog> modal
+  assert.ok(drawerSrc.includes('<CapytorioWorldGenPreviewModal'));
+  assert.ok(modalSrc.includes('data-testid="capytorio-worldgen-preview-modal"'));
+  assert.ok(modalSrc.includes('data-testid="worldgen-preview-modal-viewport"'));
+  assert.ok(modalSrc.includes('data-testid="worldgen-preview-zoom-in-btn"'));
+  assert.ok(modalSrc.includes('data-testid="worldgen-preview-zoom-out-btn"'));
+  assert.ok(modalSrc.includes('data-testid="worldgen-preview-reset-btn"'));
+  assert.ok(modalSrc.includes("closedby: 'any'"));
+  assert.ok(modalSrc.includes('dlg.showModal()'));
 });
+
+test('CapytorioWorldGenPreviewMath & offset-chunk renderCapytorioPlanetPreviewRgba preserve anchor coordinates and pan cleanly', async () => {
+  const math = await import('../ui/CapytorioWorldGenPreviewMath');
+  const cam0 = math.createDefaultWorldGenPreviewCamera(384);
+  assert.equal(cam0.centerTileX, 0);
+  assert.equal(cam0.centerTileZ, 0);
+  assert.equal(cam0.tilesPerCssPx, 2);
+
+  // Panning right (+50px) shifts camera center west (-100 tiles at 2 tiles/px)
+  const panned = math.panWorldGenPreviewCamera(cam0, 50, -25);
+  assert.equal(panned.centerTileX, -100);
+  assert.equal(panned.centerTileZ, 50);
+
+  // Zooming around an off-center anchor keeps the world tile under the anchor stationary
+  const anchorX = 300;
+  const anchorY = 120;
+  const vpW = 400;
+  const vpH = 400;
+  const worldBeforeX = panned.centerTileX + (anchorX - vpW * 0.5) * panned.tilesPerCssPx;
+  const worldBeforeZ = panned.centerTileZ + (anchorY - vpH * 0.5) * panned.tilesPerCssPx;
+  const zoomed = math.zoomWorldGenPreviewCamera(panned, 0.5, anchorX, anchorY, vpW, vpH);
+  const worldAfterX = zoomed.centerTileX + (anchorX - vpW * 0.5) * zoomed.tilesPerCssPx;
+  const worldAfterZ = zoomed.centerTileZ + (anchorY - vpH * 0.5) * zoomed.tilesPerCssPx;
+  assert.ok(Math.abs(worldAfterX - worldBeforeX) < 1e-6);
+  assert.ok(Math.abs(worldAfterZ - worldBeforeZ) < 1e-6);
+
+  // Scale selection picks finer scales when zoomed in and coarser scales when zoomed out
+  assert.equal(math.selectWorldGenPreviewScale(400, 0.4, 8), 1);
+  assert.equal(math.selectWorldGenPreviewScale(400, 2.0, 8), 4);
+  assert.equal(math.selectWorldGenPreviewScale(400, 8.0, 8), 16);
+
+  // Transform alignment places offset-chunk buffers at exact sub-pixel world offset
+  const targetChunk = math.computeWorldGenPreviewTargetChunk(panned, 4);
+  const meta = { size: 256, scale: 4 as const, ...targetChunk };
+  const xform = math.computeWorldGenPreviewCanvasTransform(panned, meta);
+  assert.equal(xform.cssSize, (256 * 4) / panned.tilesPerCssPx);
+  const expectedOffsetX = (targetChunk.centerChunkX * 32 * 4 - panned.centerTileX) / panned.tilesPerCssPx;
+  assert.ok(Math.abs(xform.offsetX - expectedOffsetX) < 1e-6);
+
+  // Offset-chunk WASM preview renders valid distinct pixels from origin and matches overlap cleanly
+  const cfg = createCapytorioMapPreset('default', 190201735);
+  const originPreview = renderCapytorioPlanetPreviewRgba('capys_world', cfg, 4, 2, 0, 0);
+  const shiftedPreview = renderCapytorioPlanetPreviewRgba('capys_world', cfg, 4, 2, 1, 0);
+  assert.equal(originPreview.size, 64);
+  assert.equal(shiftedPreview.size, 64);
+  // Right half (chunk cx=0) of originPreview (cx in [-1, 0]) must match left half (chunk cx=0) of shiftedPreview (cx in [0, 1])!
+  let matchedOverlap = 0;
+  let totalOverlap = 0;
+  for (let y = 0; y < 64; y++) {
+    for (let x = 0; x < 32; x++) {
+      const iOrig = (y * 64 + (x + 32)) * 4;
+      const iShift = (y * 64 + x) * 4;
+      totalOverlap++;
+      if (
+        originPreview.rgba[iOrig] === shiftedPreview.rgba[iShift] &&
+        originPreview.rgba[iOrig + 1] === shiftedPreview.rgba[iShift + 1] &&
+        originPreview.rgba[iOrig + 2] === shiftedPreview.rgba[iShift + 2]
+      ) {
+        matchedOverlap++;
+      }
+    }
+  }
+  assert.equal(
+    matchedOverlap,
+    totalOverlap,
+    'Adjacent offset-chunk previews must align bit-for-bit across their shared chunk boundary'
+  );
+});
+
 
 
 
