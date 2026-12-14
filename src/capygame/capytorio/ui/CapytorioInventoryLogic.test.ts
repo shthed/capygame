@@ -2086,6 +2086,18 @@ test('Map Search Crude Oil highlights stay vivid and visible when zoomed out, an
     seenKeys.add(k);
   }
 
+  // Wide regional scan must cover full ±1,200t visible area (>5,000 chunks) without silent 961-chunk truncation
+  const wideBoundsScan = scanCapytorioResourceTilesInBounds(24_000, 24_000, 1_200, 1_200, false, 0);
+  assert.ok(
+    wideBoundsScan.totalChunks > 5_000,
+    `±1,200t visible map scan must include >5,000 chunks without silent 640t/961-chunk clamp, got ${wideBoundsScan.totalChunks}`
+  );
+  assert.equal(wideBoundsScan.pendingChunks, wideBoundsScan.totalChunks);
+  assert.ok(
+    wideBoundsScan.missingChunkCoords.length <= 2_048,
+    'missingChunkCoords dispatch buffer stays bounded to nearest 1,024 chunks per wave'
+  );
+
   // Result-limit stop condition: once maxResults matches are already found, stops outer scan cleanly
   scanCapytorioResourceTilesInBounds(0, 0, 256, 256, false, Infinity);
   const resultCappedRes = searchCapytorioMap(engine, '', {
@@ -2098,6 +2110,23 @@ test('Map Search Crude Oil highlights stay vivid and visible when zoomed out, an
     maxResults: 8,
   });
   assert.equal(resultCappedRes.stoppedReason, 'result_limit');
+  assert.ok((resultCappedRes.totalScanChunks ?? 0) > 5_000);
+
+  // Map Search panel must never abort an active visible-map scan on a 5-second timer
+  const panelSrcForTimerCheck = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/capygame/capytorio/ui/CapytorioMapSearchPanel.tsx'),
+    'utf8'
+  );
+  assert.equal(
+    panelSrcForTimerCheck.includes('CAPYTORIO_MAP_SEARCH_MAX_SCAN_MS'),
+    false,
+    'CapytorioMapSearchPanel must keep scanning until the whole visible map is searched or max results are found'
+  );
+  assert.equal(
+    panelSrcForTimerCheck.includes('timeBudgetExceeded:'),
+    false,
+    'CapytorioMapSearchPanel must not pass timeBudgetExceeded to cut off visible-map searches early'
+  );
   assert.equal(resultCappedRes.pendingScanChunks, 0);
   assert.equal(resultCappedRes.results.length, 8);
 

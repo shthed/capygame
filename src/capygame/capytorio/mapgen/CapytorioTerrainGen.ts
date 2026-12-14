@@ -989,7 +989,7 @@ interface CachedNauvisChunk {
 }
 
 const EMPTY_SPARSE_RESOURCES = new Int32Array(0);
-const MAX_CACHED_RESOURCE_CHUNKS = 24_576;
+const MAX_CACHED_RESOURCE_CHUNKS = 65_536;
 
 interface CompiledWorldKernel {
   planetId: CapytorioPlanetId;
@@ -2513,11 +2513,13 @@ export interface CapytorioScannedResourceTile {
 export interface CapytorioResourceBoundsScanResult {
   tiles: CapytorioScannedResourceTile[];
   pendingChunks: number;
+  totalChunks: number;
   missingChunkCoords: number[];
 }
 
-const MAX_SCAN_BOUNDS_EXTENT_TILES = 640;
-const MAX_SCAN_BOUNDS_CHUNKS = 961; // 31x31 chunks (~992x992 tiles)
+const MAX_SCAN_BOUNDS_EXTENT_TILES = 6_144;
+const MAX_SCAN_BOUNDS_CHUNKS = 49_152;
+const MAX_MISSING_CHUNK_DISPATCH_PAIRS = 1_024;
 
 /**
  * Fast O(chunks) rectangular resource tile scanner for Map Resource Search (FFF-426).
@@ -2547,8 +2549,8 @@ export function scanCapytorioResourceTilesInBounds(
   const estCz = Math.ceil((safeHalfZ * 2) / CHUNK_SIZE) + 1;
   if (estCx * estCz > MAX_SCAN_BOUNDS_CHUNKS) {
     const scale = Math.sqrt(MAX_SCAN_BOUNDS_CHUNKS / (estCx * estCz));
-    safeHalfX = Math.max(16, Math.floor(safeHalfX * scale));
-    safeHalfZ = Math.max(16, Math.floor(safeHalfZ * scale));
+    safeHalfX = Math.max(16, Math.floor(safeHalfX * scale) - 16);
+    safeHalfZ = Math.max(16, Math.floor(safeHalfZ * scale) - 16);
   }
 
   const minCx = Math.floor((centerGx - safeHalfX) / CHUNK_SIZE);
@@ -2570,6 +2572,7 @@ export function scanCapytorioResourceTilesInBounds(
   const budget = Number.isFinite(maxNewChunks) ? Math.max(0, Math.floor(maxNewChunks)) : Infinity;
   let generatedNewChunks = 0;
   let pendingChunks = 0;
+  let totalChunks = 0;
 
   const appendFullChunk = (chunk: CachedNauvisChunk): void => {
     const baseGx = chunk.cx * CHUNK_SIZE;
@@ -2622,6 +2625,7 @@ export function scanCapytorioResourceTilesInBounds(
     const key = (cx + 32768) * 65536 + (cy + 32768);
     if (visitedChunkKeys.has(key)) return;
     visitedChunkKeys.add(key);
+    totalChunks++;
 
     const fullCached = k.fullChunks.get(key);
     if (fullCached) {
@@ -2639,7 +2643,9 @@ export function scanCapytorioResourceTilesInBounds(
       appendSparseChunk(cx, cy, sparse);
     } else {
       pendingChunks++;
-      missingChunkCoords.push(cx, cy);
+      if (missingChunkCoords.length < MAX_MISSING_CHUNK_DISPATCH_PAIRS * 2) {
+        missingChunkCoords.push(cx, cy);
+      }
     }
   };
 
@@ -2688,7 +2694,7 @@ export function scanCapytorioResourceTilesInBounds(
     }
   }
 
-  return { tiles: out, pendingChunks, missingChunkCoords };
+  return { tiles: out, pendingChunks, totalChunks, missingChunkCoords };
 }
 
 /**

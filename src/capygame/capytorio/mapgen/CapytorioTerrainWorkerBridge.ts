@@ -1007,8 +1007,8 @@ export class CapytorioTerrainWorkerBridge {
     ) {
       return 0;
     }
-    const maxInFlight = 192;
-    const batchSizeChunks = 32;
+    const maxInFlight = 512;
+    const batchSizeChunks = 64;
     if (this.inFlightResourceChunkKeys.size >= maxInFlight) {
       return 0;
     }
