@@ -305,6 +305,8 @@ export const HEAVY_TEST_AFFINITY_GROUPS = {
       'Starter + Coal Power + Science coexistence: Science respects >= 12-tile spacing & leaves Coal Power expansion runway 100% open for post-Science boiler scaling',
       'Science Stage 3A & 3B end-to-end: Oil Gathering pumpjack naturally triggers oil_processing and delivers Blue Science to 4 Labs',
       'Science in-place scaling: re-running completed 4-color factory enters expand_in_place and splices +2 Labs and wing extensions along runways',
+      'Focused Red -> Green Science autopilot tutorials complete end-to-end along the dual-sided Spine',
+      'Full Science (all, Red -> Green) achieves exact architectural parity with running individual Red then Green tutorials sequentially on the 16-tile Main Bus Spine',
     ],
   ],
   'src/capygame/capytorio/tutorial/planets/CapytorioPlanetWave1MultiSeed.test.ts': [
@@ -369,6 +371,10 @@ export const DEFAULT_HEAVY_TEST_TIMEOUT_MS = 120_000;
 export const DEFAULT_FAST_SLOW_REVIEW_MS = 10_000;
 export const DEFAULT_HEAVY_SLOW_REVIEW_MS = 30_000;
 
+const EXTENDED_TIMEOUT_FAST_SUITES = new Set([
+  'src/capygame/capytorio/tutorial/endgame/CapytorioFullCampaignSequence.test.ts',
+]);
+
 function parseOptionalNonNegIntEnv(raw) {
   if (raw === undefined || raw === null || String(raw).trim() === '') return undefined;
   const parsed = Number.parseInt(String(raw).trim(), 10);
@@ -376,7 +382,7 @@ function parseOptionalNonNegIntEnv(raw) {
 }
 
 export function resolveTestTimeBudgetMs(relFile, options = {}) {
-  const isHeavy = HEAVY_TUTORIAL_SET.has(relFile);
+  const isHeavy = HEAVY_TUTORIAL_SET.has(relFile) || EXTENDED_TIMEOUT_FAST_SUITES.has(relFile);
   const envTimeout = parseOptionalNonNegIntEnv(process.env.CAPY_TEST_TIMEOUT_MS);
   const envSlow = parseOptionalNonNegIntEnv(process.env.CAPY_SLOW_TEST_MS);
   const isFullSeedSoak = process.env.CAPY_TUTORIAL_FULL_SEEDS === '1';

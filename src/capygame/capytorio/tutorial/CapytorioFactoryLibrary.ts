@@ -144,6 +144,7 @@ export interface LabArrayResolutionResult {
 
 export interface FactoryLibraryContext {
   supply: LiveFactorySupplySnapshot;
+  inferredSpine: import('./CapytorioTutorialSpinePlanner').InferredLiveSpine;
   rootSegment: SpineSegment | null;
   reservedTiles: Set<string>;
   /** Tracks surplus consumed by earlier `resolveOrExpandSupply` calls within the same planning batch. */
@@ -156,6 +157,8 @@ export interface FactoryLibraryContext {
   plannedBaysByItem: Map<CapytorioItemId, { bay: SynthesizedBayPlan; placed: PlacedSpineBay | null }>;
   /** Accumulated spine bays placed during this session. */
   placedSpineBays: PlacedSpineBay[];
+  /** Optional conditional landfill tiles required to pave water pockets inside the chosen spine corridor. */
+  landfillTiles?: GridCoord[];
   /** Bay generation policy resolved from the live engine. */
   policy: BayGenerationPolicy;
 }
@@ -264,7 +267,7 @@ export function createFactoryLibraryContext(
     gx: CAPYTORIO_LANDING_PAD_GX,
     gz: CAPYTORIO_LANDING_PAD_GZ,
   };
-  const { inferred, zoneMap, rootSegment } = resolveOrSelectRootSpineSegment(
+  const { inferred, zoneMap, rootSegment, landfillTiles } = resolveOrSelectRootSpineSegment(
     engine,
     searchCenter,
     options.feederTargets,
@@ -284,6 +287,7 @@ export function createFactoryLibraryContext(
 
   return {
     supply,
+    inferredSpine: inferred,
     rootSegment: rootSegment ? { ...rootSegment } : null,
     reservedTiles,
     committedDemandByItem: new Map(),
@@ -291,6 +295,7 @@ export function createFactoryLibraryContext(
     plannedAdditionalMachinesByRecipe: new Map(),
     plannedBaysByItem: new Map(),
     placedSpineBays: [],
+    landfillTiles: landfillTiles && landfillTiles.length > 0 ? landfillTiles : undefined,
     policy,
   };
 }

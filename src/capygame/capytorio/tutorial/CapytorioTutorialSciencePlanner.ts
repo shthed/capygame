@@ -189,6 +189,7 @@ export interface ScienceVerifyLabsAction {
 
 export type ScienceTutorialAction =
   | PlannedAdoptExisting
+  | PlannedTilePave
   | PlannedMachineBuild
   | PlannedBeltDrag
   | PlannedCopyPasteModule
@@ -2155,7 +2156,11 @@ export function buildBeltDragAction(
       true,
       distBudget,
       4,
-      softAvoidRunways
+      softAvoidRunways,
+      14,
+      undefined,
+      undefined,
+      c === 0 ? goalEntryDir : undefined
     );
     if (res) {
       routed = res;

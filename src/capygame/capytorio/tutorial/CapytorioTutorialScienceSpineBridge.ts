@@ -28,7 +28,9 @@ import {
   type SynthesizedBayPlan,
 } from './CapytorioTutorialBayGenerator';
 import {
+  planCorridorBusTapOff,
   planCorridorHalfBeltMerge,
+  planCorridorMainBusTrunk,
   routeSlimCorridorStreams,
   type CorridorEndpoint,
   type CorridorHalfBeltMergePlan,
@@ -48,6 +50,7 @@ import type {
 import {
   DEFAULT_SPINE_CORRIDOR_WIDTH,
   planDualSidedSpineLayout,
+  reserveCorridorFluidChase,
   spineLocalToWorld,
   worldToSpineLocal,
   type FactorySpinePlan,
@@ -300,21 +303,6 @@ function buildStage1BaysForScope(
   return { bays, dagEdges: affinities.edges, labRes, gearRes, circuitRes, beltRes, inserterRes };
 }
 
-function getEndpointFromPort(
-  segment: SpineSegment,
-  placed: PlacedSpineBay,
-  port: ResolvedStampPort
-): CorridorEndpoint {
-  const local = worldToSpineLocal(segment, port.gx, port.gz);
-  return {
-    coord: { gx: port.gx, gz: port.gz },
-    side: placed.side,
-    s: local.s,
-    t: local.t,
-    dir: port.dir,
-  };
-}
-
 function routeVerifiedBelt(
   engine: CapytorioFactoryEngine,
   startTile: GridCoord,
@@ -323,10 +311,38 @@ function routeVerifiedBelt(
   reserved: Set<string>,
   avoidTiles: ReadonlySet<string>,
   label: string,
-  thought: string
+  thought: string,
+  hardAvoidTiles?: ReadonlySet<string>
 ): { ok: boolean; action: PlannedBeltDrag | null } {
   if (startTile.gx === goalTile.gx && startTile.gz === goalTile.gz) {
     return { ok: true, action: null };
+  }
+  if (hardAvoidTiles && hardAvoidTiles.size > 0) {
+    const startKey = tileKey(startTile.gx, startTile.gz);
+    const goalKey = tileKey(goalTile.gx, goalTile.gz);
+    const tryRes = new Set<string>(reserved);
+    for (const hk of hardAvoidTiles) {
+      if (hk !== startKey && hk !== goalKey) tryRes.add(hk);
+    }
+    const strictDrag = buildBeltDragAction(
+      engine,
+      startTile,
+      goalTile,
+      goalDir,
+      tryRes,
+      label,
+      thought,
+      true,
+      avoidTiles
+    );
+    if (strictDrag) {
+      for (const k of tryRes) {
+        if (!hardAvoidTiles.has(k) || reserved.has(k)) {
+          reserved.add(k);
+        }
+      }
+      return { ok: true, action: strictDrag };
+    }
   }
   const drag = buildBeltDragAction(
     engine,
@@ -497,20 +513,40 @@ export function planSpineStage1ScienceForEngine(
     return out;
   };
 
+  if (libCtx.landfillTiles && libCtx.landfillTiles.length > 0) {
+    spinePlan.landfillTiles = libCtx.landfillTiles;
+  }
+
+  const phase0Actions: ScienceTutorialAction[] = [
+    {
+      kind: 'adopt_existing',
+      label: 'Aligned 16-tile Foundry-ready Science Spine clear of ore patches & Starter Mall',
+      targetTile: { gx: rootSegment.originGx, gz: rootSegment.originGz },
+      thought:
+        'Oriented our 16-tile Foundry-ready Main Bus & Fluid Chase corridor into open ground clear of every ore patch—keeping producers close to consumers and leaving both outer sides 100% open to expand!',
+    },
+  ];
+  if (libCtx.landfillTiles && libCtx.landfillTiles.length > 0) {
+    phase0Actions.push({
+      kind: 'pave_tiles',
+      label: `Landfill ${libCtx.landfillTiles.length} Corridor Water Tiles`,
+      tileId: 'landfill',
+      tiles: libCtx.landfillTiles,
+      thought:
+        'Filling small water pockets inside the 16-tile spine corridor while strictly preserving offshore pump shoreline aprons.',
+    });
+  }
+  const virtualDryTiles: ReadonlySet<string> | undefined =
+    libCtx.landfillTiles && libCtx.landfillTiles.length > 0
+      ? new Set(libCtx.landfillTiles.map((t) => tileKey(t.gx, t.gz)))
+      : undefined;
+
   phases.push({
     id: 'science_adopt_starter',
     title: 'Survey Starter Plate Buses & Align Dual-Sided Spine',
     summary:
-      'Tap Starter Iron and Copper plate buses while organizing Labs and Science bays along both sides of a slim, outward-expandable corridor.',
-    actions: [
-      {
-        kind: 'adopt_existing',
-        label: 'Aligned dual-sided Science Spine clear of ore patches & Starter Mall',
-        targetTile: { gx: rootSegment.originGx, gz: rootSegment.originGz },
-        thought:
-          'Oriented our slim dual-sided logistics corridor into open ground clear of every ore patch—keeping producers close to consumers and leaving both outer sides 100% open to expand!',
-      },
-    ],
+      'Tap Starter Iron and Copper plate buses once into the spine Main Bus while organizing Labs and Science bays along both sides of a 16-tile Foundry-ready corridor.',
+    actions: phase0Actions,
   });
 
   // Look up placed bays by archetype / recipe
@@ -545,6 +581,7 @@ export function planSpineStage1ScienceForEngine(
   let labMilitaryPort: ResolvedStampPort | null = null;
   let labBluePort: ResolvedStampPort | null = null;
 
+  let labPowerPortToBridge: ResolvedStampPort | null = null;
   if (labPlaced) {
     const labInst = labPlaced.instance;
     labStampBounds = labInst.bounds;
@@ -554,23 +591,7 @@ export function planSpineStage1ScienceForEngine(
     labRedGreenPort = getPort(labInst, 'red_green_in');
     labMilitaryPort = getPort(labInst, 'military_in');
     labBluePort = getPort(labInst, 'blue_in');
-    const labPowerPort = getPort(labInst, 'power_in');
-    const labPowerBridge = planPowerLink(
-      engine,
-      powerNodes,
-      { gx: labPowerPort.gx, gz: labPowerPort.gz },
-      reserved,
-      'Lab Array Grid Pole',
-      poleBudget
-    );
-    appendStampPowerNodes(powerNodes, labInst);
-    phases.push({
-      id: 'science_lab_array',
-      title: 'Build 8-Pack-Ready Expandable Research Lab Array',
-      summary:
-        'Place 4 powered Labs flush along the corridor head with North (Red+Green & Purple+Yellow) and South (Military+Blue & Space) belts ready to expand outward.',
-      actions: [...stampBeltMachinesFirstThenBuildings(labInst), ...labPowerBridge],
-    });
+    labPowerPortToBridge = getPort(labInst, 'power_in');
   } else {
     for (const m of engine.machines.values()) {
       if (m.type === 'lab') labCoords.push({ gx: m.gx, gz: m.gz });
@@ -579,24 +600,6 @@ export function planSpineStage1ScienceForEngine(
     labRedGreenPort = detected.redPort ?? detected.greenPort;
     labMilitaryPort = detected.militaryPort;
     labBluePort = detected.bluePort;
-    if (labRes.strategy === 'expand_in_place' && labRes.expansionStamps.length > 0) {
-      const labExpActions = emitExpansionStamps(labRes.expansionStamps, 'Lab Array Expansion Pole');
-      for (let si = 0; si < labRes.expansionStamps.length; si++) {
-        const st = labRes.expansionStamps[si];
-        for (let mi = 0; mi < st.machines.length; mi++) {
-          if (st.machines[mi].machineType === 'lab') {
-            labCoords.push({ gx: st.machines[mi].gx, gz: st.machines[mi].gz });
-          }
-        }
-      }
-      phases.push({
-        id: 'science_lab_array',
-        title: `Expand Research Lab Array In-Place (+${labRes.addedLabCount} Labs)`,
-        summary:
-          'Extend the existing Research Lab row along its open runway instead of building a duplicate Lab block.',
-        actions: labExpActions,
-      });
-    }
   }
 
   if (!labRedGreenPort || labCoords.length === 0) {
@@ -678,16 +681,25 @@ export function planSpineStage1ScienceForEngine(
       gz: centerCoord.gz + CAPYTORIO_DIR_DZ[rightSideDir],
     };
 
-    // Check which side already has an incoming feeder belt (Red Science) so Green targets the free branch
+    // Check which side already has an incoming feeder belt (inline OR 90-degree corridor side-load!)
+    // so Green targets the free branch cleanly.
     const hasUpstreamBelt = (c: GridCoord, feedDir: CapytorioDirection): boolean => {
       const m = engine.getMachineAt(c.gx, c.gz);
       if (m && m.beltItems.some((bi) => bi.item === 'automation_science_pack')) return true;
-      const behind = engine.getMachineAt(
-        c.gx - CAPYTORIO_DIR_DX[feedDir],
-        c.gz - CAPYTORIO_DIR_DZ[feedDir]
-      );
-      if (behind && (behind.type === 'belt' || behind.type === 'tunnel' || behind.type === 'splitter')) {
-        return true;
+      // Check inline behind + both perpendicular side-load directions feeding INTO `c`
+      for (const offset of [0, 1, 3]) {
+        const inDir = ((feedDir + offset) & 3) as CapytorioDirection;
+        const nb = engine.getMachineAt(
+          c.gx - CAPYTORIO_DIR_DX[inDir],
+          c.gz - CAPYTORIO_DIR_DZ[inDir]
+        );
+        if (
+          nb &&
+          (nb.type === 'belt' || nb.type === 'tunnel' || nb.type === 'splitter') &&
+          nb.dir === inDir
+        ) {
+          return true;
+        }
       }
       return false;
     };
@@ -752,9 +764,9 @@ export function planSpineStage1ScienceForEngine(
         mergeT: centerLocal.t,
         mergeWorld: centerCoord,
         mergeDir: pDir,
-        entryA: { coord: aCoord, side: labSide, s: aLocal.s, t: aLocal.t, dir: aDir },
+        entryA: { coord: aCoord, side: labSide, s: aLocal.s, t: aLocal.t, dir: aDir, targetTileOccupied: true },
         itemA: 'automation_science_pack',
-        entryB: { coord: bCoord, side: labSide, s: bLocal.s, t: bLocal.t, dir: bDir },
+        entryB: { coord: bCoord, side: labSide, s: bLocal.s, t: bLocal.t, dir: bDir, targetTileOccupied: true },
         itemB: 'logistic_science_pack',
         machines: missingLabMergeMachines,
       };
@@ -795,7 +807,7 @@ export function planSpineStage1ScienceForEngine(
       'copper_plate',
       'iron_gear_wheel',
       'transport_belt',
-      1
+      redSeg.corridorWidth >= 12 && redPlaced.side === 'B' ? 0 : 1
     );
     for (let i = 0; i < redInputMerge.machines.length; i++) {
       const m = redInputMerge.machines[i];
@@ -817,7 +829,7 @@ export function planSpineStage1ScienceForEngine(
       'transport_belt',
       'inserter',
       'transport_belt',
-      1
+      greenSeg.corridorWidth >= 12 && greenPlaced.side === 'B' ? 0 : 1
     );
     for (let i = 0; i < greenInputMerge.machines.length; i++) {
       const m = greenInputMerge.machines[i];
@@ -852,23 +864,297 @@ export function planSpineStage1ScienceForEngine(
     );
   }
 
-  // Build intra-corridor stream list for slim interval-allocated track assignment (on rootSegment)
-  const corridorStreams: CorridorStreamRequest[] = [];
-  const addCorridorStream = (
+  // Now that all Lab intake corridors and half-belt T-mergers are reserved, plan Lab power links
+  // so no electric pole can ever land on a Lab T-merger entry or future Military/Blue corridor!
+  if (labPlaced && labPowerPortToBridge) {
+    const labInst = labPlaced.instance;
+    const labPowerBridge = planPowerLink(
+      engine,
+      powerNodes,
+      { gx: labPowerPortToBridge.gx, gz: labPowerPortToBridge.gz },
+      reserved,
+      'Lab Array Grid Pole',
+      poleBudget
+    );
+    appendStampPowerNodes(powerNodes, labInst);
+    phases.push({
+      id: 'science_lab_array',
+      title: 'Build 8-Pack-Ready Expandable Research Lab Array',
+      summary:
+        'Place 4 powered Labs flush along the corridor head with North (Red+Green & Purple+Yellow) and South (Military+Blue & Space) belts ready to expand outward.',
+      actions: [...stampBeltMachinesFirstThenBuildings(labInst), ...labPowerBridge],
+    });
+  } else if (!labPlaced && labRes.strategy === 'expand_in_place' && labRes.expansionStamps.length > 0) {
+    const labExpActions = emitExpansionStamps(labRes.expansionStamps, 'Lab Array Expansion Pole');
+    for (let si = 0; si < labRes.expansionStamps.length; si++) {
+      const st = labRes.expansionStamps[si];
+      for (let mi = 0; mi < st.machines.length; mi++) {
+        if (st.machines[mi].machineType === 'lab') {
+          labCoords.push({ gx: st.machines[mi].gx, gz: st.machines[mi].gz });
+        }
+      }
+    }
+    phases.push({
+      id: 'science_lab_array',
+      title: `Expand Research Lab Array In-Place (+${labRes.addedLabCount} Labs)`,
+      summary:
+        'Extend the existing Research Lab row along its open runway instead of building a duplicate Lab block.',
+      actions: labExpActions,
+    });
+  }
+
+  // Compute active corridor extent and protect the Reserved 4-lane Fluid & Molten Metal Chase (`t = 9..12`)
+  let maxBayS = Math.max(rootSegment.nextSA, rootSegment.nextSB, 16);
+  for (let i = 0; i < spinePlan.bays.length; i++) {
+    const pb = spinePlan.bays[i];
+    if (pb.segmentId === rootSegment.id) {
+      const endS = pb.startS + pb.spanS;
+      if (endS > maxBayS) maxBayS = endS;
+    }
+  }
+  const busMinS = 0;
+  const busMaxS = Math.max(20, maxBayS + 2);
+
+  const fluidChaseBlocked = new Set<string>();
+  reserveCorridorFluidChase(rootSegment, -4, busMaxS + 6, fluidChaseBlocked);
+  const corridorAvoidTiles = new Set<string>(zoneMap.runwayLogisticsAvoid);
+  for (const fk of fluidChaseBlocked) {
+    corridorAvoidTiles.add(fk);
+  }
+  if (rootSegment.corridorWidth >= 12) {
+    // Keep Side B (t=0) and Side A (t=cw-1) tap margins clear of long longitudinal belts so
+    // Main Bus splitters and bay port taps always have open room while short 1-tile bay entries stay cheap!
+    const edgeA = rootSegment.corridorWidth - 1;
+    for (let s = -4; s <= busMaxS + 6; s++) {
+      const wB = spineLocalToWorld(rootSegment, s, 0);
+      const wA = spineLocalToWorld(rootSegment, s, edgeA);
+      corridorAvoidTiles.add(tileKey(wB.gx, wB.gz));
+      corridorAvoidTiles.add(tileKey(wA.gx, wA.gz));
+    }
+  }
+
+  // Feed-Once Main Bus Trunks (`iron_plate` on t=1, `copper_plate` on t=2) on >=12-tile corridors.
+  // Reuses and extends existing live bus trunks across sequential Red -> Green -> Military -> Blue runs!
+  const useMainBus = rootSegment.corridorWidth >= 12;
+  const liveBusLanes = libCtx.inferredSpine.activeBusLanes;
+  const mainBusSetupActions: ScienceTutorialAction[] = [];
+  const usedBusSplitterKeys = new Set<string>();
+  let ironBusReady = false;
+  let copperBusReady = false;
+  let ironBusRange = { minS: busMinS, maxS: busMaxS };
+  let copperBusRange = { minS: busMinS, maxS: busMaxS };
+
+  const tapBeltWithFluidChaseGuard = (
+    itemId: CapytorioItemId,
+    displayName: string,
+    destPort: ResolvedStampPort,
+    targetReserved: Set<string>,
+    targetPowerNodes: typeof powerNodes,
+    targetTappedSources: Set<string>,
+    targetPoleBudget: typeof poleBudget,
+    preferredTapTiles?: readonly GridCoord[]
+  ): ReturnType<typeof buildPlateSplitterTapAndBeltActions> => {
+    if (fluidChaseBlocked.size > 0) {
+      const destKey = tileKey(destPort.gx, destPort.gz);
+      const tryRes = new Set<string>(targetReserved);
+      for (const fk of fluidChaseBlocked) {
+        if (fk !== destKey) tryRes.add(fk);
+      }
+      const tryPow = [...targetPowerNodes];
+      const tryTap = new Set<string>(targetTappedSources);
+      const tryBud = { ...targetPoleBudget };
+      const strictRes = buildPlateSplitterTapAndBeltActions(
+        engine,
+        itemId,
+        displayName,
+        destPort,
+        tryRes,
+        tryPow,
+        tryTap,
+        corridorAvoidTiles,
+        tryBud,
+        preferredTapTiles
+      );
+      if (strictRes.ok) {
+        for (const k of tryRes) {
+          if (!fluidChaseBlocked.has(k) || targetReserved.has(k)) {
+            targetReserved.add(k);
+          }
+        }
+        targetPowerNodes.length = 0;
+        for (let i = 0; i < tryPow.length; i++) targetPowerNodes.push(tryPow[i]);
+        targetTappedSources.clear();
+        for (const tk of tryTap) targetTappedSources.add(tk);
+        Object.assign(targetPoleBudget, tryBud);
+        return strictRes;
+      }
+    }
+    return buildPlateSplitterTapAndBeltActions(
+      engine,
+      itemId,
+      displayName,
+      destPort,
+      targetReserved,
+      targetPowerNodes,
+      targetTappedSources,
+      corridorAvoidTiles,
+      targetPoleBudget,
+      preferredTapTiles
+    );
+  };
+
+  const ensureMainBusLane = (
+    itemId: 'iron_plate' | 'copper_plate',
+    displayName: string
+  ): { ok: boolean; minS: number; maxS: number } => {
+    if (!useMainBus) return { ok: false, minS: busMinS, maxS: busMaxS };
+    const live = liveBusLanes.get(itemId);
+    const desiredMinS = live ? Math.min(busMinS, live.minS) : busMinS;
+    const desiredMaxS = live ? Math.max(busMaxS, live.maxS) : busMaxS;
+
+    if (live) {
+      if (desiredMaxS <= live.maxS) {
+        return { ok: true, minS: live.minS, maxS: live.maxS };
+      }
+      for (let tryMaxS = desiredMaxS; tryMaxS > live.maxS; tryMaxS -= 8) {
+        const tryRes = new Set<string>(reserved);
+        const extRes = planCorridorMainBusTrunk(
+          engine,
+          rootSegment,
+          itemId,
+          live.maxS,
+          tryMaxS,
+          tryRes,
+          virtualDryTiles
+        );
+        if (extRes.ok) {
+          reserved.clear();
+          for (const k of tryRes) reserved.add(k);
+          mainBusSetupActions.push(...extRes.drags);
+          return { ok: true, minS: live.minS, maxS: tryMaxS };
+        }
+      }
+      return { ok: true, minS: live.minS, maxS: live.maxS };
+    }
+
+    const tryRes = new Set<string>(reserved);
+    const tryPower = [...powerNodes];
+    const tryBudget = { ...poleBudget };
+    const tryTapped = new Set<string>(tappedSources);
+
+    const trunkRes = planCorridorMainBusTrunk(
+      engine,
+      rootSegment,
+      itemId,
+      desiredMinS,
+      desiredMaxS,
+      tryRes,
+      virtualDryTiles
+    );
+    if (!trunkRes.ok) {
+      return { ok: false, minS: desiredMinS, maxS: desiredMaxS };
+    }
+
+    const headPort: ResolvedStampPort = {
+      id: `main_bus_head_${itemId}`,
+      kind: 'belt',
+      flow: 'input',
+      gx: trunkRes.headEntryTile.gx,
+      gz: trunkRes.headEntryTile.gz,
+      dir: trunkRes.headEntryDir,
+      resourceTag: itemId,
+    };
+    const feedRes = tapBeltWithFluidChaseGuard(
+      itemId,
+      displayName,
+      headPort,
+      tryRes,
+      tryPower,
+      tryTapped,
+      tryBudget
+    );
+    if (!feedRes.ok) {
+      return { ok: false, minS: desiredMinS, maxS: desiredMaxS };
+    }
+
+    // Commit Feed-Once Starter feeder + straight Main Bus trunk
+    reserved.clear();
+    for (const k of tryRes) reserved.add(k);
+    powerNodes.length = 0;
+    for (let i = 0; i < tryPower.length; i++) powerNodes.push(tryPower[i]);
+    Object.assign(poleBudget, tryBudget);
+    tappedSources.clear();
+    for (const tk of tryTapped) tappedSources.add(tk);
+
+    mainBusSetupActions.push(...feedRes.actions, ...trunkRes.drags);
+    return { ok: true, minS: desiredMinS, maxS: desiredMaxS };
+  };
+
+  if (gearPlaced || circuitPlaced || feederPlaced) {
+    const ironInit = ensureMainBusLane('iron_plate', 'Iron plate');
+    ironBusReady = ironInit.ok;
+    ironBusRange = { minS: ironInit.minS, maxS: ironInit.maxS };
+  }
+  if (redPlaced || circuitPlaced) {
+    const copperInit = ensureMainBusLane('copper_plate', 'Copper plate');
+    copperBusReady = copperInit.ok;
+    copperBusRange = { minS: copperInit.minS, maxS: copperInit.maxS };
+  }
+
+  const tapPlateFromMainBusOrFallback = (
+    itemId: 'iron_plate' | 'copper_plate',
+    displayName: string,
+    destPort: ResolvedStampPort,
+    bayLabel: string,
+    _baySegmentId: string
+  ): { ok: boolean; actions: ScienceTutorialAction[] } => {
+    const busReady = itemId === 'iron_plate' ? ironBusReady : copperBusReady;
+    const busRange = itemId === 'iron_plate' ? ironBusRange : copperBusRange;
+    if (busReady) {
+      const tap = planCorridorBusTapOff(
+        engine,
+        rootSegment,
+        itemId,
+        busRange.minS,
+        busRange.maxS,
+        destPort,
+        reserved,
+        corridorAvoidTiles,
+        fluidChaseBlocked,
+        usedBusSplitterKeys,
+        bayLabel,
+        virtualDryTiles
+      );
+      if (tap.ok) {
+        return { ok: true, actions: tap.actions };
+      }
+    }
+    return tapBeltWithFluidChaseGuard(
+      itemId,
+      displayName,
+      destPort,
+      reserved,
+      powerNodes,
+      tappedSources,
+      poleBudget
+    );
+  };
+
+  const makeCorridorStream = (
     id: string,
     itemId: CapytorioItemId,
     prod: PlacedSpineBay,
     outPortId: string,
     targetEp: CorridorEndpoint
-  ): boolean => {
-    if (prod.segmentId !== rootSegment.id) return false;
+  ): CorridorStreamRequest | null => {
+    if (prod.segmentId !== rootSegment.id) return null;
     const outPort = getPort(prod.instance, outPortId);
     const exitTile: GridCoord = {
       gx: outPort.gx + CAPYTORIO_DIR_DX[outPort.dir],
       gz: outPort.gz + CAPYTORIO_DIR_DZ[outPort.dir],
     };
     const localExit = worldToSpineLocal(rootSegment, exitTile.gx, exitTile.gz);
-    corridorStreams.push({
+    return {
       id,
       itemId,
       source: {
@@ -879,36 +1165,14 @@ export function planSpineStage1ScienceForEngine(
         dir: outPort.dir,
       },
       targets: [targetEp],
-    });
-    return true;
+    };
   };
 
-  if (redPlaced && labSeg.id === rootSegment.id) {
-    addCorridorStream('stream_red_to_labs', 'automation_science_pack', redPlaced, 'out_0', labRedGreenMerge.entryA);
-  }
-  if (greenPlaced && labSeg.id === rootSegment.id) {
-    addCorridorStream('stream_green_to_labs', 'logistic_science_pack', greenPlaced, 'out_0', labRedGreenMerge.entryB);
-  }
-  if (feederPlaced && greenPlaced && greenInputMerge && greenPlaced.segmentId === rootSegment.id) {
-    addCorridorStream('stream_belt_to_green', 'transport_belt', feederPlaced, 'out_a', greenInputMerge.entryA);
-    addCorridorStream('stream_ins_to_green', 'inserter', feederPlaced, 'out_b', greenInputMerge.entryB);
-  }
-  if (circuitPlaced && feederPlaced && feederPlaced.segmentId === rootSegment.id) {
-    const circInPort = getPort(feederPlaced.instance, 'unique_b_in');
-    const ep = getEndpointFromPort(rootSegment, feederPlaced, circInPort);
-    addCorridorStream('stream_circuit_to_ins', 'electronic_circuit', circuitPlaced, 'out_0', ep);
-  }
+  let corridorPeakTracks = 0;
+  let corridorReusedTracks = 0;
+  const usedCorridorTrackCols = new Set<number>();
 
-  // Run interval-allocated slim corridor channel assignment for telemetry & track planning
-  const corridorRes = routeSlimCorridorStreams(
-    engine,
-    rootSegment,
-    corridorStreams,
-    [],
-    new Set(reserved)
-  );
-
-  // Place & power all bays + verify every live Starter tap and intra-spine belt connection!
+  // Place & power all bays + verify every live Main Bus tap and intra-spine belt connection!
   // 1. Shared Iron Gear Bay (Side B across the corridor!)
   const gearActions: ScienceTutorialAction[] = [];
   if (gearPlaced) {
@@ -924,16 +1188,12 @@ export function planSpineStage1ScienceForEngine(
       poleBudget
     );
     appendStampPowerNodes(powerNodes, gInst);
-    const gIronTap = buildPlateSplitterTapAndBeltActions(
-      engine,
+    const gIronTap = tapPlateFromMainBusOrFallback(
       'iron_plate',
       'Iron plate',
       gIronPort,
-      reserved,
-      powerNodes,
-      tappedSources,
-      zoneMap.runwayLogisticsAvoid,
-      poleBudget
+      'Main Bus Iron -> Shared Gear Bay',
+      gearPlaced.segmentId
     );
     if (!gIronTap.ok) {
       return { ok: false, plan: null, blockedReason: 'Could not route Starter Iron plates to Shared Gear bay.' };
@@ -967,9 +1227,10 @@ export function planSpineStage1ScienceForEngine(
       goalTile,
       goalDir,
       reserved,
-      zoneMap.runwayLogisticsAvoid,
+      corridorAvoidTiles,
       label,
-      thought
+      thought,
+      fluidChaseBlocked
     );
   };
 
@@ -1000,16 +1261,12 @@ export function planSpineStage1ScienceForEngine(
       dir: redInputMerge.entryA.dir,
       resourceTag: 'copper_plate',
     };
-    const redCopperTap = buildPlateSplitterTapAndBeltActions(
-      engine,
+    const redCopperTap = tapPlateFromMainBusOrFallback(
       'copper_plate',
       'Copper plate',
       redCopperDestPort,
-      reserved,
-      powerNodes,
-      tappedSources,
-      zoneMap.runwayLogisticsAvoid,
-      poleBudget
+      'Main Bus Copper -> Red Science Bay',
+      redPlaced.segmentId
     );
     if (!redCopperTap.ok) {
       return { ok: false, plan: null, blockedReason: 'Could not route Copper plates to Red Science bay.' };
@@ -1063,9 +1320,10 @@ export function planSpineStage1ScienceForEngine(
             redGearGoal,
             redInputMerge.entryB.dir,
             reserved,
-            zoneMap.runwayLogisticsAvoid,
+            corridorAvoidTiles,
             'Shared Gears -> Red Science Half-Belt',
-            'Short cross-corridor belt delivering Iron Gears onto Lane 1 of Red Science.'
+            'Short cross-corridor belt delivering Iron Gears onto Lane 1 of Red Science.',
+            fluidChaseBlocked
           );
           if (!redGearLeg.ok) {
             return { ok: false, plan: null, blockedReason: 'Could not route split Gears to Red Science.' };
@@ -1083,9 +1341,10 @@ export function planSpineStage1ScienceForEngine(
             { gx: feederGearPort.gx, gz: feederGearPort.gz },
             feederGearPort.dir,
             reserved,
-            zoneMap.runwayLogisticsAvoid,
+            corridorAvoidTiles,
             'Shared Gears -> Belt & Inserter Bay',
-            'Second half of the shared Iron Gear splitter feeds the paired Belt & Inserter bay cleanly.'
+            'Second half of the shared Iron Gear splitter feeds the paired Belt & Inserter bay cleanly.',
+            fluidChaseBlocked
           );
           if (!feederGearLeg.ok) {
             return { ok: false, plan: null, blockedReason: 'Could not route split Gears to Belt & Inserter bay.' };
@@ -1095,18 +1354,51 @@ export function planSpineStage1ScienceForEngine(
           return { ok: false, plan: null, blockedReason: 'Shared Gear splitter tile blocked.' };
         }
       } else {
-        const redGearLeg = routeBayOutputToTarget(
+        let routedGearViaCorridor = false;
+        const gearRedStream = makeCorridorStream(
+          'stream_gear_to_red',
+          'iron_gear_wheel',
           gearPlaced,
           'out_0',
-          redGearGoal,
-          redInputMerge.entryB.dir,
-          'Shared Gears -> Red Science Half-Belt',
-          'Short cross-corridor belt delivering Iron Gears onto Lane 1 of Red Science.'
+          redInputMerge.entryB
         );
-        if (!redGearLeg.ok) {
-          return { ok: false, plan: null, blockedReason: 'Could not route Gears to Red Science bay.' };
+        if (gearRedStream) {
+          const gCorr = routeSlimCorridorStreams(
+            engine,
+            rootSegment,
+            [gearRedStream],
+            [],
+            reserved,
+            {
+              allowedTracks: rootSegment.corridorWidth >= 14 ? [7, 8, 4, 3] : undefined,
+              fluidChaseBlocked,
+            virtualDryTiles,
+            }
+          );
+          const gDrags = gCorr.dragsByStreamId.get('stream_gear_to_red');
+          if (gDrags && gDrags.length > 0) {
+            gearToRedActions.push(...gDrags);
+            for (let t = 0; t < gCorr.tracks.length; t++) {
+              usedCorridorTrackCols.add(gCorr.tracks[t].trackT);
+            }
+            corridorReusedTracks += gCorr.reusedTrackCount;
+            routedGearViaCorridor = true;
+          }
         }
-        if (redGearLeg.action) gearToRedActions.push(redGearLeg.action);
+        if (!routedGearViaCorridor) {
+          const redGearLeg = routeBayOutputToTarget(
+            gearPlaced,
+            'out_0',
+            redGearGoal,
+            redInputMerge.entryB.dir,
+            'Shared Gears -> Red Science Half-Belt',
+            'Short cross-corridor belt delivering Iron Gears onto Lane 1 of Red Science.'
+          );
+          if (!redGearLeg.ok) {
+            return { ok: false, plan: null, blockedReason: 'Could not route Gears to Red Science bay.' };
+          }
+          if (redGearLeg.action) gearToRedActions.push(redGearLeg.action);
+        }
       }
     } else {
       const redGearDestPort: ResolvedStampPort = {
@@ -1118,15 +1410,13 @@ export function planSpineStage1ScienceForEngine(
         dir: redInputMerge.entryB.dir,
         resourceTag: 'iron_gear_wheel',
       };
-      const redGearTap = buildPlateSplitterTapAndBeltActions(
-        engine,
+      const redGearTap = tapBeltWithFluidChaseGuard(
         'iron_gear_wheel',
         'Iron gear wheel',
         redGearDestPort,
         reserved,
         powerNodes,
         tappedSources,
-        zoneMap.runwayLogisticsAvoid,
         poleBudget,
         gearRes?.adoptedBay?.beltTapTiles
       );
@@ -1140,221 +1430,559 @@ export function planSpineStage1ScienceForEngine(
       gearToRedActions.push(...redGearTap.actions);
     }
 
-    const redToLabs = routeBayOutputToTarget(
-      redPlaced,
-      'out_0',
-      labRedGreenMerge.entryA.coord,
-      labRedGreenMerge.entryA.dir,
-      'Red Science -> Labs Half-Belt (Lane 0)',
-      'Return Red Science straight up the corridor onto Lane 0 of the Labs combined belt.'
-    );
-    if (!redToLabs.ok) {
-      return { ok: false, plan: null, blockedReason: 'Could not route Red Science to Labs.' };
+    // Route Red Science -> Labs on dedicated outer Science Return Track (t = 13 on 16-tile corridors!)
+    // so Green Science cleanly occupies inner Science Return Track (t = 14) with zero crossings!
+    const redToLabsActions: ScienceTutorialAction[] = [];
+    const redStream =
+      labSeg.id === rootSegment.id
+        ? makeCorridorStream(
+            'stream_red_to_labs',
+            'automation_science_pack',
+            redPlaced,
+            'out_0',
+            labRedGreenMerge.entryA
+          )
+        : null;
+    if (redStream) {
+      const redCorr = routeSlimCorridorStreams(engine, rootSegment, [redStream], [], reserved, {
+        allowedTracks: rootSegment.corridorWidth >= 14 ? [13, 14] : undefined,
+        fluidChaseBlocked,
+            virtualDryTiles,
+      });
+      const redDrags = redCorr.dragsByStreamId.get('stream_red_to_labs');
+      if (redDrags && redDrags.length > 0) {
+        redToLabsActions.push(...redDrags);
+        for (let t = 0; t < redCorr.tracks.length; t++) {
+          usedCorridorTrackCols.add(redCorr.tracks[t].trackT);
+        }
+        corridorReusedTracks += redCorr.reusedTrackCount;
+      }
+    }
+    if (redToLabsActions.length === 0) {
+      const redToLabs = routeBayOutputToTarget(
+        redPlaced,
+        'out_0',
+        labRedGreenMerge.entryA.coord,
+        labRedGreenMerge.entryA.dir,
+        'Red Science -> Labs Half-Belt (Lane 0)',
+        'Return Red Science straight up the corridor onto Lane 0 of the Labs combined belt.'
+      );
+      if (!redToLabs.ok) {
+        return { ok: false, plan: null, blockedReason: 'Could not route Red Science to Labs.' };
+      }
+      if (redToLabs.action) redToLabsActions.push(redToLabs.action);
     }
 
     phases.push({
       id: 'science_red_wing',
       title: 'Automate Red Science & Shared Gear Bay',
       summary:
-        'Build the shared extendable Iron Gear bay across the corridor and 10 mirrored Red Science assemblers feeding Lane 0 of the Labs.',
+        'Feed Iron & Copper once into the Main Bus, build the shared extendable Iron Gear bay, and run 10 mirrored Red Science assemblers back along the Science Return track to Labs.',
       actions: [
+        ...mainBusSetupActions.splice(0, mainBusSetupActions.length),
         ...mergerActions.splice(0, mergerActions.length),
         ...gearActions,
         ...stampBeltMachinesFirstThenBuildings(rInst),
         ...rPowBridge,
         ...redCopperTap.actions,
         ...gearToRedActions,
-        ...(redToLabs.action ? [redToLabs.action] : []),
+        ...redToLabsActions,
       ],
     });
-  } else if (gearActions.length > 0 && feederPlaced && gearPlaced) {
-    // Green-only scope with newly built Gear bay feeding Belt/Inserter directly
-    const feederGearPort = getPort(feederPlaced.instance, 'shared_in_1');
-    const gearToFeeder = routeBayOutputToTarget(
-      gearPlaced,
-      'out_0',
-      { gx: feederGearPort.gx, gz: feederGearPort.gz },
-      feederGearPort.dir,
-      'Shared Gears -> Belt & Inserter Bay',
-      'Deliver Iron Gears straight across the corridor into the paired Belt & Inserter bay.'
-    );
-    if (!gearToFeeder.ok) {
-      return { ok: false, plan: null, blockedReason: 'Could not route Gears to Belt & Inserter bay.' };
-    }
-    if (gearToFeeder.action) gearActions.push(gearToFeeder.action);
   }
 
   // 3. Green Science Bay + Paired Belt/Inserter + 3:2 Direct-Insertion Circuits (if in scope)
   if (greenPlaced && greenInputMerge) {
-    const greenPhaseActions: ScienceTutorialAction[] = [...mergerActions];
+    const greenPhaseActions: ScienceTutorialAction[] = [
+      ...mainBusSetupActions.splice(0, mainBusSetupActions.length),
+      ...mergerActions,
+    ];
     if (!redPlaced && gearActions.length > 0) {
       greenPhaseActions.push(...gearActions);
     }
 
-    // Route the shortest intra-wing cross-corridor belts (Belts/Inserters -> Green, Circuits -> Feeder)
-    // and Green -> Labs return belt BEFORE external Starter plate taps, protecting each pending port's
-    // 2-tile approach neck so earlier corridor belts never pinch off an adjacent bay port.
-    let beltToGreenAction: PlannedBeltDrag | null = null;
-    let insToGreenAction: PlannedBeltDrag | null = null;
-    let circuitToFeederAction: PlannedBeltDrag | null = null;
-    let greenToLabsAction: PlannedBeltDrag | null = null;
+    // Route short intra-wing corridor streams (`Green -> Labs`, `Belts/Inserters -> Green`,
+    // `3:2 Circuits -> Inserter`) FIRST while `t = 13..14` is clean (`reserveStampPortAprons`
+    // already protects each bay's 1-tile input port apron at `t = 15` without walling off `t = 14`).
+    const preGOutPort = getPort(greenPlaced.instance, 'out_0');
+    const gOutGuardNeck = reservePortCorridor(reserved, preGOutPort, 2);
 
-    const tryRouteGreenIntraWing = (
-      circuitsFirst: boolean
-    ): {
-      ok: boolean;
-      blockedReason: string | null;
-      beltAct: PlannedBeltDrag | null;
-      insAct: PlannedBeltDrag | null;
-      circAct: PlannedBeltDrag | null;
-      labsAct: PlannedBeltDrag | null;
-      nextReserved: Set<string>;
-    } => {
-      const tryRes = new Set(reserved);
-      const routeLocal = (
-        prod: PlacedSpineBay,
-        outPortId: string,
-        goalTile: GridCoord,
-        goalDir: CapytorioDirection,
-        label: string,
-        thought: string
-      ): { ok: boolean; action: PlannedBeltDrag | null } => {
-        const outPort = getPort(prod.instance, outPortId);
-        const startTile: GridCoord = {
-          gx: outPort.gx + CAPYTORIO_DIR_DX[outPort.dir],
-          gz: outPort.gz + CAPYTORIO_DIR_DZ[outPort.dir],
-        };
-        return routeVerifiedBelt(
-          engine,
-          startTile,
-          goalTile,
-          goalDir,
-          tryRes,
-          zoneMap.runwayLogisticsAvoid,
-          label,
-          thought
-        );
-      };
+    // Route Green Science -> Labs via real corridor track (`t = 14` inner Science Return track)
+    // and intra-wing streams (Belt/Inserter -> Green, Circuits -> Feeder) via `routeSlimCorridorStreams`
+    // with automatic A* fallback only for overflow streams!
+    let beltToGreenActions: PlannedBeltDrag[] = [];
+    let insToGreenActions: PlannedBeltDrag[] = [];
+    let circuitToFeederActions: PlannedBeltDrag[] = [];
+    let greenToLabsActions: PlannedBeltDrag[] = [];
 
-      const fCircPort = circuitPlaced && feederPlaced ? getPort(feederPlaced.instance, 'unique_b_in') : null;
-      const cOutPort = circuitPlaced && feederPlaced ? getPort(circuitPlaced.instance, 'out_0') : null;
-      const fOutAPort = feederPlaced ? getPort(feederPlaced.instance, 'out_a') : null;
-      const fOutBPort = feederPlaced ? getPort(feederPlaced.instance, 'out_b') : null;
-      const gOutPort = getPort(greenPlaced.instance, 'out_0');
+    const greenStreams: CorridorStreamRequest[] = [];
+    const greenLabStream =
+      labSeg.id === rootSegment.id
+        ? makeCorridorStream(
+            'stream_green_to_labs',
+            'logistic_science_pack',
+            greenPlaced,
+            'out_0',
+            labRedGreenMerge.entryB
+          )
+        : null;
+    if (greenLabStream) greenStreams.push(greenLabStream);
 
-      const fCircNeck = fCircPort ? reservePortCorridor(tryRes, fCircPort, 2) : [];
-      const cOutNeck = cOutPort ? reservePortCorridor(tryRes, cOutPort, 2) : [];
-      const fOutANeck = fOutAPort ? reservePortCorridor(tryRes, fOutAPort, 2) : [];
-      const fOutBNeck = fOutBPort ? reservePortCorridor(tryRes, fOutBPort, 2) : [];
-      const gOutNeck = reservePortCorridor(tryRes, gOutPort, 2);
-
-      let bAct: PlannedBeltDrag | null = null;
-      let iAct: PlannedBeltDrag | null = null;
-      let cAct: PlannedBeltDrag | null = null;
-
-      const doFeeder = (): string | null => {
-        if (!feederPlaced) return null;
-        releasePortCorridor(tryRes, fOutANeck);
-        const beltToGreen = routeLocal(
-          feederPlaced,
-          'out_a',
-          greenInputMerge.entryA.coord,
-          greenInputMerge.entryA.dir,
-          'Transport Belts -> Green Science Half-Belt (Lane 0)',
-          'Route Transport Belts right up the corridor onto Lane 0 of Green Science.'
-        );
-        releasePortCorridor(tryRes, fOutBNeck);
-        const insToGreen = routeLocal(
-          feederPlaced,
-          'out_b',
-          greenInputMerge.entryB.coord,
-          greenInputMerge.entryB.dir,
-          'Inserters -> Green Science Half-Belt (Lane 1)',
-          'Route Inserters right up the corridor onto Lane 1 of Green Science.'
-        );
-        if (!beltToGreen.ok || !insToGreen.ok) {
-          return 'Could not route Belts/Inserters to Green Science bay.';
-        }
-        bAct = beltToGreen.action;
-        iAct = insToGreen.action;
-        return null;
-      };
-
-      const doCircuits = (): string | null => {
-        if (!circuitPlaced || !feederPlaced || !fCircPort) return null;
-        releasePortCorridor(tryRes, cOutNeck);
-        releasePortCorridor(tryRes, fCircNeck);
-        const cToF = routeLocal(
-          circuitPlaced,
-          'out_0',
-          { gx: fCircPort.gx, gz: fCircPort.gz },
-          fCircPort.dir,
-          '3:2 Circuits -> Inserter Row',
-          'Short corridor return feeding Electronic Circuits right up into the Inserter row.'
-        );
-        if (!cToF.ok) {
-          return 'Could not route Electronic Circuits to Inserter bay.';
-        }
-        cAct = cToF.action;
-        return null;
-      };
-
-      const err1 = circuitsFirst ? doCircuits() : doFeeder();
-      if (err1) {
-        return { ok: false, blockedReason: err1, beltAct: null, insAct: null, circAct: null, labsAct: null, nextReserved: tryRes };
-      }
-      const err2 = circuitsFirst ? doFeeder() : doCircuits();
-      if (err2) {
-        return { ok: false, blockedReason: err2, beltAct: null, insAct: null, circAct: null, labsAct: null, nextReserved: tryRes };
-      }
-
-      releasePortCorridor(tryRes, gOutNeck);
-      const greenToLabs = routeLocal(
-        greenPlaced,
-        'out_0',
-        labRedGreenMerge.entryB.coord,
-        labRedGreenMerge.entryB.dir,
-        'Green Science -> Labs Half-Belt (Lane 1)',
-        'Return Green Science straight up the slim corridor onto Lane 1 of the Labs combined belt.'
+    if (feederPlaced && greenPlaced.segmentId === rootSegment.id) {
+      const bStr = makeCorridorStream(
+        'stream_belt_to_green',
+        'transport_belt',
+        feederPlaced,
+        'out_a',
+        greenInputMerge.entryA
       );
-      if (!greenToLabs.ok) {
+      const iStr = makeCorridorStream(
+        'stream_ins_to_green',
+        'inserter',
+        feederPlaced,
+        'out_b',
+        greenInputMerge.entryB
+      );
+      if (bStr) greenStreams.push(bStr);
+      if (iStr) greenStreams.push(iStr);
+    }
+    if (circuitPlaced && feederPlaced && feederPlaced.segmentId === rootSegment.id) {
+      const circInPort = getPort(feederPlaced.instance, 'unique_b_in');
+      const circApproach: GridCoord = {
+        gx: circInPort.gx - CAPYTORIO_DIR_DX[circInPort.dir],
+        gz: circInPort.gz - CAPYTORIO_DIR_DZ[circInPort.dir],
+      };
+      const localApp = worldToSpineLocal(rootSegment, circApproach.gx, circApproach.gz);
+      const ep: CorridorEndpoint = {
+        coord: circApproach,
+        side: feederPlaced.side,
+        s: localApp.s,
+        t: localApp.t,
+        dir: circInPort.dir,
+        targetTileOccupied: false,
+      };
+      const cStr = makeCorridorStream(
+        'stream_circuit_to_ins',
+        'electronic_circuit',
+        circuitPlaced,
+        'out_0',
+        ep
+      );
+      if (cStr) greenStreams.push(cStr);
+    }
+
+    // Guard 2 inline approach tiles (`step = 1..2` along `-dir`) for `greenInputMerge` entryA/entryB
+    // while `greenToLabs` and `circStream` route: dual-row `out_0` (`lz=5`) sits 1 tile from `in_0`
+    // (`lz=4`), and `routeBeltWithTunnels` needs BOTH `exit` (step=2) and `after` (step=1) clear to
+    // hop under `greenToLabs` into `entryB`!
+    const greenMergeApproachGuard: GridCoord[] = [];
+    for (const ep of [greenInputMerge.entryA, greenInputMerge.entryB]) {
+      for (let step = 1; step <= 2; step++) {
+        const appCoord: GridCoord = {
+          gx: ep.coord.gx - CAPYTORIO_DIR_DX[ep.dir] * step,
+          gz: ep.coord.gz - CAPYTORIO_DIR_DZ[ep.dir] * step,
+        };
+        const appKey = tileKey(appCoord.gx, appCoord.gz);
+        if (!reserved.has(appKey)) {
+          reserved.add(appKey);
+          greenMergeApproachGuard.push(appCoord);
+        }
+      }
+    }
+
+    const preRoutedFeederIronActions: ScienceTutorialAction[] = [];
+    const preRoutedFeederGearActions: ScienceTutorialAction[] = [];
+    let preRoutedFeederInputs = false;
+
+    if (greenStreams.length > 0 || greenPlaced) {
+      // 1. Route Green -> Labs FIRST (corridor track `t = 14`, with immediate verified fallback if
+      // `redInputMerge` or terrain interrupts `t = 14`) BEFORE `circStream`/`feederStreams` touch `out_0`!
+      releasePortCorridor(reserved, gOutGuardNeck);
+      if (greenLabStream) {
+        const gLabRes = routeSlimCorridorStreams(
+          engine,
+          rootSegment,
+          [greenLabStream],
+          [],
+          reserved,
+          {
+            allowedTracks: rootSegment.corridorWidth >= 14 ? [14, 13] : undefined,
+            fluidChaseBlocked,
+            virtualDryTiles,
+          }
+        );
+        const gLabDrags = gLabRes.dragsByStreamId.get('stream_green_to_labs');
+        if (gLabDrags && gLabDrags.length > 0) {
+          greenToLabsActions = gLabDrags;
+          for (let t = 0; t < gLabRes.tracks.length; t++) {
+            usedCorridorTrackCols.add(gLabRes.tracks[t].trackT);
+          }
+          corridorReusedTracks += gLabRes.reusedTrackCount;
+        }
+      }
+      if (greenToLabsActions.length === 0) {
+        const greenToLabs = routeBayOutputToTarget(
+          greenPlaced,
+          'out_0',
+          labRedGreenMerge.entryB.coord,
+          labRedGreenMerge.entryB.dir,
+          'Green Science -> Labs Half-Belt (Lane 1)',
+          'Return Green Science straight up the corridor onto Lane 1 of the Labs combined belt.'
+        );
+        if (!greenToLabs.ok) {
+          releasePortCorridor(reserved, greenMergeApproachGuard);
+          return { ok: false, plan: null, blockedReason: 'Could not route Green Science to Labs.' };
+        }
+        if (greenToLabs.action) greenToLabsActions = [greenToLabs.action];
+      }
+
+      // 2. Route 3:2 Circuits -> Inserter BEFORE Belt/Inserter -> Green (protecting feeder output necks)
+      // so Belt/Inserter corridor streams never pinch off `unique_b_in`!
+      const circStream = greenStreams.find((s) => s.id === 'stream_circuit_to_ins');
+      const feederStreams = greenStreams.filter(
+        (s) => s.id === 'stream_belt_to_green' || s.id === 'stream_ins_to_green'
+      );
+      if (circStream && feederPlaced) {
+        const fOutAGuard = reservePortCorridor(reserved, getPort(feederPlaced.instance, 'out_a'), 2);
+        const fOutBGuard = reservePortCorridor(reserved, getPort(feederPlaced.instance, 'out_b'), 2);
+        const circRes = routeSlimCorridorStreams(
+          engine,
+          rootSegment,
+          [circStream],
+          [],
+          reserved,
+          {
+            allowedTracks: rootSegment.corridorWidth >= 14 ? [7, 8, 4, 3, 13, 14] : undefined,
+            fluidChaseBlocked,
+            virtualDryTiles,
+          }
+        );
+        const cDrags = circRes.dragsByStreamId.get('stream_circuit_to_ins');
+        if (cDrags && cDrags.length > 0) {
+          circuitToFeederActions = cDrags;
+          for (let t = 0; t < circRes.tracks.length; t++) {
+            usedCorridorTrackCols.add(circRes.tracks[t].trackT);
+          }
+          corridorReusedTracks += circRes.reusedTrackCount;
+        }
+        releasePortCorridor(reserved, fOutAGuard);
+        releasePortCorridor(reserved, fOutBGuard);
+      }
+
+      // 2b. When `feederPlaced` sits on Side A (across the 4-tile t=9..12 Fluid Chase from the Main Bus),
+      // route its perpendicular `shared_in_0` (Iron) and `shared_in_1` (Gears) taps BEFORE longitudinal
+      // `beltToGreen`/`insToGreen` occupy `t = 13..14` so both taps hop cleanly `t=8 -> t=13 -> t=14 -> t=15`
+      // and `insToGreen` trivially tunnels under them with zero surface belts inside `t = 9..12`!
+      if (feederPlaced && feederPlaced.side === 'A' && rootSegment.corridorWidth >= 14) {
+        const fInst = feederPlaced.instance;
+        const fOutAGuard2 = reservePortCorridor(reserved, getPort(fInst, 'out_a'), 2);
+        const fOutBGuard2 = reservePortCorridor(reserved, getPort(fInst, 'out_b'), 2);
+        const fCircGuard2 =
+          circuitToFeederActions.length === 0
+            ? reservePortCorridor(reserved, getPort(fInst, 'unique_b_in'), 2)
+            : [];
+        const tryIronRes = tapPlateFromMainBusOrFallback(
+          'iron_plate',
+          'Iron plate',
+          getPort(fInst, 'shared_in_0'),
+          'Main Bus Iron -> Belt & Inserter Bay',
+          feederPlaced.segmentId
+        );
+        if (tryIronRes.ok) {
+          preRoutedFeederIronActions.push(...tryIronRes.actions);
+          if (!gearPlaced) {
+            const tryGearRes = tapBeltWithFluidChaseGuard(
+              'iron_gear_wheel',
+              'Iron gear wheel',
+              getPort(fInst, 'shared_in_1'),
+              reserved,
+              powerNodes,
+              tappedSources,
+              poleBudget,
+              gearRes?.adoptedBay?.beltTapTiles
+            );
+            if (tryGearRes.ok) {
+              preRoutedFeederGearActions.push(...tryGearRes.actions);
+              preRoutedFeederInputs = true;
+            }
+          } else if (!redPlaced) {
+            const fGearPort = getPort(fInst, 'shared_in_1');
+            const gToF = routeBayOutputToTarget(
+              gearPlaced,
+              'out_0',
+              { gx: fGearPort.gx, gz: fGearPort.gz },
+              fGearPort.dir,
+              'Shared Gears -> Belt & Inserter Bay',
+              'Deliver Iron Gears cleanly along the corridor into the paired Belt & Inserter bay.'
+            );
+            if (gToF.ok) {
+              if (gToF.action) preRoutedFeederGearActions.push(gToF.action);
+              preRoutedFeederInputs = true;
+            }
+          } else {
+            preRoutedFeederInputs = true;
+          }
+        }
+        releasePortCorridor(reserved, fOutAGuard2);
+        releasePortCorridor(reserved, fOutBGuard2);
+        releasePortCorridor(reserved, fCircGuard2);
+      }
+
+      releasePortCorridor(reserved, greenMergeApproachGuard);
+
+      if (feederStreams.length > 0) {
+        const fCircGuard =
+          circuitPlaced && feederPlaced && circuitToFeederActions.length === 0
+            ? reservePortCorridor(reserved, getPort(feederPlaced.instance, 'unique_b_in'), 2)
+            : [];
+        const cOutGuard =
+          circuitPlaced && feederPlaced && circuitToFeederActions.length === 0
+            ? reservePortCorridor(reserved, getPort(circuitPlaced.instance, 'out_0'), 2)
+            : [];
+        const beltStream = feederStreams.find((s) => s.id === 'stream_belt_to_green') ?? null;
+        const insStream = feederStreams.find((s) => s.id === 'stream_ins_to_green') ?? null;
+        if (beltStream) {
+          const guardedBCoords: GridCoord[] = [];
+          for (let step = 1; step <= 2; step++) {
+            const c: GridCoord = {
+              gx: greenInputMerge.entryB.coord.gx - CAPYTORIO_DIR_DX[greenInputMerge.entryB.dir] * step,
+              gz: greenInputMerge.entryB.coord.gz - CAPYTORIO_DIR_DZ[greenInputMerge.entryB.dir] * step,
+            };
+            const ck = tileKey(c.gx, c.gz);
+            if (!reserved.has(ck)) {
+              reserved.add(ck);
+              guardedBCoords.push(c);
+            }
+          }
+          const bRes = routeSlimCorridorStreams(
+            engine,
+            rootSegment,
+            [beltStream],
+            [],
+            reserved,
+            { fluidChaseBlocked, virtualDryTiles }
+          );
+          releasePortCorridor(reserved, guardedBCoords);
+          const bDrags = bRes.dragsByStreamId.get('stream_belt_to_green');
+          if (bDrags && bDrags.length > 0) beltToGreenActions = bDrags;
+          for (let t = 0; t < bRes.tracks.length; t++) {
+            usedCorridorTrackCols.add(bRes.tracks[t].trackT);
+          }
+          corridorReusedTracks += bRes.reusedTrackCount;
+        }
+        if (insStream) {
+          const iRes = routeSlimCorridorStreams(
+            engine,
+            rootSegment,
+            [insStream],
+            [],
+            reserved,
+            { fluidChaseBlocked, virtualDryTiles }
+          );
+          const iDrags = iRes.dragsByStreamId.get('stream_ins_to_green');
+          if (iDrags && iDrags.length > 0) insToGreenActions = iDrags;
+          for (let t = 0; t < iRes.tracks.length; t++) {
+            usedCorridorTrackCols.add(iRes.tracks[t].trackT);
+          }
+          corridorReusedTracks += iRes.reusedTrackCount;
+        }
+        releasePortCorridor(reserved, fCircGuard);
+        releasePortCorridor(reserved, cOutGuard);
+      }
+    }
+
+    // Release `gOutGuardNeck` right before fallback routing (which manages its own per-port neck guards)
+    if (greenToLabsActions.length === 0) {
+      releasePortCorridor(reserved, gOutGuardNeck);
+    }
+
+    // Fallback A* verification for any stream that could not fit on a straight corridor track
+    const needFallbackBelt = Boolean(feederPlaced && beltToGreenActions.length === 0);
+    const needFallbackIns = Boolean(feederPlaced && insToGreenActions.length === 0);
+    const needFallbackCirc = Boolean(circuitPlaced && feederPlaced && circuitToFeederActions.length === 0);
+    const needFallbackLabs = greenToLabsActions.length === 0;
+
+    if (needFallbackBelt || needFallbackIns || needFallbackCirc || needFallbackLabs) {
+      const tryRouteGreenFallback = (
+        circuitsFirst: boolean
+      ): {
+        ok: boolean;
+        blockedReason: string | null;
+        beltAct: PlannedBeltDrag | null;
+        insAct: PlannedBeltDrag | null;
+        circAct: PlannedBeltDrag | null;
+        labsAct: PlannedBeltDrag | null;
+        nextReserved: Set<string>;
+      } => {
+        const tryRes = new Set(reserved);
+        const routeLocal = (
+          prod: PlacedSpineBay,
+          outPortId: string,
+          goalTile: GridCoord,
+          goalDir: CapytorioDirection,
+          label: string,
+          thought: string
+        ): { ok: boolean; action: PlannedBeltDrag | null } => {
+          const outPort = getPort(prod.instance, outPortId);
+          const startTile: GridCoord = {
+            gx: outPort.gx + CAPYTORIO_DIR_DX[outPort.dir],
+            gz: outPort.gz + CAPYTORIO_DIR_DZ[outPort.dir],
+          };
+          return routeVerifiedBelt(
+            engine,
+            startTile,
+            goalTile,
+            goalDir,
+            tryRes,
+            corridorAvoidTiles,
+            label,
+            thought,
+            fluidChaseBlocked
+          );
+        };
+
+        const fCircPort = needFallbackCirc && feederPlaced ? getPort(feederPlaced.instance, 'unique_b_in') : null;
+        const cOutPort = needFallbackCirc && circuitPlaced ? getPort(circuitPlaced.instance, 'out_0') : null;
+        const fOutAPort = needFallbackBelt && feederPlaced ? getPort(feederPlaced.instance, 'out_a') : null;
+        const fOutBPort = needFallbackIns && feederPlaced ? getPort(feederPlaced.instance, 'out_b') : null;
+        const gOutPort = needFallbackLabs ? getPort(greenPlaced.instance, 'out_0') : null;
+
+        const fCircNeck = fCircPort ? reservePortCorridor(tryRes, fCircPort, 2) : [];
+        const cOutNeck = cOutPort ? reservePortCorridor(tryRes, cOutPort, 2) : [];
+        const fOutANeck = fOutAPort ? reservePortCorridor(tryRes, fOutAPort, 2) : [];
+        const fOutBNeck = fOutBPort ? reservePortCorridor(tryRes, fOutBPort, 2) : [];
+        const gOutNeck = gOutPort ? reservePortCorridor(tryRes, gOutPort, 2) : [];
+
+        let bAct: PlannedBeltDrag | null = null;
+        let iAct: PlannedBeltDrag | null = null;
+        let cAct: PlannedBeltDrag | null = null;
+
+        const doFeeder = (): string | null => {
+          if (!feederPlaced) return null;
+          if (needFallbackBelt) {
+            releasePortCorridor(tryRes, fOutANeck);
+            const guardedBCoords: GridCoord[] = [];
+            if (needFallbackIns) {
+              for (let step = 1; step <= 2; step++) {
+                const c: GridCoord = {
+                  gx: greenInputMerge.entryB.coord.gx - CAPYTORIO_DIR_DX[greenInputMerge.entryB.dir] * step,
+                  gz: greenInputMerge.entryB.coord.gz - CAPYTORIO_DIR_DZ[greenInputMerge.entryB.dir] * step,
+                };
+                const ck = tileKey(c.gx, c.gz);
+                if (!tryRes.has(ck)) {
+                  tryRes.add(ck);
+                  guardedBCoords.push(c);
+                }
+              }
+            }
+            const beltToGreen = routeLocal(
+              feederPlaced,
+              'out_a',
+              greenInputMerge.entryA.coord,
+              greenInputMerge.entryA.dir,
+              'Transport Belts -> Green Science Half-Belt (Lane 0)',
+              'Route Transport Belts right up the corridor onto Lane 0 of Green Science.'
+            );
+            releasePortCorridor(tryRes, guardedBCoords);
+            if (!beltToGreen.ok) return 'Could not route Belts to Green Science bay.';
+            bAct = beltToGreen.action;
+          }
+          if (needFallbackIns) {
+            releasePortCorridor(tryRes, fOutBNeck);
+            const insToGreen = routeLocal(
+              feederPlaced,
+              'out_b',
+              greenInputMerge.entryB.coord,
+              greenInputMerge.entryB.dir,
+              'Inserters -> Green Science Half-Belt (Lane 1)',
+              'Route Inserters right up the corridor onto Lane 1 of Green Science.'
+            );
+            if (!insToGreen.ok) return 'Could not route Inserters to Green Science bay.';
+            iAct = insToGreen.action;
+          }
+          return null;
+        };
+
+        const doCircuits = (): string | null => {
+          if (!needFallbackCirc || !circuitPlaced || !feederPlaced || !fCircPort) return null;
+          releasePortCorridor(tryRes, cOutNeck);
+          releasePortCorridor(tryRes, fCircNeck);
+          const cToF = routeLocal(
+            circuitPlaced,
+            'out_0',
+            { gx: fCircPort.gx, gz: fCircPort.gz },
+            fCircPort.dir,
+            '3:2 Circuits -> Inserter Row',
+            'Short corridor return feeding Electronic Circuits right up into the Inserter row.'
+          );
+          if (!cToF.ok) return 'Could not route Electronic Circuits to Inserter bay.';
+          cAct = cToF.action;
+          return null;
+        };
+
+        const err1 = circuitsFirst ? doCircuits() : doFeeder();
+        if (err1) {
+          return { ok: false, blockedReason: err1, beltAct: null, insAct: null, circAct: null, labsAct: null, nextReserved: tryRes };
+        }
+        const err2 = circuitsFirst ? doFeeder() : doCircuits();
+        if (err2) {
+          return { ok: false, blockedReason: err2, beltAct: null, insAct: null, circAct: null, labsAct: null, nextReserved: tryRes };
+        }
+
+        let labsAct: PlannedBeltDrag | null = null;
+        if (needFallbackLabs) {
+          releasePortCorridor(tryRes, gOutNeck);
+          const greenToLabs = routeLocal(
+            greenPlaced,
+            'out_0',
+            labRedGreenMerge.entryB.coord,
+            labRedGreenMerge.entryB.dir,
+            'Green Science -> Labs Half-Belt (Lane 1)',
+            'Return Green Science straight up the slim corridor onto Lane 1 of the Labs combined belt.'
+          );
+          if (!greenToLabs.ok) {
+            return {
+              ok: false,
+              blockedReason: 'Could not route Green Science to Labs.',
+              beltAct: null,
+              insAct: null,
+              circAct: null,
+              labsAct: null,
+              nextReserved: tryRes,
+            };
+          }
+          labsAct = greenToLabs.action;
+        }
         return {
-          ok: false,
-          blockedReason: 'Could not route Green Science to Labs.',
-          beltAct: null,
-          insAct: null,
-          circAct: null,
-          labsAct: null,
+          ok: true,
+          blockedReason: null,
+          beltAct: bAct,
+          insAct: iAct,
+          circAct: cAct,
+          labsAct,
           nextReserved: tryRes,
         };
+      };
+
+      const fbAttempt = tryRouteGreenFallback(false);
+      const chosenFb = fbAttempt.ok ? fbAttempt : tryRouteGreenFallback(true);
+      if (!chosenFb.ok) {
+        return {
+          ok: false,
+          plan: null,
+          blockedReason: chosenFb.blockedReason ?? 'Could not route Green Science intra-wing belts.',
+        };
       }
-      return {
-        ok: true,
-        blockedReason: null,
-        beltAct: bAct,
-        insAct: iAct,
-        circAct: cAct,
-        labsAct: greenToLabs.action,
-        nextReserved: tryRes,
-      };
-    };
-
-    const intraAttempt = tryRouteGreenIntraWing(false);
-    const chosenIntra = intraAttempt.ok ? intraAttempt : tryRouteGreenIntraWing(true);
-    if (!chosenIntra.ok) {
-      return {
-        ok: false,
-        plan: null,
-        blockedReason: chosenIntra.blockedReason ?? 'Could not route Green Science intra-wing belts.',
-      };
+      reserved.clear();
+      for (const k of chosenFb.nextReserved) reserved.add(k);
+      if (chosenFb.beltAct) beltToGreenActions = [chosenFb.beltAct];
+      if (chosenFb.insAct) insToGreenActions = [chosenFb.insAct];
+      if (chosenFb.circAct) circuitToFeederActions = [chosenFb.circAct];
+      if (chosenFb.labsAct) greenToLabsActions = [chosenFb.labsAct];
     }
-    reserved.clear();
-    for (const k of chosenIntra.nextReserved) reserved.add(k);
-    beltToGreenAction = chosenIntra.beltAct;
-    insToGreenAction = chosenIntra.insAct;
-    circuitToFeederAction = chosenIntra.circAct;
-    greenToLabsAction = chosenIntra.labsAct;
 
+    // Now tap Main Bus Copper/Iron into 3:2 Circuits and Paired Belt/Inserter!
+    const circuitBuildActions: ScienceTutorialAction[] = [];
     if (circuitPlaced) {
       const cInst = circuitPlaced.instance;
       const cPow = getPort(cInst, 'power_in');
@@ -1370,32 +1998,24 @@ export function planSpineStage1ScienceForEngine(
 
       const cCopperPort = getPort(cInst, 'prod_in_0');
       const cIronPort = getPort(cInst, 'cons_in_0');
-      const cCopperTap = buildPlateSplitterTapAndBeltActions(
-        engine,
+      const cCopperTap = tapPlateFromMainBusOrFallback(
         'copper_plate',
         'Copper plate',
         cCopperPort,
-        reserved,
-        powerNodes,
-        tappedSources,
-        zoneMap.runwayLogisticsAvoid,
-        poleBudget
+        'Main Bus Copper -> 3:2 Circuit Bay',
+        circuitPlaced.segmentId
       );
-      const cIronTap = buildPlateSplitterTapAndBeltActions(
-        engine,
+      const cIronTap = tapPlateFromMainBusOrFallback(
         'iron_plate',
         'Iron plate',
         cIronPort,
-        reserved,
-        powerNodes,
-        tappedSources,
-        zoneMap.runwayLogisticsAvoid,
-        poleBudget
+        'Main Bus Iron -> 3:2 Circuit Bay',
+        circuitPlaced.segmentId
       );
       if (!cCopperTap.ok || !cIronTap.ok) {
         return { ok: false, plan: null, blockedReason: 'Could not route Copper/Iron to 3:2 Circuit bay.' };
       }
-      greenPhaseActions.push(
+      circuitBuildActions.push(
         ...stampBeltMachinesFirstThenBuildings(cInst),
         ...cPowBridge,
         ...cCopperTap.actions,
@@ -1403,6 +2023,7 @@ export function planSpineStage1ScienceForEngine(
       );
     }
 
+    const feederBuildActions: ScienceTutorialAction[] = [];
     if (feederPlaced) {
       const fInst = feederPlaced.instance;
       const fPow = getPort(fInst, 'power_in');
@@ -1417,33 +2038,35 @@ export function planSpineStage1ScienceForEngine(
       appendStampPowerNodes(powerNodes, fInst);
 
       const fIronPort = getPort(fInst, 'shared_in_0');
-      const fIronTap = buildPlateSplitterTapAndBeltActions(
-        engine,
-        'iron_plate',
-        'Iron plate',
-        fIronPort,
-        reserved,
-        powerNodes,
-        tappedSources,
-        zoneMap.runwayLogisticsAvoid,
-        poleBudget
-      );
-      if (!fIronTap.ok) {
-        return { ok: false, plan: null, blockedReason: 'Could not route Iron plates to Belt & Inserter bay.' };
+      const fIronActions: ScienceTutorialAction[] = [];
+      if (preRoutedFeederIronActions.length > 0) {
+        fIronActions.push(...preRoutedFeederIronActions);
+      } else {
+        const fIronTap = tapPlateFromMainBusOrFallback(
+          'iron_plate',
+          'Iron plate',
+          fIronPort,
+          'Main Bus Iron -> Belt & Inserter Bay',
+          feederPlaced.segmentId
+        );
+        if (!fIronTap.ok) {
+          return { ok: false, plan: null, blockedReason: 'Could not route Iron plates to Belt & Inserter bay.' };
+        }
+        fIronActions.push(...fIronTap.actions);
       }
 
       const adoptedGearTapActions: ScienceTutorialAction[] = [];
-      if (!gearPlaced) {
+      if (preRoutedFeederInputs) {
+        adoptedGearTapActions.push(...preRoutedFeederGearActions);
+      } else if (!gearPlaced) {
         const fGearPort = getPort(fInst, 'shared_in_1');
-        const fGearTap = buildPlateSplitterTapAndBeltActions(
-          engine,
+        const fGearTap = tapBeltWithFluidChaseGuard(
           'iron_gear_wheel',
           'Iron gear wheel',
           fGearPort,
           reserved,
           powerNodes,
           tappedSources,
-          zoneMap.runwayLogisticsAvoid,
           poleBudget,
           gearRes?.adoptedBay?.beltTapTiles
         );
@@ -1455,6 +2078,21 @@ export function planSpineStage1ScienceForEngine(
           };
         }
         adoptedGearTapActions.push(...fGearTap.actions);
+      } else if (!redPlaced) {
+        // Green-only scope with newly built Gear bay feeding Belt/Inserter directly (routed AFTER intra-wing streams!)
+        const feederGearPort = getPort(fInst, 'shared_in_1');
+        const gearToFeeder = routeBayOutputToTarget(
+          gearPlaced,
+          'out_0',
+          { gx: feederGearPort.gx, gz: feederGearPort.gz },
+          feederGearPort.dir,
+          'Shared Gears -> Belt & Inserter Bay',
+          'Deliver Iron Gears cleanly along the corridor into the paired Belt & Inserter bay.'
+        );
+        if (!gearToFeeder.ok) {
+          return { ok: false, plan: null, blockedReason: 'Could not route Gears to Belt & Inserter bay.' };
+        }
+        if (gearToFeeder.action) adoptedGearTapActions.push(gearToFeeder.action);
       }
 
       const adoptedCircuitTapActions: ScienceTutorialAction[] = [];
@@ -1465,15 +2103,13 @@ export function planSpineStage1ScienceForEngine(
           );
         }
         const fCircPort = getPort(fInst, 'unique_b_in');
-        const fCircTap = buildPlateSplitterTapAndBeltActions(
-          engine,
+        const fCircTap = tapBeltWithFluidChaseGuard(
           'electronic_circuit',
           'Electronic circuit',
           fCircPort,
           reserved,
           powerNodes,
           tappedSources,
-          zoneMap.runwayLogisticsAvoid,
           poleBudget,
           circuitRes?.adoptedBay?.beltTapTiles
         );
@@ -1487,18 +2123,23 @@ export function planSpineStage1ScienceForEngine(
         adoptedCircuitTapActions.push(...fCircTap.actions);
       }
 
-      if (circuitToFeederAction) {
-        greenPhaseActions.push(circuitToFeederAction);
-      }
-
-      greenPhaseActions.push(
+      feederBuildActions.push(
         ...stampBeltMachinesFirstThenBuildings(fInst),
         ...fPowBridge,
-        ...fIronTap.actions,
+        ...fIronActions,
         ...adoptedGearTapActions,
-        ...adoptedCircuitTapActions,
-        ...(beltToGreenAction ? [beltToGreenAction] : []),
-        ...(insToGreenAction ? [insToGreenAction] : [])
+        ...adoptedCircuitTapActions
+      );
+    }
+
+    greenPhaseActions.push(...circuitBuildActions);
+
+    if (feederPlaced) {
+      greenPhaseActions.push(
+        ...circuitToFeederActions,
+        ...feederBuildActions,
+        ...beltToGreenActions,
+        ...insToGreenActions
       );
     } else {
       // Both Transport Belt and Inserter bays were adopted/expanded on the live factory!
@@ -1528,27 +2169,23 @@ export function planSpineStage1ScienceForEngine(
         dir: greenInputMerge.entryB.dir,
         resourceTag: 'inserter',
       };
-      const liveBeltTap = buildPlateSplitterTapAndBeltActions(
-        engine,
+      const liveBeltTap = tapBeltWithFluidChaseGuard(
         'transport_belt',
         'Transport belt',
         beltDestPort,
         reserved,
         powerNodes,
         tappedSources,
-        zoneMap.runwayLogisticsAvoid,
         poleBudget,
         beltRes?.adoptedBay?.beltTapTiles
       );
-      const liveInsTap = buildPlateSplitterTapAndBeltActions(
-        engine,
+      const liveInsTap = tapBeltWithFluidChaseGuard(
         'inserter',
         'Inserter',
         insDestPort,
         reserved,
         powerNodes,
         tappedSources,
-        zoneMap.runwayLogisticsAvoid,
         poleBudget,
         inserterRes?.adoptedBay?.beltTapTiles
       );
@@ -1577,7 +2214,7 @@ export function planSpineStage1ScienceForEngine(
     greenPhaseActions.push(
       ...stampBeltMachinesFirstThenBuildings(gInst),
       ...gPowBridge,
-      ...(greenToLabsAction ? [greenToLabsAction] : [])
+      ...greenToLabsActions
     );
 
     const requiredPacks: CapytorioItemId[] =
@@ -1595,14 +2232,14 @@ export function planSpineStage1ScienceForEngine(
       requiredPacks,
       labAnchors: labCoords,
       thought:
-        'Your dual-sided corridor spine is live—all rows stay flush-aligned, short-belted, clear of ore patches, and infinitely expandable outward!',
+        'Your 16-tile Foundry-ready corridor spine is live—Iron & Copper feed the Main Bus once, Fluid Chase lanes stay clear, and both outer sides remain 100% open to expand!',
     });
 
     phases.push({
       id: 'science_green_wing',
       title: 'Automate 3:2 Circuits, Belt/Inserter & Green Science',
       summary:
-        'Build flush-aligned 3:2 Circuits, paired Belt/Inserter, and 12 Green Science assemblers along the corridor merging onto Lane 1 of the Labs belt.',
+        'Extend the Main Bus, build flush-aligned 3:2 Circuits, paired Belt/Inserter, and 12 Green Science assemblers along the corridor merging onto Lane 1 of the Labs belt.',
       actions: greenPhaseActions,
     });
   } else if (scope === 'red_only') {
@@ -1615,6 +2252,8 @@ export function planSpineStage1ScienceForEngine(
       thought: 'Red Science is flowing cleanly into your 8-pack-ready Lab array!',
     });
   }
+
+  corridorPeakTracks = usedCorridorTrackCols.size;
 
   return {
     ok: true,
@@ -1630,7 +2269,7 @@ export function planSpineStage1ScienceForEngine(
     },
     blockedReason: null,
     spinePlan,
-    corridorPeakTracks: corridorRes.peakTracksUsed,
-    corridorReusedTracks: corridorRes.reusedTrackCount,
+    corridorPeakTracks,
+    corridorReusedTracks,
   };
 }

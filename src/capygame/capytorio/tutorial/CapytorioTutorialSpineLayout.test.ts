@@ -33,11 +33,17 @@ import {
 } from './CapytorioTutorialBayGenerator';
 import {
   assignCorridorBeltTracks,
+  getMainBusSpillT,
+  planCorridorBusTapOff,
+  planCorridorFluidChasePipe,
   planCorridorHalfBeltMerge,
+  planCorridorMainBusTrunk,
   type CorridorStreamRequest,
 } from './CapytorioTutorialCorridorRouter';
 import {
+  collectProtectedShorelineWaterTiles,
   computeMachineSizeForDir,
+  isSolidOreTile,
   tileKey,
 } from './CapytorioTutorialSpatialCore';
 import {
@@ -45,11 +51,18 @@ import {
   type TutorialStampSpec,
 } from './CapytorioTutorialStampEngine';
 import {
+  DEFAULT_INTRA_SPINE_BAY_GAP,
+  DEFAULT_SPINE_CORRIDOR_WIDTH,
+  SPINE_CORRIDOR_LANES,
   createSpineSegment,
+  getFluidChaseRangeT,
+  getMainBusLaneTForItem,
   inferLiveSpineFromEngine,
   instantiateStampOnSpine,
   isRectClearOfOrePatches,
   planDualSidedSpineLayout,
+  reserveCorridorFluidChase,
+  resolveOrSelectRootSpineSegment,
   selectOptimalSpineAnchorAndDirection,
   spineLocalToWorld,
 } from './CapytorioTutorialSpinePlanner';
@@ -745,3 +758,321 @@ test('TutorialCatalog splits Starter, Coal Power, Red, Green, Military & Blue Sc
     );
   }
 });
+
+test('16-tile Foundry/EM-ready corridor: 2+2 Main Bus splitters, zero-surface-belt Fluid Chase hops & staggered back-to-back underground chase pipes', () => {
+  try {
+    assert.equal(DEFAULT_SPINE_CORRIDOR_WIDTH, 16, 'Default spine corridor must be 16 tiles wide');
+    assert.equal(DEFAULT_INTRA_SPINE_BAY_GAP, 5, 'Intra-spine bay pitch must leave 5 tiles for Foundries & EM Plants');
+
+    const engine = createEngineForSeed(424242);
+    const zoneMap = detectLiveFactoryZones(engine);
+    const cand = selectOptimalSpineAnchorAndDirection(
+      engine,
+      zoneMap,
+      zoneMap.hardReservedRunways,
+      { searchCenter: { gx: 0, gz: 0 }, corridorWidth: 16, probeLengthS: 44, probeSideDepthT: 18 }
+    );
+    assert.ok(cand, 'Must find a clean 16-tile spine anchor on seed 424242');
+    const seg = cand.segment;
+    assert.equal(seg.corridorWidth, 16);
+
+    // Verify canonical 2+2 bus lanes & dedicated non-colliding spill gaps; Coal & Plastic NEVER on Main Bus!
+    assert.equal(getMainBusLaneTForItem(seg, 'iron_plate'), SPINE_CORRIDOR_LANES.MAIN_BUS_IRON_T);
+    assert.equal(getMainBusLaneTForItem(seg, 'copper_plate'), SPINE_CORRIDOR_LANES.MAIN_BUS_COPPER_T);
+    assert.equal(getMainBusLaneTForItem(seg, 'steel_plate'), SPINE_CORRIDOR_LANES.MAIN_BUS_STEEL_T);
+    assert.equal(getMainBusLaneTForItem(seg, 'electronic_circuit'), SPINE_CORRIDOR_LANES.MAIN_BUS_CIRCUIT_T);
+    assert.equal(getMainBusLaneTForItem(seg, 'coal'), null, 'Coal must NEVER receive a Main Bus lane');
+    assert.equal(getMainBusLaneTForItem(seg, 'plastic_bar'), null, 'Plastic must NEVER receive a Main Bus lane');
+
+    assert.equal(getMainBusSpillT(seg, 'iron_plate'), 0);
+    assert.equal(getMainBusSpillT(seg, 'copper_plate'), 3);
+    assert.equal(getMainBusSpillT(seg, 'steel_plate'), 4);
+    assert.equal(getMainBusSpillT(seg, 'electronic_circuit'), 7);
+
+    const chaseRange = getFluidChaseRangeT(seg);
+    assert.deepEqual(chaseRange, { startT: 9, endT: 12 }, 'Fluid & Molten Metal Chase must reserve t=9..12');
+
+    const reserved = new Set<string>();
+    const fluidChaseBlocked = new Set<string>();
+    reserveCorridorFluidChase(seg, 0, 36, fluidChaseBlocked);
+
+    const ironTrunk = planCorridorMainBusTrunk(engine, seg, 'iron_plate', 0, 32, reserved);
+    const copperTrunk = planCorridorMainBusTrunk(engine, seg, 'copper_plate', 0, 32, reserved);
+    assert.equal(ironTrunk.ok, true, 'Iron Main Bus trunk must plan cleanly along t=1');
+    assert.equal(copperTrunk.ok, true, 'Copper Main Bus trunk must plan cleanly along t=2');
+
+    // Tap Copper (t=2 -> spill t=3) across the 4-tile Fluid Chase (t=9..12) to Side A (t=16)
+    const sideAPortWorld = spineLocalToWorld(seg, 16, 16);
+    const usedSplitters = new Set<string>();
+    const tapSideA = planCorridorBusTapOff(
+      engine,
+      seg,
+      'copper_plate',
+      0,
+      32,
+      { gx: sideAPortWorld.gx, gz: sideAPortWorld.gz, dir: seg.sideADir },
+      reserved,
+      fluidChaseBlocked,
+      fluidChaseBlocked,
+      usedSplitters,
+      'Test Copper -> Side A'
+    );
+    assert.equal(tapSideA.ok, true, 'Copper tap across 4-tile Fluid Chase to Side A must succeed');
+    assert.equal(tapSideA.spillT, 3, 'Copper splitter must spill into dedicated gap t=3');
+    for (const act of tapSideA.actions) {
+      if (act.kind === 'drag_belt_line') {
+        for (const p of act.path) {
+          assert.equal(
+            fluidChaseBlocked.has(tileKey(p.gx, p.gz)),
+            false,
+            `Tap to Side A placed a surface belt inside reserved t=9..12 Fluid Chase at (${p.gx},${p.gz})`
+          );
+          assert.equal(isSolidOreTile(p.gx, p.gz), false, 'Tap belt must never touch solid ore');
+        }
+      }
+    }
+
+    // Tap Copper (t=2 -> spill t=3) across Iron Bus (t=1) directly into Side B (t=-1) via direct goal tunnel exit!
+    const sideBPortWorld = spineLocalToWorld(seg, 24, -1);
+    reserved.add(tileKey(sideBPortWorld.gx, sideBPortWorld.gz));
+    const tapSideB = planCorridorBusTapOff(
+      engine,
+      seg,
+      'copper_plate',
+      0,
+      32,
+      { gx: sideBPortWorld.gx, gz: sideBPortWorld.gz, dir: seg.sideBDir },
+      reserved,
+      fluidChaseBlocked,
+      fluidChaseBlocked,
+      usedSplitters,
+      'Test Copper -> Side B'
+    );
+    assert.equal(tapSideB.ok, true, 'Copper tap across Iron Bus into Side B bay must succeed');
+
+    // Plan Molten Iron (t=9) and Molten Copper (t=10) inside the Fluid Chase with staggered surface tees
+    const moltenFe = planCorridorFluidChasePipe(engine, seg, 'molten_iron', 0, 32, [10, 22], reserved);
+    const moltenCu = planCorridorFluidChasePipe(engine, seg, 'molten_copper', 0, 32, [14, 26], reserved);
+    assert.equal(moltenFe.ok, true, 'Molten Iron chase pipe must plan cleanly along t=9');
+    assert.equal(moltenCu.ok, true, 'Molten Copper chase pipe must plan cleanly along t=10');
+    assert.equal(moltenFe.laneT, 9);
+    assert.equal(moltenCu.laneT, 10);
+    assert.ok(
+      (moltenFe.pipeDrag?.tunnels?.length ?? 0) >= 2 && (moltenCu.pipeDrag?.tunnels?.length ?? 0) >= 2,
+      'Long straight Fluid Chase runs must pack back-to-back pipe_to_ground spans'
+    );
+    for (const drag of [moltenFe.pipeDrag!, moltenCu.pipeDrag!]) {
+      for (const p of drag.path) {
+        assert.equal(isSolidOreTile(p.gx, p.gz), false, 'Fluid Chase pipe must never touch solid ore');
+      }
+    }
+  } finally {
+    resetActiveCapytorioMapGenToDefault();
+  }
+});
+
+test('inferLiveSpineFromEngine reconstructs corridorWidth=16, nextSA, nextSB, and activeBusLanes while ignoring Starter Mall cells and distant foreign belts', () => {
+  try {
+    const engine = createEngineForSeed(424242);
+    engine.freeBuildMode = true;
+    const zoneMap = detectLiveFactoryZones(engine);
+    const cand = selectOptimalSpineAnchorAndDirection(
+      engine,
+      zoneMap,
+      zoneMap.hardReservedRunways,
+      { searchCenter: { gx: 0, gz: 0 }, corridorWidth: 16, probeLengthS: 44, probeSideDepthT: 18 }
+    );
+    assert.ok(cand, 'Must find 16-tile spine anchor');
+    const seg = cand.segment;
+    const policy: BayGenerationPolicy = {
+      poleTier: 'small_electric_pole',
+      assemblerTier: 'assembling_machine_1',
+      beltTier: 'transport_belt',
+      allowHalfBeltInputs: true,
+    };
+
+    // Place Labs (Side A, s=0), Red Science (Side A, s=16), Shared 4-assembler Gear bay (Side B, s=0)
+    const staged = [
+      { bay: synthesizeLabArrayBay(4, policy), side: 'A' as const, s: 0 },
+      {
+        bay: synthesizeDualRowMirroredBay({
+          recipeId: 'automation_science_pack',
+          outputItemId: 'automation_science_pack',
+          solidInputs: [
+            { itemId: 'copper_plate', ratePerSec: 1 },
+            { itemId: 'iron_gear_wheel', ratePerSec: 1 },
+          ],
+          outputRatePerSec: 1,
+          machineCount: 10,
+          policy,
+        }),
+        side: 'A' as const,
+        s: 16,
+      },
+      {
+        bay: synthesizeDualRowMirroredBay({
+          recipeId: 'iron_gear_wheel',
+          outputItemId: 'iron_gear_wheel',
+          solidInputs: [{ itemId: 'iron_plate', ratePerSec: 8 }],
+          outputRatePerSec: 4,
+          machineCount: 4,
+          policy,
+        }),
+        side: 'B' as const,
+        s: 0,
+      },
+    ];
+    for (const item of staged) {
+      const inst = instantiateStampOnSpine(item.bay.baseStamp, seg, item.side, item.s, 0);
+      for (const m of inst.machines) {
+        const tool = m.toolId ?? CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE[m.machineType];
+        engine.placeMachine(tool, m.gx, m.gz, m.dir, m.recipeId);
+      }
+    }
+
+    // Place live Iron (t=1) and Copper (t=2) Main Bus belts along s=0..26, plus an unrelated foreign-item belt far downstream at s=42
+    for (let s = 0; s <= 26; s++) {
+      const wFe = spineLocalToWorld(seg, s, 1);
+      const wCu = spineLocalToWorld(seg, s, 2);
+      engine.placeMachine('transport_belt', wFe.gx, wFe.gz, seg.spineDir);
+      engine.placeMachine('transport_belt', wCu.gx, wCu.gz, seg.spineDir);
+      const mFe = engine.getMachineAt(wFe.gx, wFe.gz);
+      const mCu = engine.getMachineAt(wCu.gx, wCu.gz);
+      if (mFe && s % 4 === 0) mFe.beltItems.push({ item: 'iron_plate', progress: 0.5, lane: 0 });
+      if (mCu && s % 4 === 0) mCu.beltItems.push({ item: 'copper_plate', progress: 0.5, lane: 0 });
+    }
+    const farForeign = spineLocalToWorld(seg, 42, 1);
+    engine.placeMachine('transport_belt', farForeign.gx, farForeign.gz, seg.spineDir);
+    engine.getMachineAt(farForeign.gx, farForeign.gz)?.beltItems.push({ item: 'coal', progress: 0.5, lane: 0 });
+
+    const inferred = inferLiveSpineFromEngine(engine);
+    assert.ok(inferred.rootSegment, 'Must infer live 16-tile spine');
+    assert.equal(inferred.rootSegment!.corridorWidth, 16, 'Must reconstruct exact 16-tile corridor width');
+    assert.equal(inferred.rootSegment!.spineDir, seg.spineDir, 'Must preserve canonical spineDir');
+    assert.ok(inferred.rootSegment!.nextSA >= 26, `Must reconstruct Side A frontier nextSA, got ${inferred.rootSegment!.nextSA}`);
+    assert.ok(inferred.rootSegment!.nextSB >= 10, `Must reconstruct Side B frontier nextSB, got ${inferred.rootSegment!.nextSB}`);
+
+    const feBus = inferred.activeBusLanes.get('iron_plate');
+    const cuBus = inferred.activeBusLanes.get('copper_plate');
+    assert.ok(feBus && feBus.trackT === 1 && feBus.maxS >= 24, 'Must detect live Iron Main Bus lane despite distant foreign belt');
+    assert.ok(cuBus && cuBus.trackT === 2 && cuBus.maxS >= 24, 'Must detect live Copper Main Bus lane');
+
+    // Compact 4-assembler Gear bay on Side B must still infer outward expandDir === seg.sideBDir despite 28 perpendicular Main Bus belts outside its head!
+    const gearBay = inferred.bays.find((b) => b.recipeId === 'iron_gear_wheel');
+    assert.ok(gearBay, 'Must detect compact 4-assembler Shared Gear bay');
+    assert.equal(
+      gearBay!.expandDir,
+      seg.sideBDir,
+      'Compact 4-assembler Gear bay expandDir must follow interior bay belts outward along sideBDir'
+    );
+  } finally {
+    resetActiveCapytorioMapGenToDefault();
+  }
+});
+
+test('Conditional spine landfill preserves 3-tile offshore pump water aprons while unlocking water-clipped 16-tile corridors', () => {
+  try {
+    const engine = createEngineForSeed(424242);
+    engine.freeBuildMode = true;
+
+    // Place an active offshore_pump on a valid shoreline tile so we can assert strict apron preservation
+    let pumpTile: { gx: number; gz: number } | null = null;
+    outer: for (let r = 8; r <= 70; r += 2) {
+      for (let gx = -r; gx <= r; gx += 2) {
+        for (const gz of [-r, r]) {
+          for (let d = 0 as CapytorioDirection; d < 4; d = (d + 1) as CapytorioDirection) {
+            if (engine.placeMachine('offshore_pump', gx, gz, d).ok) {
+              pumpTile = { gx, gz };
+              break outer;
+            }
+          }
+        }
+      }
+    }
+    assert.ok(pumpTile, 'Must place a reference offshore_pump on shoreline');
+    const protectedWater = collectProtectedShorelineWaterTiles(engine, 3);
+    assert.ok(protectedWater.size >= 3, 'Must protect >= 3-tile water apron around offshore pump');
+
+    // Locate a tight shoreline-clipped search center where dry-only 16-tile spine fails
+    // and conditional landfill unlocks the corridor with landfillTiles.length > 0!
+    const zoneMap = detectLiveFactoryZones(engine);
+    const emptyReserved = new Set<string>();
+    let dryBlockedCenter: { gx: number; gz: number } | null = null;
+    let fillCandidate: ReturnType<typeof selectOptimalSpineAnchorAndDirection> = null;
+    searchShore: for (let gz = pumpTile.gz - 24; gz <= pumpTile.gz + 24; gz += 4) {
+      for (let gx = pumpTile.gx - 24; gx <= pumpTile.gx + 24; gx += 4) {
+        const baseOpts = {
+          searchCenter: { gx, gz },
+          corridorWidth: 16,
+          probeLengthS: 36,
+          probeSideDepthT: 6,
+          searchRadius: 4,
+          oreMinerBufferTiles: 0,
+        };
+        const dryCand = selectOptimalSpineAnchorAndDirection(engine, zoneMap, emptyReserved, baseOpts);
+        if (dryCand) continue;
+        const fillCand = selectOptimalSpineAnchorAndDirection(engine, zoneMap, emptyReserved, {
+          ...baseOpts,
+          landfillOptions: {
+            enabled: true,
+            maxTiles: 96,
+            protectedWaterTiles: protectedWater,
+          },
+        });
+        if (fillCand && (fillCand.landfillTiles?.length ?? 0) > 0) {
+          dryBlockedCenter = { gx, gz };
+          fillCandidate = fillCand;
+          break searchShore;
+        }
+      }
+    }
+
+    assert.ok(
+      dryBlockedCenter && fillCandidate,
+      'Must find a water-clipped shoreline center where dry-only fails and conditional landfill succeeds'
+    );
+    const landfillTiles = fillCandidate!.landfillTiles ?? [];
+    assert.ok(
+      landfillTiles.length > 0,
+      `Conditional spine landfill must emit > 0 water tiles when unlocking a water-clipped corridor, got ${landfillTiles.length}`
+    );
+
+    const virtualDryTiles = new Set<string>();
+    for (const tile of landfillTiles) {
+      const k = tileKey(tile.gx, tile.gz);
+      virtualDryTiles.add(k);
+      assert.equal(
+        engine.isTileWater(tile.gx, tile.gz),
+        true,
+        `Spine landfill tile (${tile.gx},${tile.gz}) must be an actual water tile`
+      );
+      assert.equal(
+        protectedWater.has(k),
+        false,
+        `Spine landfill tile (${tile.gx},${tile.gz}) violated protected offshore pump shoreline water apron`
+      );
+      assert.equal(isSolidOreTile(tile.gx, tile.gz), false, 'Spine landfill tile must never overlap solid ore');
+    }
+
+    // Verify Main Bus trunk and tap-off planning honor virtualDryTiles across water tiles scheduled for Phase 0 landfill
+    const waterSeg = fillCandidate!.segment;
+    const waterBusReserved = new Set<string>();
+    const ironTrunk = planCorridorMainBusTrunk(
+      engine,
+      waterSeg,
+      'iron_plate',
+      0,
+      24,
+      waterBusReserved,
+      virtualDryTiles
+    );
+    assert.equal(
+      ironTrunk.ok,
+      true,
+      'planCorridorMainBusTrunk must plan cleanly over Phase 0 landfilled corridor water tiles via virtualDryTiles'
+    );
+  } finally {
+    resetActiveCapytorioMapGenToDefault();
+  }
+});
+

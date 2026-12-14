@@ -40,6 +40,12 @@ import {
   type TutorialStampSpec,
 } from './CapytorioTutorialStampEngine';
 import { inspectLiveFactorySupply } from './CapytorioFactorySupplyRegistry';
+import {
+  getFluidChaseRangeT,
+  getMainBusLaneTForItem,
+  inferLiveSpineFromEngine,
+  spineLocalToWorld,
+} from './CapytorioTutorialSpinePlanner';
 import { CapytorioStarterTutorialRunner } from './CapytorioStarterTutorialRunner';
 import { CapytorioCoalPowerTutorialRunner } from './CapytorioCoalPowerTutorialRunner';
 import {
@@ -1775,6 +1781,123 @@ test('Chemical & Oil tutorial (Stage 3A & 3B) and all downstream Science stages 
     resetActiveCapytorioMapGenToDefault();
   }
 });
+
+test('Full Science (all, Red -> Green) achieves exact architectural parity with running individual Red then Green tutorials sequentially on the 16-tile Main Bus Spine', () => {
+  try {
+    const runBatch = (mode: 'full' | 'sequential') => {
+      const { engine, hero } = cloneSeed424242FreeBuildStarter();
+      const host = {
+        getHeroLocalPos: (out: { x: number; z: number }) => {
+          out.x = hero.x;
+          out.z = hero.z;
+        },
+        setSelectedTool: () => {},
+      };
+
+      const drive = (runner: CapytorioTutorialScienceRunner) => {
+        runner.setSpeed(4);
+        runner.start();
+        for (let i = 0; i < 12000; i++) {
+          stepAutopilot(engine, runner, hero, 0.05);
+          const st = runner.getStatus();
+          if (st === 'completed' || st === 'blocked') break;
+        }
+        assert.equal(
+          runner.getStatus(),
+          'completed',
+          `Mode ${mode} must complete cleanly (blockedReason=${runner.getSnapshot().blockedReason})`
+        );
+      };
+
+      if (mode === 'full') {
+        drive(
+          new CapytorioTutorialScienceRunner(engine, host, {
+            focusScience: 'all',
+            maxStage: 'red_green',
+            createStarterRunner: (eng, h) => new CapytorioStarterTutorialRunner(eng, h),
+          })
+        );
+      } else {
+        drive(
+          new CapytorioTutorialScienceRunner(engine, host, {
+            focusScience: 'red',
+            createStarterRunner: (eng, h) => new CapytorioStarterTutorialRunner(eng, h),
+          })
+        );
+        drive(
+          new CapytorioTutorialScienceRunner(engine, host, {
+            focusScience: 'green',
+            createStarterRunner: (eng, h) => new CapytorioStarterTutorialRunner(eng, h),
+          })
+        );
+      }
+
+      const inferred = inferLiveSpineFromEngine(engine);
+      const seg = inferred.rootSegment;
+      assert.ok(seg, `Mode ${mode} must establish a live 16-tile spine`);
+      assert.equal(seg!.corridorWidth, 16, `Mode ${mode} must use 16-tile Foundry-ready corridor`);
+      assert.ok(inferred.activeBusLanes.has('iron_plate'), `Mode ${mode} must have live Iron Main Bus lane (t=1)`);
+      assert.ok(inferred.activeBusLanes.has('copper_plate'), `Mode ${mode} must have live Copper Main Bus lane (t=2)`);
+      assert.equal(getMainBusLaneTForItem(seg!, 'coal'), null, 'Coal must never be on the Main Bus');
+      assert.equal(getMainBusLaneTForItem(seg!, 'plastic_bar'), null, 'Plastic must never be on the Main Bus');
+
+      // Verify zero surface belts inside the reserved t=9..12 Fluid & Molten Metal Chase!
+      const chase = getFluidChaseRangeT(seg!)!;
+      let surfaceBeltsInChase = 0;
+      const maxS = Math.max(seg!.nextSA, seg!.nextSB);
+      for (let s = 0; s <= maxS; s++) {
+        for (let t = chase.startT; t <= chase.endT; t++) {
+          const w = spineLocalToWorld(seg!, s, t);
+          const m = engine.getMachineAt(w.gx, w.gz);
+          if (m && (m.type === 'belt' || m.type === 'splitter' || m.type === 'tunnel')) {
+            surfaceBeltsInChase++;
+          }
+        }
+      }
+      assert.equal(
+        surfaceBeltsInChase,
+        0,
+        `Mode ${mode}: reserved t=9..12 Fluid & Molten Metal Chase must remain 100% clear of belt entities, found ${surfaceBeltsInChase}`
+      );
+
+      const labs = countLabScienceInventory(engine);
+      assert.ok(labs.poweredLabs >= SCIENCE_LAB_TARGET_COUNT, `Mode ${mode} must power >= 4 Labs`);
+      assert.ok(labs.red > 0 && labs.green > 0, `Mode ${mode} must deliver Red & Green science to Labs: ${JSON.stringify(labs)}`);
+
+      const counts: Record<string, number> = {};
+      for (const m of engine.machines.values()) {
+        if (m.type === 'lab') counts.lab = (counts.lab ?? 0) + 1;
+        else if (m.type === 'assembler' && m.recipeId) {
+          counts[m.recipeId] = (counts[m.recipeId] ?? 0) + 1;
+        }
+      }
+
+      return {
+        originGx: seg!.originGx,
+        originGz: seg!.originGz,
+        spineDir: seg!.spineDir,
+        corridorWidth: seg!.corridorWidth,
+        nextSA: seg!.nextSA,
+        nextSB: seg!.nextSB,
+        counts,
+      };
+    };
+
+    const full = runBatch('full');
+    const sequential = runBatch('sequential');
+
+    assert.equal(full.originGx, sequential.originGx, 'Full vs Sequential spine originGx must match');
+    assert.equal(full.originGz, sequential.originGz, 'Full vs Sequential spine originGz must match');
+    assert.equal(full.spineDir, sequential.spineDir, 'Full vs Sequential spineDir must match');
+    assert.equal(full.corridorWidth, sequential.corridorWidth, 'Full vs Sequential corridorWidth must match');
+    assert.equal(full.nextSA, sequential.nextSA, 'Full vs Sequential Side A bay extent must match');
+    assert.equal(full.nextSB, sequential.nextSB, 'Full vs Sequential Side B bay extent must match');
+    assert.deepEqual(full.counts, sequential.counts, 'Full vs Sequential Lab & Assembler counts must match identically');
+  } finally {
+    resetActiveCapytorioMapGenToDefault();
+  }
+});
+
 
 
 
