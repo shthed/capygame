@@ -494,12 +494,14 @@ import {
 } from '../mapgen/CapytorioTerrainRelief';
 import {
   CAPYTORIO_MAP_SEARCH_MAX_HIGHLIGHTS,
+  computeVisibleMapSearchBounds,
   refreshCapytorioMapPin,
   searchCapytorioMap,
   type CapytorioMapSearchHighlight,
   type CapytorioMapSearchOptions,
   type CapytorioMapSearchPin,
   type CapytorioMapSearchResponse,
+  type CapytorioVisibleMapSearchBounds,
 } from '../mapgen/CapytorioMapSearch';
 import type { CapytorioLiquidKind } from '../../engine/OrbitalFlightPhysics';
 
@@ -8168,6 +8170,20 @@ export class CapytorioFactoryEngine {
     };
   }
 
+  /**
+   * Fast O(1) live-remaining lookup for already-scanned resource tiles without forcing full
+   * 32x32 terrain/tree chunk generation during wide Map Search scans.
+   */
+  public getScannedResourceRemaining(gx: number, gz: number, baseAmount: number): number {
+    if (this.oreRemainingOverrides.size > 0) {
+      const k = tileKey(gx, gz);
+      if (this.oreRemainingOverrides.has(k)) {
+        return Math.max(0, this.oreRemainingOverrides.get(k)!);
+      }
+    }
+    return Math.max(0, Math.round(baseAmount * this.configOreRichnessMult));
+  }
+
   public getDemoOreOverridesSnapshot(): Array<{
     gx: number;
     gz: number;
@@ -8190,6 +8206,23 @@ export class CapytorioFactoryEngine {
       out.push({ gx, gz, resource: v.resource, initialAmount: v.initialAmount });
     }
     return out;
+  }
+
+  public computeMapSearchViewportBounds(
+    altitudeRadius: number,
+    fovDeg: number,
+    aspect: number,
+    pitchRad: number,
+    minRadiusTiles: number = 192
+  ): CapytorioVisibleMapSearchBounds {
+    return computeVisibleMapSearchBounds(
+      altitudeRadius,
+      fovDeg,
+      aspect,
+      pitchRad,
+      minRadiusTiles,
+      CAPYTORIO_TILE_SIZE
+    );
   }
 
   public searchMap(
