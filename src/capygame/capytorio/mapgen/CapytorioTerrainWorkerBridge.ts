@@ -131,14 +131,16 @@ export function queueSharedCapytorioResourceChunkScan(
   return activeSharedTerrainBridge?.requestResourceChunkScanBatch(chunkCoords) ?? 0;
 }
 
+const sharedResourceScanListeners = new Set<() => void>();
+
 /**
- * Subscribes to background Map Search resource chunk hydration completions on the shared bridge.
+ * Subscribes to background Map Search resource chunk hydration completions across shared bridge lifecycles.
  */
 export function subscribeSharedCapytorioResourceScanReady(listener: () => void): () => void {
-  if (!activeSharedTerrainBridge) {
-    return () => {};
-  }
-  return activeSharedTerrainBridge.onResourceScanReady(listener);
+  sharedResourceScanListeners.add(listener);
+  return () => {
+    sharedResourceScanListeners.delete(listener);
+  };
 }
 
 /**
@@ -381,6 +383,9 @@ export class CapytorioTerrainWorkerBridge {
       );
       for (let i = 0; i < this.resourceScanListeners.length; i++) {
         this.resourceScanListeners[i]();
+      }
+      if (activeSharedTerrainBridge === this && sharedResourceScanListeners.size > 0) {
+        sharedResourceScanListeners.forEach((fn) => fn());
       }
       return;
     }
@@ -957,7 +962,12 @@ export class CapytorioTerrainWorkerBridge {
    * multi-core WASM SIMD worker pool with zero main-thread mapgen stalls.
    */
   public requestResourceChunkScanBatch(chunkCoords: ReadonlyArray<number>): number {
-    if (!this.activeConfig || this.syncedRevision < 0 || chunkCoords.length < 2) {
+    if (
+      !this.isWorkerActive() ||
+      !this.activeConfig ||
+      this.syncedRevision < 0 ||
+      chunkCoords.length < 2
+    ) {
       return 0;
     }
     const maxInFlight = 144;
