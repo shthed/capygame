@@ -440,7 +440,7 @@ function routePipeBetweenPorts(
       10,
       softAvoid,
       14,
-      false,
+      true,
       expectedFluidId ?? null
     );
   } finally {

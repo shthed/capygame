@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.131.0] - 2026-12-14 ([#217](https://github.com/shthed/capygame/pull/217))
+
+- **Zero-Ore Belt, Pipe & Power Pole Routing Across Every Tutorial:** Capytorio autopilot tutorials now strictly keep transport belts, underground belt spans, fluid pipes, splitters, and non-mining electric relay poles off solid ore deposits across Capys World and all outer planets—reserving ore beds exclusively for mining drills and their shortest straight exit strip off the patch so every resource deposit stays clean for full mining expansion (see the [Capytorio Reference](./CAPYTORIO.md)). *(Est. ~2d by hand / ~35m AI)*
+- **Clean Back-to-Back Underground Pipelines & Faster Pipe Laying:** Long straight water, crude oil, sulfuric acid, lubricant, steam, and alien-planet fluid runs now consistently chain tightly packed Pipe to ground pairs (up to 10-tile spans with zero messy alternating surface-pipe gaps), and autopilot runs sprint smoothly across chained underground pipe pairs instead of stopping between every pair. *(Est. ~1.5d by hand / ~25m AI)*
+- **Conditional Landfill & Planetary Foundation Support with Protected Pump Shorelines:** Added cost-weighted conditional Landfill and planetary Foundation paving so constrained factory routes and alien-planet layouts (including tight Zappy World Scrap islands and Swamp World marshlands) can bridge minimal water or shallow Heavy oil edge tiles when dry space is pinched while always keeping a protective liquid apron clear around every Offshore pump. *(Est. ~1.5d by hand / ~25m AI)*
+
 ## [1.130.0] - 2026-12-14 ([#216](https://github.com/shthed/capygame/pull/216))
 
 - **Auto-Expanding Map Search for Visible Map Extents:** **Map Search** (`Ctrl+F`) now automatically expands its scan area to cover everything currently visible on screen as you zoom out or pan around the planet (up to a fast regional ceiling of `640` tiles / ~`2.4 km` square, warming outer areas smoothly without freezing the frame) so distant Crude Oil, Uranium, and ore patches across your view light up automatically without needing to toggle scan ranges manually (see the [Capytorio Reference](./CAPYTORIO.md)). *(Est. ~4h by hand / ~15m AI)*

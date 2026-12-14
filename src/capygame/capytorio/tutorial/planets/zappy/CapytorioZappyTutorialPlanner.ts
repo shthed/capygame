@@ -22,6 +22,7 @@ import {
   tileKey,
   type GridCoord,
   type PlannedMachineBuild,
+  type TutorialLandfillOptions,
 } from '../../CapytorioTutorialSpatialCore';
 import {
   type PlanetTutorialStepAction,
@@ -301,10 +302,14 @@ function findIslandPad(
   islandTileList: readonly GridCoord[],
   w: number,
   h: number,
-  preferCenter: GridCoord
+  preferCenter: GridCoord,
+  preferWideApron = false
 ): GridCoord | null {
-  // Prefer a pad with a verified 1-tile dry, cliff-free, non-ore apron on all 4 sides so edge ports never
-  // dead-end against a cliff wall or oil-ocean shore; fall back to exact (w, h) on ultra-tight islands!
+  // Prefer a pad with a verified 1-tile (or optional 2-tile for multi-port pad1) dry, cliff-free,
+  // non-ore apron on all 4 sides so edge ports never dead-end against a Scrap patch or cliff;
+  // fall back to exact (w, h) on ultra-tight islands.
+  let bestWithWideApron: GridCoord | null = null;
+  let bestWideApronScore = Infinity;
   let bestWithApron: GridCoord | null = null;
   let bestApronScore = Infinity;
   let bestPlain: GridCoord | null = null;
@@ -315,6 +320,14 @@ function findIslandPad(
     const cx = pt.gx + w * 0.5;
     const cz = pt.gz + h * 0.5;
     const d = Math.hypot(cx - preferCenter.gx, cz - preferCenter.gz);
+    if (
+      preferWideApron &&
+      d < bestWideApronScore &&
+      isDryPlateauAvailable(engine, reserved, islandTiles, pt.gx - 2, pt.gz - 2, w + 4, h + 4, true)
+    ) {
+      bestWideApronScore = d;
+      bestWithWideApron = pt;
+    }
     if (
       d < bestApronScore &&
       isDryPlateauAvailable(engine, reserved, islandTiles, pt.gx - 1, pt.gz - 1, w + 2, h + 2, true)
@@ -327,7 +340,7 @@ function findIslandPad(
       bestPlain = pt;
     }
   }
-  return bestWithApron ?? bestPlain;
+  return bestWithWideApron ?? bestWithApron ?? bestPlain;
 }
 
 function getDrillDropTile3x3(gx: number, gz: number, dir: CapytorioDirection): GridCoord {
@@ -412,7 +425,9 @@ function routeZappyBelt(
   oreBlocked: Set<string>,
   finalDirOverride?: CapytorioDirection,
   allowTiles?: readonly GridCoord[],
-  allowOre = false
+  allowOre = false,
+  landfillOptions?: TutorialLandfillOptions,
+  outLandfillTiles?: GridCoord[]
 ): PlannedMachineBuild[] | null {
   return routePlanetBelt(engine, start, goal, reserved, oreBlocked, {
     finalDirOverride,
@@ -421,6 +436,8 @@ function routeZappyBelt(
     allowMidpointSplit: false,
     minCompressPathLength: 16,
     floodCap: 300,
+    landfillOptions,
+    outLandfillTiles,
   });
 }
 
@@ -431,12 +448,14 @@ function routeZappyPipe(
   reserved: Set<string>,
   oreBlocked: Set<string>,
   otherFluidPipeTiles: ReadonlySet<string>,
-  allowTiles?: readonly GridCoord[]
-): { builds: PlannedMachineBuild[]; pipeTiles: GridCoord[] } | null {
+  allowTiles?: readonly GridCoord[],
+  landfillOptions?: TutorialLandfillOptions
+): { builds: PlannedMachineBuild[]; pipeTiles: GridCoord[]; landfillTiles?: GridCoord[] } | null {
   return routePlanetPipe(engine, start, goal, reserved, oreBlocked, otherFluidPipeTiles, {
     allowTiles,
     maxNodes: 72000,
     floodCap: 300,
+    landfillOptions,
   });
 }
 
@@ -773,6 +792,9 @@ export function buildZappyWorldTutorialPlan(
     };
   }
 
+  const baseIslandTiles = new Set<string>(island.islandTiles);
+  const tryBuildForApron = (preferWideApron: boolean): ZappyWorldTutorialPlan => {
+    island.islandTiles = new Set<string>(baseIslandTiles);
   const reserved = new Set<string>();
   const oreBlocked = new Set<string>();
   for (const pt of island.mainScrapTiles) oreBlocked.add(tileKey(pt.gx, pt.gz));
@@ -793,7 +815,8 @@ export function buildZappyWorldTutorialPlan(
     island.islandTileList,
     14,
     13,
-    island.scrapCentroid
+    island.scrapCentroid,
+    preferWideApron
   );
   if (!pad1) {
     return {
@@ -825,7 +848,8 @@ export function buildZappyWorldTutorialPlan(
       island.islandTileList,
       13,
       13,
-      pad1Center
+      pad1Center,
+      preferWideApron
     ) ??
     findIslandPad(
       engine,
@@ -834,7 +858,8 @@ export function buildZappyWorldTutorialPlan(
       island.islandTileList,
       13,
       13,
-      pad1Center
+      pad1Center,
+      preferWideApron
     ) ??
     findIslandPad(
       engine,
@@ -870,7 +895,8 @@ export function buildZappyWorldTutorialPlan(
       island.islandTileList,
       8,
       14,
-      { gx: pad2A.gx + 6, gz: pad2A.gz + 6 }
+      { gx: pad2A.gx + 6, gz: pad2A.gz + 6 },
+      preferWideApron
     ) ??
     findIslandPad(
       engine,
@@ -879,7 +905,8 @@ export function buildZappyWorldTutorialPlan(
       island.islandTileList,
       8,
       14,
-      { gx: pad2A.gx + 6, gz: pad2A.gz + 6 }
+      { gx: pad2A.gx + 6, gz: pad2A.gz + 6 },
+      preferWideApron
     ) ??
     findIslandPad(
       engine,
@@ -916,7 +943,8 @@ export function buildZappyWorldTutorialPlan(
       island.islandTileList,
       8,
       12,
-      { gx: pad2B1.gx + 4, gz: pad2B1.gz + 4 }
+      { gx: pad2B1.gx + 4, gz: pad2B1.gz + 4 },
+      preferWideApron
     ) ??
     findIslandPad(
       engine,
@@ -925,7 +953,8 @@ export function buildZappyWorldTutorialPlan(
       island.islandTileList,
       8,
       12,
-      { gx: pad2B1.gx + 4, gz: pad2B1.gz + 4 }
+      { gx: pad2B1.gx + 4, gz: pad2B1.gz + 4 },
+      preferWideApron
     ) ??
     findIslandPad(
       engine,
@@ -961,7 +990,8 @@ export function buildZappyWorldTutorialPlan(
       island.islandTileList,
       7,
       5,
-      { gx: pad2B1.gx + 2, gz: pad2B1.gz + 2 }
+      { gx: pad2B1.gx + 2, gz: pad2B1.gz + 2 },
+      preferWideApron
     ) ??
     findIslandPad(
       engine,
@@ -1410,6 +1440,8 @@ export function buildZappyWorldTutorialPlan(
     { gx: r1x + 5, gz: r1z + 13 },
     { gx: r1x + 12, gz: r1z + 13 },
     { gx: r1x + 13, gz: r1z + 13 },
+    // Guard dead-end holmium_plate feed belt (e2x+7, e2z+7) dir=2 so no passing belt steals items into a loop!
+    { gx: e2x + 7, gz: e2z + 8 },
   ]) {
     reserved.add(tileKey(chute.gx, chute.gz));
   }
@@ -1447,15 +1479,19 @@ export function buildZappyWorldTutorialPlan(
     reserved.add(tileKey(pt.gx, pt.gz));
   }
 
-  // Helper to run the full pipeline + belt routing pass with configurable stub depth & belt ordering
+  // Helper to run the full pipeline + belt routing pass with configurable stub depth, belt ordering,
+  // and optional conditional Foundation fallback over shallow Heavy oil ocean when zero-ore routing
+  // is constrained on tight Scrap islands.
   const routeAllPipesAndBelts = (
     useTwoTileStubs: boolean,
     battFirst: boolean,
-    reverseExtra = false
+    reverseExtra = false,
+    landfillOptions?: TutorialLandfillOptions
   ): {
     ok: boolean;
     blockedReason?: string;
     reserved: Set<string>;
+    foundationTiles: GridCoord[];
     heavyOilBuilds: PlannedMachineBuild[];
     lightBuilds: PlannedMachineBuild[];
     holmiumSolBuilds: PlannedMachineBuild[];
@@ -1470,6 +1506,11 @@ export function buildZappyWorldTutorialPlan(
     const passLight = new Set<string>(lightOilPipeTiles);
     const passHolm = new Set<string>(holmiumSolPipeTiles);
     const passHeavy = new Set<string>(heavyOilPipeTiles);
+    const passFoundationTiles: GridCoord[] = [];
+    const recordFoundation = (tiles?: readonly GridCoord[]): void => {
+      if (!tiles || tiles.length === 0) return;
+      for (let i = 0; i < tiles.length; i++) passFoundationTiles.push(tiles[i]);
+    };
 
     const addPassStubs = (list: GridCoord[], pts: readonly GridCoord[]): void => {
       for (const pt of pts) {
@@ -1504,6 +1545,8 @@ export function buildZappyWorldTutorialPlan(
     ]);
 
     const bStubIce: GridCoord[] = [];
+    const bStubStoneA: GridCoord[] = [];
+    const bStubStoneB: GridCoord[] = [];
     const bStubBattIn: GridCoord[] = [];
     const bStubBattOut: GridCoord[] = [];
     const bStubIron: GridCoord[] = [];
@@ -1516,8 +1559,43 @@ export function buildZappyWorldTutorialPlan(
     addPassStubs(
       bStubIce,
       useTwoTileStubs
-        ? [{ gx: r1x + 2, gz: r1z + 13 }, { gx: r1x + 2, gz: r1z + 14 }]
-        : [{ gx: r1x + 2, gz: r1z + 13 }]
+        ? [
+            { gx: r1x + 2, gz: r1z + 13 },
+            { gx: r1x + 2, gz: r1z + 14 },
+            { gx: c2x - 1, gz: c2z + 9 },
+            { gx: c2x - 2, gz: c2z + 9 },
+          ]
+        : [
+            { gx: r1x + 2, gz: r1z + 13 },
+            { gx: c2x - 1, gz: c2z + 9 },
+          ]
+    );
+    addPassStubs(
+      bStubStoneA,
+      useTwoTileStubs
+        ? [
+            { gx: r1x + 3, gz: r1z + 13 },
+            { gx: r1x + 3, gz: r1z + 14 },
+            { gx: c2x + 12, gz: c2z + 6 },
+            { gx: c2x + 13, gz: c2z + 6 },
+          ]
+        : [
+            { gx: r1x + 3, gz: r1z + 13 },
+            { gx: c2x + 12, gz: c2z + 6 },
+          ]
+    );
+    addPassStubs(
+      bStubStoneB,
+      useTwoTileStubs
+        ? [
+            { gx: c2x + 12, gz: c2z + 8 },
+            { gx: c2x + 13, gz: c2z + 8 },
+            { gx: e1x + 7, gz: e1z + 8 },
+          ]
+        : [
+            { gx: c2x + 12, gz: c2z + 8 },
+            { gx: e1x + 7, gz: e1z + 8 },
+          ]
     );
     addPassStubs(
       bStubBattIn,
@@ -1631,6 +1709,7 @@ export function buildZappyWorldTutorialPlan(
       ok: false,
       blockedReason,
       reserved: passReserved,
+      foundationTiles: [],
       heavyOilBuilds: [],
       lightBuilds: [],
       holmiumSolBuilds: [],
@@ -1647,9 +1726,11 @@ export function buildZappyWorldTutorialPlan(
       passReserved,
       passOreBlocked,
       new Set<string>([...passWater, ...passHeavy, ...passLight, ...passHolm]),
-      pipeStubElec
+      pipeStubElec,
+      landfillOptions
     );
     if (!electrolyteRoute) return failPass('Could not route Electrolyte pipeline to Supercapacitor Electromagnetic plant.');
+    recordFoundation(electrolyteRoute.landfillTiles);
     for (const pt of electrolyteRoute.pipeTiles) passElec.add(tileKey(pt.gx, pt.gz));
 
     const lightRoute = routeZappyPipe(
@@ -1659,9 +1740,11 @@ export function buildZappyWorldTutorialPlan(
       passReserved,
       passOreBlocked,
       new Set<string>([...passWater, ...passElec, ...passHeavy, ...passHolm]),
-      pipeStubLight
+      pipeStubLight,
+      landfillOptions
     );
     if (!lightRoute) return failPass('Could not route Light oil pipeline to Superconductor Electromagnetic plant.');
+    recordFoundation(lightRoute.landfillTiles);
     for (const pt of lightRoute.pipeTiles) passLight.add(tileKey(pt.gx, pt.gz));
 
     const holmiumSolRoute = routeZappyPipe(
@@ -1671,9 +1754,11 @@ export function buildZappyWorldTutorialPlan(
       passReserved,
       passOreBlocked,
       new Set<string>([...passWater, ...passElec, ...passHeavy, ...passLight]),
-      pipeStubHolm
+      pipeStubHolm,
+      landfillOptions
     );
     if (!holmiumSolRoute) return failPass('Could not route Holmium solution pipeline to Electromagnetic plants.');
+    recordFoundation(holmiumSolRoute.landfillTiles);
     for (const pt of holmiumSolRoute.pipeTiles) passHolm.add(tileKey(pt.gx, pt.gz));
 
     const heavyOilBuilds: PlannedMachineBuild[] = [];
@@ -1685,9 +1770,12 @@ export function buildZappyWorldTutorialPlan(
       { gx: c2x + 4, gz: c2z + 12 },
       passReserved,
       passOreBlocked,
-      nonHeavyFluids
+      nonHeavyFluids,
+      undefined,
+      landfillOptions
     );
     if (!heavyToPad2A) return failPass('Could not route Heavy oil pipeline from Offshore pump to Heavy oil cracking.');
+    recordFoundation(heavyToPad2A.landfillTiles);
     for (let i = 0; i < heavyToPad2A.builds.length - 1; i++) heavyOilBuilds.push(heavyToPad2A.builds[i]);
     for (const pt of heavyToPad2A.pipeTiles) passHeavy.add(tileKey(pt.gx, pt.gz));
 
@@ -1697,7 +1785,9 @@ export function buildZappyWorldTutorialPlan(
       { gx: e1x + 2, gz: e1z + 13 },
       passReserved,
       passOreBlocked,
-      nonHeavyFluids
+      nonHeavyFluids,
+      undefined,
+      landfillOptions
     );
     if (!heavyToPad2B1) {
       const candidates = [...heavyToPad2A.builds]
@@ -1714,7 +1804,9 @@ export function buildZappyWorldTutorialPlan(
           { gx: e1x + 2, gz: e1z + 13 },
           passReserved,
           passOreBlocked,
-          nonHeavyFluids
+          nonHeavyFluids,
+          undefined,
+          landfillOptions
         );
         if (cand) {
           heavyToPad2B1 = cand;
@@ -1723,6 +1815,7 @@ export function buildZappyWorldTutorialPlan(
       }
     }
     if (!heavyToPad2B1) return failPass('Could not branch Heavy oil pipeline to Electrolyte Electromagnetic plant.');
+    recordFoundation(heavyToPad2B1.landfillTiles);
     for (let i = 1; i < heavyToPad2B1.builds.length - 1; i++) heavyOilBuilds.push(heavyToPad2B1.builds[i]);
     for (const pt of heavyToPad2B1.pipeTiles) passHeavy.add(tileKey(pt.gx, pt.gz));
 
@@ -1747,7 +1840,9 @@ export function buildZappyWorldTutorialPlan(
         passOreBlocked,
         1,
         undefined,
-        true
+        true,
+        landfillOptions,
+        passFoundationTiles
       );
       if (cand) {
         trunkIdx = i;
@@ -1766,7 +1861,18 @@ export function buildZappyWorldTutorialPlan(
       allowTiles?: readonly GridCoord[],
       slowLastTile?: boolean
     ): PlannedMachineBuild[] | null => {
-      const r = routeZappyBelt(engine, start, goal, passReserved, passOreBlocked, finalDir, allowTiles);
+      const r = routeZappyBelt(
+        engine,
+        start,
+        goal,
+        passReserved,
+        passOreBlocked,
+        finalDir,
+        allowTiles,
+        false,
+        landfillOptions,
+        passFoundationTiles
+      );
       if (!r) return null;
       if (slowLastTile) {
         const last = r[r.length - 1];
@@ -1779,9 +1885,31 @@ export function buildZappyWorldTutorialPlan(
     // Battery dead-ends at Supercapacitor (e2x+0, e2z+2) dir=1 E (100% guaranteed capture!), while inline inserter
     // at (e2x+0, e2z+3) forwards surplus batteries onto (e2x+0, e2z+4) -> Accumulator (a2x+0, a2z+3)!
     const routeBattery = (): string | null => {
-      const battTo2B2 = routeZappyBelt(engine, { gx: r1x + 0, gz: r1z + 11 }, { gx: e2x + 0, gz: e2z + 2 }, passReserved, passOreBlocked, 1, bStubBattIn);
+      const battTo2B2 = routeZappyBelt(
+        engine,
+        { gx: r1x + 0, gz: r1z + 11 },
+        { gx: e2x + 0, gz: e2z + 2 },
+        passReserved,
+        passOreBlocked,
+        1,
+        bStubBattIn,
+        false,
+        landfillOptions,
+        passFoundationTiles
+      );
       const battTo2C = battTo2B2
-        ? routeZappyBelt(engine, { gx: e2x + 0, gz: e2z + 4 }, { gx: a2x + 0, gz: a2z + 3 }, passReserved, passOreBlocked, 1, bStubBattOut)
+        ? routeZappyBelt(
+            engine,
+            { gx: e2x + 0, gz: e2z + 4 },
+            { gx: a2x + 0, gz: a2z + 3 },
+            passReserved,
+            passOreBlocked,
+            1,
+            bStubBattOut,
+            false,
+            landfillOptions,
+            passFoundationTiles
+          )
         : null;
       if (!battTo2B2 || !battTo2C) return 'Could not route Battery belt to Accumulator and Supercapacitor bays.';
       for (const b of battTo2B2) interPadBeltBuilds.push(b);
@@ -1795,9 +1923,31 @@ export function buildZappyWorldTutorialPlan(
       if (!routeSingleBelt({ gx: r1x + 6, gz: r1z + 0 }, { gx: c2x + 11, gz: c2z + 4 }, 3)) {
         return 'Could not route Holmium ore belt to Holmium solution plant.';
       }
-      const stoneTo2A = routeZappyBelt(engine, { gx: r1x + 3, gz: r1z + 12 }, { gx: c2x + 11, gz: c2z + 6 }, passReserved, passOreBlocked, 3);
+      const stoneTo2A = routeZappyBelt(
+        engine,
+        { gx: r1x + 3, gz: r1z + 12 },
+        { gx: c2x + 11, gz: c2z + 6 },
+        passReserved,
+        passOreBlocked,
+        3,
+        bStubStoneA,
+        false,
+        landfillOptions,
+        passFoundationTiles
+      );
       const stoneTo2B1 = stoneTo2A
-        ? routeZappyBelt(engine, { gx: c2x + 11, gz: c2z + 8 }, { gx: e1x + 6, gz: e1z + 8 }, passReserved, passOreBlocked, 3)
+        ? routeZappyBelt(
+            engine,
+            { gx: c2x + 11, gz: c2z + 8 },
+            { gx: e1x + 6, gz: e1z + 8 },
+            passReserved,
+            passOreBlocked,
+            3,
+            bStubStoneB,
+            false,
+            landfillOptions,
+            passFoundationTiles
+          )
         : null;
       if (!stoneTo2A || !stoneTo2B1) return 'Could not route Stone belt to Holmium solution and Electrolyte plants.';
       for (const b of stoneTo2A) interPadBeltBuilds.push(b);
@@ -1837,7 +1987,22 @@ export function buildZappyWorldTutorialPlan(
       { name: 'Supercapacitor', start: { gx: e2x + 7, gz: e2z + 1 }, goal: { gx: e1x + 7, gz: e1z + 1 }, finalDir: 3, allow: bStubSupercap },
       { name: 'Accumulator', start: { gx: a2x + 6, gz: a2z + 2 }, goal: { gx: e1x + 0, gz: e1z + 2 }, finalDir: 1, allow: bStubAccum },
     ];
-    if (reverseExtra) extraBelts.reverse();
+    if (reverseExtra) {
+      // Route inner south-edge ports (Copper plate, Plastic bar) first so outer Iron/Circuit belts never box them in.
+      extraBelts.sort((a, b) => {
+        const rank = (name: string): number =>
+          name === 'Copper plate'
+            ? 0
+            : name === 'Plastic bar'
+              ? 1
+              : name === 'Electronic circuit'
+                ? 2
+                : name === 'Iron plate'
+                  ? 3
+                  : 4;
+        return rank(a.name) - rank(b.name);
+      });
+    }
     for (const eb of extraBelts) {
       if (!routeSingleBelt(eb.start, eb.goal, eb.finalDir, eb.allow)) {
         return failPass(`Could not route ${eb.name} belt on the Scrap island.`);
@@ -1864,7 +2029,9 @@ export function buildZappyWorldTutorialPlan(
           passOreBlocked,
           undefined,
           undefined,
-          true
+          true,
+          landfillOptions,
+          passFoundationTiles
         );
         if (mergeRoute) {
           for (let j = 0; j < mergeRoute.length - 1; j++) scrapBeltBuilds.push(mergeRoute[j]);
@@ -1876,6 +2043,7 @@ export function buildZappyWorldTutorialPlan(
     return {
       ok: true,
       reserved: passReserved,
+      foundationTiles: passFoundationTiles,
       heavyOilBuilds,
       lightBuilds: lightRoute.builds,
       holmiumSolBuilds: holmiumSolRoute.builds,
@@ -1892,6 +2060,32 @@ export function buildZappyWorldTutorialPlan(
   if (!routed.ok) routed = routeAllPipesAndBelts(false, false, true);
   if (!routed.ok) routed = routeAllPipesAndBelts(false, true, true);
   if (!routed.ok) {
+    // Conditional Foundation fallback: pave minimal Heavy oil ocean edge tiles so inter-pad belts
+    // and pipes cleanly detour around Scrap patches without ever crossing ore tiles, while strictly
+    // protecting a >= 3-tile Heavy oil apron around the Offshore pump intake.
+    const protectedOilTiles = new Set<string>();
+    for (let dx = -3; dx <= 3; dx++) {
+      for (let dz = -3; dz <= 3; dz++) {
+        const gx = island.shoreline.pumpGx + dx;
+        const gz = island.shoreline.pumpGz + dz;
+        if (isOilOceanTile(gx, gz)) protectedOilTiles.add(tileKey(gx, gz));
+      }
+    }
+    const foundationOpts: TutorialLandfillOptions = {
+      enabled: true,
+      tileId: 'foundation',
+      protectedWaterTiles: protectedOilTiles,
+      tileCost: 22,
+      maxTiles: 48,
+    };
+    routed = routeAllPipesAndBelts(true, false, false, foundationOpts);
+    if (!routed.ok) routed = routeAllPipesAndBelts(false, false, false, foundationOpts);
+    if (!routed.ok) routed = routeAllPipesAndBelts(true, true, false, foundationOpts);
+    if (!routed.ok) routed = routeAllPipesAndBelts(false, true, false, foundationOpts);
+    if (!routed.ok) routed = routeAllPipesAndBelts(false, false, true, foundationOpts);
+    if (!routed.ok) routed = routeAllPipesAndBelts(false, true, true, foundationOpts);
+  }
+  if (!routed.ok) {
     return {
       ok: false,
       adopted: false,
@@ -1905,6 +2099,18 @@ export function buildZappyWorldTutorialPlan(
   }
   reserved.clear();
   for (const k of routed.reserved) reserved.add(k);
+  const uniqueFoundationTiles: GridCoord[] = [];
+  if (routed.foundationTiles.length > 0) {
+    const seenF = new Set<string>();
+    for (let i = 0; i < routed.foundationTiles.length; i++) {
+      const pt = routed.foundationTiles[i];
+      const k = tileKey(pt.gx, pt.gz);
+      if (seenF.has(k)) continue;
+      seenF.add(k);
+      uniqueFoundationTiles.push(pt);
+      island.islandTiles.add(k);
+    }
+  }
   const { heavyOilBuilds, scrapBeltBuilds, interPadBeltBuilds } = routed;
   const lightRoute = { builds: routed.lightBuilds };
   const holmiumSolRoute = { builds: routed.holmiumSolBuilds };
@@ -2174,7 +2380,19 @@ export function buildZappyWorldTutorialPlan(
     });
   };
 
-  // Phase 0: Lightning Protection & Accumulator Storm Grid
+  // Phase 0: Optional Foundation Edge Paving + Lightning Protection & Accumulator Storm Grid
+  for (let i = 0; i < uniqueFoundationTiles.length; i++) {
+    const ft = uniqueFoundationTiles[i];
+    actions.push({
+      kind: 'place_overlay',
+      phaseIndex: 0,
+      label: `Pave Foundation Bridge (${i + 1}/${uniqueFoundationTiles.length})`,
+      thought: 'Lay Foundation over shallow Heavy oil edge tiles so belts route cleanly around the Scrap deposit.',
+      gx: ft.gx,
+      gz: ft.gz,
+      overlayTileId: 'foundation',
+    });
+  }
   pushBatchAction(
     0,
     'lightning_rods',
@@ -2389,4 +2607,9 @@ export function buildZappyWorldTutorialPlan(
     sciencePlantPos: { gx: e1x + 2, gz: e1z + 0 },
     primaryRecyclerPositions,
   };
+  };
+
+  const compactAttempt = tryBuildForApron(false);
+  if (compactAttempt.ok) return compactAttempt;
+  return tryBuildForApron(true);
 }

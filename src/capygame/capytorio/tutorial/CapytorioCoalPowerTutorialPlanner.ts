@@ -73,6 +73,7 @@ import {
   type PlannedFuelGenerator,
   type PlannedHandMine,
   type PlannedMachineBuild,
+  computeAllowedOreExitTiles,
   type PlannedPipeDrag,
   type PlannedPoleRelay,
   type PlannedSurveyNote,
@@ -1850,11 +1851,23 @@ function planInPlaceCoalMiningExpansion(
           }
           mergeTargets.sort((a, b) => a.dist - b.dist);
 
+          const mergeOreAllow = computeAllowedOreExitTiles(exitTile, undefined, 16, engine, mergeBlocked);
           for (const mt of mergeTargets.slice(0, 8)) {
             const route =
               exitTile.gx === mt.adj.gx && exitTile.gz === mt.adj.gz
                 ? { path: [exitTile], tunnels: [] as PlannedTunnelPair[] }
-                : routeBeltWithTunnels(engine, exitTile, mt.adj, mergeBlocked, true, 1600);
+                : routeBeltWithTunnels(
+                    engine,
+                    exitTile,
+                    mt.adj,
+                    mergeBlocked,
+                    true,
+                    1600,
+                    4,
+                    undefined,
+                    14,
+                    mergeOreAllow
+                  );
             if (!route || route.path.length === 0 || route.path.length > 14) continue;
 
             const combinedPath: GridCoord[] = [...collectorSlice];
@@ -2946,7 +2959,25 @@ function tryPlanExistingStationAdoptionOrRepair(
         dir: drill.dir,
       });
 
-      const beltRoute = routeBeltWithTunnels(engine, drill.ejectTile, beltDropTargets[0], reserved);
+      const repairCoalOreAllow = computeAllowedOreExitTiles(
+        drill.ejectTile,
+        drill.dir,
+        24,
+        engine,
+        reserved
+      );
+      const beltRoute = routeBeltWithTunnels(
+        engine,
+        drill.ejectTile,
+        beltDropTargets[0],
+        reserved,
+        true,
+        44000,
+        4,
+        undefined,
+        14,
+        repairCoalOreAllow
+      );
       if (beltRoute && beltRoute.path.length > 0) {
         repairFuelActions.push({
           kind: 'drag_belt_line',
@@ -4125,15 +4156,62 @@ export function planCoalPowerTutorialForEngine(
       relaxedBeltBlocked.delete(tileKey(coalArray.exitTile.gx, coalArray.exitTile.gz));
 
       const beltProbeSteps = Math.min(22000, Math.max(3600, beltDist * 55));
-      let mainBelt = routeBeltWithTunnels(engine, coalArray.exitTile, rowEntry, beltBlocked, true, beltProbeSteps);
+      const coalOreExitAllow = computeAllowedOreExitTiles(
+        coalArray.exitTile,
+        undefined,
+        24,
+        engine,
+        beltBlocked
+      );
+      let mainBelt = routeBeltWithTunnels(
+        engine,
+        coalArray.exitTile,
+        rowEntry,
+        beltBlocked,
+        true,
+        beltProbeSteps,
+        4,
+        undefined,
+        14,
+        coalOreExitAllow
+      );
       if (!mainBelt || mainBelt.path.length === 0) {
         const partialBeltBlocked = new Set<string>(relaxedBeltBlocked);
         markExpansionRunwayReserved(partialBeltBlocked, layout, 6);
         partialBeltBlocked.delete(tileKey(rowEntry.gx, rowEntry.gz));
         partialBeltBlocked.delete(tileKey(coalArray.exitTile.gx, coalArray.exitTile.gz));
+        const relaxedCoalOreExitAllow = computeAllowedOreExitTiles(
+          coalArray.exitTile,
+          undefined,
+          24,
+          engine,
+          relaxedBeltBlocked
+        );
         mainBelt =
-          routeBeltWithTunnels(engine, coalArray.exitTile, rowEntry, partialBeltBlocked, true, beltProbeSteps) ??
-          routeBeltWithTunnels(engine, coalArray.exitTile, rowEntry, relaxedBeltBlocked, true, 22000);
+          routeBeltWithTunnels(
+            engine,
+            coalArray.exitTile,
+            rowEntry,
+            partialBeltBlocked,
+            true,
+            beltProbeSteps,
+            4,
+            undefined,
+            14,
+            relaxedCoalOreExitAllow
+          ) ??
+          routeBeltWithTunnels(
+            engine,
+            coalArray.exitTile,
+            rowEntry,
+            relaxedBeltBlocked,
+            true,
+            22000,
+            4,
+            undefined,
+            14,
+            relaxedCoalOreExitAllow
+          );
       }
       if (!mainBelt || mainBelt.path.length === 0) continue;
 

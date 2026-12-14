@@ -856,7 +856,7 @@ function buildPipeDragAction(
   expectedFluidId?: CapytorioFluidId | null
 ): PlannedPipeDrag | null {
   const dist = manhattan(start, goal);
-  const preferUnderground = dist > 20;
+  const preferUnderground = true;
   const maxSteps = dist > 100 ? 96000 : dist > 50 ? 56000 : 24000;
   const blocked = new Set(reserved);
   blocked.delete(tileKey(start.gx, start.gz));

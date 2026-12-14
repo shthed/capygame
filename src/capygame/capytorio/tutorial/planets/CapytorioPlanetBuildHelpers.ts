@@ -20,6 +20,7 @@ import {
   type GridCoord,
   type PlannedMachineBuild,
   type PlannedTunnelPair,
+  type TutorialLandfillOptions,
 } from '../CapytorioTutorialSpatialCore';
 import {
   reserveBeltTunnelSpans,
@@ -361,11 +362,13 @@ export interface RoutePlanetBeltOptions {
   floodCap?: number;
   beltTool?: CapytorioItemId;
   tunnelTool?: CapytorioItemId;
+  landfillOptions?: TutorialLandfillOptions;
+  outLandfillTiles?: GridCoord[];
 }
 
 /**
- * Unified ore-aware belt router with optional >95-tile midpoint splitting and automatic
- * solid-ore patch flooding for Lava World, Zappy World, and future planetary planners.
+ * Unified ore-aware belt router with optional >95-tile midpoint splitting, strict zero-ore
+ * enforcement, and optional conditional landfill/foundation bridging for planetary planners.
  */
 export function routePlanetBelt(
   engine: CapytorioFactoryEngine,
@@ -381,9 +384,10 @@ export function routePlanetBelt(
     allowOre = false,
     allowMidpointSplit = false,
     minCompressPathLength = 30,
-    floodCap = 256,
     beltTool = 'express_transport_belt',
     tunnelTool = 'express_underground_belt',
+    landfillOptions,
+    outLandfillTiles,
   } = options;
 
   const blocked = new Set<string>(reserved);
@@ -401,17 +405,20 @@ export function routePlanetBelt(
     const mid = findClearMidpointTile(engine, blocked, start, goal);
     if (mid) {
       const tempReserved = new Set<string>(reserved);
+      const tempLandfill: GridCoord[] = [];
       const leg1 = routePlanetBelt(engine, start, mid, tempReserved, oreBlocked, {
         ...options,
         finalDirOverride: undefined,
         allowTiles: undefined,
         allowMidpointSplit: false,
+        outLandfillTiles: outLandfillTiles ? tempLandfill : undefined,
       });
       if (leg1 && leg1.length > 0 && leg1[leg1.length - 1].machineType !== 'tunnel') {
         tempReserved.delete(tileKey(mid.gx, mid.gz));
         const leg2 = routePlanetBelt(engine, mid, goal, tempReserved, oreBlocked, {
           ...options,
           allowMidpointSplit: false,
+          outLandfillTiles: outLandfillTiles ? tempLandfill : undefined,
         });
         if (leg2 && leg2.length > 0 && leg2[0].machineType !== 'tunnel') {
           const lastLeg1 = leg1[leg1.length - 1];
@@ -431,6 +438,9 @@ export function routePlanetBelt(
           if (!overlap) {
             for (const k of tempReserved) reserved.add(k);
             reserved.add(tileKey(mid.gx, mid.gz));
+            if (outLandfillTiles && tempLandfill.length > 0) {
+              for (let i = 0; i < tempLandfill.length; i++) outLandfillTiles.push(tempLandfill[i]);
+            }
             return [...trimmedLeg1, ...leg2];
           }
         }
@@ -438,47 +448,59 @@ export function routePlanetBelt(
     }
   }
 
-  for (let attempt = 0; attempt < 6; attempt++) {
-    const res = routeBeltWithTunnels(engine, start, goal, blocked, true, 160000, 8);
-    if (!res) return null;
-
-    let hitOre = false;
-    if (!allowOre) {
-      for (let i = 0; i < res.path.length; i++) {
-        const pt = res.path[i];
-        if (hasSolidOreAt(pt.gx, pt.gz)) {
-          hitOre = true;
-          floodSolidOreIntoBlocked(blocked, pt.gx, pt.gz, floodCap);
-          floodSolidOreIntoBlocked(oreBlocked, pt.gx, pt.gz, floodCap);
-        }
-      }
+  let allowedOre: Set<string> | undefined;
+  if (allowOre) {
+    allowedOre = new Set<string>(oreBlocked);
+    if (hasSolidOreAt(start.gx, start.gz)) {
+      floodSolidOreIntoBlocked(allowedOre, start.gx, start.gz, 400);
     }
-    if (!hitOre) {
-      if (allowTiles) {
-        for (const pt of allowTiles) reserved.delete(tileKey(pt.gx, pt.gz));
-      }
-      for (let i = 0; i < res.path.length; i++) {
-        reserved.add(tileKey(res.path[i].gx, res.path[i].gz));
-      }
-      reserveBeltTunnelSpans(reserved, res.tunnels);
-      return convertBeltRouteToBuilds(
-        res.path,
-        res.tunnels,
-        beltTool,
-        tunnelTool,
-        finalDirOverride,
-        true,
-        minCompressPathLength
-      );
+    if (hasSolidOreAt(goal.gx, goal.gz)) {
+      floodSolidOreIntoBlocked(allowedOre, goal.gx, goal.gz, 400);
     }
   }
-  return null;
+  const res = routeBeltWithTunnels(
+    engine,
+    start,
+    goal,
+    blocked,
+    true,
+    160000,
+    8,
+    undefined,
+    14,
+    allowedOre,
+    landfillOptions
+  );
+  if (!res) return null;
+
+  if (allowTiles) {
+    for (const pt of allowTiles) reserved.delete(tileKey(pt.gx, pt.gz));
+  }
+  for (let i = 0; i < res.path.length; i++) {
+    reserved.add(tileKey(res.path[i].gx, res.path[i].gz));
+  }
+  reserveBeltTunnelSpans(reserved, res.tunnels);
+  if (outLandfillTiles && res.landfillTiles && res.landfillTiles.length > 0) {
+    for (let i = 0; i < res.landfillTiles.length; i++) {
+      outLandfillTiles.push(res.landfillTiles[i]);
+    }
+  }
+  return convertBeltRouteToBuilds(
+    res.path,
+    res.tunnels,
+    beltTool,
+    tunnelTool,
+    finalDirOverride,
+    true,
+    minCompressPathLength
+  );
 }
 
 export interface RoutePlanetPipeOptions {
   allowTiles?: readonly GridCoord[];
   maxNodes?: number;
   floodCap?: number;
+  landfillOptions?: TutorialLandfillOptions;
 }
 
 /**
@@ -493,8 +515,8 @@ export function routePlanetPipe(
   oreBlocked: Set<string>,
   otherFluidPipeTiles: ReadonlySet<string>,
   options: RoutePlanetPipeOptions = {}
-): { builds: PlannedMachineBuild[]; pipeTiles: GridCoord[] } | null {
-  const { allowTiles, maxNodes = 90000, floodCap = 256 } = options;
+): { builds: PlannedMachineBuild[]; pipeTiles: GridCoord[]; landfillTiles?: GridCoord[] } | null {
+  const { allowTiles, maxNodes = 90000, landfillOptions } = options;
 
   const blocked = new Set<string>(reserved);
   for (const k of oreBlocked) blocked.add(k);
@@ -514,41 +536,31 @@ export function routePlanetPipe(
     for (const pt of allowTiles) blocked.delete(tileKey(pt.gx, pt.gz));
   }
 
-  for (let attempt = 0; attempt < 6; attempt++) {
-    const res = routePipeWithUndergrounds(
-      engine,
-      start,
-      goal,
-      blocked,
-      maxNodes,
-      10,
-      undefined,
-      0,
-      false
-    );
-    if (!res) return null;
+  const res = routePipeWithUndergrounds(
+    engine,
+    start,
+    goal,
+    blocked,
+    maxNodes,
+    10,
+    undefined,
+    0,
+    true,
+    undefined,
+    undefined,
+    landfillOptions
+  );
+  if (!res) return null;
 
-    let hitOre = false;
-    for (let i = 0; i < res.path.length; i++) {
-      const pt = res.path[i];
-      if (hasSolidOreAt(pt.gx, pt.gz)) {
-        hitOre = true;
-        floodSolidOreIntoBlocked(blocked, pt.gx, pt.gz, floodCap);
-        floodSolidOreIntoBlocked(oreBlocked, pt.gx, pt.gz, floodCap);
-      }
-    }
-    if (!hitOre) {
-      for (let i = 0; i < res.path.length; i++) {
-        reserved.add(tileKey(res.path[i].gx, res.path[i].gz));
-      }
-      reservePipeTunnelSpans(reserved, res.tunnels);
-      return {
-        builds: convertPipeRouteToBuilds(res.path, res.tunnels),
-        pipeTiles: res.path,
-      };
-    }
+  for (let i = 0; i < res.path.length; i++) {
+    reserved.add(tileKey(res.path[i].gx, res.path[i].gz));
   }
-  return null;
+  reservePipeTunnelSpans(reserved, res.tunnels);
+  return {
+    builds: convertPipeRouteToBuilds(res.path, res.tunnels),
+    pipeTiles: res.path,
+    ...(res.landfillTiles && res.landfillTiles.length > 0 ? { landfillTiles: res.landfillTiles } : {}),
+  };
 }
 
 /** Creates a `PlanetPoleNode` with exact center offset and maximum copper wire span. */

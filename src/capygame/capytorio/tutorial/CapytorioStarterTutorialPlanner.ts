@@ -63,6 +63,7 @@ import {
   type PlannedCopyPasteModule,
   type PlannedCopyPasteStampTarget,
   type PlannedFuelGenerator,
+  computeAllowedOreExitTiles,
   type PlannedHandMine,
   type PlannedMachineBuild,
   type PlannedTunnelPair,
@@ -6352,13 +6353,24 @@ function planStarterFactoryForEngineWithCaps(
         if (pipe.adopted) {
           const b = new Set(blocked);
           b.delete(tileKey(pipe.adopted.exitTile.gx, pipe.adopted.exitTile.gz));
+          const adoptedOreAllow = computeAllowedOreExitTiles(
+            pipe.adopted.exitTile,
+            undefined,
+            24,
+            engine,
+            b
+          );
           const plate = routeBeltWithTunnels(
             engine,
             pipe.adopted.exitTile,
             goal,
             b,
             allowTunnels,
-            STARTER_ROUTE_MAX_EXPANSIONS
+            STARTER_ROUTE_MAX_EXPANSIONS,
+            4,
+            undefined,
+            14,
+            adoptedOreAllow
           );
           if (!plate) return null;
           for (let i = 0; i < plate.path.length; i++) {
@@ -6371,13 +6383,24 @@ function planStarterFactoryForEngineWithCaps(
         const bOre = new Set(blocked);
         bOre.delete(tileKey(pipe.mine.exitTile.gx, pipe.mine.exitTile.gz));
         bOre.delete(tileKey(pipe.smelt.intakeTile.gx, pipe.smelt.intakeTile.gz));
+        const oreExitAllow = computeAllowedOreExitTiles(
+          pipe.mine.exitTile,
+          undefined,
+          24,
+          engine,
+          bOre
+        );
         const ore = routeBeltWithTunnels(
           engine,
           pipe.mine.exitTile,
           pipe.smelt.intakeTile,
           bOre,
           allowTunnels,
-          STARTER_ROUTE_MAX_EXPANSIONS
+          STARTER_ROUTE_MAX_EXPANSIONS,
+          4,
+          undefined,
+          14,
+          oreExitAllow
         );
         if (!ore) return null;
         for (let i = 0; i < ore.path.length; i++) {

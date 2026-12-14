@@ -174,6 +174,207 @@ export interface PlannedSurveyNote {
   targetTile: GridCoord;
 }
 
+export type TutorialPaveTileId = 'landfill' | 'foundation' | 'ice_platform' | 'concrete';
+
+export interface PlannedTilePave {
+  kind: 'pave_tiles';
+  label: string;
+  thought?: string;
+  tileId: TutorialPaveTileId;
+  tiles: GridCoord[];
+}
+
+export interface TutorialLandfillOptions {
+  /** Allow paving eligible water/marsh tiles when dry space or tunnels are constrained. */
+  enabled: boolean;
+  /** Surface tile overlay to lay (`'landfill'` on Capys World/Swamp, `'foundation'` on Lava/Zappy). */
+  tileId?: TutorialPaveTileId;
+  /** Water tiles that MUST remain unfilled (e.g., >= 2-tile apron around existing Offshore pumps). */
+  protectedWaterTiles?: ReadonlySet<string>;
+  /** Extra A* step cost per filled water tile so dry land and tunnels are strongly preferred first. */
+  tileCost?: number;
+  /** Maximum number of water tiles a single route or pad may fill. */
+  maxTiles?: number;
+}
+
+const SOLID_ORE_FLUID_VENT_EXCLUSIONS: ReadonlySet<string> = new Set([
+  'crude_oil',
+  'sulfuric_acid',
+  'lithium_brine',
+  'fluorine',
+]);
+
+/**
+ * Returns true when `(gx, gz)` contains a solid minable ore deposit (Iron, Copper, Coal, Stone,
+ * Uranium, Tungsten, Calcite, Scrap, etc.) — excluding liquid/gas fluid vents extracted by pumpjacks.
+ */
+export function isSolidOreTile(gx: number, gz: number): boolean {
+  const res = sampleCapytorioBaseResource(gx, gz);
+  return Boolean(res && !SOLID_ORE_FLUID_VENT_EXCLUSIONS.has(res.resource));
+}
+
+/**
+ * Computes the minimal whitelisted set of solid-ore tiles permitted for a mining module's
+ * ore-output belt exiting from `start` off its own contiguous ore patch.
+ * - If `start` is NOT on solid ore, returns an empty set (zero ore tiles permitted).
+ * - If `start` IS on solid ore of resource `R`, finds the shortest straight cardinal exit ray
+ *   out of patch `R` onto non-ore dry land (preferring `preferredDir` on ties) — plus a small
+ *   same-patch BFS fallback only if drills/obstacles block all 4 straight rays — so ore exits
+ *   straight off its own patch and NEVER crosses any foreign ore patch.
+ */
+export function computeAllowedOreExitTiles(
+  start: GridCoord,
+  preferredDir?: CapytorioDirection,
+  maxSteps: number = 24,
+  engine?: CapytorioFactoryEngine,
+  blocked?: ReadonlySet<string>
+): ReadonlySet<string> {
+  const allowed = new Set<string>();
+  const originRes = sampleCapytorioBaseResource(start.gx, start.gz);
+  if (!originRes || SOLID_ORE_FLUID_VENT_EXCLUSIONS.has(originRes.resource)) {
+    return allowed;
+  }
+  const targetResource = originRes.resource;
+  allowed.add(tileKey(start.gx, start.gz));
+
+  const dirDx = [0, 1, 0, -1];
+  const dirDz = [-1, 0, 1, 0];
+  const dirs: CapytorioDirection[] =
+    preferredDir !== undefined
+      ? [
+          preferredDir,
+          ((preferredDir + 1) & 3) as CapytorioDirection,
+          ((preferredDir + 3) & 3) as CapytorioDirection,
+          ((preferredDir + 2) & 3) as CapytorioDirection,
+        ]
+      : [0, 1, 2, 3];
+
+  const isPassableExitStep = (gx: number, gz: number): boolean => {
+    if (blocked && blocked.has(tileKey(gx, gz))) return false;
+    if (engine && !engine.canFootprintFit(gx, gz, 1, 1, undefined, false, false)) return false;
+    return true;
+  };
+
+  let anyCleanRay = false;
+  for (let di = 0; di < dirs.length; di++) {
+    const d = dirs[di];
+    const dx = dirDx[d];
+    const dz = dirDz[d];
+    const ray: GridCoord[] = [];
+    let exitedCleanly = false;
+    for (let step = 1; step <= maxSteps; step++) {
+      const gx = start.gx + dx * step;
+      const gz = start.gz + dz * step;
+      if (!isPassableExitStep(gx, gz)) break;
+      const r = sampleCapytorioBaseResource(gx, gz);
+      if (!r || SOLID_ORE_FLUID_VENT_EXCLUSIONS.has(r.resource)) {
+        exitedCleanly = true;
+        break;
+      }
+      if (r.resource !== targetResource) {
+        // Never cross into a foreign ore patch!
+        break;
+      }
+      ray.push({ gx, gz });
+    }
+    if (exitedCleanly) {
+      anyCleanRay = true;
+      for (let i = 0; i < ray.length; i++) {
+        allowed.add(tileKey(ray[i].gx, ray[i].gz));
+      }
+    }
+  }
+
+  if (anyCleanRay) {
+    return allowed;
+  }
+
+  // Fallback: shortest BFS strictly within `targetResource` to reach any clear non-ore edge tile
+  interface BfsNode {
+    gx: number;
+    gz: number;
+    dist: number;
+    parent: BfsNode | null;
+  }
+  const visited = new Set<string>([tileKey(start.gx, start.gz)]);
+  const queue: BfsNode[] = [{ gx: start.gx, gz: start.gz, dist: 0, parent: null }];
+  let qHead = 0;
+  let foundNode: BfsNode | null = null;
+
+  while (qHead < queue.length && qHead < 512) {
+    const cur = queue[qHead++];
+    if (cur.dist >= maxSteps) continue;
+    for (let di = 0; di < dirs.length; di++) {
+      const d = dirs[di];
+      const nx = cur.gx + dirDx[d];
+      const nz = cur.gz + dirDz[d];
+      const nk = tileKey(nx, nz);
+      if (visited.has(nk)) continue;
+      if (!isPassableExitStep(nx, nz)) continue;
+      const r = sampleCapytorioBaseResource(nx, nz);
+      if (!r || SOLID_ORE_FLUID_VENT_EXCLUSIONS.has(r.resource)) {
+        foundNode = cur;
+        break;
+      }
+      if (r.resource !== targetResource) continue;
+      visited.add(nk);
+      queue.push({ gx: nx, gz: nz, dist: cur.dist + 1, parent: cur });
+    }
+    if (foundNode) break;
+  }
+
+  if (foundNode) {
+    let cur: BfsNode | null = foundNode;
+    while (cur) {
+      allowed.add(tileKey(cur.gx, cur.gz));
+      cur = cur.parent;
+    }
+  }
+
+  return allowed;
+}
+
+/**
+ * Returns true when tutorial planners may selectively use `landfill` (or planetary `foundation`)
+ * to bridge water/lake pockets that obstruct a clean factory corridor or build pad.
+ */
+export function canUseTutorialLandfill(
+  engine: CapytorioFactoryEngine,
+  tileId: TutorialPaveTileId = 'landfill'
+): boolean {
+  if (engine.freeBuildMode) return true;
+  if (engine.getPocketItemCount(tileId) > 0) return true;
+  const ui = engine.getUiSnapshot();
+  if (tileId === 'landfill' && ui.unlockedTechs.includes('landfill')) return true;
+  if (tileId === 'foundation' && ui.unlockedTechs.includes('foundation')) return true;
+  return false;
+}
+
+/**
+ * Collects a `>= 2`-tile water protection apron around every existing `offshore_pump` on `engine`
+ * so conditional landfill never fills in a pump's lake intake.
+ */
+export function collectProtectedShorelineWaterTiles(
+  engine: CapytorioFactoryEngine,
+  apronRadius: number = 3
+): Set<string> {
+  const protectedTiles = new Set<string>();
+  for (const m of engine.machines.values()) {
+    const variant = getMachineVariant(m);
+    if (variant !== 'offshore_pump') continue;
+    for (let dx = -apronRadius; dx <= apronRadius; dx++) {
+      for (let dz = -apronRadius; dz <= apronRadius; dz++) {
+        const gx = m.gx + dx;
+        const gz = m.gz + dz;
+        if (isWaterTile(gx, gz)) {
+          protectedTiles.add(tileKey(gx, gz));
+        }
+      }
+    }
+  }
+  return protectedTiles;
+}
+
 export function tileKey(gx: number, gz: number): string {
   return `${gx},${gz}`;
 }

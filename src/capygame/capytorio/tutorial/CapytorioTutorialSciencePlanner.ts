@@ -48,10 +48,12 @@ import {
   type GridCoord,
   type PlannedAdoptExisting,
   type PlannedBeltDrag,
+  isSolidOreTile,
   type PlannedCopyPasteModule,
   type PlannedCopyPasteStampTarget,
   type PlannedMachineBuild,
   type PlannedPipeDrag,
+  type PlannedTilePave,
   type PlannedVerifyOutput,
 } from './CapytorioTutorialSpatialCore';
 import {
@@ -2374,9 +2376,11 @@ export function buildPlateSplitterTapAndBeltActions(
 
     for (let oi = 0; oi < offsets.length; oi++) {
       const o = offsets[oi];
+      if (isSolidOreTile(m.gx, m.gz) || isSolidOreTile(o.adjGx, o.adjGz)) continue;
       if (!isTileAvailable(engine, reserved, o.adjGx, o.adjGz)) continue;
       const exitGx = o.adjGx + dx;
       const exitGz = o.adjGz + dz;
+      if (isSolidOreTile(exitGx, exitGz)) continue;
       if (!isTileAvailable(engine, reserved, exitGx, exitGz)) continue;
       const rearAdj = engine.getMachineAt(o.adjGx - dx, o.adjGz - dz);
       if (rearAdj && (rearAdj.type === 'belt' || rearAdj.type === 'splitter' || rearAdj.type === 'tunnel')) {

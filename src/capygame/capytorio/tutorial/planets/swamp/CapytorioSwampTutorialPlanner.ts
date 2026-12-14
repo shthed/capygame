@@ -18,6 +18,7 @@ import type { CapytorioFactoryEngine } from '../../../sim/CapytorioFactoryEngine
 import {
   canPlaceDryRect,
   isRectAvailable,
+  isSolidOreTile,
   reserveRect,
   tileKey,
   type GridCoord,
@@ -25,6 +26,7 @@ import {
   type PlannedTunnelPair,
 } from '../../CapytorioTutorialSpatialCore';
 import {
+  compactStraightPipeRunWithUndergrounds,
   reservePipeTunnelSpans,
   routePipeWithUndergrounds,
 } from '../../CapytorioTutorialRouters';
@@ -373,11 +375,16 @@ export function buildSwampWorldTutorialPlan(
     shore.pipeStart,
     waterIntakeTarget,
     routeReserved,
-    600
+    6000,
+    10,
+    undefined,
+    14,
+    true,
+    'water'
   );
   const marshPipeLandfillTiles: GridCoord[] = [];
   if (!waterRoute) {
-    // Fallback: route straight across shallow marsh/wetlands with genuine `landfill` paving (avoids cliffs & reserved pad!)
+    // Fallback: route straight across shallow marsh/wetlands with genuine `landfill` paving (avoids cliffs, solid ore & reserved pad!)
     const startKey = tileKey(shore.pipeStart.gx, shore.pipeStart.gz);
     const goalKey = tileKey(waterIntakeTarget.gx, waterIntakeTarget.gz);
     const open: Array<{ gx: number; gz: number; g: number; f: number }> = [
@@ -432,7 +439,13 @@ export function buildSwampWorldTutorialPlan(
         if (nx < minGx || nx > maxGx || nz < minGz || nz > maxGz) continue;
         const nk = tileKey(nx, nz);
         if (nk === pumpWaterKey) continue;
-        if (nk !== goalKey && (routeReserved.has(nk) || sampleCapytorioCliffAt(nx, nz) > 0 || engine.getMachineAt(nx, nz))) {
+        if (
+          nk !== goalKey &&
+          (routeReserved.has(nk) ||
+            isSolidOreTile(nx, nz) ||
+            sampleCapytorioCliffAt(nx, nz) > 0 ||
+            engine.getMachineAt(nx, nz))
+        ) {
           continue;
         }
         const td = sampleCapytorioTerrainDetail(nx, nz);
@@ -455,14 +468,27 @@ export function buildSwampWorldTutorialPlan(
         `Unable to route marsh water pipe from (${shore.pumpGx},${shore.pumpGz}) to Heat exchanger intake (${waterIntakeTarget.gx},${waterIntakeTarget.gz}).`
       );
     }
+    const rawMarshFill: GridCoord[] = [];
     for (let i = 0; i < foundPath.length; i++) {
       const p = foundPath[i];
       const td = sampleCapytorioTerrainDetail(p.gx, p.gz);
       if (td.isWater || isCapytorioWaterTerrain(td.type)) {
-        marshPipeLandfillTiles.push(p);
+        rawMarshFill.push(p);
       }
     }
-    waterRoute = { path: foundPath, tunnels: [] };
+    const compactedMarsh = compactStraightPipeRunWithUndergrounds(
+      engine,
+      { path: foundPath, tunnels: [], landfillTiles: rawMarshFill },
+      routeReserved,
+      10,
+      'water'
+    );
+    waterRoute = compactedMarsh;
+    if (compactedMarsh.landfillTiles) {
+      for (let i = 0; i < compactedMarsh.landfillTiles.length; i++) {
+        marshPipeLandfillTiles.push(compactedMarsh.landfillTiles[i]);
+      }
+    }
   }
   reservePipeTunnelSpans(reserved, waterRoute.tunnels);
   for (let i = 0; i < waterRoute.path.length; i++) {

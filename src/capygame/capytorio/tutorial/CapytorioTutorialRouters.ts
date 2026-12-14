@@ -45,20 +45,25 @@ import {
   isDryTile,
   isLandingPadApron,
   isLandingPadCenter,
+  isSolidOreTile,
+  isWaterTile,
   manhattan,
   tileKey,
   type GridCoord,
   type PlannedTunnelPair,
+  type TutorialLandfillOptions,
 } from './CapytorioTutorialSpatialCore';
 
 export interface BeltRouteWithTunnelsResult {
   path: GridCoord[];
   tunnels: PlannedTunnelPair[];
+  landfillTiles?: GridCoord[];
 }
 
 export interface PipeRouteWithUndergroundsResult {
   path: GridCoord[];
   tunnels: PlannedTunnelPair[];
+  landfillTiles?: GridCoord[];
 }
 
 export interface HeatPipeRouteResult {
@@ -74,6 +79,8 @@ interface AStarNode {
   parent: AStarNode | null;
   prevTunnel?: AStarNode | null;
   tunnelFrom?: PlannedTunnelPair;
+  landfillUsed?: number;
+  usedLandfillHere?: boolean;
 }
 
 // ---------------------------------------------------------------------------
@@ -128,6 +135,13 @@ let _beltLiveTileMask = new Uint8Array(0);
 let _beltLiveTileStamp = new Uint32Array(0);
 let _beltLiveInterleaveMask = new Uint8Array(0);
 let _beltLiveInterleaveStamp = new Uint32Array(0);
+let _beltOreAllowStamp = new Uint32Array(0);
+let _beltOreSolidVal = new Int8Array(0);
+let _beltOreSolidStamp = new Uint32Array(0);
+let _beltHardBlockedStamp = new Uint32Array(0);
+let _beltWaterProtStamp = new Uint32Array(0);
+let _beltWaterFillVal = new Int8Array(0);
+let _beltWaterFillStamp = new Uint32Array(0);
 let _beltPoolStamp = 0;
 
 function acquireBeltAStarPool(totalCells: number): number {
@@ -146,6 +160,13 @@ function acquireBeltAStarPool(totalCells: number): number {
     _beltLiveTileStamp = new Uint32Array(cap);
     _beltLiveInterleaveMask = new Uint8Array(cap);
     _beltLiveInterleaveStamp = new Uint32Array(cap);
+    _beltOreAllowStamp = new Uint32Array(cap);
+    _beltOreSolidVal = new Int8Array(cap);
+    _beltOreSolidStamp = new Uint32Array(cap);
+    _beltHardBlockedStamp = new Uint32Array(cap);
+    _beltWaterProtStamp = new Uint32Array(cap);
+    _beltWaterFillVal = new Int8Array(cap);
+    _beltWaterFillStamp = new Uint32Array(cap);
     _beltPoolStamp = 0;
   }
   _beltPoolStamp = (_beltPoolStamp + 1) >>> 0;
@@ -157,6 +178,11 @@ function acquireBeltAStarPool(totalCells: number): number {
     _beltTdStamp.fill(0);
     _beltLiveTileStamp.fill(0);
     _beltLiveInterleaveStamp.fill(0);
+    _beltOreAllowStamp.fill(0);
+    _beltOreSolidStamp.fill(0);
+    _beltHardBlockedStamp.fill(0);
+    _beltWaterProtStamp.fill(0);
+    _beltWaterFillStamp.fill(0);
     _beltPoolStamp = 1;
   }
   return _beltPoolStamp;
@@ -164,8 +190,11 @@ function acquireBeltAStarPool(totalCells: number): number {
 
 /**
  * Deterministic binary-heap A* orthogonal belt router with Underground belt (`underground_belt`) support.
- * Automatically weaves Underground belt pairs (spanning 1..4 skipped tiles by default) cleanly under
- * narrow water channels or existing perpendicular belts whenever a clean surface path is blocked or longer.
+ * - Strictly forbids routing surface belts OR underground spans over solid ore tiles unless explicitly
+ *   whitelisted in `allowedOreTiles` (for a mining module's own shortest straight ore-exit strip).
+ * - Automatically weaves Underground belt pairs (spanning 1..4 skipped tiles by default) cleanly under
+ *   narrow water channels or existing perpendicular belts whenever a clean surface path is blocked or longer.
+ * - Optionally supports conditional landfill (`landfillOptions`) across non-protected water when constrained.
  */
 export function routeBeltWithTunnels(
   engine: CapytorioFactoryEngine,
@@ -176,7 +205,9 @@ export function routeBeltWithTunnels(
   maxExpansions: number = 44000,
   maxTunnelGap: number = 4,
   softAvoidSet?: ReadonlySet<string>,
-  softAvoidPenalty: number = 14
+  softAvoidPenalty: number = 14,
+  allowedOreTiles?: ReadonlySet<string>,
+  landfillOptions?: TutorialLandfillOptions
 ): BeltRouteWithTunnelsResult | null {
   if (start.gx === goal.gx && start.gz === goal.gz) {
     return { path: [{ gx: start.gx, gz: start.gz }], tunnels: [] };
@@ -206,8 +237,18 @@ export function routeBeltWithTunnels(
   const liveTileStamp = _beltLiveTileStamp;
   const liveInterleaveMask = _beltLiveInterleaveMask;
   const liveInterleaveStamp = _beltLiveInterleaveStamp;
+  const oreAllowStamp = _beltOreAllowStamp;
+  const oreSolidVal = _beltOreSolidVal;
+  const oreSolidStamp = _beltOreSolidStamp;
+  const hardBlockedStamp = _beltHardBlockedStamp;
+  const waterProtStamp = _beltWaterProtStamp;
+  const waterFillVal = _beltWaterFillVal;
+  const waterFillStamp = _beltWaterFillStamp;
 
   const hasSoftAvoid = Boolean(softAvoidSet && softAvoidSet.size > 0 && softAvoidPenalty > 0);
+  const allowLandfill = Boolean(landfillOptions?.enabled);
+  const landfillTileCost = landfillOptions?.tileCost ?? 18;
+  const landfillMaxTiles = landfillOptions?.maxTiles ?? 48;
   let hasAnyTdBlocked = false;
   let hasLiveTunnels = false;
   let hasLiveInterleave = false;
@@ -229,6 +270,7 @@ export function routeBeltWithTunnels(
       if (pipe === -1) {
         clearStamp[idx] = stamp;
         clearVal[idx] = 2;
+        hardBlockedStamp[idx] = stamp;
       } else if (
         pipe + 3 < key.length &&
         key.charCodeAt(pipe + 1) === 116 && // 't'
@@ -245,6 +287,28 @@ export function routeBeltWithTunnels(
           hasAnyTdBlocked = true;
         }
       }
+    }
+  }
+
+  if (allowedOreTiles && allowedOreTiles.size > 0) {
+    for (const key of allowedOreTiles) {
+      const comma = key.indexOf(',');
+      if (comma <= 0) continue;
+      const gx = Number(key.slice(0, comma));
+      const gz = Number(key.slice(comma + 1));
+      if (gx < minGx || gx > maxGx || gz < minGz || gz > maxGz) continue;
+      oreAllowStamp[(gz - minGz) * spanX + (gx - minGx)] = stamp;
+    }
+  }
+
+  if (allowLandfill && landfillOptions?.protectedWaterTiles && landfillOptions.protectedWaterTiles.size > 0) {
+    for (const key of landfillOptions.protectedWaterTiles) {
+      const comma = key.indexOf(',');
+      if (comma <= 0) continue;
+      const gx = Number(key.slice(0, comma));
+      const gz = Number(key.slice(comma + 1));
+      if (gx < minGx || gx > maxGx || gz < minGz || gz > maxGz) continue;
+      waterProtStamp[(gz - minGz) * spanX + (gx - minGx)] = stamp;
     }
   }
 
@@ -270,6 +334,7 @@ export function routeBeltWithTunnels(
     if (!engine.getMachineAt(fx, fz)) {
       clearStamp[fIdx] = stamp;
       clearVal[fIdx] = 2;
+      hardBlockedStamp[fIdx] = stamp;
     }
   };
 
@@ -395,14 +460,40 @@ export function routeBeltWithTunnels(
     }
   }
 
+  const isSolidOreBlockedCached = (gx: number, gz: number, idx: number): boolean => {
+    if (oreAllowStamp[idx] === stamp) return false;
+    if (oreSolidStamp[idx] === stamp) return oreSolidVal[idx] === 1;
+    const solid = isSolidOreTile(gx, gz);
+    oreSolidStamp[idx] = stamp;
+    oreSolidVal[idx] = solid ? 1 : 2;
+    return solid;
+  };
+
   // `blocked` in-bounds coordinates are already pre-marked in `clearVal` as 2,
-  // so cache misses only need the cheap apron + footprint check (zero string keys).
+  // so cache misses only need the cheap apron + solid-ore + footprint check (zero string keys).
   const isClearCached = (gx: number, gz: number, idx: number): boolean => {
     if (clearStamp[idx] === stamp) return clearVal[idx] === 1;
     const ok =
-      !isLandingPadApron(gx, gz) && engine.canFootprintFit(gx, gz, 1, 1, undefined, false, false);
+      !isLandingPadApron(gx, gz) &&
+      !isSolidOreBlockedCached(gx, gz, idx) &&
+      engine.canFootprintFit(gx, gz, 1, 1, undefined, false, false);
     clearStamp[idx] = stamp;
     clearVal[idx] = ok ? 1 : 2;
+    return ok;
+  };
+
+  const canFillWaterCached = (gx: number, gz: number, idx: number): boolean => {
+    if (!allowLandfill) return false;
+    if (waterFillStamp[idx] === stamp) return waterFillVal[idx] === 1;
+    const ok =
+      hardBlockedStamp[idx] !== stamp &&
+      waterProtStamp[idx] !== stamp &&
+      !isLandingPadApron(gx, gz) &&
+      !isSolidOreBlockedCached(gx, gz, idx) &&
+      isWaterTile(gx, gz) &&
+      engine.canFootprintFit(gx, gz, 1, 1, undefined, true, false);
+    waterFillStamp[idx] = stamp;
+    waterFillVal[idx] = ok ? 1 : 2;
     return ok;
   };
 
@@ -416,7 +507,7 @@ export function routeBeltWithTunnels(
     const sz = start.gz + CAPYTORIO_DIR_DZ[d];
     if (sx >= minGx && sx <= maxGx && sz >= minGz && sz <= maxGz) {
       const sIdx = (sz - minGz) * spanX + (sx - minGx);
-      if (sIdx === goalIdx || isClearCached(sx, sz, sIdx)) {
+      if (sIdx === goalIdx || isClearCached(sx, sz, sIdx) || canFillWaterCached(sx, sz, sIdx)) {
         startHasExit = true;
         break;
       }
@@ -429,7 +520,7 @@ export function routeBeltWithTunnels(
     const gz = goal.gz + CAPYTORIO_DIR_DZ[d];
     if (gx >= minGx && gx <= maxGx && gz >= minGz && gz <= maxGz) {
       const gIdx = (gz - minGz) * spanX + (gx - minGx);
-      if (gIdx === startIdx || isClearCached(gx, gz, gIdx)) {
+      if (gIdx === startIdx || isClearCached(gx, gz, gIdx) || canFillWaterCached(gx, gz, gIdx)) {
         goalHasEntry = true;
         break;
       }
@@ -448,6 +539,7 @@ export function routeBeltWithTunnels(
       f: startF,
       parent: null,
       prevTunnel: null,
+      landfillUsed: 0,
     },
     startF
   );
@@ -475,6 +567,7 @@ export function routeBeltWithTunnels(
 
       const path: GridCoord[] = [];
       const tunnels: PlannedTunnelPair[] = [];
+      const landfillTiles: GridCoord[] = [];
       for (let i = 0; i < reversedNodes.length; i++) {
         const node = reversedNodes[i];
         if (node.tunnelFrom) {
@@ -482,12 +575,20 @@ export function routeBeltWithTunnels(
           path.push({ gx: node.tunnelFrom.exit.gx, gz: node.tunnelFrom.exit.gz });
         }
         path.push({ gx: node.gx, gz: node.gz });
+        if (node.usedLandfillHere) {
+          landfillTiles.push({ gx: node.gx, gz: node.gz });
+        }
       }
-      return { path, tunnels };
+      return landfillTiles.length > 0 ? { path, tunnels, landfillTiles } : { path, tunnels };
     }
 
     const curPrevTunnel = cur.tunnelFrom ? cur : (cur.prevTunnel ?? null);
-    const canTryTunnelFromCur = allowTunnels && cur.parent !== null && !cur.tunnelFrom;
+    const curLandfillUsed = cur.landfillUsed ?? 0;
+    const canTryTunnelFromCur =
+      allowTunnels &&
+      cur.parent !== null &&
+      !cur.tunnelFrom &&
+      !isSolidOreBlockedCached(cur.gx, cur.gz, curIdx);
 
     for (let d = 0; d < 4; d++) {
       // Never allow a 180-degree U-turn back onto the predecessor tile
@@ -500,13 +601,20 @@ export function routeBeltWithTunnels(
       if (nx < minGx || nx > maxGx || nz < minGz || nz > maxGz) continue;
       const nIdx = (nz - minGz) * spanX + (nx - minGx);
 
-      // 1. Standard surface step
-      const canSurface = nIdx === goalIdx || isClearCached(nx, nz, nIdx);
-      if (canSurface) {
+      // 1. Standard surface step (dry tile, or optional high-cost conditional landfill over water)
+      const canSurfaceDry = nIdx === goalIdx || isClearCached(nx, nz, nIdx);
+      const canSurfaceLandfill =
+        !canSurfaceDry &&
+        allowLandfill &&
+        curLandfillUsed < landfillMaxTiles &&
+        canFillWaterCached(nx, nz, nIdx);
+
+      if (canSurfaceDry || canSurfaceLandfill) {
         const turnCost = cur.dir !== -1 && cur.dir !== d ? 0.35 : 0;
         const avoidCost =
           hasSoftAvoid && nIdx !== goalIdx && avoidStamp[nIdx] === stamp ? softAvoidPenalty : 0;
-        const ng = cur.g + 1 + turnCost + avoidCost;
+        const fillCost = canSurfaceLandfill ? landfillTileCost : 0;
+        const ng = cur.g + 1 + turnCost + avoidCost + fillCost;
         const nState = nIdx * 5 + (d + 1);
         if (bestGStamp[nState] !== stamp || ng < bestG[nState] - 1e-6) {
           if (visitedStamp[nIdx] !== stamp || !isTileOnAncestorChain(cur, nx, nz)) {
@@ -524,6 +632,8 @@ export function routeBeltWithTunnels(
                 f: nf,
                 parent: cur,
                 prevTunnel: curPrevTunnel,
+                landfillUsed: canSurfaceLandfill ? curLandfillUsed + 1 : curLandfillUsed,
+                usedLandfillHere: canSurfaceLandfill,
               },
               nf
             );
@@ -531,8 +641,8 @@ export function routeBeltWithTunnels(
         }
       }
 
-      // 2. Underground belt jump over 1..maxTunnelGap blocked/water tiles
-      if (canTryTunnelFromCur && !canSurface) {
+      // 2. Underground belt jump over 1..maxTunnelGap blocked/water tiles (NEVER over solid ore!)
+      if (canTryTunnelFromCur && !canSurfaceDry) {
         const dBit = 1 << d;
         // Entry checks independent of gap: reject collinear interleaving at cur
         if (
@@ -590,6 +700,11 @@ export function routeBeltWithTunnels(
               break;
             }
             const sIdx = (sz - minGz) * spanX + (sx - minGx);
+            // Strictly forbid underground belt spans crossing solid ore patches!
+            if (isSolidOreBlockedCached(sx, sz, sIdx)) {
+              spanValid = false;
+              break;
+            }
             if (
               (hasLiveTunnels && liveTileStamp[sIdx] === stamp && (liveTileMask[sIdx] & dBit) !== 0) ||
               (hasAnyTdBlocked && tdStamp[sIdx] === stamp && (tdMask[sIdx] & dBit) !== 0) ||
@@ -627,6 +742,7 @@ export function routeBeltWithTunnels(
               f: nf,
               parent: cur,
               prevTunnel: curPrevTunnel,
+              landfillUsed: curLandfillUsed,
               tunnelFrom: {
                 entry: { gx: cur.gx, gz: cur.gz },
                 exit: { gx: exitGx, gz: exitGz },
@@ -810,12 +926,192 @@ interface PipeAStarNode {
   parent: PipeAStarNode | null;
   tunnelFrom: GridCoord | null;
   tunnelDir: CapytorioDirection | null;
+  landfillUsed?: number;
+  usedLandfillHere?: boolean;
+}
+
+/**
+ * Deterministic post-pass optimizer for straight fluid pipelines:
+ * Compacts every maximal straight interior surface run (`>= minStraightRun` tiles, default 5)
+ * into tightly chained back-to-back `pipe_to_ground` pairs (max span `maxUndergroundSpan` = 10,
+ * zero surface pipes between consecutive pairs, and even-split tails for lengths 12..15 so
+ * 100% of interior straight tiles become clean underground pairs).
+ * Keeps start/goal endpoints, 90-degree corners, and existing obstacle-jump tunnels intact.
+ */
+export function compactStraightPipeRunWithUndergrounds(
+  engine: CapytorioFactoryEngine,
+  route: PipeRouteWithUndergroundsResult,
+  blockedTiles: ReadonlySet<string>,
+  maxUndergroundSpan: number = CAPYTORIO_UNDERGROUND_PIPE_MAX_SPAN,
+  expectedFluidId?: CapytorioFluidId | null,
+  minStraightRun: number = 5,
+  allowedOreTiles?: ReadonlySet<string>
+): PipeRouteWithUndergroundsResult {
+  const path = route.path;
+  if (path.length < minStraightRun + 2) return route;
+
+  const existingTunnelKeys = new Set<string>();
+  for (let i = 0; i < route.tunnels.length; i++) {
+    const t = route.tunnels[i];
+    existingTunnelKeys.add(tileKey(t.entry.gx, t.entry.gz));
+    existingTunnelKeys.add(tileKey(t.exit.gx, t.exit.gz));
+  }
+
+  const stepDir = (a: GridCoord, b: GridCoord): CapytorioDirection | null => {
+    const dx = b.gx - a.gx;
+    const dz = b.gz - a.gz;
+    if (Math.abs(dx) + Math.abs(dz) !== 1) return null;
+    if (dx === 1) return 1;
+    if (dx === -1) return 3;
+    if (dz === 1) return 2;
+    return 0;
+  };
+
+  const canPlaceCompactPipePair = (
+    entry: GridCoord,
+    exit: GridCoord,
+    d: CapytorioDirection,
+    span: number
+  ): boolean => {
+    const dx = CAPYTORIO_DIR_DX[d];
+    const dz = CAPYTORIO_DIR_DZ[d];
+    const axisTag = d & 1;
+
+    const entryMix = engine.fluidNetwork.checkFluidMixingForPlacement(
+      'chest',
+      'pipe_to_ground',
+      entry.gx,
+      entry.gz,
+      d,
+      undefined,
+      undefined,
+      expectedFluidId
+    );
+    if (!entryMix.ok) return false;
+
+    const exitDir = oppositeFluidDir(d);
+    const exitMix = engine.fluidNetwork.checkFluidMixingForPlacement(
+      'chest',
+      'pipe_to_ground',
+      exit.gx,
+      exit.gz,
+      exitDir,
+      undefined,
+      undefined,
+      expectedFluidId
+    );
+    if (!exitMix.ok) return false;
+
+    for (let s = 0; s <= span; s++) {
+      const mx = entry.gx + dx * s;
+      const mz = entry.gz + dz * s;
+      const mk = tileKey(mx, mz);
+      if (isSolidOreTile(mx, mz) && !allowedOreTiles?.has(mk)) {
+        return false;
+      }
+      if (s > 0 && s < span) {
+        if (blockedTiles.has(`${mx},${mz}|ptd${axisTag}`)) return false;
+        const existing = engine.getMachineAt(mx, mz);
+        if (existing && getMachineVariant(existing) === 'pipe_to_ground') return false;
+      }
+    }
+    return true;
+  };
+
+  // Identify indices `i` in `1 .. path.length - 2` that are pure collinear interior surface tiles
+  // (neither start, goal, an existing tunnel endpoint, nor a 90-degree corner).
+  const isStraightInteriorSurface = (idx: number): CapytorioDirection | null => {
+    if (idx <= 0 || idx >= path.length - 1) return null;
+    const pt = path[idx];
+    if (existingTunnelKeys.has(tileKey(pt.gx, pt.gz))) return null;
+    const inDir = stepDir(path[idx - 1], pt);
+    const outDir = stepDir(pt, path[idx + 1]);
+    if (inDir === null || outDir === null || inDir !== outDir) return null;
+    return inDir;
+  };
+
+  const newPath: GridCoord[] = [];
+  const newTunnels: PlannedTunnelPair[] = [...route.tunnels];
+  const minPairTiles = Math.max(4, minStraightRun);
+  const maxPairTiles = Math.max(minPairTiles, maxUndergroundSpan + 1);
+  let idx = 0;
+
+  while (idx < path.length) {
+    const runDir = isStraightInteriorSurface(idx);
+    if (runDir !== null) {
+      let end = idx;
+      while (end + 1 < path.length - 1 && isStraightInteriorSurface(end + 1) === runDir) {
+        end++;
+      }
+      const runLen = end - idx + 1;
+      if (runLen >= minPairTiles) {
+        let cur = idx;
+        while (cur <= end) {
+          const rem = end - cur + 1;
+          if (rem < minPairTiles) {
+            newPath.push(path[cur]);
+            cur++;
+            continue;
+          }
+          // Pick ideal tile count for this pair so 100% of any run >= 5 packs with zero leftover surface pipes:
+          // - 5..11 tiles -> 1 pair (span = rem - 1)
+          // - 12..15 tiles -> even split into 2 pairs (e.g. 6+6, 7+6, 7+7, 8+7)
+          // - >= 16 tiles -> full max-span pair (11 tiles, leaving >= 5 tiles)
+          const idealTiles =
+            rem <= maxPairTiles
+              ? rem
+              : rem - maxPairTiles < minPairTiles
+                ? Math.ceil(rem / 2)
+                : maxPairTiles;
+
+          let placed = false;
+          for (let tiles = idealTiles; tiles >= minPairTiles; tiles--) {
+            const span = tiles - 1;
+            const entry = path[cur];
+            const exit = path[cur + span];
+            if (canPlaceCompactPipePair(entry, exit, runDir, span)) {
+              newPath.push(entry, exit);
+              newTunnels.push({ entry, exit, dir: runDir });
+              cur += tiles;
+              placed = true;
+              break;
+            }
+          }
+          if (!placed) {
+            newPath.push(path[cur]);
+            cur++;
+          }
+        }
+        idx = end + 1;
+        continue;
+      }
+    }
+    newPath.push(path[idx]);
+    idx++;
+  }
+
+  let filteredLandfill = route.landfillTiles;
+  if (filteredLandfill && filteredLandfill.length > 0) {
+    const keptKeys = new Set<string>();
+    for (let i = 0; i < newPath.length; i++) {
+      keptKeys.add(tileKey(newPath[i].gx, newPath[i].gz));
+    }
+    filteredLandfill = filteredLandfill.filter((pt) => keptKeys.has(tileKey(pt.gx, pt.gz)));
+  }
+
+  return filteredLandfill && filteredLandfill.length > 0
+    ? { path: newPath, tunnels: newTunnels, landfillTiles: filteredLandfill }
+    : { path: newPath, tunnels: newTunnels };
 }
 
 /**
  * Deterministic A* pipe router supporting surface `Pipe` segments AND `Pipe to ground` underground
  * jumps (span 2..10 tiles center-to-center) over belts, machines, water inlets, or reserved areas.
- * Automatically rejects tiles that would cause fluid mixing with incompatible fluid entities.
+ * - Strictly forbids routing surface pipes OR underground spans over solid ore tiles unless
+ *   explicitly whitelisted in `allowedOreTiles`.
+ * - Automatically rejects tiles that would cause fluid mixing with incompatible fluid entities.
+ * - Defaults `preferUnderground = true` and compacts every straight interior run (`>= 5` tiles)
+ *   into cleanly chained back-to-back `pipe_to_ground` pairs with zero intermediate surface pipes.
  */
 export function routePipeWithUndergrounds(
   engine: CapytorioFactoryEngine,
@@ -826,8 +1122,10 @@ export function routePipeWithUndergrounds(
   maxUndergroundSpan: number = CAPYTORIO_UNDERGROUND_PIPE_MAX_SPAN,
   softAvoidSet?: ReadonlySet<string>,
   softAvoidPenalty: number = 14,
-  preferUnderground: boolean = false,
-  expectedFluidId?: CapytorioFluidId | null
+  preferUnderground: boolean = true,
+  expectedFluidId?: CapytorioFluidId | null,
+  allowedOreTiles?: ReadonlySet<string>,
+  landfillOptions?: TutorialLandfillOptions
 ): PipeRouteWithUndergroundsResult | null {
   engine.ensureFluidNetworkSynced();
   const pipeSpanHint = Math.abs(start.gx - goal.gx) + Math.abs(start.gz - goal.gz);
@@ -839,11 +1137,14 @@ export function routePipeWithUndergrounds(
   const spanX = maxGx - minGx + 1;
   const spanZ = maxGz - minGz + 1;
   const totalCells = spanX * spanZ;
-  const hScale = preferUnderground ? 0.85 : 1.0;
 
   // Flat typed-array cache for surface pipe passability: 0 = uncomputed, 1 = ok, 2 = blocked
   const surfaceOk = new Int8Array(totalCells);
   const hasSoftAvoid = Boolean(softAvoidSet && softAvoidSet.size > 0 && softAvoidPenalty > 0);
+  const allowLandfill = Boolean(landfillOptions?.enabled);
+  const landfillTileCost = landfillOptions?.tileCost ?? 18;
+  const landfillMaxTiles = landfillOptions?.maxTiles ?? 48;
+  const protectedWater = landfillOptions?.protectedWaterTiles;
   const pipeAvoidCache = hasSoftAvoid ? new Int8Array(totalCells) : null;
   const getPipeSoftAvoidCost = (gx: number, gz: number): number => {
     if (!pipeAvoidCache || !softAvoidSet) return 0;
@@ -854,6 +1155,11 @@ export function routePipeWithUndergrounds(
     const hit = softAvoidSet.has(tileKey(gx, gz));
     pipeAvoidCache[cellIdx] = hit ? 2 : 1;
     return hit ? softAvoidPenalty : 0;
+  };
+
+  const isOreBlocked = (gx: number, gz: number): boolean => {
+    if (!isSolidOreTile(gx, gz)) return false;
+    return !(allowedOreTiles && allowedOreTiles.has(tileKey(gx, gz)));
   };
 
   const canPlaceSurfacePipe = (gx: number, gz: number): boolean => {
@@ -870,6 +1176,8 @@ export function routePipeWithUndergrounds(
     if (isLandingPadCenter(gx, gz)) {
       ok = false;
     } else if (!isEndpoint && blockedTiles.has(tileKey(gx, gz))) {
+      ok = false;
+    } else if (!isEndpoint && isOreBlocked(gx, gz)) {
       ok = false;
     } else if (!engine.canFootprintFit(gx, gz, 1, 1, undefined, false, false)) {
       ok = false;
@@ -894,6 +1202,27 @@ export function routePipeWithUndergrounds(
     return ok;
   };
 
+  const canFillWaterForPipe = (gx: number, gz: number): boolean => {
+    if (!allowLandfill) return false;
+    const k = tileKey(gx, gz);
+    if (isLandingPadCenter(gx, gz)) return false;
+    if (blockedTiles.has(k)) return false;
+    if (protectedWater && protectedWater.has(k)) return false;
+    if (isOreBlocked(gx, gz)) return false;
+    if (!isWaterTile(gx, gz)) return false;
+    if (!engine.canFootprintFit(gx, gz, 1, 1, undefined, true, false)) return false;
+    return engine.fluidNetwork.checkFluidMixingForPlacement(
+      'chest',
+      'pipe',
+      gx,
+      gz,
+      0,
+      undefined,
+      undefined,
+      expectedFluidId
+    ).ok;
+  };
+
   if (!canPlaceSurfacePipe(start.gx, start.gz) || !canPlaceSurfacePipe(goal.gx, goal.gz)) {
     return null;
   }
@@ -902,15 +1231,17 @@ export function routePipeWithUndergrounds(
     return { path: [start], tunnels: [] };
   }
 
-  // Flat typed-array bestG indexed by cellIdx * 5 + (dir + 1)
-  const bestG = new Float32Array(totalCells * 5);
+  // Flat typed-array bestG indexed by cellIdx * 10 + (dir + 1) * 2 + (isTunnelExit ? 1 : 0)
+  // Separating tunnel-exit states from surface-pipe states prevents A* state-space aliasing
+  // when stepping out of an underground exit into the next back-to-back underground entry.
+  const bestG = new Float32Array(totalCells * 10);
   bestG.fill(Infinity);
 
   const startCellIdx = (start.gz - minGz) * spanX + (start.gx - minGx);
-  bestG[startCellIdx * 5] = 0;
+  bestG[startCellIdx * 10] = 0;
 
   const open = new ObjectMinHeap<PipeAStarNode>(256);
-  const startF = (Math.abs(start.gx - goal.gx) + Math.abs(start.gz - goal.gz)) * hScale;
+  const startF = Math.abs(start.gx - goal.gx) + Math.abs(start.gz - goal.gz);
   open.push(
     {
       gx: start.gx,
@@ -921,6 +1252,7 @@ export function routePipeWithUndergrounds(
       parent: null,
       tunnelFrom: null,
       tunnelDir: null,
+      landfillUsed: 0,
     },
     startF
   );
@@ -937,8 +1269,12 @@ export function routePipeWithUndergrounds(
       break;
     }
 
-    const curStateIdx = ((cur.gz - minGz) * spanX + (cur.gx - minGx)) * 5 + (cur.dir + 1);
+    const curExitBit = cur.tunnelFrom !== null ? 1 : 0;
+    const curStateIdx =
+      ((cur.gz - minGz) * spanX + (cur.gx - minGx)) * 10 + (cur.dir + 1) * 2 + curExitBit;
     if (cur.g > bestG[curStateIdx] + 1e-4) continue;
+
+    const curLandfillUsed = cur.landfillUsed ?? 0;
 
     for (let d = 0 as CapytorioDirection; d < 4; d = (d + 1) as CapytorioDirection) {
       if (cur.dir !== -1 && d === oppositeFluidDir(cur.dir as CapytorioDirection)) continue;
@@ -952,16 +1288,23 @@ export function routePipeWithUndergrounds(
 
       const turnPenalty = cur.dir !== -1 && cur.dir !== d ? 0.35 : 0;
 
-      // 1. Standard adjacent surface pipe step
-      const surfaceStepOk = canPlaceSurfacePipe(nx, nz);
-      if (surfaceStepOk) {
+      // 1. Standard adjacent surface pipe step (dry tile, or optional high-cost conditional landfill)
+      const surfaceStepDry = canPlaceSurfacePipe(nx, nz);
+      const surfaceStepLandfill =
+        !surfaceStepDry &&
+        allowLandfill &&
+        curLandfillUsed < landfillMaxTiles &&
+        canFillWaterForPipe(nx, nz);
+
+      if (surfaceStepDry || surfaceStepLandfill) {
         const isGoal = nx === goal.gx && nz === goal.gz;
         const avoidCost = isGoal ? 0 : getPipeSoftAvoidCost(nx, nz);
-        const ng = cur.g + 1 + turnPenalty + avoidCost;
-        const nStateIdx = ((nz - minGz) * spanX + (nx - minGx)) * 5 + (d + 1);
+        const fillCost = surfaceStepLandfill ? landfillTileCost : 0;
+        const ng = cur.g + 1 + turnPenalty + avoidCost + fillCost;
+        const nStateIdx = ((nz - minGz) * spanX + (nx - minGx)) * 10 + (d + 1) * 2;
         if (ng < bestG[nStateIdx]) {
           bestG[nStateIdx] = ng;
-          const nf = ng + (Math.abs(nx - goal.gx) + Math.abs(nz - goal.gz)) * hScale;
+          const nf = ng + (Math.abs(nx - goal.gx) + Math.abs(nz - goal.gz));
           open.push(
             {
               gx: nx,
@@ -972,17 +1315,22 @@ export function routePipeWithUndergrounds(
               parent: cur,
               tunnelFrom: null,
               tunnelDir: null,
+              landfillUsed: surfaceStepLandfill ? curLandfillUsed + 1 : curLandfillUsed,
+              usedLandfillHere: surfaceStepLandfill,
             },
             nf
           );
         }
-        if (!preferUnderground) continue;
+        // Only jump underground during A* when the next dry tile is blocked or penalized by softAvoid;
+        // clean open straight runs are deterministically packed into back-to-back pairs post-A*.
+        if (surfaceStepDry && !(hasSoftAvoid && getPipeSoftAvoidCost(nx, nz) > 0)) continue;
       }
 
-      // 2. Underground Pipe-to-ground jump over obstacle(s) or long open runs (span 2..maxUndergroundSpan tiles).
+      // 2. Underground Pipe-to-ground jump over obstacle(s), water, or soft-avoid runways (span 2..maxUndergroundSpan).
       // Entry pipe_to_ground only connects on the surface to oppositeFluidDir(d), so require straight
       // arrival (cur.dir === d), which also guarantees start (cur.dir === -1) stays a 4-way surface pipe.
       if (cur.tunnelFrom !== null || cur.dir !== d) continue;
+      if (isOreBlocked(cur.gx, cur.gz)) continue;
       const entryMix = engine.fluidNetwork.checkFluidMixingForPlacement(
         'chest',
         'pipe_to_ground',
@@ -1020,6 +1368,9 @@ export function routePipeWithUndergrounds(
         for (let s = 1; s < span; s++) {
           const mx = cur.gx + dx * s;
           const mz = cur.gz + dz * s;
+          if (isOreBlocked(mx, mz)) {
+            return false;
+          }
           if (blockedTiles.has(`${mx},${mz}|ptd${axisTag}`)) {
             return false;
           }
@@ -1029,12 +1380,12 @@ export function routePipeWithUndergrounds(
           }
         }
 
-        const tunnelStepCost = preferUnderground ? span * 0.85 + 0.4 : span + 2.2;
+        const tunnelStepCost = span + 1.2;
         const ng = cur.g + tunnelStepCost + turnPenalty + getPipeSoftAvoidCost(ex, ez);
-        const nStateIdx = ((ez - minGz) * spanX + (ex - minGx)) * 5 + (d + 1);
+        const nStateIdx = ((ez - minGz) * spanX + (ex - minGx)) * 10 + (d + 1) * 2 + 1;
         if (ng < bestG[nStateIdx]) {
           bestG[nStateIdx] = ng;
-          const nf = ng + (Math.abs(ex - goal.gx) + Math.abs(ez - goal.gz)) * hScale;
+          const nf = ng + (Math.abs(ex - goal.gx) + Math.abs(ez - goal.gz));
           open.push(
             {
               gx: ex,
@@ -1045,6 +1396,7 @@ export function routePipeWithUndergrounds(
               parent: cur,
               tunnelFrom: { gx: cur.gx, gz: cur.gz },
               tunnelDir: d,
+              landfillUsed: curLandfillUsed,
             },
             nf
           );
@@ -1052,20 +1404,13 @@ export function routePipeWithUndergrounds(
         return true;
       };
 
-      if (surfaceStepOk && preferUnderground) {
-        // On long open runs, try the maximum clean span (preferring maxUndergroundSpan down to 5)
-        for (let span = maxUndergroundSpan; span >= 5; span--) {
-          if (trySpan(span)) break;
-        }
-      } else {
-        // Jumping an obstacle: pick the shortest clean landing span
-        for (let span = 2; span <= maxUndergroundSpan; span++) {
-          const mx = cur.gx + dx * (span - 1);
-          const mz = cur.gz + dz * (span - 1);
-          const existingMid = span > 2 ? engine.getMachineAt(mx, mz) : null;
-          if (existingMid && getMachineVariant(existingMid) === 'pipe_to_ground') break;
-          if (trySpan(span)) break;
-        }
+      // Jumping an obstacle/water/soft-avoid zone: pick the shortest clean landing span
+      for (let span = 2; span <= maxUndergroundSpan; span++) {
+        const mx = cur.gx + dx * (span - 1);
+        const mz = cur.gz + dz * (span - 1);
+        const existingMid = span > 2 ? engine.getMachineAt(mx, mz) : null;
+        if (existingMid && getMachineVariant(existingMid) === 'pipe_to_ground') break;
+        if (trySpan(span)) break;
       }
     }
   }
@@ -1074,9 +1419,13 @@ export function routePipeWithUndergrounds(
 
   const revPath: GridCoord[] = [];
   const revTunnels: PlannedTunnelPair[] = [];
+  const revLandfill: GridCoord[] = [];
   let cursor: PipeAStarNode | null = goalNode;
   while (cursor) {
     revPath.push({ gx: cursor.gx, gz: cursor.gz });
+    if (cursor.usedLandfillHere) {
+      revLandfill.push({ gx: cursor.gx, gz: cursor.gz });
+    }
     if (cursor.tunnelFrom && cursor.tunnelDir !== null) {
       revTunnels.push({
         entry: cursor.tunnelFrom,
@@ -1089,7 +1438,24 @@ export function routePipeWithUndergrounds(
 
   revPath.reverse();
   revTunnels.reverse();
-  return { path: revPath, tunnels: revTunnels };
+  revLandfill.reverse();
+  const baseResult: PipeRouteWithUndergroundsResult =
+    revLandfill.length > 0
+      ? { path: revPath, tunnels: revTunnels, landfillTiles: revLandfill }
+      : { path: revPath, tunnels: revTunnels };
+
+  if (preferUnderground) {
+    return compactStraightPipeRunWithUndergrounds(
+      engine,
+      baseResult,
+      blockedTiles,
+      maxUndergroundSpan,
+      expectedFluidId,
+      5,
+      allowedOreTiles
+    );
+  }
+  return baseResult;
 }
 
 /**

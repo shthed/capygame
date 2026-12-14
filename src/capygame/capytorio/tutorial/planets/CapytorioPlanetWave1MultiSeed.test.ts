@@ -140,6 +140,8 @@ function assertZeroDryOnLiquid(
     const fp = engine.getMachineFootprint(m);
     for (let dz = 0; dz < fp.height; dz++) {
       for (let dx = 0; dx < fp.width; dx++) {
+        const ov = engine.getTileOverlayAt(m.gx + dx, m.gz + dz);
+        if (ov !== null) continue;
         const det = sampleCapytorioTerrainDetail(m.gx + dx, m.gz + dz);
         const onLiquid =
           det.isWater ||
