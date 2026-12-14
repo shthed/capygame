@@ -53,7 +53,7 @@ import {
   type WorldGenSliderDebouncer,
 } from './CapytorioWorldGenSync';
 
-type WorldGenSubTab = 'planets' | 'seed' | 'terrain' | 'resources';
+type WorldGenSubTab = 'planets' | 'terrain' | 'resources';
 
 interface ResourceDisplayMeta {
   label: string;
@@ -125,6 +125,9 @@ export const CapytorioWorldGenDrawer: React.FC<CapytorioWorldGenDrawerProps> = (
   const [subTab, setSubTab] = useState<WorldGenSubTab>('planets');
   const [previewPlanetId, setPreviewPlanetId] = useState<CapytorioPlanetId>(activePlanetId);
   const planetPreviewCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const exchangeDialogRef = useRef<HTMLDialogElement | null>(null);
+  const exchangePointerDownOutsideRef = useRef(false);
+  const [exchangeModalOpen, setExchangeModalOpen] = useState(false);
   const [draft, setDraft] = useState<CapytorioMapGenConfig>(() =>
     cloneCapytorioMapGenConfig(activeConfig)
   );
@@ -223,6 +226,27 @@ export const CapytorioWorldGenDrawer: React.FC<CapytorioWorldGenDrawerProps> = (
     }
   }, [hasBuiltFactory, cancelPendingSliderApply]);
 
+  // Sync native <dialog> top-layer modal open/close state with React state
+  useEffect(() => {
+    const dlg = exchangeDialogRef.current;
+    if (!dlg) return;
+    if (exchangeModalOpen) {
+      if (!dlg.open) {
+        if (typeof dlg.showModal === 'function') {
+          dlg.showModal();
+        } else {
+          dlg.setAttribute('open', '');
+        }
+      }
+    } else if (dlg.open) {
+      if (typeof dlg.close === 'function') {
+        dlg.close();
+      } else {
+        dlg.removeAttribute('open');
+      }
+    }
+  }, [exchangeModalOpen]);
+
   // Guarantee zero leaked timers or window release listeners on unmount
   useEffect(() => {
     return () => {
@@ -287,7 +311,7 @@ export const CapytorioWorldGenDrawer: React.FC<CapytorioWorldGenDrawerProps> = (
       setExchangeFeedback({
         tone: 'ok',
         text: hasBuiltFactory
-          ? `Decoded ${label} (Seed ${res.config.seed}). Confirm below to generate new world.`
+          ? `Decoded ${label} (Seed ${res.config.seed}). Confirm in World Generator to start new world.`
           : `Loaded ${label} (Seed ${res.config.seed}) live in 3D.`,
       });
     } finally {
@@ -399,7 +423,38 @@ export const CapytorioWorldGenDrawer: React.FC<CapytorioWorldGenDrawerProps> = (
 
   const handleCloseDrawer = () => {
     cancelPendingSliderApply();
+    setExchangeModalOpen(false);
     onClose();
+  };
+
+  const isPointOutsideDialog = (dlg: HTMLDialogElement, x: number, y: number): boolean => {
+    const r = dlg.getBoundingClientRect();
+    return x < r.left || x > r.right || y < r.top || y > r.bottom;
+  };
+
+  const handleExchangeDialogPointerDown = (e: React.PointerEvent<HTMLDialogElement>) => {
+    e.stopPropagation();
+    if (typeof HTMLDialogElement !== 'undefined' && 'closedBy' in HTMLDialogElement.prototype) {
+      return;
+    }
+    exchangePointerDownOutsideRef.current =
+      e.target === e.currentTarget && isPointOutsideDialog(e.currentTarget, e.clientX, e.clientY);
+  };
+
+  const handleExchangeDialogPointerUp = (e: React.PointerEvent<HTMLDialogElement>) => {
+    e.stopPropagation();
+    if (typeof HTMLDialogElement !== 'undefined' && 'closedBy' in HTMLDialogElement.prototype) {
+      return;
+    }
+    const startedOutside = exchangePointerDownOutsideRef.current;
+    exchangePointerDownOutsideRef.current = false;
+    if (
+      startedOutside &&
+      e.target === e.currentTarget &&
+      isPointOutsideDialog(e.currentTarget, e.clientX, e.clientY)
+    ) {
+      setExchangeModalOpen(false);
+    }
   };
 
   useEffect(() => {
@@ -484,11 +539,10 @@ export const CapytorioWorldGenDrawer: React.FC<CapytorioWorldGenDrawerProps> = (
           </button>
         </div>
 
-        <div className="grid grid-cols-4 gap-1">
+        <div className="grid grid-cols-3 gap-1">
           {(
             [
-              { id: 'planets', label: 'Planets (5)' },
-              { id: 'seed', label: 'Seed' },
+              { id: 'planets', label: 'Worlds & Seed' },
               { id: 'terrain', label: 'Terrain' },
               { id: 'resources', label: 'Ores (6)' },
             ] as const
@@ -515,6 +569,68 @@ export const CapytorioWorldGenDrawer: React.FC<CapytorioWorldGenDrawerProps> = (
       >
         {subTab === 'planets' && (
           <>
+            {/* Map Seed at top so randomizing immediately updates the terrain preview below */}
+            <div className={`${CAPYTORIO_WELL} p-2 space-y-1.5`}>
+              <div className="flex items-center justify-between gap-2">
+                <label
+                  htmlFor="capytorio-world-seed-input"
+                  className="text-[10px] font-mono uppercase text-[#9aa0ac]"
+                >
+                  Map Seed (uint32)
+                </label>
+                <button
+                  type="button"
+                  data-testid="capytorio-worldgen-open-exchange-modal-btn"
+                  onClick={() => {
+                    setExchangeFeedback(null);
+                    setExchangeModalOpen(true);
+                  }}
+                  title="Import or export a Factorio Map Exchange String"
+                  className={`h-5 px-1.5 rounded-[2px] text-[9.5px] font-mono flex items-center gap-1 cursor-pointer shrink-0 ${CAPYTORIO_BTN_IDLE}`}
+                >
+                  <Upload className="w-2.5 h-2.5" />
+                  <span>Map String...</span>
+                </button>
+              </div>
+              <div className="flex items-center gap-1">
+                <input
+                  id="capytorio-world-seed-input"
+                  data-testid="capytorio-worldgen-seed-input"
+                  type="text"
+                  inputMode="numeric"
+                  value={seedInput}
+                  onChange={(e) => setSeedInput(e.target.value.replace(/[^\d]/g, '').slice(0, 10))}
+                  onBlur={handleSeedCommit}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      handleSeedCommit();
+                    }
+                  }}
+                  className="flex-1 min-w-0 h-7 px-2 rounded-[2px] bg-[#0e1013] border border-[#4a4f5b] focus:border-[#f4b054] focus:outline-none text-[11px] font-mono tabular-nums text-[#e6e8ec]"
+                />
+                <button
+                  type="button"
+                  data-testid="capytorio-worldgen-apply-seed-btn"
+                  onClick={handleSeedCommit}
+                  className={`h-7 px-2 rounded-[2px] text-[10px] font-mono cursor-pointer ${CAPYTORIO_BTN_IDLE}`}
+                >
+                  Set
+                </button>
+                <button
+                  type="button"
+                  data-testid="capytorio-worldgen-randomize-btn"
+                  onClick={handleRandomizeSeed}
+                  title="Generate a fresh random seed"
+                  className={`h-7 px-2 rounded-[2px] text-[10px] font-mono flex items-center gap-1 cursor-pointer ${CAPYTORIO_BTN_IDLE}`}
+                >
+                  <RefreshCw className="w-3 h-3" />
+                  <span>Random</span>
+                </button>
+              </div>
+            </div>
+
+            {/* Worlds Selector + Live Terrain Preview */}
             <div className={`${CAPYTORIO_WELL} p-2 space-y-2`}>
               <div className="flex items-center justify-between text-[10px] font-mono uppercase text-[#9aa0ac]">
                 <span>Space Age Planet MapGen</span>
@@ -547,7 +663,7 @@ export const CapytorioWorldGenDrawer: React.FC<CapytorioWorldGenDrawerProps> = (
                 })}
               </div>
 
-              <div className="relative rounded-[2px] overflow-hidden border border-[#3e4350] bg-[#0d0f13] aspect-square w-full max-w-[210px] mx-auto">
+              <div className="relative rounded-[2px] overflow-hidden border border-[#3e4350] bg-[#0d0f13] aspect-square w-full max-w-[172px] sm:max-w-[204px] mx-auto">
                 <canvas
                   ref={planetPreviewCanvasRef}
                   data-testid="worldgen-planet-preview-canvas"
@@ -561,6 +677,50 @@ export const CapytorioWorldGenDrawer: React.FC<CapytorioWorldGenDrawerProps> = (
                     {previewPlanetSpec.semiMajorAu.toFixed(2)} AU · Seed #{draft.seed}
                   </span>
                 </div>
+              </div>
+
+              {/* World Preset Dropdown */}
+              <div className="space-y-1 pt-0.5 border-t border-[#2c303a]">
+                <div className="flex items-center justify-between gap-2">
+                  <label
+                    htmlFor="capytorio-worldgen-preset-select"
+                    className="text-[10px] font-mono uppercase text-[#9aa0ac] shrink-0"
+                  >
+                    World Preset
+                  </label>
+                  <select
+                    id="capytorio-worldgen-preset-select"
+                    data-testid="capytorio-worldgen-preset-select"
+                    value={draft.preset}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      if (val !== 'custom') {
+                        handleSelectPreset(val as CapytorioMapPresetId);
+                      }
+                    }}
+                    className="flex-1 max-w-[196px] h-7 px-2 rounded-[2px] bg-[#0e1013] border border-[#4a4f5b] focus:border-[#f4b054] focus:outline-none text-[10.5px] font-mono text-[#e6e8ec] cursor-pointer"
+                  >
+                    {CAPYTORIO_MAP_PRESETS.map((preset) => (
+                      <option
+                        key={preset.id}
+                        value={preset.id}
+                        className="bg-[#15181e] text-[#e6e8ec]"
+                      >
+                        {preset.label}
+                      </option>
+                    ))}
+                    {draft.preset === 'custom' && (
+                      <option value="custom" className="bg-[#15181e] text-[#f4b054]">
+                        Custom
+                      </option>
+                    )}
+                  </select>
+                </div>
+                <p className="text-[10px] leading-snug text-[#9aa0ac]">
+                  {activePresetMeta
+                    ? activePresetMeta.description
+                    : 'Custom Factorio map generator settings.'}
+                </p>
               </div>
 
               <p className="text-[10px] leading-snug text-[#b7bcc8]">
@@ -608,140 +768,6 @@ export const CapytorioWorldGenDrawer: React.FC<CapytorioWorldGenDrawerProps> = (
                     <Globe className="w-3.5 h-3.5 shrink-0" />
                     <span>Land on {previewPlanetSpec.shortLabel}</span>
                   </button>
-                </div>
-              )}
-            </div>
-          </>
-        )}
-
-        {subTab === 'seed' && (
-          <>
-            {/* Presets */}
-            <div className={`${CAPYTORIO_WELL} p-2 space-y-1.5`}>
-              <div className="flex items-center justify-between text-[10px] font-mono uppercase text-[#9aa0ac]">
-                <span>World Preset</span>
-                <span className="text-[#f4b054]">
-                  {activePresetMeta ? activePresetMeta.label : 'Custom'}
-                </span>
-              </div>
-              <div className="grid grid-cols-2 gap-1">
-                {CAPYTORIO_MAP_PRESETS.map((preset) => (
-                  <button
-                    key={preset.id}
-                    type="button"
-                    data-testid={`capytorio-worldgen-preset-${preset.id}`}
-                    onClick={() => handleSelectPreset(preset.id)}
-                    className={`h-7 px-2 rounded-[2px] text-[10px] font-mono text-left truncate cursor-pointer ${
-                      draft.preset === preset.id ? CAPYTORIO_BTN_ACTIVE : CAPYTORIO_BTN_IDLE
-                    }`}
-                  >
-                    {preset.label}
-                  </button>
-                ))}
-              </div>
-              <p className="text-[10px] leading-snug text-[#9aa0ac]">
-                {activePresetMeta
-                  ? activePresetMeta.description
-                  : 'Custom Factorio map generator settings.'}
-              </p>
-            </div>
-
-            {/* Numeric Seed */}
-            <div className={`${CAPYTORIO_WELL} p-2 space-y-1.5`}>
-              <label
-                htmlFor="capytorio-world-seed-input"
-                className="block text-[10px] font-mono uppercase text-[#9aa0ac]"
-              >
-                Map Seed (uint32)
-              </label>
-              <div className="flex items-center gap-1">
-                <input
-                  id="capytorio-world-seed-input"
-                  data-testid="capytorio-worldgen-seed-input"
-                  type="text"
-                  inputMode="numeric"
-                  value={seedInput}
-                  onChange={(e) => setSeedInput(e.target.value.replace(/[^\d]/g, '').slice(0, 10))}
-                  onBlur={handleSeedCommit}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
-                      e.preventDefault();
-                      handleSeedCommit();
-                    }
-                  }}
-                  className="flex-1 min-w-0 h-7 px-2 rounded-[2px] bg-[#0e1013] border border-[#4a4f5b] focus:border-[#f4b054] focus:outline-none text-[11px] font-mono tabular-nums text-[#e6e8ec]"
-                />
-                <button
-                  type="button"
-                  data-testid="capytorio-worldgen-apply-seed-btn"
-                  onClick={handleSeedCommit}
-                  className={`h-7 px-2 rounded-[2px] text-[10px] font-mono cursor-pointer ${CAPYTORIO_BTN_IDLE}`}
-                >
-                  Set
-                </button>
-                <button
-                  type="button"
-                  data-testid="capytorio-worldgen-randomize-btn"
-                  onClick={handleRandomizeSeed}
-                  title="Generate a fresh random seed"
-                  className={`h-7 px-2 rounded-[2px] text-[10px] font-mono flex items-center gap-1 cursor-pointer ${CAPYTORIO_BTN_IDLE}`}
-                >
-                  <RefreshCw className="w-3 h-3" />
-                  <span>Random</span>
-                </button>
-              </div>
-            </div>
-
-            {/* Factorio Map Exchange String */}
-            <div className={`${CAPYTORIO_WELL} p-2 space-y-1.5`}>
-              <div className="flex items-center justify-between text-[10px] font-mono uppercase text-[#9aa0ac]">
-                <span>Factorio Map Exchange String</span>
-                <span className="text-[9px] text-[#7c8494]">v1.1 / 2.0 / 2.1</span>
-              </div>
-              <textarea
-                data-testid="capytorio-worldgen-exchange-input"
-                rows={3}
-                value={exchangeInput}
-                onChange={(e) => setExchangeInput(e.target.value)}
-                placeholder="Paste >>>eNp1...<<< from Factorio or a numeric seed..."
-                className="w-full p-1.5 rounded-[2px] bg-[#0e1013] border border-[#4a4f5b] focus:border-[#f4b054] focus:outline-none text-[10px] font-mono text-[#e6e8ec] placeholder:text-[#5c6270] resize-none break-all"
-              />
-              <div className="grid grid-cols-2 gap-1">
-                <button
-                  type="button"
-                  data-testid="capytorio-worldgen-import-btn"
-                  disabled={isBusy || !exchangeInput.trim()}
-                  onClick={handleImportExchangeString}
-                  className={`h-7 px-2 rounded-[2px] text-[10px] font-mono flex items-center justify-center gap-1 ${
-                    isBusy || !exchangeInput.trim()
-                      ? 'bg-[#202228] border border-[#323640] text-[#5c6270] cursor-not-allowed'
-                      : `${CAPYTORIO_BTN_ACTIVE} cursor-pointer`
-                  }`}
-                >
-                  <Upload className="w-3 h-3" />
-                  <span>Import String</span>
-                </button>
-                <button
-                  type="button"
-                  data-testid="capytorio-worldgen-export-btn"
-                  disabled={isBusy}
-                  onClick={handleCopyExchangeString}
-                  className={`h-7 px-2 rounded-[2px] text-[10px] font-mono flex items-center justify-center gap-1 cursor-pointer ${CAPYTORIO_BTN_IDLE}`}
-                >
-                  <Copy className="w-3 h-3" />
-                  <span>Copy String</span>
-                </button>
-              </div>
-              {exchangeFeedback && (
-                <div
-                  data-testid="capytorio-worldgen-exchange-feedback"
-                  className={`p-1.5 rounded-[2px] text-[10px] font-mono leading-snug border ${
-                    exchangeFeedback.tone === 'ok'
-                      ? 'bg-[#132617] border-[#2d7a36] text-[#9ff0a4]'
-                      : 'bg-[#2b1414] border-[#8b2c2c] text-[#f59c9c]'
-                  }`}
-                >
-                  {exchangeFeedback.text}
                 </div>
               )}
             </div>
@@ -1010,6 +1036,97 @@ export const CapytorioWorldGenDrawer: React.FC<CapytorioWorldGenDrawerProps> = (
           )}
         </div>
       )}
+
+      {/* Separate Popup Modal for Factorio Map Exchange String Import / Export */}
+      <dialog
+        ref={exchangeDialogRef}
+        data-testid="capytorio-worldgen-exchange-modal"
+        aria-labelledby="capytorio-worldgen-exchange-modal-title"
+        onClose={() => setExchangeModalOpen(false)}
+        onPointerDown={handleExchangeDialogPointerDown}
+        onPointerUp={handleExchangeDialogPointerUp}
+        onWheel={(e) => e.stopPropagation()}
+        onClick={(e) => e.stopPropagation()}
+        {...({ closedby: 'any' } as Record<string, string>)}
+        className="capy-native-dialog m-auto w-[min(360px,calc(100vw-1.5rem))] max-w-none p-0 bg-transparent border-0 text-[#e6e8ec] overflow-visible"
+      >
+        <div className={`flex flex-col overflow-hidden ${CAPYTORIO_PANEL_FRAME}`}>
+          <div className={CAPYTORIO_HEADER_BAR}>
+            <div className="flex items-center gap-1.5 min-w-0">
+              <Upload className="w-3.5 h-3.5 text-[#f4b054] shrink-0" aria-hidden="true" />
+              <h3
+                id="capytorio-worldgen-exchange-modal-title"
+                className="text-[11px] font-bold tracking-wider uppercase text-[#f4b054] truncate"
+              >
+                Map Exchange String
+              </h3>
+              <span className="text-[9px] font-mono text-[#7c8494] shrink-0">v1.1 / 2.0 / 2.1</span>
+            </div>
+            <button
+              type="button"
+              data-testid="capytorio-worldgen-exchange-close-btn"
+              onClick={() => setExchangeModalOpen(false)}
+              aria-label="Close Map Exchange String modal"
+              className={`w-6 h-6 rounded-[2px] flex items-center justify-center cursor-pointer ${CAPYTORIO_BTN_IDLE}`}
+            >
+              <X className="w-3.5 h-3.5" aria-hidden="true" />
+            </button>
+          </div>
+
+          <div className="p-2.5 space-y-2 bg-[#1b1e24]">
+            <p className="text-[10px] font-mono leading-snug text-[#9aa0ac]">
+              Paste a Factorio Map Exchange String or numeric seed to import, or copy your current world settings.
+            </p>
+            <textarea
+              data-testid="capytorio-worldgen-exchange-input"
+              aria-label="Factorio Map Exchange String"
+              rows={4}
+              value={exchangeInput}
+              onChange={(e) => setExchangeInput(e.target.value)}
+              placeholder="Paste >>>eNp1...<<< from Factorio or a numeric seed..."
+              className="w-full p-2 rounded-[2px] bg-[#0e1013] border border-[#4a4f5b] focus:border-[#f4b054] focus:outline-none text-[10px] font-mono text-[#e6e8ec] placeholder:text-[#5c6270] resize-none break-all"
+            />
+            <div className="grid grid-cols-2 gap-1.5">
+              <button
+                type="button"
+                data-testid="capytorio-worldgen-import-btn"
+                disabled={isBusy || !exchangeInput.trim()}
+                onClick={handleImportExchangeString}
+                className={`h-8 px-2 rounded-[2px] text-[10.5px] font-mono font-semibold flex items-center justify-center gap-1.5 ${
+                  isBusy || !exchangeInput.trim()
+                    ? 'bg-[#202228] border border-[#323640] text-[#5c6270] cursor-not-allowed'
+                    : `${CAPYTORIO_BTN_ACTIVE} cursor-pointer`
+                }`}
+              >
+                <Upload className="w-3 h-3" aria-hidden="true" />
+                <span>Import String</span>
+              </button>
+              <button
+                type="button"
+                data-testid="capytorio-worldgen-export-btn"
+                disabled={isBusy}
+                onClick={handleCopyExchangeString}
+                className={`h-8 px-2 rounded-[2px] text-[10.5px] font-mono font-semibold flex items-center justify-center gap-1.5 cursor-pointer ${CAPYTORIO_BTN_IDLE}`}
+              >
+                <Copy className="w-3 h-3" aria-hidden="true" />
+                <span>Copy String</span>
+              </button>
+            </div>
+            {exchangeFeedback && (
+              <div
+                data-testid="capytorio-worldgen-exchange-feedback"
+                className={`p-1.5 rounded-[2px] text-[10px] font-mono leading-snug border ${
+                  exchangeFeedback.tone === 'ok'
+                    ? 'bg-[#132617] border-[#2d7a36] text-[#9ff0a4]'
+                    : 'bg-[#2b1414] border-[#8b2c2c] text-[#f59c9c]'
+                }`}
+              >
+                {exchangeFeedback.text}
+              </div>
+            )}
+          </div>
+        </div>
+      </dialog>
     </aside>
   );
 };

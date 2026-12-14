@@ -1057,16 +1057,20 @@ test('Unified Single Planet Scale & FPS Button Setting: continuous 1:1 lunar-to-
   assert.ok(Math.abs(rAtAtmosphere / rAtPlanetCanon - Math.pow(10, 2.2)) < 1e-6);
   assert.ok(Math.abs(rAtLandMasses / rAtAtmosphere - Math.pow(10, 1.3)) < 1e-6);
 
-  // 2. Verify showFpsButton defaults to true and persists false/true across saveSettings & loadSettings
+  // 2. Verify showFpsButton & showTechButton default to true and persist false/true across saveSettings & loadSettings
   assert.equal(DEFAULT_CAPY_SETTINGS.showFpsButton, true);
+  assert.equal(DEFAULT_CAPY_SETTINGS.showTechButton, true);
   const prevSettings = ProgressionService.loadSettings();
   assert.equal(prevSettings.showFpsButton, true);
+  assert.equal(prevSettings.showTechButton, true);
 
-  ProgressionService.saveSettings({ ...prevSettings, showFpsButton: false });
+  ProgressionService.saveSettings({ ...prevSettings, showFpsButton: false, showTechButton: false });
   assert.equal(ProgressionService.loadSettings().showFpsButton, false);
+  assert.equal(ProgressionService.loadSettings().showTechButton, false);
 
-  ProgressionService.saveSettings({ ...prevSettings, showFpsButton: true });
+  ProgressionService.saveSettings({ ...prevSettings, showFpsButton: true, showTechButton: true });
   assert.equal(ProgressionService.loadSettings().showFpsButton, true);
+  assert.equal(ProgressionService.loadSettings().showTechButton, true);
 });
 
 test('Fog Removal, Draw Distance Culling & Fast PERF Preset: unobstructed views, sky dome scaling, and reduced draw distance', () => {

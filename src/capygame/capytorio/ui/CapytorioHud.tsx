@@ -12,6 +12,7 @@ import {
   Copy,
   FlipHorizontal2,
   FlipVertical2,
+  Globe,
   Hammer,
   Move,
   Redo2,
@@ -19,7 +20,6 @@ import {
   Route,
   Search,
   Undo2,
-  Zap,
 } from 'lucide-react';
 import type {
   BeltNetworkScope,
@@ -29,7 +29,6 @@ import type {
 import {
   CAPYTORIO_RECIPES,
   CAPYTORIO_TILE_SIZE,
-  formatCapytorioPowerMw,
   getCapytorioItemMeta,
   type CapytorioFluidId,
   type CapytorioItemId,
@@ -620,7 +619,6 @@ const CapytorioHudInner: React.FC<CapytorioHudInnerProps> = React.memo(({
   onToggleMapSearch,
   onCloseMapSearch,
   graphsOpen = false,
-  onToggleGraphs,
   onCloseGraphs,
   getStatsHistorySnapshot,
   listCapytorioSurfaces,
@@ -949,18 +947,17 @@ const CapytorioHudInner: React.FC<CapytorioHudInnerProps> = React.memo(({
               data-testid="capytorio-remote-view-btn"
               aria-pressed={Boolean(snap.remoteView?.active)}
               onClick={onToggleRemoteView}
-              title="Toggle Instant Remote View [M] across CapySol planets & Space Platforms"
+              title={
+                snap.remoteView?.isViewingSpacePlatform
+                  ? `Remote View: ${snap.remoteView.viewedSurfaceName} [M]`
+                  : 'Toggle Instant Remote View [M] across CapySol planets & Space Platforms'
+              }
               aria-label="Toggle Remote View"
-              className={`h-6 px-1.5 rounded-[2px] flex items-center gap-1 shrink-0 text-[10px] font-mono font-semibold cursor-pointer ${
+              className={`h-6 w-7 rounded-[2px] flex items-center justify-center shrink-0 cursor-pointer ${
                 snap.remoteView?.active ? CAPYTORIO_BTN_ACTIVE : CAPYTORIO_BTN_IDLE
               }`}
             >
-              <span className="truncate max-w-[56px]">
-                {snap.remoteView?.isViewingSpacePlatform
-                  ? snap.remoteView.viewedSurfaceName
-                  : 'Remote'}
-              </span>
-              <span className="hidden sm:inline opacity-80">[M]</span>
+              <Globe className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
             </button>
           )}
 
@@ -980,47 +977,6 @@ const CapytorioHudInner: React.FC<CapytorioHudInnerProps> = React.memo(({
               <span className="hidden sm:inline">Find</span>
             </button>
           )}
-
-          {onToggleGraphs && (() => {
-            const sat01 = Math.max(
-              0,
-              Math.min(
-                1,
-                snap.powerDemandMw > 1e-4
-                  ? snap.powerSupplyMw / snap.powerDemandMw
-                  : snap.powerSupplyMw > 1e-4
-                    ? 1
-                    : 0
-              )
-            );
-            const satPct = Math.round(sat01 * 100);
-            const barColor =
-              satPct >= 95 ? 'bg-[#4ade80]' : satPct >= 60 ? 'bg-[#f4b054]' : 'bg-[#f87171]';
-            const zapColor =
-              satPct >= 95 ? 'text-[#4ade80]' : satPct >= 60 ? 'text-[#f4b054]' : 'text-[#f87171]';
-            return (
-              <button
-                type="button"
-                data-testid="capytorio-hud-power-bar"
-                aria-pressed={graphsOpen}
-                onClick={onToggleGraphs}
-                title={`Power & Production Graphs [P] — ${formatCapytorioPowerMw(snap.powerDemandMw)} / ${formatCapytorioPowerMw(snap.powerSupplyMw)} (${satPct}% satisfaction)`}
-                aria-label="Open Power and Production Statistics"
-                className={`h-6 px-1.5 rounded-[2px] flex items-center gap-1.5 shrink-0 text-[10px] font-mono tabular-nums cursor-pointer ${
-                  graphsOpen ? CAPYTORIO_BTN_ACTIVE : CAPYTORIO_BTN_IDLE
-                }`}
-              >
-                <Zap className={`w-3 h-3 shrink-0 ${graphsOpen ? 'text-[#151618]' : zapColor}`} aria-hidden="true" />
-                <span className="whitespace-nowrap">
-                  {formatCapytorioPowerMw(snap.powerDemandMw)}/{formatCapytorioPowerMw(snap.powerSupplyMw)}
-                </span>
-                <span className="hidden xs:inline-block sm:inline-block w-7 h-1.5 rounded-[1px] bg-[#14171d] border border-[#3a404d] overflow-hidden shrink-0">
-                  <span className={`block h-full ${barColor}`} style={{ width: `${satPct}%` }} />
-                </span>
-                <span className="hidden sm:inline opacity-80">[P]</span>
-              </button>
-            );
-          })()}
         </div>
       </div>
 

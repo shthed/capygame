@@ -219,7 +219,7 @@ test('3. Multi-surface isolation in CapytorioUniverseManager, ExternalIdCodec al
   assert.ok(graphsSrc.includes('onWheel={(e) => e.stopPropagation()}'));
   assert.ok(graphsSrc.includes('overscroll-contain touch-pan-y'));
   assert.ok(graphsSrc.includes('expandExternalSearchTerms'));
-  assert.ok(hudSrc.includes('data-testid="capytorio-hud-power-bar"'));
+  assert.equal(hudSrc.includes('data-testid="capytorio-hud-power-bar"'), false);
   assert.ok(hudSrc.includes('LazyCapytorioGraphsModal'));
   assert.ok(viewSrc.includes('handleToggleCapytorioGraphs()'));
   assert.ok(viewSrc.includes("e.code === 'Space'"));

@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.131.5] - 2026-12-14 ([#222](https://github.com/shthed/capygame/pull/222))
+
+- **Cleaner Main Menu with FPS & Tech Display Toggles:** Added quick **FPS** and **Tech** visibility toggles directly to the main menu (styled like **Alt-Mode** and saved across sessions) so you can show or hide the top-right FPS readout and Tech progress badge with a single tap, swapped **Pause** to the top-left and **Settings** to the top-right for faster access, and removed the cluttering **DNA** telemetry strip and **JSON Config** button from the main menu (JSON Config remains available inside Settings). *(Est. ~2h by hand / ~10m AI)*
+- **Streamlined Top-Left Capytorio Bar:** Removed the top-left Power meter readout to stop narrow mobile screens from colliding with the top-right Tech badge (Power and Production Graphs remain available via `[P]`), and replaced the **Remote** button text label with a clean globe icon matching the compact Undo and Search buttons beside it (see the [Capytorio Reference](./CAPYTORIO.md)). *(Est. ~1h by hand / ~5m AI)*
+- **Combined Worlds & Seed Generator with Preset Dropdown & Map String Modal:** Merged the **Planets** and **Seed** World Generator tabs into a single **Worlds & Seed** view with **Map Seed** controls right at the top—so clicking **Random** immediately updates the live planetary terrain preview right below it without switching tabs or scrolling. Converted **World Preset** choices into a compact dropdown selector and moved **Factorio Map Exchange String** import/export into its own dedicated popup modal. *(Est. ~3h by hand / ~12m AI)*
+
 ## [1.131.4] - 2026-12-14 ([#221](https://github.com/shthed/capygame/pull/221))
 
 - **Crisp Black-Bordered Map Search Circles & Smaller Far-Zoom Rings:** Added a sharp solid black inner and outer outline around every hollow **Map Search** circle so Coal, Stone, Iron, Copper, Uranium, and Crude Oil highlights pop unmistakably against bright desert sand and dark terrain alike, and gently scaled circles smaller when zoomed far out so dense map overviews stay clean without overlapping (see the [Capytorio Reference](./CAPYTORIO.md)). *(Est. ~2h by hand / ~10m AI)*

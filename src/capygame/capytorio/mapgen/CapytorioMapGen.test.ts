@@ -2433,4 +2433,45 @@ test('Seed 190201735 directional 3D-shaded cliffs bake cleanly into Ring 0 (scal
   }
 });
 
+test('CapytorioWorldGenDrawer merges Seed & Worlds with Seed above terrain preview, uses World Preset dropdown, and isolates Map Exchange String in a native dialog modal', () => {
+  const drawerPath = path.resolve(
+    process.cwd(),
+    'src/capygame/capytorio/ui/CapytorioWorldGenDrawer.tsx'
+  );
+  const drawerSrc = fs.readFileSync(drawerPath, 'utf8');
+
+  // 1. Combined 3-tab structure (Worlds & Seed, Terrain, Ores) with no separate seed tab
+  assert.ok(drawerSrc.includes("type WorldGenSubTab = 'planets' | 'terrain' | 'resources';"));
+  assert.ok(drawerSrc.includes("{ id: 'planets', label: 'Worlds & Seed' }"));
+  assert.equal(drawerSrc.includes("{ id: 'seed'"), false);
+
+  // 2. Map Seed controls appear BEFORE the live planet preview canvas in the Worlds & Seed tab
+  const seedInputIdx = drawerSrc.indexOf('data-testid="capytorio-worldgen-seed-input"');
+  const randomBtnIdx = drawerSrc.indexOf('data-testid="capytorio-worldgen-randomize-btn"');
+  const previewCanvasIdx = drawerSrc.indexOf('data-testid="worldgen-planet-preview-canvas"');
+  assert.ok(
+    seedInputIdx > 0 && randomBtnIdx > seedInputIdx && randomBtnIdx < previewCanvasIdx,
+    'Map Seed input and Random button must appear above the live planet terrain preview canvas'
+  );
+
+  // 3. World Preset uses a native <select> dropdown instead of a multi-button preset grid
+  assert.ok(drawerSrc.includes('<select'));
+  assert.ok(drawerSrc.includes('data-testid="capytorio-worldgen-preset-select"'));
+  assert.equal(drawerSrc.includes('data-testid={`capytorio-worldgen-preset-${preset.id}`}'), false);
+
+  // 4. Map Exchange String field lives in a separate native <dialog> popup modal with light-dismiss
+  const modalStart = drawerSrc.indexOf('<dialog');
+  const modalEnd = drawerSrc.indexOf('</dialog>', modalStart);
+  assert.ok(modalStart > 0 && modalEnd > modalStart, 'Must render a native <dialog> popup modal');
+  const modalSlice = drawerSrc.slice(modalStart, modalEnd);
+  assert.ok(drawerSrc.includes('data-testid="capytorio-worldgen-open-exchange-modal-btn"'));
+  assert.ok(modalSlice.includes('data-testid="capytorio-worldgen-exchange-modal"'));
+  assert.ok(modalSlice.includes('data-testid="capytorio-worldgen-exchange-input"'));
+  assert.ok(modalSlice.includes('data-testid="capytorio-worldgen-import-btn"'));
+  assert.ok(modalSlice.includes('data-testid="capytorio-worldgen-export-btn"'));
+  assert.ok(modalSlice.includes("closedby: 'any'"));
+  assert.ok(drawerSrc.includes('dlg.showModal()'));
+});
+
+
 
