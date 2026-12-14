@@ -22,6 +22,7 @@ import {
   type PlannedCopyPasteModule,
   type PlannedMachineBuild,
   type PlannedPipeDrag,
+  type PlannedTilePave,
 } from './CapytorioTutorialSpatialCore';
 import { isCapytorioMachineSolid } from '../../engine/SurfaceCollisionMath';
 import {
@@ -33,6 +34,7 @@ import {
   collectUpcomingPlannedSolidKeys,
   computeTutorialActionCooldownDt,
   computeTutorialReadingHoldSec,
+  executePlannedTilePave,
   isComplexTutorialMachineType,
   isValidStarterTutorialSpeed,
   placePlannedMachineOnEngine,
@@ -62,9 +64,9 @@ import {
   evaluateSciencePowerHeadroom,
   inspectScienceFactoryReadiness,
   planMilitaryScienceWingForEngine,
-  planRedGreenScienceForEngine,
   resolveScienceToolId,
   type ScienceConfigureLandingPadAction,
+  type ScienceFactoryReadiness,
   type ScienceLaunchOrbitalPlatformAction,
   type ScienceTechGateAction,
   type ScienceTutorialAction,
@@ -148,6 +150,7 @@ type RunnerStage =
 
 type PowerAuditNextTarget =
   | 'red_green_labs'
+  | 'green_science_wing'
   | 'blue_science_wing'
   | 'purple_science_wing'
   | 'yellow_science_wing'
@@ -195,6 +198,7 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
   private status: StarterTutorialStatus = 'idle';
   private speed: StarterTutorialSpeed = 1;
   private stage: RunnerStage = 'idle';
+  private stage1SubStage: 'red' | 'green' = 'red';
   private adoptedStarter: boolean = false;
 
   // Optional composed Starter Factory / Coal Power sub-runners (loaded lazily on demand!)
@@ -468,10 +472,7 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
         );
         return this.getSnapshot();
       }
-      if (this.maybeRunPowerAuditBefore('red_green_labs', 1.0)) {
-        return this.emitSnapshot();
-      }
-      this.beginRedGreenStage();
+      this.beginStage1Flow(readiness, focus);
       return this.emitSnapshot();
     }
 
@@ -483,10 +484,7 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
         );
         return this.getSnapshot();
       }
-      if (this.maybeRunPowerAuditBefore('red_green_labs', 1.4)) {
-        return this.emitSnapshot();
-      }
-      this.beginRedGreenStage();
+      this.beginStage1Flow(readiness, focus);
       return this.emitSnapshot();
     }
 
@@ -499,10 +497,7 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
         return this.getSnapshot();
       }
       if (readiness.existingLabCount < 4) {
-        if (this.maybeRunPowerAuditBefore('red_green_labs', 1.4)) {
-          return this.emitSnapshot();
-        }
-        this.beginRedGreenStage();
+        this.beginStage1Flow(readiness, focus);
         return this.emitSnapshot();
       }
       this.beginMilitaryStage();
@@ -518,10 +513,7 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
         return this.getSnapshot();
       }
       if (readiness.existingLabCount < 4) {
-        if (this.maybeRunPowerAuditBefore('red_green_labs', 1.4)) {
-          return this.emitSnapshot();
-        }
-        this.beginRedGreenStage();
+        this.beginStage1Flow(readiness, focus);
         return this.emitSnapshot();
       }
       if (this.maybeRunPowerAuditBefore('blue_science_wing', 2.2)) {
@@ -540,10 +532,7 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
         return this.getSnapshot();
       }
       if (readiness.existingLabCount < 4) {
-        if (this.maybeRunPowerAuditBefore('red_green_labs', 1.4)) {
-          return this.emitSnapshot();
-        }
-        this.beginRedGreenStage();
+        this.beginStage1Flow(readiness, focus);
         return this.emitSnapshot();
       }
       if (this.maybeRunPowerAuditBefore('purple_science_wing', 2.4)) {
@@ -562,10 +551,7 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
         return this.getSnapshot();
       }
       if (readiness.existingLabCount < 4) {
-        if (this.maybeRunPowerAuditBefore('red_green_labs', 1.4)) {
-          return this.emitSnapshot();
-        }
-        this.beginRedGreenStage();
+        this.beginStage1Flow(readiness, focus);
         return this.emitSnapshot();
       }
       if (this.maybeRunPowerAuditBefore('yellow_science_wing', 3.0)) {
@@ -577,10 +563,7 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
 
     if (focus === 'space') {
       if (readiness.existingLabCount < 4) {
-        if (this.maybeRunPowerAuditBefore('red_green_labs', 1.4)) {
-          return this.emitSnapshot();
-        }
-        this.beginRedGreenStage();
+        this.beginStage1Flow(readiness, focus);
         return this.emitSnapshot();
       }
       if (this.maybeRunPowerAuditBefore('space_science_wing', 4.5)) {
@@ -623,11 +606,35 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
       return this.emitSnapshot();
     }
 
-    if (this.maybeRunPowerAuditBefore('red_green_labs', 1.4)) {
-      return this.emitSnapshot();
-    }
-    this.beginRedGreenStage();
+    this.beginStage1Flow(readiness, focus);
     return this.emitSnapshot();
+  }
+
+  /**
+   * Unified Stage 1 dispatcher guaranteeing 100% parity between `Full Science & Labs Spine`
+   * and running `Red Science` followed by `Green Science` individually:
+   * - If Red/Labs are missing: runs `1.0 MW` power audit -> `red_only` spine build first.
+   * - Once Red/Labs are online (or when resuming after Red finishes): runs `1.4 MW` power audit -> `green_only` spine build.
+   */
+  private beginStage1Flow(
+    readiness: ScienceFactoryReadiness,
+    focus: ScienceTutorialFocus
+  ): void {
+    const redReady =
+      readiness.existingLabCount >= 4 && readiness.existingRedAssemblerCount >= 2;
+    if (focus === 'red' || !redReady) {
+      this.stage1SubStage = 'red';
+      if (this.maybeRunPowerAuditBefore('red_green_labs', 1.0)) {
+        return;
+      }
+      this.beginStage1SubStage('red');
+      return;
+    }
+    this.stage1SubStage = 'green';
+    if (this.maybeRunPowerAuditBefore('green_science_wing', 1.4)) {
+      return;
+    }
+    this.beginStage1SubStage('green');
   }
 
   private createSubRunnerHost(prefix: string): StarterTutorialHost {
@@ -663,7 +670,7 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
     nextTarget: PowerAuditNextTarget,
     projectedAddedMw: number
   ): boolean {
-    if (this.powerAuditAttempts >= 2) return false;
+    if (this.powerAuditAttempts >= 3) return false;
     const audit = evaluateSciencePowerHeadroom(this.engine, projectedAddedMw);
     if (!audit.needsPowerExpansion) return false;
 
@@ -716,7 +723,9 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
     this.powerBootstrapRunner = null;
     this.powerBootstrapLoading = false;
     if (this.powerAuditNextTarget === 'red_green_labs') {
-      this.beginRedGreenStage();
+      this.beginStage1SubStage('red');
+    } else if (this.powerAuditNextTarget === 'green_science_wing') {
+      this.beginStage1SubStage('green');
     } else if (this.powerAuditNextTarget === 'blue_science_wing') {
       this.beginBlueScienceStage();
     } else if (this.powerAuditNextTarget === 'purple_science_wing') {
@@ -730,20 +739,21 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
     }
   }
 
-  private beginRedGreenStage(): void {
-    const focus = this.options.focusScience ?? 'all';
-    const scope: Stage1ScienceScope =
-      focus === 'red' ? 'red_only' : focus === 'green' ? 'green_only' : 'red_and_green';
-    const spineRes = planSpineStage1ScienceForEngine(this.engine, scope);
-    const res =
-      spineRes.ok && spineRes.plan ? spineRes : planRedGreenScienceForEngine(this.engine);
+  private beginStage1SubStage(subStage: 'red' | 'green'): void {
+    this.stage1SubStage = subStage;
+    const scope: Stage1ScienceScope = subStage === 'red' ? 'red_only' : 'green_only';
+    const res = planSpineStage1ScienceForEngine(this.engine, scope);
     if (!res.ok || !res.plan) {
       this.setStatus('blocked');
       this.blockedReason =
-        res.blockedReason ?? 'Could not plan Red & Green Science expansion on this map.';
+        res.blockedReason ??
+        (subStage === 'red'
+          ? 'Could not plan Red Science & Labs spine on this map.'
+          : 'Could not plan Green Science spine on this map.');
       return;
     }
     this.stage = 'red_green_labs';
+    this.undoJournal.reset();
     this.plan = {
       ...res.plan,
       phases: res.plan.phases.filter((p) => p.id !== 'science_military_gate'),
@@ -1337,6 +1347,10 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
       this.targetBeacon = { gx: cx, gz: cz, kind: 'build' };
     } else if (act.kind === 'place_machine') {
       this.targetBeacon = { gx: act.gx, gz: act.gz, kind: 'build' };
+    } else if (act.kind === 'pave_tiles') {
+      if (act.tiles.length > 0) {
+        this.targetBeacon = { gx: act.tiles[0].gx, gz: act.tiles[0].gz, kind: 'build' };
+      }
     } else if (act.kind === 'adopt_existing') {
       this.targetBeacon = { gx: act.targetTile.gx, gz: act.targetTile.gz, kind: 'view' };
     } else if (act.kind === 'verify_oil_trigger') {
@@ -1386,6 +1400,7 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
     if (
       finished &&
       (finished.kind === 'place_machine' ||
+        finished.kind === 'pave_tiles' ||
         finished.kind === 'drag_belt_line' ||
         finished.kind === 'copy_paste_module' ||
         finished.kind === 'drag_pipe_line')
@@ -1425,17 +1440,34 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
     const focus = this.options.focusScience ?? 'all';
     const maxStage = this.options.maxStage ?? 'chemical';
     if (this.stage === 'red_green_labs' || this.stage === 'await_military_tech') {
+      if (this.stage === 'red_green_labs' && this.stage1SubStage === 'red') {
+        if (focus === 'red') {
+          this.finishCompleted(
+            'Automation (Red) Science & Labs Online — Red packs are feeding your Labs!',
+            'Your 8-pack-ready Lab array, shared Iron Gear bay, and Red Science line are running on a clean 16-tile spine. Launch Green Science next!'
+          );
+          return;
+        }
+        // Exact sequential parity with running Green Science individually after Red Science!
+        this.stage1SubStage = 'green';
+        if (!this.maybeRunPowerAuditBefore('green_science_wing', 1.4)) {
+          this.beginStage1SubStage('green');
+        }
+        this.emitSnapshot();
+        return;
+      }
+
       if (focus === 'red') {
         this.finishCompleted(
           'Automation (Red) Science & Labs Online — Red packs are feeding your Labs!',
-          'Your 8-pack-ready Lab array, shared Iron Gear bay, and Red Science line are running on a clean dual-sided spine. Launch Green Science next!'
+          'Your 8-pack-ready Lab array, shared Iron Gear bay, and Red Science line are running on a clean 16-tile spine. Launch Green Science next!'
         );
         return;
       }
       if (focus === 'green') {
         this.finishCompleted(
           'Logistic (Green) Science Online — Green packs are feeding your Labs!',
-          'Your 3:2 Circuits, paired Belt/Inserter bay, and Green Science line are running neatly along your factory spine. Launch Military or Blue Science next!'
+          'Your 3:2 Circuits, paired Belt/Inserter bay, and Green Science line are running neatly along your 16-tile factory spine. Launch Military or Blue Science next!'
         );
         return;
       }
@@ -2159,6 +2191,21 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
     this.advanceAction();
   }
 
+  private tickPaveTiles(act: PlannedTilePave): void {
+    if (act.tiles.length === 0) {
+      this.advanceAction();
+      return;
+    }
+    const anchor = act.tiles[0];
+    this.targetBeacon = { gx: anchor.gx, gz: anchor.gz, kind: 'build' };
+    if (!this.ensureWalkNear(anchor.gx, anchor.gz, 12)) return;
+    if (this.actionCooldown > 0) return;
+
+    executePlannedTilePave(this.engine, act);
+    this.actionCooldown = 0.16;
+    this.advanceAction();
+  }
+
   public tick(dtSeconds: number): StarterTutorialSnapshot {
     if (this.status !== 'running') {
       return this.getSnapshot();
@@ -2181,9 +2228,8 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
       }
       if (subStatus === 'completed') {
         this.starterBootstrapRunner = null;
-        if (!this.maybeRunPowerAuditBefore('red_green_labs', 1.4)) {
-          this.beginRedGreenStage();
-        }
+        const readiness = inspectScienceFactoryReadiness(this.engine);
+        this.beginStage1Flow(readiness, this.options.focusScience ?? 'all');
         return this.emitSnapshot();
       }
       this.snapshotEmitTimer += dtSeconds;
@@ -2274,6 +2320,10 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
         if (this.verifyElapsed >= 0.35 && this.actionCooldown <= 0) {
           this.advanceAction();
         }
+        break;
+      }
+      case 'pave_tiles': {
+        this.tickPaveTiles(act);
         break;
       }
       case 'place_machine': {

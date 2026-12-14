@@ -833,6 +833,45 @@ function planLiveFluidTapIfPresent(
  *
  * Adopts existing player-built machines cleanly without duplication and strictly protects ore patches.
  */
+/**
+ * Protects open fluid output nozzle tiles on existing live `oil_refinery` and `offshore_pump`
+ * machines so Stage 4 belts/poles never seal off Heavy Oil or Water outlets needed by Stage 5.
+ */
+function reserveLiveFluidOutputPortAprons(
+  engine: CapytorioFactoryEngine,
+  reserved: Set<string>
+): void {
+  for (const m of engine.machines.values()) {
+    const v = m.variantItemId;
+    if (v !== 'oil_refinery' && v !== 'offshore_pump') continue;
+    const templates = getMachineFluidBoxTemplates(
+      m.type,
+      v,
+      m.gx,
+      m.gz,
+      m.dir,
+      m.recipeId,
+      engine.surfaceId,
+      true,
+      Boolean(m.flipped),
+      m.turretDir8,
+      m.fluidOutputScale ?? 1
+    );
+    for (let ti = 0; ti < templates.length; ti++) {
+      const tpl = templates[ti];
+      if (tpl.role !== 'output') continue;
+      for (let pi = 0; pi < tpl.ports.length; pi++) {
+        const port = tpl.ports[pi];
+        const nx = port.gx + CAPYTORIO_DIR_DX[port.outDir];
+        const nz = port.gz + CAPYTORIO_DIR_DZ[port.outDir];
+        if (!engine.getMachineAt(nx, nz)) {
+          reserved.add(tileKey(nx, nz));
+        }
+      }
+    }
+  }
+}
+
 export function planProductionScienceStageForEngine(
   engine: CapytorioFactoryEngine,
   existingLabAnchors?: readonly GridCoord[]
@@ -865,6 +904,7 @@ export function planProductionScienceStageForEngine(
 
   const policy = libCtx.policy;
   const reserved = new Set<string>(libCtx.reservedTiles);
+  reserveLiveFluidOutputPortAprons(engine, reserved);
   const powerNodes: PlannedPowerNode[] = getMainGridNodes(engine);
   const poleBudget = createTutorialPoleBudget(engine);
   const tappedSources = new Set<string>();
