@@ -895,6 +895,11 @@ export function planCorridorMainBusTrunk(
       reserveBeltTunnelSpans(tryReserved, drag.tunnels);
     }
   }
+  // Protect the 1-tile open mouth ahead of the trunk tail (s = toS + 1) so belts routed later
+  // in the same planning pass cannot step onto it and get side-load contaminated by the bus.
+  const tailEjectTile = spineLocalToWorld(segment, toS + 1, laneT);
+  tryReserved.add(tileKey(tailEjectTile.gx, tailEjectTile.gz));
+
   reserved.clear();
   for (const k of tryReserved) reserved.add(k);
 

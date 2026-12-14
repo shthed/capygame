@@ -47,6 +47,10 @@ import { CapytorioSwampTutorialRunner } from '../planets/swamp/CapytorioSwampTut
 import { CapytorioPenguinTutorialRunner } from '../planets/penguin/CapytorioPenguinTutorialRunner';
 import { CapytorioSpaceShipTutorialRunner } from '../space/CapytorioSpaceShipTutorialRunner';
 import { CapytorioEndgameTutorialRunner } from './CapytorioEndgameTutorialRunner';
+import {
+  loadSharedPlanetCheckpoint,
+  saveSharedPlanetCheckpoint,
+} from '../CapytorioTutorialTestHelpers';
 
 const ALL_12_SCIENCE_PACKS: readonly CapytorioItemId[] = [
   'automation_science_pack',
@@ -90,6 +94,7 @@ function countItemAcrossSurface(engine: CapytorioFactoryEngine, itemId: Capytori
   for (let i = 0; i < machines.length; i++) {
     const m = machines[i];
     total += (m.inputBuffer[itemId] ?? 0) + (m.outputBuffer[itemId] ?? 0);
+    if (m.holdingItem === itemId) total += 1;
     if (m.beltItems) {
       for (let b = 0; b < m.beltItems.length; b++) {
         if (m.beltItems[b].item === itemId) total += m.beltItems[b].stackCount ?? 1;
@@ -171,6 +176,26 @@ describe('Sequential Full-Game Campaign Playthrough (single persistent multi-sur
       frozenGetter = () => pk.getTelemetry().frozenMachineCount;
     }
 
+    const cachedCp = loadSharedPlanetCheckpoint(planetId, CAMPAIGN_SEED);
+    if (cachedCp) {
+      pEng.hydrate(JSON.parse(cachedCp.saveJson));
+      pEng.surfaceId = planetId;
+      pEng.surfaceProperties = { ...pProps };
+      pEng.peacefulSausageDogs = true;
+      pEng.freeBuildMode = false;
+      pEng.step(0.1);
+      for (let warm = 0; warm < 40 && countItemAcrossSurface(pEng, scienceItem) === 0; warm++) {
+        pEng.step(0.1);
+      }
+      universe.registerSurface(planetId, pEng, false, pProps);
+      assert.ok(
+        countItemAcrossSurface(pEng, scienceItem) > 0,
+        `${planetId} hydrated checkpoint must contain live ${scienceItem}`
+      );
+      assertZeroMachineOverlaps(pEng, planetId);
+      return pEng;
+    }
+
     universe.registerSurface(planetId, pEng, false, pProps);
     const pHost: PlanetTutorialHost = {
       planetId,
@@ -201,11 +226,14 @@ describe('Sequential Full-Game Campaign Playthrough (single persistent multi-sur
       'completed',
       `${planetId} tutorial must complete on campaign save (detail=${runner.getSnapshot().actionDetail}, blocked=${runner.getSnapshot().blockedReason})`
     );
-    assert.ok(
-      countItemAcrossSurface(pEng, scienceItem) > 0,
-      `${planetId} must produce live ${scienceItem}`
-    );
+    const sciCount = countItemAcrossSurface(pEng, scienceItem);
+    assert.ok(sciCount > 0, `${planetId} must produce live ${scienceItem}`);
     assertZeroMachineOverlaps(pEng, planetId);
+    saveSharedPlanetCheckpoint(
+      planetId,
+      { saveJson: JSON.stringify(pEng.serialize()), scienceCount: sciCount },
+      CAMPAIGN_SEED
+    );
     return pEng;
   };
 
@@ -383,6 +411,22 @@ describe('Sequential Full-Game Campaign Playthrough (single persistent multi-sur
       getPlatformSnapshot: (sid) => spacePlatformEngine.getPlatform(sid),
     };
 
+    // Verify all 5 planetary surfaces + space_platform_1 coexist cleanly in lockstep before orbital flights
+    for (let i = 0; i < 4; i++) universe.step(0.25);
+
+    // Temporarily detach already-verified outer planets during the long Space Ship & Endgame Flagship
+    // flight loops so Stage 3 does not re-step 4 finished planet factories thousands of times
+    // (full planet steady-state soaks are verified in PlanetWave1/2MultiSeed), then re-attach for final audit.
+    const outerPlanets: Array<['lava_world' | 'zappy_world' | 'swamp_world' | 'penguin_world', CapytorioFactoryEngine]> = [
+      ['lava_world', lavaEngine],
+      ['zappy_world', zappyEngine],
+      ['swamp_world', swampEngine],
+      ['penguin_world', penguinEngine],
+    ];
+    for (const [pid] of outerPlanets) {
+      universe.unregisterSurface(pid);
+    }
+
     const shipRunner = new CapytorioSpaceShipTutorialRunner(
       capysEngine,
       starterHost,
@@ -427,6 +471,12 @@ describe('Sequential Full-Game Campaign Playthrough (single persistent multi-sur
       `Endgame tutorial must complete on campaign save (detail=${endgameRunner.getSnapshot().actionDetail})`
     );
     assert.ok(victoryCount >= 1, 'Space Age Victory must trigger at Solar System Edge');
+
+    // Re-attach all 4 outer planets and verify all 8 empire surfaces step together cleanly
+    for (const [pid, peng] of outerPlanets) {
+      universe.registerSurface(pid, peng, false, DEFAULT_CAPYTORIO_SURFACE_PROPERTIES[pid]);
+    }
+    for (let i = 0; i < 4; i++) universe.step(0.25);
 
     assert.equal(spacePlatformEngine.getPlatformCount(), 3, 'All 3 orbital platforms must coexist');
     assert.equal(spacePlatformEngine.getPlatform('space_platform_1')?.name, 'White Science Station');

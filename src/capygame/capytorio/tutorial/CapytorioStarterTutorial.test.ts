@@ -64,25 +64,24 @@ function createEngineForSeed(
   return engine;
 }
 
+import { stepAutopilotSynced } from './CapytorioTutorialTestHelpers';
+
+let starterSimTickCounter = 0;
+
 function stepRunnerSim(
   engine: CapytorioFactoryEngine,
   runner: CapytorioStarterTutorialRunner,
   hero: { x: number; z: number },
-  dt: number = 0.05
+  dt: number = 0.05,
+  buildPhaseEngineStepStride?: number
 ): void {
-  const wt = runner.getWalkTarget();
-  if (wt) {
-    const dx = wt.localX - hero.x;
-    const dz = wt.localZ - hero.z;
-    const dist = Math.hypot(dx, dz);
-    const walkStep = Math.min(dist, 22 * runner.getSpeed() * dt);
-    if (dist > 1e-4) {
-      hero.x += (dx / dist) * walkStep;
-      hero.z += (dz / dist) * walkStep;
-    }
-  }
-  runner.tick(dt);
-  engine.step(dt * runner.getSpeed());
+  const stride = buildPhaseEngineStepStride ?? (runner.getSpeed() >= 4 ? 4 : 1);
+  stepAutopilotSynced(engine, runner, hero, dt, {
+    buildPhaseEngineStepStride: stride,
+    tickIndex: starterSimTickCounter++,
+    nearWalkMps: 22,
+    cruiseWalkMps: 22,
+  });
 }
 
 const RUN_FULL_SEED_SOAK = process.env.CAPY_TUTORIAL_FULL_SEEDS === '1';
@@ -831,7 +830,7 @@ test('CapytorioStarterTutorialRunner: dynamically re-routes belts around mid-run
         const placed = engine.placeMachine('iron_chest', obstacleTile.gx, obstacleTile.gz, 0);
         if (placed.ok) obstaclePlaced = true;
       }
-      stepRunnerSim(engine, runner, hero, 0.05);
+      stepRunnerSim(engine, runner, hero, 0.05, 1);
     }
 
     assert.equal(obstaclePlaced, true, 'Test should have placed a mid-run obstacle on the Iron belt');

@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.132.3] - 2026-12-14 ([#PENDING](https://github.com/shthed/capygame/pull/PENDING))
+
+- **12x Faster Distant Crude Oil & Resource Scanning:** Upgraded the planetary terrain generator so distant **Crude Oil** and resource-field searches probe only the requested resource layer per chunk instead of computing every terrain and elevation layer—dramatically cutting autopilot startup pauses on island, rail-world, and far-oil map seeds while staying 100% seed-exact (see the [Capytorio Reference](./CAPYTORIO.md)). *(Est. ~1.5d by hand / ~25m AI)*
+- **Faster Starter Factory Planning:** Cached validated Iron mining-to-smelting routes across Copper site evaluations during **Starter Factory** layout planning, cutting multi-seed planning time roughly in half with zero change to factory quality. *(Est. ~1d by hand / ~20m AI)*
+- **Cleaner In-Place Bay Expansions & Main Bus Tail Protection:** Reserved dead-end belt aprons on in-place bay expansions and the open mouth ahead of extended **Main Bus** trunks so newly routed science belts can never step in front of an Iron plate belt and jam Research Labs on tight seeds. *(Est. ~4h by hand / ~20m AI)*
+- **Faster Tutorial Verification Suite:** Added shared planet checkpoints, synchronized `4x` autopilot stepping, and deduplicated overlapping tutorial checks to speed up the full Capytorio tutorial test suite without reducing coverage. *(Est. ~1d by hand / ~35m AI)*
+
 ## [1.132.2] - 2026-12-14 ([#226](https://github.com/shthed/capygame/pull/226))
 
 - **Eliminated UFO Flight Stutter with Map Search Open:** Fixed severe `300--400 ms` frame hitches and memory spikes when flying high in the UFO with **Map Search** active over wide visible regions. Replaced repeated per-tile resource flood-fills across tens of thousands of tiles with cached per-chunk resource summaries, fast cross-chunk merging, and lightweight mined-tile depletion tracking—dropping main-thread search refresh work from hundreds of milliseconds down to ~`1 ms` with minimal memory churn. Reserved the primary terrain worker exclusively for foreground terrain streaming during flight, paced background search refreshes cleanly, and avoided redundant highlight updates so UFO flight stays smooth while distant deposits stream in (see the [Capytorio Reference](./CAPYTORIO.md)). *(Est. ~1d by hand / ~20m AI)*

@@ -272,6 +272,11 @@ function runPenguinToCompletion(seed: number): {
   return { engine, kernel, runner };
 }
 
+import {
+  loadSharedPlanetCheckpoint,
+  saveSharedPlanetCheckpoint,
+} from '../CapytorioTutorialTestHelpers';
+
 let inMemSwampCp: SerializedWave2Checkpoint | null = null;
 let inMemPenguinCp: SerializedWave2Checkpoint | null = null;
 
@@ -279,13 +284,25 @@ function hydrateSwampSeed1337Checkpoint(peacefulDogs = true): {
   engine: CapytorioFactoryEngine;
   kernel: CapytorioSwampWorldKernel;
 } {
-  const cp =
+  let cp =
     inMemSwampCp ??
     loadDiskCheckpoint(
       'swamp-seed1337-completed.json',
       SWAMP_SEED1337_CHECKPOINT_SCHEMA_VERSION,
       'swamp_world'
     );
+  if (!cp) {
+    const shared = loadSharedPlanetCheckpoint('swamp_world', 1337);
+    if (shared) {
+      cp = {
+        schemaVersion: SWAMP_SEED1337_CHECKPOINT_SCHEMA_VERSION,
+        planetId: 'swamp_world',
+        seed: 1337,
+        sciencePackCount: shared.scienceCount,
+        saveJson: shared.saveJson,
+      };
+    }
+  }
   if (cp) {
     const { engine, kernel } = createSwampEngine(1337, peacefulDogs);
     try {
@@ -301,15 +318,17 @@ function hydrateSwampSeed1337Checkpoint(peacefulDogs = true): {
   // Standalone solo fallback when running this test in isolation
   const built = runSwampToCompletion(1337, peacefulDogs);
   built.runner.stop();
+  const saveJson = JSON.stringify(built.engine.serialize());
   const builtCp: SerializedWave2Checkpoint = {
     schemaVersion: SWAMP_SEED1337_CHECKPOINT_SCHEMA_VERSION,
     planetId: 'swamp_world',
     seed: 1337,
     sciencePackCount: 1,
-    saveJson: JSON.stringify(built.engine.serialize()),
+    saveJson,
   };
   inMemSwampCp = builtCp;
   saveDiskCheckpoint('swamp-seed1337-completed.json', builtCp);
+  saveSharedPlanetCheckpoint('swamp_world', { saveJson, scienceCount: 1 }, 1337);
   return { engine: built.engine, kernel: built.kernel };
 }
 
@@ -317,13 +336,25 @@ function hydratePenguinSeed1337Checkpoint(): {
   engine: CapytorioFactoryEngine;
   kernel: CapytorioPenguinWorldKernel;
 } {
-  const cp =
+  let cp =
     inMemPenguinCp ??
     loadDiskCheckpoint(
       'penguin-seed1337-completed.json',
       PENGUIN_SEED1337_CHECKPOINT_SCHEMA_VERSION,
       'penguin_world'
     );
+  if (!cp) {
+    const shared = loadSharedPlanetCheckpoint('penguin_world', 1337);
+    if (shared) {
+      cp = {
+        schemaVersion: PENGUIN_SEED1337_CHECKPOINT_SCHEMA_VERSION,
+        planetId: 'penguin_world',
+        seed: 1337,
+        sciencePackCount: shared.scienceCount,
+        saveJson: shared.saveJson,
+      };
+    }
+  }
   if (cp) {
     const { engine, kernel } = createPenguinEngine(1337);
     try {
@@ -338,15 +369,17 @@ function hydratePenguinSeed1337Checkpoint(): {
   // Standalone solo fallback when running this test in isolation
   const built = runPenguinToCompletion(1337);
   built.runner.stop();
+  const saveJson = JSON.stringify(built.engine.serialize());
   const builtCp: SerializedWave2Checkpoint = {
     schemaVersion: PENGUIN_SEED1337_CHECKPOINT_SCHEMA_VERSION,
     planetId: 'penguin_world',
     seed: 1337,
     sciencePackCount: 1,
-    saveJson: JSON.stringify(built.engine.serialize()),
+    saveJson,
   };
   inMemPenguinCp = builtCp;
   saveDiskCheckpoint('penguin-seed1337-completed.json', builtCp);
+  saveSharedPlanetCheckpoint('penguin_world', { saveJson, scienceCount: 1 }, 1337);
   return { engine: built.engine, kernel: built.kernel };
 }
 
@@ -400,6 +433,7 @@ test('F15-T1-04 & F15-T1-05: Swamp World seed 1337 180s self-sustaining seed, nu
     };
     inMemSwampCp = cp;
     saveDiskCheckpoint('swamp-seed1337-completed.json', cp);
+    saveSharedPlanetCheckpoint('swamp_world', { saveJson, scienceCount: packsBeforeSoak }, 1337);
 
     // 180s live survival soak (dt = 0.1)
     for (let i = 0; i < 1800; i++) {
@@ -592,6 +626,7 @@ test('F16-T1-04 & F16-T1-05: Penguin World seed 1337 180s closed fluoroketone co
     };
     inMemPenguinCp = cp;
     saveDiskCheckpoint('penguin-seed1337-completed.json', cp);
+    saveSharedPlanetCheckpoint('penguin_world', { saveJson, scienceCount: packsBefore }, 1337);
 
     // 180s survival soak (closed fluoroketone cooling loop + Fusion + 0 frozen!)
     for (let i = 0; i < 1800; i++) {

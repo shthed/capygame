@@ -494,6 +494,12 @@ export function planSpineStage1ScienceForEngine(
     const out: ScienceTutorialAction[] = [];
     for (let si = 0; si < stamps.length; si++) {
       const st = stamps[si];
+      for (let gx = st.bounds.gx; gx < st.bounds.gx + st.bounds.width; gx++) {
+        for (let gz = st.bounds.gz; gz < st.bounds.gz + st.bounds.height; gz++) {
+          reserved.add(tileKey(gx, gz));
+        }
+      }
+      reserveStampPortAprons(reserved, st);
       const powPort = st.ports.find((p) => p.kind === 'power') ?? null;
       if (powPort) {
         out.push(

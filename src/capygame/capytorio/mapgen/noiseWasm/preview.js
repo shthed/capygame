@@ -811,6 +811,30 @@ export const FactorioPreview = (function (N) {
       return { tiles: kept, tileNames: tiles, tileColors: colors, placed: placed };
     }
 
+    var resProbProgs = new Map();
+    function hasResourceProbInChunk(cx, cy, entityName) {
+      if (entities0 < 0) return false;
+      var prog = resProbProgs.get(entityName);
+      if (prog === undefined) {
+        var foundEnt = null;
+        for (var i = 0; i < ents.length; i++) {
+          if (ents[i].name === entityName) { foundEnt = ents[i]; break; }
+        }
+        prog = foundEnt
+          ? new N.Program(chunkProg.builder, [chunkProg.outputs[entities0 + foundEnt.p]])
+          : null;
+        resProbProgs.set(entityName, prog);
+      }
+      if (!prog) return false;
+      var p = positions(cx, cy);
+      var r = prog.run(p[0], p[1], chunkGrid(cx, cy));
+      var arr = r[0];
+      for (var k = 0; k < arr.length; k++) {
+        if (arr[k] > 0) return true;
+      }
+      return false;
+    }
+
     return {
       passes: entities0 >= 0 || cliffs ? 2 : 1,
       render: function (pass, cx, cy, prev) { return pass === 0 ? terrain(cx, cy) : entities(cx, cy, prev); },
@@ -819,6 +843,7 @@ export const FactorioPreview = (function (N) {
       _tiles: function (cx, cy) { return tileLayers(cx, cy); },
       _placed: function (cx, cy) { return entities0 >= 0 ? placedAt(cx, cy, tileLayers(cx, cy)) : []; },
       _sampleChunk: sampleChunk,
+      _hasResourceProbInChunk: hasResourceProbInChunk,
       tileNames: tiles,
       tileColors: colors,
     };

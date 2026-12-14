@@ -363,6 +363,11 @@ function saveDiskZappyCheckpoint(name: string, cp: SerializedZappyCheckpoint): v
   }
 }
 
+import {
+  loadSharedPlanetCheckpoint,
+  saveSharedPlanetCheckpoint,
+} from '../CapytorioTutorialTestHelpers';
+
 function cloneZappySeed1337Completed(): {
   engine: CapytorioFactoryEngine;
   kernel: CapytorioZappyWorldKernel;
@@ -370,6 +375,15 @@ function cloneZappySeed1337Completed(): {
 } {
   if (!cachedZappySeed1337Completed) {
     cachedZappySeed1337Completed = loadDiskZappyCheckpoint('zappy-seed1337-completed');
+    if (!cachedZappySeed1337Completed) {
+      const shared = loadSharedPlanetCheckpoint('zappy_world', 1337);
+      if (shared) {
+        cachedZappySeed1337Completed = {
+          schemaVersion: ZAPPY_SEED1337_CHECKPOINT_SCHEMA_VERSION,
+          saveJson: shared.saveJson,
+        };
+      }
+    }
   }
   if (!cachedZappySeed1337Completed) {
     const { engine, planetHost } = createZappyEngine(1337);
@@ -382,8 +396,9 @@ function cloneZappySeed1337Completed(): {
         'completed',
         'Checkpoint Zappy seed 1337 must complete cleanly'
       );
+      const emCount = countOutputItem(engine, 'electromagnetic_science_pack');
       assert.ok(
-        countOutputItem(engine, 'electromagnetic_science_pack') > 0,
+        emCount > 0,
         'Checkpoint Zappy seed 1337 must have live electromagnetic_science_pack output'
       );
       const recyclers = engine
@@ -398,11 +413,13 @@ function cloneZappySeed1337Completed(): {
         ['heavy_oil', 'water', 'light_oil', 'holmium_solution', 'electrolyte'],
         'Checkpoint Zappy seed 1337'
       );
+      const saveJson = JSON.stringify(engine.serialize());
       cachedZappySeed1337Completed = {
         schemaVersion: ZAPPY_SEED1337_CHECKPOINT_SCHEMA_VERSION,
-        saveJson: JSON.stringify(engine.serialize()),
+        saveJson,
       };
       saveDiskZappyCheckpoint('zappy-seed1337-completed', cachedZappySeed1337Completed);
+      saveSharedPlanetCheckpoint('zappy_world', { saveJson, scienceCount: emCount }, 1337);
     } finally {
       runner.stop();
     }
@@ -436,7 +453,13 @@ test('F13-T1-04 & F13-T2-04: Lava World seed 1337 full 120s steady-state stone-d
     runRunnerToCompletion(engine, runner, 240, 0.1);
     const snap = runner.getSnapshot();
     assert.equal(snap.status, 'completed');
-    assert.ok(countOutputItem(engine, 'metallurgic_science_pack') > 0);
+    const lavaSciCount = countOutputItem(engine, 'metallurgic_science_pack');
+    assert.ok(lavaSciCount > 0);
+    saveSharedPlanetCheckpoint(
+      'lava_world',
+      { saveJson: JSON.stringify(engine.serialize()), scienceCount: lavaSciCount },
+      1337
+    );
     const steamTurbine = engine
       .getMachineListReadonly()
       .find((m) => m.variantItemId === 'steam_turbine');

@@ -420,6 +420,14 @@ const SPACE_AGE_ENTITY_TO_RESOURCE: Readonly<Record<string, CapytorioItemId>> = 
   'fluorine-vent': 'fluorine',
 };
 
+const RESOURCE_ID_TO_ENTITY_NAME: Readonly<Record<string, string>> = (() => {
+  const out: Record<string, string> = {};
+  for (const [entName, resId] of Object.entries(SPACE_AGE_ENTITY_TO_RESOURCE)) {
+    if (!(resId in out)) out[resId] = entName;
+  }
+  return out;
+})();
+
 function srgbByteToLinear(c: number): number {
   const n = Math.max(0, Math.min(1, c / 255));
   return n <= 0.04045 ? n / 12.92 : Math.pow((n + 0.055) / 1.055, 2.4);
@@ -1022,6 +1030,8 @@ interface CompiledWorldKernel {
   resourceChunks: Map<number, Int32Array>;
   /** Pre-clustered per-chunk resource patch summaries (computed once per 32x32 chunk for zero-GC Map Search). */
   resourceChunkSummaries: Map<number, ReadonlyArray<CapytorioChunkResourceSummary>>;
+  /** Per-entity negative probe cache (chunk keys proven to have max probability <= 0 for that resource). */
+  emptyResourceProbes: Map<string, Set<number>>;
   resourceChunkScanCount: number;
   overviewChunks: Map<string, Int16Array>;
   clipmapRgbaChunks: Map<string, Uint8Array>;
@@ -1219,6 +1229,7 @@ function compileWorldKernel(
     fullChunks: new Map(),
     resourceChunks: new Map(),
     resourceChunkSummaries: new Map(),
+    emptyResourceProbes: new Map(),
     resourceChunkScanCount: 0,
     overviewChunks: new Map(),
     clipmapRgbaChunks: new Map(),
@@ -1936,6 +1947,26 @@ export function findNearestCapytorioResourceTiles(
         found.push({ gx, gz, amount: amt, distSq });
       }
       return;
+    }
+    if (!k.resourceChunks.has(key)) {
+      const entityName = RESOURCE_ID_TO_ENTITY_NAME[resourceId];
+      const hasProbFn = k.fullRenderer._hasResourceProbInChunk;
+      if (entityName && hasProbFn) {
+        let emptySet = k.emptyResourceProbes.get(entityName);
+        if (emptySet && emptySet.has(key)) return;
+        if (!hasProbFn(cx, cy, entityName)) {
+          if (!emptySet) {
+            emptySet = new Set<number>();
+            k.emptyResourceProbes.set(entityName, emptySet);
+          }
+          emptySet.add(key);
+          if (emptySet.size > MAX_CACHED_RESOURCE_CHUNKS) {
+            const oldestKey = emptySet.values().next().value;
+            if (oldestKey !== undefined) emptySet.delete(oldestKey);
+          }
+          return;
+        }
+      }
     }
     const sparse = getOrScanChunkResourcesSparse(k, cx, cy);
     for (let s = 0; s < sparse.length; s += 3) {
@@ -3771,6 +3802,7 @@ export function renderCapytorioPlanetPreviewRgba(
       fullChunks: new Map(),
       resourceChunks: new Map(),
       resourceChunkSummaries: new Map(),
+      emptyResourceProbes: new Map(),
       resourceChunkScanCount: 0,
       overviewChunks: new Map(),
       clipmapRgbaChunks: new Map(),
