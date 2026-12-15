@@ -606,6 +606,7 @@ export interface CapytorioFactoryOverflowPointer {
   store: 'capy_game_factory_idb_v1';
   rev: number;
   bytes: number;
+  rawBytes?: number;
   machineCount: number;
   updatedAtMs: number;
 }

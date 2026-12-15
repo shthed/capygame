@@ -56,23 +56,34 @@ import {
   FACTORY_IDB_DB_NAME,
   canUseFactorySaveWorker,
   clearAllFactoryRevisionsInIdb,
+  clearWorkerSyncedSurfaceEpochs,
   measureUtf8ByteLength,
   disposeFactorySaveWorker,
   pruneFactoryRevisionsInIdb,
-  readFactoryRevisionFromIdb,
+  readFactoryEnvelopeFromIdb,
   stageFactorySaveOffThread,
-  writeFactoryRevisionToIdb,
+  stageFactorySaveSyncOrIdbFallback,
 } from './FactoryIndexedDbStore';
+import {
+  base64ToBytes,
+  bytesToBase64,
+  compressUtf8Gzip,
+  decodeUtf8Bytes,
+  decompressUtf8Gzip,
+  encodeUtf8Bytes,
+  isGzipBytes,
+} from './SaveCompressionCodec';
 import { clearPersistedLocationRoute } from '../engine/UrlHashRoute';
 import { clearPersistedGameWindowState } from '../engine/WindowUiState';
 
 const SAVE_KEY = 'capy_game_save_v3';
-const LEGACY_SAVE_KEY_V2 = 'capy_game_save_v2';
 const SETTINGS_KEY = 'capy_game_settings_v1';
 const SAVE_UPDATED_AT_KEY = 'capy_game_save_updated_ms';
 export const SAVE_META_KEY = 'capy_game_save_meta_v1';
 export const SAVE_SYNC_CHANNEL_NAME = 'capy_game_save_sync_v1';
-export const FACTORY_IDB_OVERFLOW_BYTES = 1_500_000;
+export const FACTORY_IDB_OVERFLOW_BYTES = 64_000;
+export const CLOUD_GZIP_THRESHOLD_BYTES = 256_000;
+export const CAPYGAME_SAVE_BUNDLE_GZIP_SCHEMA = 'capygame-save-bundle-v3-gz' as const;
 const COMPACT_EXPORT_THRESHOLD_BYTES = 512_000;
 
 export type SaveMetaKind = 'save' | 'settings' | 'reset' | 'import';
@@ -133,7 +144,7 @@ const VALID_MUTATION_IDS: ReadonlySet<MutationId> = new Set(
 );
 
 export interface CapySaveBundle {
-  schema: 'capygame-save-bundle-v2' | 'capygame-save-bundle-v1';
+  schema: 'capygame-save-bundle-v2';
   appVersion?: string;
   exportedAtIso: string;
   updatedAtMs?: number;
@@ -146,10 +157,21 @@ export interface CapySaveBundle {
   firstRunSetupComplete?: boolean;
 }
 
+export interface CapyCompressedSaveBundle {
+  schema: typeof CAPYGAME_SAVE_BUNDLE_GZIP_SCHEMA;
+  encoding: 'gzip-base64';
+  appVersion?: string;
+  exportedAtIso: string;
+  updatedAtMs: number;
+  rawBytes: number;
+  summary: SaveSnapshotSummary;
+  payload: string;
+}
+
 export type SaveBundleImportResult =
   | {
       ok: true;
-      schema: 'capygame-save-bundle-v2' | 'capygame-save-bundle-v1' | 'legacy-raw';
+      schema: 'capygame-save-bundle-v3-gz' | 'capygame-save-bundle-v2';
       exportedAtIso: string;
       updatedAtMs: number;
       stats: PlayerStats;
@@ -159,6 +181,8 @@ export type SaveBundleImportResult =
       firstRunSetupComplete: boolean | null;
       summary: SaveSnapshotSummary;
       warnings: string[];
+      /** Decompressed plain JSON text (populated by async parser so UI callers decompress once). */
+      normalizedJsonText?: string;
     }
   | {
       ok: false;
@@ -170,6 +194,7 @@ export class ProgressionService {
   private static cachedSettings: CapyGameSettings | null = null;
   private static saveTimerId: ReturnType<typeof setTimeout> | null = null;
   private static pendingFlush = false;
+  private static inLifecycleFlush = false;
   private static lifecycleHooked = false;
   private static localWriteEpoch = 0;
 
@@ -275,6 +300,7 @@ export class ProgressionService {
     }
     try {
       const nowMs = Date.now();
+      clearWorkerSyncedSurfaceEpochs();
       localStorage.setItem(SAVE_KEY, rawJson);
       this.localWriteEpoch++;
       this.recordLocalSaveTimestampMs(nowMs);
@@ -534,6 +560,7 @@ export class ProgressionService {
     this.hasUnsavedLocalChanges = false;
     this.pendingExternalMeta = null;
     this.conflictState = null;
+    clearWorkerSyncedSurfaceEpochs();
     this.syncRevisionFromStorage();
 
     const stats = this.loadStats(true);
@@ -629,6 +656,7 @@ export class ProgressionService {
     this.cachedStats = null;
     this.cachedSettings = null;
     this.pendingFlush = false;
+    this.inLifecycleFlush = false;
     this.localWriteEpoch = 0;
     this.tabId = options?.tabId ?? this.generateTabId();
     this.lastKnownRev = 0;
@@ -659,20 +687,25 @@ export class ProgressionService {
     };
   }
 
-  public static flushOnPageLifecycle(): boolean {
+  public static flushOnPageLifecycle(isHardTeardown: boolean = true): boolean {
     if (this.beforeUnloadFlushers.size > 0 && !this.autosavePaused) {
       const storedMeta = this.readStoredSaveMeta();
       if (!this.isStoredMetaConflicting(storedMeta)) {
-        for (const flusher of this.beforeUnloadFlushers) {
-          try {
-            flusher();
-          } catch (e) {
-            console.warn('Failed to run pre-unload state flusher', e);
+        this.inLifecycleFlush = true;
+        try {
+          for (const flusher of this.beforeUnloadFlushers) {
+            try {
+              flusher();
+            } catch (e) {
+              console.warn('Failed to run pre-unload state flusher', e);
+            }
           }
+        } finally {
+          this.inLifecycleFlush = false;
         }
       }
     }
-    return this.flushPendingSave(true);
+    return this.flushPendingSave(isHardTeardown, !isHardTeardown);
   }
 
   private static ensureLifecycleHooks(): void {
@@ -682,10 +715,10 @@ export class ProgressionService {
     const hasWindowEvents = typeof window.addEventListener === 'function';
     if (hasWindowEvents) {
       this.beforeUnloadListener = () => {
-        this.flushOnPageLifecycle();
+        this.flushOnPageLifecycle(true);
       };
       this.pagehideListener = () => {
-        this.flushOnPageLifecycle();
+        this.flushOnPageLifecycle(true);
       };
       this.focusListener = () => {
         this.handleWindowFocus();
@@ -722,7 +755,7 @@ export class ProgressionService {
     if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
       this.visibilityListener = () => {
         if (document.visibilityState === 'hidden') {
-          this.flushOnPageLifecycle();
+          this.flushOnPageLifecycle(false);
         } else if (document.visibilityState === 'visible') {
           this.handleWindowFocus();
         }
@@ -1220,6 +1253,10 @@ export class ProgressionService {
     const rev = typeof obj.rev === 'number' && Number.isFinite(obj.rev) ? Math.floor(obj.rev) : 0;
     const bytes =
       typeof obj.bytes === 'number' && Number.isFinite(obj.bytes) ? Math.max(0, Math.floor(obj.bytes)) : 0;
+    const rawBytes =
+      typeof obj.rawBytes === 'number' && Number.isFinite(obj.rawBytes) && obj.rawBytes > 0
+        ? Math.floor(obj.rawBytes)
+        : undefined;
     const machineCount =
       typeof obj.machineCount === 'number' && Number.isFinite(obj.machineCount)
         ? Math.max(0, Math.floor(obj.machineCount))
@@ -1233,6 +1270,7 @@ export class ProgressionService {
       store: FACTORY_IDB_DB_NAME,
       rev,
       bytes,
+      ...(rawBytes !== undefined ? { rawBytes } : {}),
       machineCount,
       updatedAtMs,
     };
@@ -1245,10 +1283,9 @@ export class ProgressionService {
     if (base.capytorioFactory || !base.capytorioFactoryOverflow) {
       return base;
     }
-    const rec = await readFactoryRevisionFromIdb(base.capytorioFactoryOverflow.rev);
-    if (!rec) return base;
+    const parsed = await readFactoryEnvelopeFromIdb(base.capytorioFactoryOverflow.rev);
+    if (!parsed) return base;
     try {
-      const parsed = JSON.parse(rec.factoryJson);
       const factory = sanitizeCapytorioStateShallow(parsed);
       if (!factory) return base;
       const hydrated: PlayerStats = {
@@ -1299,8 +1336,7 @@ export class ProgressionService {
 
   /**
    * Async save bundle export that resolves any IndexedDB-offloaded Capytorio megabase
-   * from `capy_game_factory_idb_v1` and emits compact minified JSON for large payloads
-   * so exports stay under Google Play Games' 3 MB snapshot limit.
+   * from `capy_game_factory_idb_v1` and emits plain readable JSON (minified above 512 KB).
    */
   public static async exportSaveBundleJsonAsync(
     statsOverride?: PlayerStats,
@@ -1317,6 +1353,176 @@ export class ProgressionService {
     );
   }
 
+  /**
+   * Exports a compact gzipped `.json.gz` save backup (`Uint8Array`) containing the full
+   * hydrated `capygame-save-bundle-v2` JSON payload.
+   */
+  public static async exportSaveBundleGzipBytesAsync(
+    statsOverride?: PlayerStats,
+    settingsOverride?: CapyGameSettings,
+    ghostOverride?: QuantizedGhostRun | null,
+    proceduralConfigOverride?: ProceduralGameConfig
+  ): Promise<{ bytes: Uint8Array; rawBytes: number; gzipped: boolean }> {
+    const json = await this.exportSaveBundleJsonAsync(
+      statsOverride,
+      settingsOverride,
+      ghostOverride,
+      proceduralConfigOverride
+    );
+    const compressed = await compressUtf8Gzip(json);
+    if (compressed) {
+      return {
+        bytes: compressed.bytes,
+        rawBytes: compressed.rawBytes,
+        gzipped: true,
+      };
+    }
+    const rawUtf8 = encodeUtf8Bytes(json);
+    return {
+      bytes: rawUtf8,
+      rawBytes: rawUtf8.byteLength,
+      gzipped: false,
+    };
+  }
+
+  /**
+   * Cloud-optimized save bundle export for Google Drive (`CapyGame-Cloud-Save.json`) and
+   * Google Play Games (3 MB snapshot limit). Emits plain `capygame-save-bundle-v2` below
+   * `CLOUD_GZIP_THRESHOLD_BYTES` (256 KB) and wraps larger megabases inside a self-describing
+   * `capygame-save-bundle-v3-gz` (`gzip-base64`) JSON envelope with readable `summary` metadata.
+   */
+  public static async exportCloudSaveBundleJsonAsync(
+    statsOverride?: PlayerStats,
+    settingsOverride?: CapyGameSettings,
+    ghostOverride?: QuantizedGhostRun | null,
+    proceduralConfigOverride?: ProceduralGameConfig,
+    gzipThresholdBytes: number = CLOUD_GZIP_THRESHOLD_BYTES
+  ): Promise<string> {
+    const hydratedStats = await this.hydrateOverflowFactoryAsync(statsOverride);
+    const plainJson = this.exportSaveBundleJson(
+      hydratedStats,
+      settingsOverride,
+      ghostOverride,
+      proceduralConfigOverride
+    );
+    const rawBytes = measureUtf8ByteLength(plainJson);
+    if (rawBytes < gzipThresholdBytes) {
+      return plainJson;
+    }
+    const compressed = await compressUtf8Gzip(plainJson);
+    if (!compressed) {
+      return plainJson;
+    }
+    const nowMs = Date.now();
+    const exportedAtIso = new Date(nowMs).toISOString();
+    const summary = buildSaveSnapshotSummary({
+      stats: hydratedStats,
+      proceduralConfig: proceduralConfigOverride ?? loadSavedProceduralConfig(),
+      yuzuGhostRun: ghostOverride !== undefined ? ghostOverride : loadBestYuzuGhostRun(),
+      updatedAtMs: nowMs,
+      exportedAtIso,
+    });
+    const wrapper: CapyCompressedSaveBundle = {
+      schema: CAPYGAME_SAVE_BUNDLE_GZIP_SCHEMA,
+      encoding: 'gzip-base64',
+      appVersion: CAPYGAME_VERSION,
+      exportedAtIso,
+      updatedAtMs: nowMs,
+      rawBytes,
+      summary,
+      payload: bytesToBase64(compressed.bytes),
+    };
+    const wrappedJson = JSON.stringify(wrapper);
+    return measureUtf8ByteLength(wrappedJson) < rawBytes ? wrappedJson : plainJson;
+  }
+
+  public static async parseAndValidateSaveBundleAsync(
+    input: string | Uint8Array
+  ): Promise<SaveBundleImportResult> {
+    let text: string;
+    if (input instanceof Uint8Array) {
+      if (isGzipBytes(input)) {
+        try {
+          text = await decompressUtf8Gzip(input);
+        } catch (err) {
+          return {
+            ok: false,
+            error:
+              err instanceof Error && err.message
+                ? `Failed to decompress gzip backup: ${err.message}`
+                : 'Failed to decompress gzip backup file.',
+          };
+        }
+      } else {
+        text = decodeUtf8Bytes(input);
+      }
+    } else {
+      text = input;
+    }
+
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      return { ok: false, error: 'Invalid JSON syntax. Please check your backup file.' };
+    }
+
+    if (
+      parsed &&
+      typeof parsed === 'object' &&
+      !Array.isArray(parsed) &&
+      (parsed as Record<string, unknown>).schema === CAPYGAME_SAVE_BUNDLE_GZIP_SCHEMA
+    ) {
+      const wrapper = parsed as Partial<CapyCompressedSaveBundle>;
+      if (wrapper.encoding !== 'gzip-base64' || typeof wrapper.payload !== 'string') {
+        return {
+          ok: false,
+          error: 'Malformed compressed save bundle (expected gzip-base64 payload).',
+        };
+      }
+      try {
+        const gzBytes = base64ToBytes(wrapper.payload);
+        const decompressedJson = await decompressUtf8Gzip(gzBytes);
+        const inner = this.parseAndValidateSaveBundle(decompressedJson);
+        if (!inner.ok) return inner;
+        return {
+          ...inner,
+          schema: CAPYGAME_SAVE_BUNDLE_GZIP_SCHEMA,
+          normalizedJsonText: decompressedJson,
+        };
+      } catch (err) {
+        return {
+          ok: false,
+          error:
+            err instanceof Error && err.message
+              ? `Failed to decompress cloud backup: ${err.message}`
+              : 'Failed to decompress capygame-save-bundle-v3-gz backup.',
+        };
+      }
+    }
+
+    const res = this.parseAndValidateSaveBundle(text);
+    if (!res.ok) return res;
+    return {
+      ...res,
+      normalizedJsonText: text,
+    };
+  }
+
+  public static async importSaveBundleAsync(
+    input: string | Uint8Array
+  ): Promise<SaveBundleImportResult> {
+    const parsed = await this.parseAndValidateSaveBundleAsync(input);
+    if (!parsed.ok) return parsed;
+    const applied = this.importSaveBundleJson(parsed.normalizedJsonText ?? '');
+    if (!applied.ok) return applied;
+    return {
+      ...applied,
+      schema: parsed.schema,
+      normalizedJsonText: parsed.normalizedJsonText,
+    };
+  }
+
   public static parseAndValidateSaveBundle(jsonText: string): SaveBundleImportResult {
     let parsed: unknown;
     try {
@@ -1329,37 +1535,32 @@ export class ProgressionService {
     }
 
     const obj = parsed as Record<string, unknown>;
-    const warnings: string[] = [];
-    const hasStatsKey = typeof obj.stats === 'object' && obj.stats !== null;
-    const hasSettingsKey = typeof obj.settings === 'object' && obj.settings !== null;
-    const looksLikeRawStats =
-      !hasStatsKey &&
-      !hasSettingsKey &&
-      ('dna' in obj || 'coins' in obj || 'buildings' in obj || 'upgrades' in obj);
-    const looksLikeRawSettings =
-      !hasStatsKey &&
-      !hasSettingsKey &&
-      ('fov' in obj || 'gpuQualityPreset' in obj || 'drawDistance' in obj);
-
-    if (!hasStatsKey && !hasSettingsKey && !looksLikeRawStats && !looksLikeRawSettings) {
+    if (obj.schema === CAPYGAME_SAVE_BUNDLE_GZIP_SCHEMA) {
       return {
         ok: false,
         error:
-          'Unrecognized save format. Expected capygame-save-bundle-v2 or v1 with stats and/or settings.',
+          'Compressed capygame-save-bundle-v3-gz backup must be parsed asynchronously via parseAndValidateSaveBundleAsync.',
+      };
+    }
+    const warnings: string[] = [];
+    const hasStatsKey = typeof obj.stats === 'object' && obj.stats !== null;
+    const hasSettingsKey = typeof obj.settings === 'object' && obj.settings !== null;
+
+    if (obj.schema !== 'capygame-save-bundle-v2' || (!hasStatsKey && !hasSettingsKey)) {
+      return {
+        ok: false,
+        error:
+          'Unrecognized save format. Expected capygame-save-bundle-v2 (or capygame-save-bundle-v3-gz) with stats and/or settings.',
       };
     }
 
     const stats = hasStatsKey
       ? this.sanitizePlayerStats(obj.stats, warnings)
-      : looksLikeRawStats
-        ? this.sanitizePlayerStats(obj, warnings)
-        : this.sanitizePlayerStats(this.loadStats());
+      : this.sanitizePlayerStats(this.loadStats());
 
     const settings = hasSettingsKey
       ? this.sanitizeGameSettings(obj.settings, warnings)
-      : looksLikeRawSettings
-        ? this.sanitizeGameSettings(obj, warnings)
-        : this.sanitizeGameSettings(this.loadSettings());
+      : this.sanitizeGameSettings(this.loadSettings());
 
     let proceduralConfig: ProceduralGameConfig | null = null;
     if (
@@ -1391,12 +1592,7 @@ export class ProgressionService {
     const firstRunSetupComplete =
       typeof obj.firstRunSetupComplete === 'boolean' ? obj.firstRunSetupComplete : null;
 
-    const schema: 'capygame-save-bundle-v2' | 'capygame-save-bundle-v1' | 'legacy-raw' =
-      obj.schema === 'capygame-save-bundle-v2'
-        ? 'capygame-save-bundle-v2'
-        : obj.schema === 'capygame-save-bundle-v1'
-          ? 'capygame-save-bundle-v1'
-          : 'legacy-raw';
+    const schema = 'capygame-save-bundle-v2' as const;
 
     const parsedIsoMs =
       typeof obj.exportedAtIso === 'string' ? Date.parse(obj.exportedAtIso) : Number.NaN;
@@ -1448,6 +1644,7 @@ export class ProgressionService {
     this.pendingExternalMeta = null;
     this.conflictState = null;
     this.queuedOffThreadFactorySave = null;
+    clearWorkerSyncedSurfaceEpochs();
     this.localWriteEpoch++;
 
     const importedClean: PlayerStats = {
@@ -1525,18 +1722,15 @@ export class ProgressionService {
       this.syncRevisionFromStorage();
     }
     if (typeof window !== 'undefined' && typeof localStorage !== 'undefined') {
-      const candidateKeys = [SAVE_KEY, LEGACY_SAVE_KEY_V2, 'capy_game_save_v1'];
-      for (let i = 0; i < candidateKeys.length; i++) {
-        const key = candidateKeys[i];
-        try {
-          const raw = localStorage.getItem(key);
-          if (!raw) continue;
+      try {
+        const raw = localStorage.getItem(SAVE_KEY);
+        if (raw) {
           const loaded = this.sanitizePlayerStats(JSON.parse(raw));
           this.cachedStats = loaded;
           return loaded;
-        } catch (e) {
-          console.warn(`Failed to parse CapyGame stats from ${key}`, e);
         }
+      } catch (e) {
+        console.warn(`Failed to parse CapyGame stats from ${SAVE_KEY}`, e);
       }
     }
     const fallback: PlayerStats = structuredClone(INITIAL_PLAYER_STATS);
@@ -1546,7 +1740,7 @@ export class ProgressionService {
 
   private static startTwoPhaseFactoryIdbCommit(
     stats: PlayerStats,
-    factoryJson: string,
+    _factoryJson: string,
     timestampMs: number,
     metaKind: SaveMetaKind = 'save'
   ): Promise<boolean> {
@@ -1555,19 +1749,20 @@ export class ProgressionService {
     const targetRev = Math.max(this.lastKnownRev, storedMeta?.rev ?? 0) + 1;
     const machineCount = countCapytorioEnvelopeMachines(stats.capytorioFactory);
     const tabId = this.getTabId();
-    const factoryBytes = measureUtf8ByteLength(factoryJson);
 
     const commitPromise = (async (): Promise<boolean> => {
-      // Phase 1: Durably stage the oversized factory blob into IndexedDB keyed by targetRev
-      const staged = await writeFactoryRevisionToIdb({
+      clearWorkerSyncedSurfaceEpochs();
+      // Phase 1: Durably stage the oversized factory into IndexedDB v2 (gzipped per-surface blobs)
+      const staged = await stageFactorySaveSyncOrIdbFallback({
         rev: targetRev,
         tabId,
         updatedAtMs: timestampMs,
-        bytes: factoryBytes,
         machineCount,
-        factoryJson,
+        overflowThresholdBytes: this.factoryOverflowThresholdBytes,
+        factorySnapshot: stats.capytorioFactory,
+        forceIdb: true,
       });
-      if (!staged) return false;
+      if (!staged.ok) return false;
 
       // Phase 2: Re-verify same-tab write epoch and multi-tab ownership before committing pointer + revision
       if (this.autosavePaused || capturedEpoch !== this.localWriteEpoch) return false;
@@ -1576,10 +1771,11 @@ export class ProgressionService {
 
       const pointer: CapytorioFactoryOverflowPointer = {
         store: FACTORY_IDB_DB_NAME,
-        rev: targetRev,
-        bytes: factoryBytes,
-        machineCount,
-        updatedAtMs: timestampMs,
+        rev: staged.rev,
+        bytes: staged.bytes,
+        ...(staged.rawBytes !== undefined ? { rawBytes: staged.rawBytes } : {}),
+        machineCount: staged.machineCount,
+        updatedAtMs: staged.updatedAtMs,
       };
       if (this.cachedStats) {
         this.cachedStats = {
@@ -1597,10 +1793,10 @@ export class ProgressionService {
           localStorage.setItem(SAVE_KEY, JSON.stringify(compactStats));
           this.localWriteEpoch++;
           this.recordLocalSaveTimestampMs(timestampMs);
-          this.writeSaveMeta(metaKind, timestampMs, targetRev);
+          this.writeSaveMeta(metaKind, timestampMs, staged.rev);
           this.hasUnsavedLocalChanges = false;
         }
-        await pruneFactoryRevisionsInIdb(targetRev);
+        await pruneFactoryRevisionsInIdb(staged.rev);
         return true;
       } catch {
         return false;
@@ -1612,8 +1808,9 @@ export class ProgressionService {
   }
 
   /**
-   * Offloads factory JSON.stringify() and IndexedDB overflow staging to the Save Worker
-   * during non-teardown periodic autosaves. Re-verifies same-tab write epoch and multi-tab
+   * Offloads factory JSON.stringify(), native gzip compression, and IndexedDB v2
+   * per-surface staging to the Save Worker during non-teardown periodic autosaves and
+   * tab-hide (`visibilitychange`) flushes. Re-verifies same-tab write epoch and multi-tab
    * ownership right before committing compact localStorage metadata.
    */
   public static startOffThreadFactorySave(
@@ -1649,6 +1846,11 @@ export class ProgressionService {
             const targetRev = Math.max(this.lastKnownRev, storedMeta?.rev ?? 0) + 1;
             const machineCount = countCapytorioEnvelopeMachines(item.stats.capytorioFactory);
             const tabId = this.getTabId();
+            const surfaceEpochs = (
+              item.stats.capytorioFactory as unknown as {
+                __capySurfaceEpochs?: Record<string, number>;
+              }
+            )?.__capySurfaceEpochs;
 
             const staged = await stageFactorySaveOffThread({
               rev: targetRev,
@@ -1657,6 +1859,7 @@ export class ProgressionService {
               machineCount,
               overflowThresholdBytes: this.factoryOverflowThresholdBytes,
               factorySnapshot: item.stats.capytorioFactory,
+              surfaceEpochs,
             });
 
             // Re-verify same-tab write epoch and multi-tab ownership before touching localStorage
@@ -1676,6 +1879,7 @@ export class ProgressionService {
                   store: FACTORY_IDB_DB_NAME,
                   rev: staged.rev,
                   bytes: staged.bytes,
+                  ...(staged.rawBytes !== undefined ? { rawBytes: staged.rawBytes } : {}),
                   machineCount: staged.machineCount,
                   updatedAtMs: staged.updatedAtMs,
                 };
@@ -1745,6 +1949,7 @@ export class ProgressionService {
                       machineCount,
                       overflowThresholdBytes: this.factoryOverflowThresholdBytes,
                       factorySnapshot: item.stats.capytorioFactory,
+                      surfaceEpochs,
                       forceIdb: true,
                     });
                     if (
@@ -1758,6 +1963,7 @@ export class ProgressionService {
                           store: FACTORY_IDB_DB_NAME,
                           rev: forced.rev,
                           bytes: forced.bytes,
+                          ...(forced.rawBytes !== undefined ? { rawBytes: forced.rawBytes } : {}),
                           machineCount: forced.machineCount,
                           updatedAtMs: forced.updatedAtMs,
                         };
@@ -2096,6 +2302,13 @@ export class ProgressionService {
     this.cachedStats = this.mergePreservedFactoryFields(stats);
     this.hasUnsavedLocalChanges = true;
     this.pendingFlush = true;
+    if (this.inLifecycleFlush) {
+      if (this.saveTimerId !== null) {
+        clearTimeout(this.saveTimerId);
+        this.saveTimerId = null;
+      }
+      return true;
+    }
     return this.flushPendingSave();
   }
 

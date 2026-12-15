@@ -193,8 +193,11 @@ export const CapyStorageAnalysisPanel: React.FC<CapyStorageAnalysisPanelProps> =
               </div>
               <div className="text-[10px] font-mono text-zinc-500 tabular-nums">
                 {report.capytorioBreakdown.storageMode === 'indexeddb'
-                  ? 'Megabase overflow'
-                  : 'Standby (>1.5 MB)'}
+                  ? report.capytorioBreakdown.compressed &&
+                    report.capytorioBreakdown.compressionSavingsPct > 0
+                    ? `Gzipped · ${report.capytorioBreakdown.compressionSavingsPct}% saved`
+                    : 'Compressed store'
+                  : 'Standby (>64 KB)'}
               </div>
             </div>
             <div className="p-2.5 rounded-lg bg-zinc-900/90 border border-white/8">

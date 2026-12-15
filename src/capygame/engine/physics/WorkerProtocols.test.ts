@@ -21,10 +21,23 @@ function createMockWorkerScope(): MockWorkerScope {
 }
 
 function createMockIndexedDb(failWrites: boolean = false) {
-  const storeData = new Map<number, any>();
+  const stores = new Map<string, Map<any, any>>([
+    ['revision_manifests', new Map()],
+    ['compressed_blobs', new Map()],
+  ]);
+  const getStore = (name: string) => {
+    if (!stores.has(name)) stores.set(name, new Map());
+    return stores.get(name)!;
+  };
   const mockDb = {
-    objectStoreNames: { contains: () => true },
-    createObjectStore: () => ({}),
+    objectStoreNames: { contains: (name: string) => stores.has(name) },
+    createObjectStore: (name: string) => {
+      getStore(name);
+      return {};
+    },
+    deleteObjectStore: (name: string) => {
+      stores.delete(name);
+    },
     close: () => {},
     onversionchange: null as any,
     onclose: null as any,
@@ -33,38 +46,69 @@ function createMockIndexedDb(failWrites: boolean = false) {
         oncomplete: null,
         onerror: null,
         onabort: null,
-        objectStore: () => ({
-          put: (record: any) => {
+        _scheduled: false,
+        _scheduleComplete() {
+          if (this._scheduled) return;
+          this._scheduled = true;
+          setTimeout(() => {
             if (failWrites) {
-              queueMicrotask(() => tx.onerror?.());
-              return;
+              this.onerror?.();
+            } else {
+              this.oncomplete?.();
             }
-            storeData.set(record.rev, record);
-            queueMicrotask(() => tx.oncomplete?.());
-          },
-          getAllKeys: () => {
-            const req: any = { result: Array.from(storeData.keys()), onsuccess: null };
-            queueMicrotask(() => {
-              req.onsuccess?.();
-              tx.oncomplete?.();
-            });
-            return req;
-          },
-          delete: (key: number) => {
-            storeData.delete(key);
-          },
-          clear: () => {
-            storeData.clear();
-            queueMicrotask(() => tx.oncomplete?.());
-          },
-        }),
+          }, 0);
+        },
+        objectStore: (storeName: string) => {
+          const map = getStore(storeName);
+          return {
+            put: (record: any) => {
+              const key = storeName === 'revision_manifests' ? record.rev : record.hash;
+              if (!failWrites) {
+                map.set(key, record);
+              }
+              tx._scheduleComplete();
+            },
+            get: (key: any) => {
+              const req: any = { result: map.get(key), onsuccess: null, onerror: null };
+              queueMicrotask(() => {
+                req.onsuccess?.();
+              });
+              return req;
+            },
+            getAll: () => {
+              const req: any = { result: Array.from(map.values()), onsuccess: null, onerror: null };
+              queueMicrotask(() => {
+                req.onsuccess?.();
+              });
+              tx._scheduleComplete();
+              return req;
+            },
+            getAllKeys: () => {
+              const req: any = { result: Array.from(map.keys()), onsuccess: null, onerror: null };
+              queueMicrotask(() => {
+                req.onsuccess?.();
+              });
+              tx._scheduleComplete();
+              return req;
+            },
+            delete: (key: any) => {
+              map.delete(key);
+              tx._scheduleComplete();
+            },
+            clear: () => {
+              map.clear();
+              tx._scheduleComplete();
+            },
+          };
+        },
       };
       return tx;
     },
   };
 
   return {
-    storeData,
+    manifests: getStore('revision_manifests'),
+    blobs: getStore('compressed_blobs'),
     indexedDB: {
       open: () => {
         const req: any = {
@@ -125,11 +169,58 @@ describe('WorkerProtocols — Off-thread Web Worker message handlers', () => {
     }
   });
 
-  it('factorySave.worker stages inline JSON, overflows large saves to IDB, prunes old revisions, and handles serialization errors', async () => {
+  it('factorySave.worker stages inline JSON, overflows gzipped per-surface blobs to IDB v2, supports delta saves, prunes rev < keepRev atomically, and handles errors', async () => {
     const origSelf = (globalThis as any).self;
     const origIdb = (globalThis as any).indexedDB;
     const scope = createMockWorkerScope();
     const mockIdb = createMockIndexedDb(false);
+
+    const makeEnvelope = (beltCount: number, lavaCount: number = 0) => ({
+      format: 'capytorio-save-envelope' as const,
+      schemaVersion: 2 as const,
+      meta: {
+        savedAtMs: 1000,
+        totalMachineCount: beltCount + lavaCount,
+        surfaceIds: lavaCount > 0 ? ['capys_world', 'lava_world'] : ['capys_world'],
+        requiredTiers: { rails: false, space: false, planets: lavaCount > 0 ? ['lava_world'] : [] },
+      },
+      universe: { activeSurfaceId: 'capys_world', physicalSurfaceId: 'capys_world' },
+      player: {
+        pocketItems: { iron_plate: 10 },
+        unlockedTechs: [],
+        activeTechId: null,
+        techDelivered: {},
+        rocketLaunches: 0,
+        totalProduced: 0,
+        score: 0,
+      },
+      surfaces: {
+        capys_world: {
+          surfaceId: 'capys_world',
+          mapGen: { seed: 1 },
+          machines: Array.from({ length: beltCount }, (_, i) => ({
+            type: 'belt',
+            gx: i,
+            gz: 0,
+            dir: 1,
+          })),
+        },
+        ...(lavaCount > 0
+          ? {
+              lava_world: {
+                surfaceId: 'lava_world',
+                mapGen: { seed: 1 },
+                machines: Array.from({ length: lavaCount }, (_, i) => ({
+                  type: 'belt',
+                  gx: i,
+                  gz: 2,
+                  dir: 1,
+                })),
+              },
+            }
+          : {}),
+      },
+    });
 
     try {
       (globalThis as any).self = scope;
@@ -138,6 +229,7 @@ describe('WorkerProtocols — Off-thread Web Worker message handlers', () => {
       assert.ok(typeof scope.onmessage === 'function');
 
       // 1. Small inline snapshot returns factoryJson without overflowing
+      const smallEnv = makeEnvelope(2);
       await scope.onmessage!({
         data: {
           type: 'stage_factory_save',
@@ -145,16 +237,17 @@ describe('WorkerProtocols — Off-thread Web Worker message handlers', () => {
           rev: 10,
           tabId: 'tab-a',
           updatedAtMs: 1000,
-          machineCount: 3,
-          overflowThresholdBytes: 10_000,
-          factorySnapshot: { machines: [1, 2, 3] },
+          machineCount: 2,
+          overflowThresholdBytes: 64_000,
+          factorySnapshot: smallEnv,
         },
       });
       assert.equal(scope.posted[0].data.ok, true);
       assert.equal(scope.posted[0].data.overflowed, false);
-      assert.equal(scope.posted[0].data.factoryJson, '{"machines":[1,2,3]}');
+      assert.equal(scope.posted[0].data.factoryJson, JSON.stringify(smallEnv));
 
-      // 2. Forced IDB overflow writes revision 11 and 12 to IndexedDB
+      // 2. Forced IDB overflow writes gzipped rev 11 (2 planets) and delta rev 12 (reusing lava_world)
+      const bigEnv11 = makeEnvelope(80, 40);
       await scope.onmessage!({
         data: {
           type: 'stage_factory_save',
@@ -162,12 +255,17 @@ describe('WorkerProtocols — Off-thread Web Worker message handlers', () => {
           rev: 11,
           tabId: 'tab-a',
           updatedAtMs: 2000,
-          machineCount: 5,
+          machineCount: 120,
           overflowThresholdBytes: 10,
-          factorySnapshot: { payload: 'x'.repeat(64) },
+          factorySnapshot: bigEnv11,
           forceIdb: true,
         },
       });
+      assert.equal(scope.posted[1].data.ok, true);
+      assert.equal(scope.posted[1].data.overflowed, true);
+      assert.ok(scope.posted[1].data.bytes < scope.posted[1].data.rawBytes, 'Gzipped IDB v2 bytes must be smaller than rawBytes');
+
+      const bigEnv12 = makeEnvelope(85, 40);
       await scope.onmessage!({
         data: {
           type: 'stage_factory_save',
@@ -175,25 +273,45 @@ describe('WorkerProtocols — Off-thread Web Worker message handlers', () => {
           rev: 12,
           tabId: 'tab-a',
           updatedAtMs: 3000,
-          machineCount: 6,
+          machineCount: 125,
           overflowThresholdBytes: 10,
-          factorySnapshot: { payload: 'y'.repeat(64) },
           forceIdb: true,
+          deltaPayload: {
+            format: bigEnv12.format,
+            schemaVersion: bigEnv12.schemaVersion,
+            meta: bigEnv12.meta,
+            universe: bigEnv12.universe,
+            player: bigEnv12.player,
+            changedSurfaces: { capys_world: bigEnv12.surfaces.capys_world },
+            unchangedSurfaceIds: ['lava_world'],
+          },
         },
       });
-      assert.equal(scope.posted[1].data.overflowed, true);
-      assert.equal(scope.posted[1].data.ok, true);
-      assert.equal(mockIdb.storeData.size, 2);
+      assert.equal(scope.posted[2].data.ok, true);
+      assert.equal(scope.posted[2].data.overflowed, true);
+      assert.equal(mockIdb.manifests.size, 2);
+      assert.equal(
+        mockIdb.manifests.get(12).surfaceBlobHashes.lava_world,
+        mockIdb.manifests.get(11).surfaceBlobHashes.lava_world,
+        'Delta save must reuse unchanged lava_world blob hash'
+      );
 
-      // 3. Prune keeps only rev 12
+      // 3. Prune deletes rev < 12 ONLY and removes unreferenced capys_world blob from rev 11
+      const oldCapysHash = mockIdb.manifests.get(11).surfaceBlobHashes.capys_world;
       await scope.onmessage!({ data: { type: 'prune_revisions', requestId: 4, keepRev: 12 } });
-      assert.deepEqual(Array.from(mockIdb.storeData.keys()), [12]);
+      assert.deepEqual(Array.from(mockIdb.manifests.keys()), [12]);
+      assert.equal(mockIdb.blobs.has(oldCapysHash), false, 'Superseded blob must be garbage-collected');
       assert.equal(scope.posted[3].data.type, 'ack');
       assert.equal(scope.posted[3].data.ok, true);
 
       // 4. Circular reference fails gracefully with ok: false
-      const circular: any = {};
-      circular.self = circular;
+      const circular: any = {
+        format: 'capytorio-save-envelope',
+        schemaVersion: 2,
+        player: {},
+        surfaces: {},
+      };
+      circular.player.self = circular;
       await scope.onmessage!({
         data: {
           type: 'stage_factory_save',
@@ -209,10 +327,34 @@ describe('WorkerProtocols — Off-thread Web Worker message handlers', () => {
       assert.equal(scope.posted[4].data.ok, false);
       assert.equal(scope.posted[4].data.bytes, 0);
 
-      // 5. Clear all empties IDB store
+      // 5. Clear all empties manifests and blobs stores
       await scope.onmessage!({ data: { type: 'clear_all', requestId: 6 } });
-      assert.equal(mockIdb.storeData.size, 0);
+      assert.equal(mockIdb.manifests.size, 0);
+      assert.equal(mockIdb.blobs.size, 0);
       assert.equal(scope.posted[5].data.ok, true);
+
+      // 6. FIFO queue serialization: unawaited clear_all immediately followed by stage_factory_save
+      //    must finish clearing BEFORE staging rev 14 so rev 14 is never wiped by interleaving
+      const pClear = scope.onmessage!({ data: { type: 'clear_all', requestId: 7 } });
+      const pStage = scope.onmessage!({
+        data: {
+          type: 'stage_factory_save',
+          requestId: 8,
+          rev: 14,
+          tabId: 'tab-a',
+          updatedAtMs: 5000,
+          machineCount: 80,
+          overflowThresholdBytes: 10,
+          factorySnapshot: bigEnv11,
+          forceIdb: true,
+        },
+      });
+      await Promise.all([pClear, pStage]);
+      assert.equal(scope.posted[6].data.requestId, 7, 'clear_all must resolve strictly before stage_factory_save');
+      assert.equal(scope.posted[7].data.requestId, 8, 'stage_factory_save must resolve strictly after clear_all');
+      assert.equal(scope.posted[7].data.ok, true);
+      assert.equal(mockIdb.manifests.has(14), true, 'FIFO queue must preserve rev 14 written after clear_all');
+      assert.ok(mockIdb.blobs.size > 0, 'FIFO queue must preserve blobs for rev 14');
     } finally {
       if (origSelf === undefined) delete (globalThis as any).self;
       else (globalThis as any).self = origSelf;

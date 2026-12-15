@@ -8,13 +8,18 @@
 import {
   clearAllFactoryRevisionsInIdb,
   FACTORY_IDB_DB_NAME,
+  inspectFactoryIdbStorageAsync,
   pruneFactoryRevisionsInIdb,
-  readAllFactoryRevisionsFromIdb,
-  readFactoryRevisionFromIdb,
-  writeFactoryRevisionToIdb,
-  type FactoryIdbRevisionRecord,
+  readFactoryEnvelopeFromIdb,
+  stageFactorySaveSyncOrIdbFallback,
+  type FactoryIdbManifestRecord,
 } from './FactoryIndexedDbStore';
-import { ProgressionService, SAVE_META_KEY } from './ProgressionService';
+import { collectManifestBlobHashes } from './FactoryIdbV2Codec';
+import {
+  FACTORY_IDB_OVERFLOW_BYTES,
+  ProgressionService,
+  SAVE_META_KEY,
+} from './ProgressionService';
 import type { CapytorioFactoryOverflowPointer, PlayerStats } from '../types';
 import {
   CAPYTORIO_SAVE_ENVELOPE_FORMAT_CONST,
@@ -69,6 +74,9 @@ export interface CapytorioStorageBreakdown {
   present: boolean;
   storageMode: 'inline' | 'indexeddb' | 'none';
   totalBytes: number;
+  rawBytes: number;
+  compressed: boolean;
+  compressionSavingsPct: number;
   surfaceCount: number;
   totalMachines: number;
   idbRevisionCount: number;
@@ -203,7 +211,7 @@ function isPlainEmptyObject(v: unknown): boolean {
 
 /**
  * Strips redundant verbose default fields from a single `CapytorioSurfaceSnapshot`
- * without altering gameplay values or breaking Envelope v1 hydration.
+ * without altering gameplay values or breaking Envelope v2 hydration.
  */
 function compactCapytorioSurfaceSnapshot(
   surface: Record<string, unknown>
@@ -213,14 +221,43 @@ function compactCapytorioSurfaceSnapshot(
 
   if (Array.isArray(surface.machines)) {
     const wires = Array.isArray(surface.circuitWires) ? surface.circuitWires : [];
-    const wiredIds = new Set<number>();
+    const referencedIds = new Set<number>();
     for (let i = 0; i < wires.length; i++) {
       const w = wires[i] as Record<string, unknown> | null;
       if (!w) continue;
-      if (typeof w.machineIdA === 'number') wiredIds.add(w.machineIdA);
-      if (typeof w.machineIdB === 'number') wiredIds.add(w.machineIdB);
-      if (typeof w.fromMachineId === 'number') wiredIds.add(w.fromMachineId);
-      if (typeof w.toMachineId === 'number') wiredIds.add(w.toMachineId);
+      if (typeof w.machineIdA === 'number') referencedIds.add(w.machineIdA);
+      if (typeof w.machineIdB === 'number') referencedIds.add(w.machineIdB);
+      if (typeof w.fromMachineId === 'number') referencedIds.add(w.fromMachineId);
+      if (typeof w.toMachineId === 'number') referencedIds.add(w.toMachineId);
+    }
+    const spoilage =
+      surface.spoilageState && typeof surface.spoilageState === 'object'
+        ? (surface.spoilageState as {
+            slotStacks?: Array<[string, ...number[]]>;
+            buckets?: Array<[string, number]>;
+          })
+        : null;
+    if (spoilage) {
+      const addSpoilageRef = (key: unknown) => {
+        if (typeof key !== 'string') return;
+        const prefixLen = key.startsWith('c:') || key.startsWith('m:') ? 2 : key.startsWith('silo:') ? 5 : 0;
+        if (prefixLen === 0) return;
+        const c2 = key.indexOf(':', prefixLen);
+        if (c2 > prefixLen) {
+          const mid = Number(key.slice(prefixLen, c2));
+          if (Number.isFinite(mid)) referencedIds.add(mid);
+        }
+      };
+      if (Array.isArray(spoilage.slotStacks)) {
+        for (let i = 0; i < spoilage.slotStacks.length; i++) {
+          addSpoilageRef(spoilage.slotStacks[i]?.[0]);
+        }
+      }
+      if (Array.isArray(spoilage.buckets)) {
+        for (let i = 0; i < spoilage.buckets.length; i++) {
+          addSpoilageRef(spoilage.buckets[i]?.[0]);
+        }
+      }
     }
 
     let anyMachineChanged = false;
@@ -228,7 +265,7 @@ function compactCapytorioSurfaceSnapshot(
       if (!rawM || typeof rawM !== 'object' || Array.isArray(rawM)) return rawM;
       const m = { ...(rawM as Record<string, unknown>) };
       let mChanged = false;
-      if ('id' in m && typeof m.id === 'number' && !wiredIds.has(m.id)) {
+      if ('id' in m && typeof m.id === 'number' && !referencedIds.has(m.id)) {
         delete m.id;
         mChanged = true;
       }
@@ -311,7 +348,7 @@ function compactCapytorioSurfaceSnapshot(
 }
 
 /**
- * Compacts verbose default fields inside a parsed `CapytorioSaveEnvelope v1`
+ * Compacts verbose default fields inside a parsed `CapytorioSaveEnvelope v2`
  * (each surface snapshot under `surfaces` plus optional player defaults) cleanly.
  */
 function compactCapytorioSaveEnvelope(
@@ -378,8 +415,11 @@ function analyzeCapytorioFactoryObject(
   factoryObj: Record<string, unknown>,
   storageMode: 'inline' | 'indexeddb',
   totalBytes: number,
+  rawBytes: number,
+  compressed: boolean,
   idbRevisionCount: number,
-  staleIdbBytes: number
+  staleIdbBytes: number,
+  surfaceDiskBytesById?: ReadonlyMap<string, { bytes: number; rawBytes: number }>
 ): {
   breakdown: CapytorioStorageBreakdown;
   estimatedCompactableBytes: number;
@@ -441,18 +481,26 @@ function analyzeCapytorioFactoryObject(
     railsVehiclesBytes += sRailsBytes;
     worldDeltasBytes += sDeltasBytes;
 
-    const surfaceBytes = measureJsonBytes(obj);
+    const surfaceRawBytes = measureJsonBytes(obj);
+    const diskEntry = surfaceDiskBytesById?.get(id);
+    const surfaceBytes = diskEntry ? diskEntry.bytes : surfaceRawBytes;
+    const machineLabel = `${machineCount} machine${machineCount === 1 ? '' : 's'}`;
+    const detail =
+      diskEntry && diskEntry.bytes < diskEntry.rawBytes
+        ? `${machineLabel} · ${formatStorageBytes(diskEntry.rawBytes)} raw`
+        : machineLabel;
 
     surfaces.push({
       id: `surface_${id}`,
       label: formatSurfaceDisplayName(id),
       bytes: surfaceBytes,
-      detail: `${machineCount} machine${machineCount === 1 ? '' : 's'}`,
+      detail,
     });
   }
 
   surfaces.sort((a, b) => b.bytes - a.bytes);
 
+  const logicalTotal = Math.max(rawBytes, totalBytes);
   const accountedBytes =
     machinesBytes +
     mapGenBytes +
@@ -460,7 +508,7 @@ function analyzeCapytorioFactoryObject(
     blueprintsBytes +
     worldDeltasBytes +
     spacePlatformsBytes;
-  const inventoryAndMetaBytes = Math.max(0, totalBytes - accountedBytes);
+  const inventoryAndMetaBytes = Math.max(0, logicalTotal - accountedBytes);
 
   const components: StorageSubItem[] = [
     {
@@ -517,12 +565,19 @@ function analyzeCapytorioFactoryObject(
   const estimatedCompactableBytes = compactCheck.changed
     ? Math.max(0, measureJsonBytes(factoryObj) - measureJsonBytes(compactCheck.compacted))
     : 0;
+  const compressionSavingsPct =
+    compressed && rawBytes > 0 && totalBytes < rawBytes
+      ? Math.max(0, Math.min(99, Math.round((1 - totalBytes / rawBytes) * 100)))
+      : 0;
 
   return {
     breakdown: {
       present: true,
       storageMode,
       totalBytes,
+      rawBytes,
+      compressed,
+      compressionSavingsPct,
       surfaceCount: surfaceObjects.length,
       totalMachines,
       idbRevisionCount,
@@ -549,12 +604,16 @@ export async function analyzeBrowserSaveStorageAsync(): Promise<StorageAnalysisR
   ]);
   const knownSessionKeys = new Set<string>([...NAV_SESSION_KEYS]);
 
-  // 1. Read IndexedDB factory revisions
-  let idbRecords: FactoryIdbRevisionRecord[] = [];
+  // 1. Read IndexedDB v2 manifests and compressed blobs
+  let manifests: FactoryIdbManifestRecord[] = [];
+  let blobsByHash = new Map<string, { bytes: number; rawBytes: number; encoding: string }>();
   try {
-    idbRecords = await readAllFactoryRevisionsFromIdb();
+    const inspected = await inspectFactoryIdbStorageAsync();
+    manifests = inspected.manifests;
+    blobsByHash = inspected.blobsByHash;
   } catch {
-    idbRecords = [];
+    manifests = [];
+    blobsByHash = new Map();
   }
 
   // 2. Read and dissect main save (`capy_game_save_v3`)
@@ -575,24 +634,52 @@ export async function analyzeBrowserSaveStorageAsync(): Promise<StorageAnalysisR
   const overflowPointer =
     parsedSaveV3?.capytorioFactoryOverflow &&
     typeof parsedSaveV3.capytorioFactoryOverflow === 'object'
-      ? (parsedSaveV3.capytorioFactoryOverflow as { rev?: number; bytes?: number; machineCount?: number })
+      ? (parsedSaveV3.capytorioFactoryOverflow as {
+          rev?: number;
+          bytes?: number;
+          rawBytes?: number;
+          machineCount?: number;
+        })
       : null;
   const activeIdbRev =
     overflowPointer && typeof overflowPointer.rev === 'number' ? overflowPointer.rev : null;
 
-  let activeIdbRecord: FactoryIdbRevisionRecord | null = null;
+  let activeManifest: FactoryIdbManifestRecord | null = null;
   let staleIdbBytes = 0;
   let staleIdbRevisionCount = 0;
   let totalIdbBytes = 0;
-  for (let i = 0; i < idbRecords.length; i++) {
-    const rec = idbRecords[i];
-    const recBytes = measureUtf8Bytes(rec.factoryJson);
-    totalIdbBytes += recBytes;
-    if (activeIdbRev !== null && rec.rev === activeIdbRev) {
-      activeIdbRecord = rec;
+  const activeBlobHashes = new Set<string>();
+
+  for (let i = 0; i < manifests.length; i++) {
+    const m = manifests[i];
+    const manifestMetaBytes = measureJsonBytes(m);
+    totalIdbBytes += manifestMetaBytes;
+    if (activeIdbRev !== null && m.rev === activeIdbRev) {
+      activeManifest = m;
+      const hashes = collectManifestBlobHashes(m);
+      for (let j = 0; j < hashes.length; j++) {
+        activeBlobHashes.add(hashes[j]);
+      }
     } else {
       staleIdbRevisionCount++;
-      staleIdbBytes += recBytes;
+      staleIdbBytes += manifestMetaBytes;
+    }
+  }
+
+  let activeBlobsBytes = 0;
+  let activeHasCompressedBlob = false;
+  for (const [hash, blob] of blobsByHash.entries()) {
+    totalIdbBytes += blob.bytes;
+    if (activeBlobHashes.has(hash)) {
+      activeBlobsBytes += blob.bytes;
+      if (blob.encoding === 'gzip-json') {
+        activeHasCompressedBlob = true;
+      }
+    } else {
+      staleIdbBytes += blob.bytes;
+      if (staleIdbRevisionCount === 0) {
+        staleIdbRevisionCount = 1;
+      }
     }
   }
 
@@ -601,6 +688,9 @@ export async function analyzeBrowserSaveStorageAsync(): Promise<StorageAnalysisR
   let capytorioFactoryObj: Record<string, unknown> | null = null;
   let capytorioStorageMode: 'inline' | 'indexeddb' | 'none' = 'none';
   let capytorioPrimaryBytes = 0;
+  let capytorioRawBytes = 0;
+  let capytorioCompressed = false;
+  const surfaceDiskBytesById = new Map<string, { bytes: number; rawBytes: number }>();
 
   if (
     parsedSaveV3?.capytorioFactory &&
@@ -611,14 +701,20 @@ export async function analyzeBrowserSaveStorageAsync(): Promise<StorageAnalysisR
     inlineFactoryBytes = measureJsonBytes(capytorioFactoryObj);
     capytorioStorageMode = 'inline';
     capytorioPrimaryBytes = inlineFactoryBytes;
-  } else if (activeIdbRecord) {
+    capytorioRawBytes = inlineFactoryBytes;
+  } else if (activeManifest) {
     capytorioStorageMode = 'indexeddb';
-    capytorioPrimaryBytes = measureUtf8Bytes(activeIdbRecord.factoryJson);
-    try {
-      const parsedIdb = JSON.parse(activeIdbRecord.factoryJson);
-      if (parsedIdb && typeof parsedIdb === 'object' && !Array.isArray(parsedIdb)) {
-        capytorioFactoryObj = parsedIdb as Record<string, unknown>;
+    capytorioPrimaryBytes = activeBlobsBytes + measureJsonBytes(activeManifest);
+    capytorioRawBytes = activeManifest.rawBytes || capytorioPrimaryBytes;
+    capytorioCompressed = activeHasCompressedBlob && capytorioPrimaryBytes < capytorioRawBytes;
+    for (const [sid, hash] of Object.entries(activeManifest.surfaceBlobHashes ?? {})) {
+      const blob = blobsByHash.get(hash);
+      if (blob) {
+        surfaceDiskBytesById.set(sid, { bytes: blob.bytes, rawBytes: blob.rawBytes });
       }
+    }
+    try {
+      capytorioFactoryObj = await readFactoryEnvelopeFromIdb(activeManifest.rev);
     } catch {
       capytorioFactoryObj = null;
     }
@@ -677,9 +773,12 @@ export async function analyzeBrowserSaveStorageAsync(): Promise<StorageAnalysisR
     present: false,
     storageMode: 'none',
     totalBytes: 0,
+    rawBytes: 0,
+    compressed: false,
+    compressionSavingsPct: 0,
     surfaceCount: 0,
     totalMachines: 0,
-    idbRevisionCount: idbRecords.length,
+    idbRevisionCount: manifests.length,
     staleIdbBytes,
     surfaces: [],
     components: [],
@@ -691,19 +790,39 @@ export async function analyzeBrowserSaveStorageAsync(): Promise<StorageAnalysisR
       capytorioFactoryObj,
       capytorioStorageMode,
       capytorioPrimaryBytes,
-      idbRecords.length,
-      staleIdbBytes
+      capytorioRawBytes,
+      capytorioCompressed,
+      manifests.length,
+      staleIdbBytes,
+      surfaceDiskBytesById
     );
     capytorioBreakdown = analyzed.breakdown;
     estimatedCompactableFactoryBytes = analyzed.estimatedCompactableBytes;
+    if (
+      capytorioStorageMode === 'inline' &&
+      inlineFactoryBytes >= FACTORY_IDB_OVERFLOW_BYTES
+    ) {
+      // Inline factory exceeds 64 KB offload threshold and can be gzip-compressed into IDB v2
+      estimatedCompactableFactoryBytes = Math.max(
+        estimatedCompactableFactoryBytes,
+        Math.round(inlineFactoryBytes * 0.75)
+      );
+    }
   } else if (capytorioPrimaryBytes > 0) {
+    const savingsPct =
+      capytorioCompressed && capytorioRawBytes > 0
+        ? Math.max(0, Math.min(99, Math.round((1 - capytorioPrimaryBytes / capytorioRawBytes) * 100)))
+        : 0;
     capytorioBreakdown = {
       present: true,
       storageMode: capytorioStorageMode,
       totalBytes: capytorioPrimaryBytes,
-      surfaceCount: 1,
-      totalMachines: overflowPointer?.machineCount ?? 0,
-      idbRevisionCount: idbRecords.length,
+      rawBytes: capytorioRawBytes,
+      compressed: capytorioCompressed,
+      compressionSavingsPct: savingsPct,
+      surfaceCount: activeManifest ? Object.keys(activeManifest.surfaceBlobHashes).length : 1,
+      totalMachines: overflowPointer?.machineCount ?? activeManifest?.machineCount ?? 0,
+      idbRevisionCount: manifests.length,
       staleIdbBytes,
       surfaces: [],
       components: [],
@@ -819,6 +938,12 @@ export async function analyzeBrowserSaveStorageAsync(): Promise<StorageAnalysisR
   const categories: StorageCategoryEntry[] = [];
 
   if (capytorioBreakdown.present || capytorioPrimaryBytes > 0) {
+    const storageModeLabel =
+      capytorioStorageMode === 'indexeddb'
+        ? capytorioBreakdown.compressed && capytorioBreakdown.compressionSavingsPct > 0
+          ? `gzipped in IndexedDB (${formatStorageBytes(capytorioBreakdown.rawBytes)} raw · ${capytorioBreakdown.compressionSavingsPct}% saved)`
+          : 'IndexedDB compressed store'
+        : 'inline in v3 save';
     categories.push({
       id: 'capytorio_factory',
       label: 'Capytorio Factory',
@@ -827,7 +952,7 @@ export async function analyzeBrowserSaveStorageAsync(): Promise<StorageAnalysisR
       sharePct: pct(capytorioPrimaryBytes),
       barColorClass: 'bg-amber-400',
       dotColorClass: 'bg-amber-400',
-      detail: `${capytorioBreakdown.surfaceCount} surface${capytorioBreakdown.surfaceCount === 1 ? '' : 's'} · ${capytorioBreakdown.totalMachines} machines · ${capytorioStorageMode === 'indexeddb' ? 'IndexedDB overflow' : 'inline in v3 save'}`,
+      detail: `${capytorioBreakdown.surfaceCount} surface${capytorioBreakdown.surfaceCount === 1 ? '' : 's'} · ${capytorioBreakdown.totalMachines} machines · ${storageModeLabel}`,
       storageKeys: [capytorioStorageMode === 'indexeddb' ? FACTORY_IDB_DB_NAME : SAVE_V3_KEY],
       subItems: capytorioBreakdown.components,
     });
@@ -1035,7 +1160,7 @@ export async function analyzeBrowserSaveStorageAsync(): Promise<StorageAnalysisR
  * - Deletes obsolete v1/v2 save keys only when v3 exists and parses cleanly
  * - Minifies pretty-printed procedural world config JSON
  * - Prunes stale IndexedDB factory revisions
- * - Compacts verbose legacy defaults inside an inline Capytorio v7 save
+ * - Compacts verbose default fields inside a Capytorio Envelope v2 save and offloads oversized inline factories to IDB v2
  */
 export async function compactBrowserSaveStorageAsync(): Promise<StorageCompactionResult> {
   const local = typeof localStorage !== 'undefined' ? localStorage : null;
@@ -1103,17 +1228,30 @@ export async function compactBrowserSaveStorageAsync(): Promise<StorageCompactio
       ? overflowPtr.rev
       : null;
 
-  // 3. Prune stale IndexedDB revisions (only when this tab owns writes and no save is in flight)
+  // 3. Prune stale IndexedDB v2 manifests and orphan blobs (only when this tab owns writes)
   if (canMutateActiveSave) {
     try {
-      const idbRecords = await readAllFactoryRevisionsFromIdb();
-      if (idbRecords.length > 0) {
+      const inspected = await inspectFactoryIdbStorageAsync();
+      if (inspected.manifests.length > 0 || inspected.blobsByHash.size > 0) {
+        const activeHashes = new Set<string>();
         let staleBytes = 0;
         let staleCount = 0;
-        for (const rec of idbRecords) {
-          if (activeRev === null || rec.rev !== activeRev) {
-            staleBytes += measureUtf8Bytes(rec.factoryJson);
+        for (let i = 0; i < inspected.manifests.length; i++) {
+          const m = inspected.manifests[i];
+          if (activeRev !== null && m.rev === activeRev) {
+            const hashes = collectManifestBlobHashes(m);
+            for (let j = 0; j < hashes.length; j++) {
+              activeHashes.add(hashes[j]);
+            }
+          } else {
+            staleBytes += measureJsonBytes(m);
             staleCount++;
+          }
+        }
+        for (const [hash, blob] of inspected.blobsByHash.entries()) {
+          if (!activeHashes.has(hash)) {
+            staleBytes += blob.bytes;
+            if (staleCount === 0) staleCount = 1;
           }
         }
         if (staleCount > 0 && ProgressionService.hasActiveWriteOwnership()) {
@@ -1133,7 +1271,7 @@ export async function compactBrowserSaveStorageAsync(): Promise<StorageCompactio
     }
   }
 
-  // 4a. Compact verbose defaults in inline Capytorio Envelope v1 save via multi-tab guarded commit
+  // 4a. Compact verbose defaults or offload oversized (>= 64 KB) inline factory into gzipped IDB v2
   if (
     local &&
     parsedSaveV3 &&
@@ -1145,21 +1283,71 @@ export async function compactBrowserSaveStorageAsync(): Promise<StorageCompactio
     const res = compactCapytorioSaveEnvelope(
       parsedSaveV3.capytorioFactory as Record<string, unknown>
     );
-    if (res.changed) {
+    const factoryToPersist = res.compacted;
+    const inlineBeforeBytes = measureUtf8Bytes(rawSaveV3 ?? '');
+    const factoryJsonBytes = measureJsonBytes(factoryToPersist);
+
+    if (factoryJsonBytes >= FACTORY_IDB_OVERFLOW_BYTES) {
+      const nowMs = Date.now();
+      const storedMetaRev = ProgressionService.readStoredSaveMeta()?.rev ?? 0;
+      const nextRev = Math.max(ProgressionService.getLastKnownRevision(), storedMetaRev) + 1;
+      const machineCount = countCapytorioEnvelopeMachines(
+        factoryToPersist as unknown as CapytorioSaveEnvelope
+      );
+      const staged = await stageFactorySaveSyncOrIdbFallback({
+        rev: nextRev,
+        tabId: ProgressionService.getTabId(),
+        updatedAtMs: nowMs,
+        machineCount,
+        overflowThresholdBytes: FACTORY_IDB_OVERFLOW_BYTES,
+        factorySnapshot: factoryToPersist,
+        forceIdb: true,
+      });
+      if (staged.ok && staged.overflowed && ProgressionService.hasActiveWriteOwnership()) {
+        const nextPointer: CapytorioFactoryOverflowPointer = {
+          store: FACTORY_IDB_DB_NAME,
+          rev: staged.rev,
+          bytes: staged.bytes,
+          ...(staged.rawBytes !== undefined ? { rawBytes: staged.rawBytes } : {}),
+          machineCount: staged.machineCount,
+          updatedAtMs: staged.updatedAtMs,
+        };
+        const nextSave = {
+          ...parsedSaveV3,
+          capytorioFactory: undefined,
+          capytorioFactoryOverflow: nextPointer,
+        };
+        const nextSaveJson = JSON.stringify(nextSave);
+        const totalAfterBytes = measureUtf8Bytes(nextSaveJson) + staged.bytes;
+        if (
+          ProgressionService.commitCompactedStatsSave(nextSaveJson, {
+            compactedFactory: factoryToPersist as unknown as PlayerStats['capytorioFactory'],
+            updatedOverflow: nextPointer,
+            forceNextRev: staged.rev,
+          })
+        ) {
+          await pruneFactoryRevisionsInIdb(staged.rev);
+          const saved = Math.max(0, inlineBeforeBytes - totalAfterBytes);
+          bytesReclaimed += saved;
+          actions.push(
+            `Compressed factory to IndexedDB v2 (${formatStorageBytes(saved)} saved)`
+          );
+        }
+      }
+    } else if (res.changed) {
       const nextSave = { ...parsedSaveV3, capytorioFactory: res.compacted };
       try {
         const nextJson = JSON.stringify(nextSave);
-        const before = measureUtf8Bytes(rawSaveV3 ?? '');
         const after = measureUtf8Bytes(nextJson);
         if (
-          after < before &&
+          after < inlineBeforeBytes &&
           ProgressionService.commitCompactedStatsSave(nextJson, {
             compactedFactory: res.compacted as unknown as PlayerStats['capytorioFactory'],
           })
         ) {
-          bytesReclaimed += before - after;
+          bytesReclaimed += inlineBeforeBytes - after;
           actions.push(
-            `Compacted Capytorio Envelope v1 defaults (${formatStorageBytes(before - after)})`
+            `Compacted Capytorio Envelope defaults (${formatStorageBytes(inlineBeforeBytes - after)})`
           );
         }
       } catch {
@@ -1167,66 +1355,67 @@ export async function compactBrowserSaveStorageAsync(): Promise<StorageCompactio
       }
     }
   } else if (local && parsedSaveV3 && canMutateActiveSave && activeRev !== null) {
-    // 4b. Compact verbose defaults in IndexedDB-overflow Capytorio Envelope v1 megabase save
+    // 4b. Compact verbose defaults in IndexedDB v2 gzipped megabase save
     try {
-      const activeRec = await readFactoryRevisionFromIdb(activeRev);
+      const parsedFactory = await readFactoryEnvelopeFromIdb(activeRev);
       if (
-        activeRec &&
-        typeof activeRec.factoryJson === 'string' &&
+        parsedFactory &&
+        typeof parsedFactory === 'object' &&
+        !Array.isArray(parsedFactory) &&
         ProgressionService.hasActiveWriteOwnership()
       ) {
-        const parsedFactory = JSON.parse(activeRec.factoryJson);
-        if (parsedFactory && typeof parsedFactory === 'object' && !Array.isArray(parsedFactory)) {
-          const res = compactCapytorioSaveEnvelope(parsedFactory as Record<string, unknown>);
-          if (res.changed) {
-            const nextFactoryJson = JSON.stringify(res.compacted);
-            const before = measureUtf8Bytes(activeRec.factoryJson);
-            const after = measureUtf8Bytes(nextFactoryJson);
-            if (after < before && ProgressionService.hasActiveWriteOwnership()) {
-              const nowMs = Date.now();
-              const storedMetaRev = ProgressionService.readStoredSaveMeta()?.rev ?? 0;
-              const nextRev =
-                Math.max(activeRev, ProgressionService.getLastKnownRevision(), storedMetaRev) + 1;
-              const machineCount = countCapytorioEnvelopeMachines(
-                res.compacted as unknown as CapytorioSaveEnvelope
-              );
-              const staged = await writeFactoryRevisionToIdb({
-                rev: nextRev,
-                tabId: ProgressionService.getTabId(),
-                updatedAtMs: nowMs,
-                bytes: after,
-                machineCount,
-                factoryJson: nextFactoryJson,
-              });
-              if (staged) {
-                const nextPointer: CapytorioFactoryOverflowPointer = {
-                  store: FACTORY_IDB_DB_NAME,
-                  rev: nextRev,
-                  bytes: after,
-                  machineCount,
-                  updatedAtMs: nowMs,
-                };
-                const nextSave = {
-                  ...parsedSaveV3,
-                  capytorioFactory: undefined,
-                  capytorioFactoryOverflow: nextPointer,
-                };
-                const nextSaveJson = JSON.stringify(nextSave);
-                if (
-                  ProgressionService.commitCompactedStatsSave(nextSaveJson, {
-                    compactedFactory: res.compacted as unknown as PlayerStats['capytorioFactory'],
-                    updatedOverflow: nextPointer,
-                    forceNextRev: nextRev,
-                  })
-                ) {
-                  await pruneFactoryRevisionsInIdb(nextRev);
-                  bytesReclaimed += before - after;
-                  actions.push(
-                    `Compacted IndexedDB Capytorio Envelope v1 defaults (${formatStorageBytes(before - after)})`
-                  );
-                }
-                // Note: If commit failed (e.g. another tab concurrently advanced save meta),
-                // never prune other revisions so the winning tab's authoritative IDB rev stays intact.
+        const res = compactCapytorioSaveEnvelope(parsedFactory);
+        if (res.changed) {
+          const beforeRawBytes = measureJsonBytes(parsedFactory);
+          const afterRawBytes = measureJsonBytes(res.compacted);
+          if (afterRawBytes < beforeRawBytes && ProgressionService.hasActiveWriteOwnership()) {
+            const nowMs = Date.now();
+            const storedMetaRev = ProgressionService.readStoredSaveMeta()?.rev ?? 0;
+            const nextRev =
+              Math.max(activeRev, ProgressionService.getLastKnownRevision(), storedMetaRev) + 1;
+            const machineCount = countCapytorioEnvelopeMachines(
+              res.compacted as unknown as CapytorioSaveEnvelope
+            );
+            const prevBytes = overflowPtr?.bytes ?? beforeRawBytes;
+            const staged = await stageFactorySaveSyncOrIdbFallback({
+              rev: nextRev,
+              tabId: ProgressionService.getTabId(),
+              updatedAtMs: nowMs,
+              machineCount,
+              overflowThresholdBytes: FACTORY_IDB_OVERFLOW_BYTES,
+              factorySnapshot: res.compacted,
+              forceIdb: true,
+            });
+            if (staged.ok && staged.overflowed) {
+              const nextPointer: CapytorioFactoryOverflowPointer = {
+                store: FACTORY_IDB_DB_NAME,
+                rev: staged.rev,
+                bytes: staged.bytes,
+                ...(staged.rawBytes !== undefined ? { rawBytes: staged.rawBytes } : {}),
+                machineCount: staged.machineCount,
+                updatedAtMs: staged.updatedAtMs,
+              };
+              const nextSave = {
+                ...parsedSaveV3,
+                capytorioFactory: undefined,
+                capytorioFactoryOverflow: nextPointer,
+              };
+              const nextSaveJson = JSON.stringify(nextSave);
+              if (
+                ProgressionService.commitCompactedStatsSave(nextSaveJson, {
+                  compactedFactory: res.compacted as unknown as PlayerStats['capytorioFactory'],
+                  updatedOverflow: nextPointer,
+                  forceNextRev: staged.rev,
+                })
+              ) {
+                await pruneFactoryRevisionsInIdb(staged.rev);
+                const saved = Math.max(0, prevBytes - staged.bytes);
+                bytesReclaimed += saved > 0 ? saved : beforeRawBytes - afterRawBytes;
+                actions.push(
+                  `Compacted IndexedDB Capytorio defaults (${formatStorageBytes(
+                    saved > 0 ? saved : beforeRawBytes - afterRawBytes
+                  )})`
+                );
               }
             }
           }

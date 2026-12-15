@@ -5,16 +5,40 @@
  */
 
 export const FACTORY_IDB_DB_NAME = 'capy_game_factory_idb_v1';
-export const FACTORY_IDB_STORE_NAME = 'factory_revisions';
-export const FACTORY_IDB_DB_VERSION = 1;
+export const FACTORY_IDB_MANIFEST_STORE_NAME = 'revision_manifests';
+export const FACTORY_IDB_BLOB_STORE_NAME = 'compressed_blobs';
+export const FACTORY_IDB_DB_VERSION = 2;
 
-export interface FactoryIdbRevisionRecord {
+export type FactoryIdbBlobKind = 'player' | 'surface' | 'spacePlatforms';
+export type FactoryIdbBlobEncoding = 'gzip-json' | 'utf8-json';
+
+export interface FactoryIdbCompressedBlobRecord {
+  hash: string;
+  kind: FactoryIdbBlobKind;
+  encoding: FactoryIdbBlobEncoding;
+  compressedBytes?: Uint8Array;
+  jsonText?: string;
+  bytes: number;
+  rawBytes: number;
+  updatedAtMs: number;
+}
+
+export interface FactoryIdbManifestRecord {
   rev: number;
   tabId: string;
   updatedAtMs: number;
-  bytes: number;
   machineCount: number;
-  factoryJson: string;
+  /** Total on-disk compressed bytes across referenced blobs plus manifest metadata. */
+  bytes: number;
+  /** Total uncompressed UTF-8 JSON byte length of the full CapytorioSaveEnvelope. */
+  rawBytes: number;
+  format: 'capytorio-save-envelope';
+  schemaVersion: number;
+  meta: unknown;
+  universe: unknown;
+  playerBlobHash: string;
+  surfaceBlobHashes: Record<string, string>;
+  spacePlatformsBlobHash?: string;
 }
 
 const sharedUtf8Encoder = typeof TextEncoder !== 'undefined' ? new TextEncoder() : null;

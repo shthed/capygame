@@ -117,6 +117,7 @@ export interface CapySettingsModalProps {
   onOpenJsonEditor: () => void;
   onResetProgress: () => void;
   onExportSaveBundleFile: () => void;
+  onExportSaveBundleGzipFile?: () => void;
   onCopySaveBundleJson: () => void;
   onToggleSaveJsonPasteOpen: () => void;
   onChangeSaveJsonDraft: (val: string) => void;
@@ -166,6 +167,7 @@ export const CapySettingsModal: React.FC<CapySettingsModalProps> = ({
   onOpenJsonEditor,
   onResetProgress,
   onExportSaveBundleFile,
+  onExportSaveBundleGzipFile,
   onCopySaveBundleJson,
   onToggleSaveJsonPasteOpen,
   onChangeSaveJsonDraft,
@@ -1582,6 +1584,7 @@ export const CapySettingsModal: React.FC<CapySettingsModalProps> = ({
         saveJsonDraft={saveJsonDraft}
         savePortabilityFeedback={savePortabilityFeedback}
         onExportSaveBundleFile={onExportSaveBundleFile}
+        onExportSaveBundleGzipFile={onExportSaveBundleGzipFile}
         onCopySaveBundleJson={onCopySaveBundleJson}
         onToggleSaveJsonPasteOpen={onToggleSaveJsonPasteOpen}
         onChangeSaveJsonDraft={onChangeSaveJsonDraft}

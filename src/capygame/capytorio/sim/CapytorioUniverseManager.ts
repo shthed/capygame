@@ -50,6 +50,12 @@ const VALID_PLANET_IDS: ReadonlySet<string> = new Set<CapytorioPlanetId>([
   'penguin_world',
 ]);
 
+/**
+ * Strictly monotonic cross-instance epoch counter so surface epochs never reset
+ * or collide across `hydrateUniverse()`, WorldGen resets, or manager recreation.
+ */
+let globalSurfaceEpoch = 0;
+
 interface SurfaceEntry {
   surfaceId: CapytorioSurfaceId;
   properties: CapytorioSurfaceProperties;
@@ -57,6 +63,13 @@ interface SurfaceEntry {
   backgroundAccumSec: number;
   lastSteppedSimSec: number;
   offloadGeneration: number;
+  surfaceEpoch: number;
+  cachedSnapshot?: CapytorioSurfaceSnapshot;
+  cachedSnapshotTopologyRev?: number;
+  cachedSnapshotSteppedSec?: number;
+  cachedSnapshotWorkerSec?: number;
+  cachedSnapshotMachineCount?: number;
+  cachedSnapshotSpilledCount?: number;
 }
 
 /**
@@ -171,6 +184,7 @@ export class CapytorioUniverseManager implements CapytorioUniverseHostLike {
       backgroundAccumSec: 0,
       lastSteppedSimSec: this.universeSimSec,
       offloadGeneration: 0,
+      surfaceEpoch: ++globalSurfaceEpoch,
     };
     this.surfaces.set(surfaceId, nextEntry);
     if (prevEntry) {
@@ -553,7 +567,13 @@ export class CapytorioUniverseManager implements CapytorioUniverseHostLike {
       nextEntry.engine.copySharedPlayerStateFrom(prevEntry.engine);
     }
     if (prevEntry) {
+      prevEntry.cachedSnapshot = undefined;
+      prevEntry.cachedSnapshotWorkerSec = undefined;
       this.tryOffloadSurfaceToWorker(prevEntry, prevEntry.lastSteppedSimSec);
+    }
+    if (nextEntry) {
+      nextEntry.cachedSnapshot = undefined;
+      nextEntry.cachedSnapshotWorkerSec = undefined;
     }
     if (nextEntry && this.bgWorkerBridge.isSurfaceOffloaded(surfaceId)) {
       const expectedGen = ++nextEntry.offloadGeneration;
@@ -588,6 +608,14 @@ export class CapytorioUniverseManager implements CapytorioUniverseHostLike {
 
     if (prevEntry && nextEntry) {
       nextEntry.engine.copySharedPlayerStateFrom(prevEntry.engine);
+    }
+    if (prevEntry) {
+      prevEntry.cachedSnapshot = undefined;
+      prevEntry.cachedSnapshotWorkerSec = undefined;
+    }
+    if (nextEntry) {
+      nextEntry.cachedSnapshot = undefined;
+      nextEntry.cachedSnapshotWorkerSec = undefined;
     }
     if (nextEntry && this.bgWorkerBridge.isSurfaceOffloaded(surfaceId)) {
       const expectedGen = ++nextEntry.offloadGeneration;
@@ -838,18 +866,66 @@ export class CapytorioUniverseManager implements CapytorioUniverseHostLike {
       surfaceId: CapytorioSurfaceId,
       entry: SurfaceEntry
     ): CapytorioSurfaceSnapshot => {
+      const isInactive = surfaceId !== this.activeSurfaceId;
       if (this.bgWorkerBridge.isSurfaceOffloaded(surfaceId)) {
         const cp = this.bgWorkerBridge.getLatestSnapshot(surfaceId);
         if (cp && cp.lastSteppedSimSec >= entry.lastSteppedSimSec) {
-          return { ...cp.state, surfaceId };
+          if (
+            isInactive &&
+            entry.cachedSnapshot &&
+            entry.cachedSnapshotWorkerSec === cp.lastSteppedSimSec &&
+            entry.cachedSnapshotTopologyRev === entry.engine.topologyRevision
+          ) {
+            return entry.cachedSnapshot;
+          }
+          const snap: CapytorioSurfaceSnapshot = { ...cp.state, surfaceId };
+          entry.surfaceEpoch = ++globalSurfaceEpoch;
+          if (isInactive) {
+            entry.cachedSnapshot = snap;
+            entry.cachedSnapshotWorkerSec = cp.lastSteppedSimSec;
+            entry.cachedSnapshotSteppedSec = entry.lastSteppedSimSec;
+            entry.cachedSnapshotTopologyRev = entry.engine.topologyRevision;
+            entry.cachedSnapshotMachineCount = entry.engine.machines.size;
+            entry.cachedSnapshotSpilledCount = entry.engine.spilledItems.length;
+          } else {
+            entry.cachedSnapshot = undefined;
+            entry.cachedSnapshotWorkerSec = undefined;
+          }
+          return snap;
         }
       }
-      return entry.engine.serializeSurface(surfaceId);
+      if (
+        isInactive &&
+        entry.cachedSnapshot &&
+        entry.cachedSnapshotWorkerSec === undefined &&
+        entry.cachedSnapshotTopologyRev === entry.engine.topologyRevision &&
+        entry.cachedSnapshotSteppedSec === entry.lastSteppedSimSec &&
+        entry.cachedSnapshotMachineCount === entry.engine.machines.size &&
+        entry.cachedSnapshotSpilledCount === entry.engine.spilledItems.length
+      ) {
+        return entry.cachedSnapshot;
+      }
+      const snap = entry.engine.serializeSurface(surfaceId);
+      entry.surfaceEpoch = ++globalSurfaceEpoch;
+      if (isInactive) {
+        entry.cachedSnapshot = snap;
+        entry.cachedSnapshotWorkerSec = undefined;
+        entry.cachedSnapshotSteppedSec = entry.lastSteppedSimSec;
+        entry.cachedSnapshotTopologyRev = entry.engine.topologyRevision;
+        entry.cachedSnapshotMachineCount = entry.engine.machines.size;
+        entry.cachedSnapshotSpilledCount = entry.engine.spilledItems.length;
+      } else {
+        entry.cachedSnapshot = undefined;
+        entry.cachedSnapshotWorkerSec = undefined;
+      }
+      return snap;
     };
 
     const surfacesOut: Record<string, CapytorioSurfaceSnapshot> = {};
+    const surfaceEpochsOut: Record<string, number> = {};
     for (const [surfaceId, entry] of this.surfaces.entries()) {
       surfacesOut[surfaceId] = serializeSurfacePreferringWorker(surfaceId, entry);
+      surfaceEpochsOut[surfaceId] = entry.surfaceEpoch;
     }
 
     const playerSourceEngine =
@@ -872,7 +948,7 @@ export class CapytorioUniverseManager implements CapytorioUniverseHostLike {
     const spacePlatformsOut =
       serializedPlatforms && serializedPlatforms.length > 0 ? serializedPlatforms : undefined;
 
-    return {
+    const envelope: CapytorioSaveEnvelope = {
       format: CAPYTORIO_SAVE_ENVELOPE_FORMAT,
       schemaVersion: CAPYTORIO_SAVE_ENVELOPE_VERSION,
       meta: buildCapytorioSaveEnvelopeMeta(surfacesOut, spacePlatformsOut, universeOut),
@@ -881,6 +957,12 @@ export class CapytorioUniverseManager implements CapytorioUniverseHostLike {
       surfaces: surfacesOut,
       ...(spacePlatformsOut ? { spacePlatforms: spacePlatformsOut } : {}),
     };
+    Object.defineProperty(envelope, '__capySurfaceEpochs', {
+      value: surfaceEpochsOut,
+      enumerable: false,
+      configurable: true,
+    });
+    return envelope;
   }
 
   /**

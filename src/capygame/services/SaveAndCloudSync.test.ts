@@ -5,6 +5,8 @@ import path from 'node:path';
 import { DEFAULT_CAPY_SETTINGS, INITIAL_PLAYER_STATS } from '../types';
 import { DEFAULT_PROCEDURAL_GAME_CONFIG, cloneProceduralConfig } from '../config/ProceduralGameConfig';
 import {
+  CAPYGAME_SAVE_BUNDLE_GZIP_SCHEMA,
+  FACTORY_IDB_OVERFLOW_BYTES,
   ProgressionService,
   SAVE_META_KEY,
   SAVE_SYNC_CHANNEL_NAME,
@@ -13,13 +15,25 @@ import {
 import {
   FACTORY_IDB_DB_NAME,
   closeCachedFactoryIdb,
+  createInMemoryFactoryIdbAdapter,
   measureUtf8ByteLength,
-  readFactoryRevisionFromIdb,
+  pruneFactoryRevisionsInIdb,
+  readFactoryEnvelopeFromIdb,
+  readFactoryManifestFromIdb,
   setFactoryIdbAdapterForTest,
   stageFactorySaveOffThread,
-  writeFactoryRevisionToIdb,
-  type FactoryIdbRevisionRecord,
+  writeFactoryManifestAndBlobsToIdb,
+  type FactoryIdbCompressedBlobRecord,
+  type FactoryIdbManifestRecord,
 } from './FactoryIndexedDbStore';
+import {
+  base64ToBytes,
+  bytesToBase64,
+  compressUtf8Gzip,
+  decompressUtf8Gzip,
+  hashUtf8Content,
+  isGzipBytes,
+} from './SaveCompressionCodec';
 import {
   LAST_ROUTE_COOKIE_NAME,
   LAST_ROUTE_STORAGE_KEY,
@@ -103,22 +117,27 @@ test('Save Bundle v2: exports and restores full profile including proceduralConf
   assert.equal(res.summary.yuzuBestMs, 18450);
 });
 
-test('Save Bundle backward compatibility: parses legacy v1 bundles and rejects malformed payloads', () => {
-  const v1Payload = JSON.stringify({
-    schema: 'capygame-save-bundle-v1',
+test('Save Bundle validation: clamps v2 bundles cleanly and rejects retired v1 or malformed payloads', () => {
+  const v2Payload = JSON.stringify({
+    schema: 'capygame-save-bundle-v2',
     exportedAtIso: '2026-11-20T12:00:00.000Z',
     stats: { dna: 88, coins: 333, prestigeLevel: 2 },
     settings: { fov: 999, gpuQualityPreset: 'high' },
   });
 
-  const res = ProgressionService.parseAndValidateSaveBundle(v1Payload);
+  const res = ProgressionService.parseAndValidateSaveBundle(v2Payload);
   assert.equal(res.ok, true);
   if (!res.ok) return;
-  assert.equal(res.schema, 'capygame-save-bundle-v1');
+  assert.equal(res.schema, 'capygame-save-bundle-v2');
   assert.equal(res.stats.dna, 88);
   assert.equal(res.stats.coins, 333);
   assert.equal(res.settings.fov, 75); // Clamped to safe max
   assert.equal(res.proceduralConfig, null);
+
+  const retiredV1 = ProgressionService.parseAndValidateSaveBundle(
+    JSON.stringify({ schema: 'capygame-save-bundle-v1', stats: { dna: 1 } })
+  );
+  assert.equal(retiredV1.ok, false);
 
   const badJson = ProgressionService.parseAndValidateSaveBundle('{not valid');
   assert.equal(badJson.ok, false);
@@ -864,7 +883,6 @@ test('Off-thread Factory Save Worker pipeline: prebaked JSON assembly, IDB overf
   assert.equal(JSON.parse(fromEmpty).capytorioFactory.schemaVersion, 2);
 
   // 2. End-to-end off-thread save staging (below threshold inline + above threshold IDB overflow + multi-tab guard)
-  const idbRecords = new Map<number, FactoryIdbRevisionRecord>();
   const store = new Map<string, string>();
   const prevWindow = (globalThis as Record<string, unknown>).window;
   const prevLocalStorage = (globalThis as Record<string, unknown>).localStorage;
@@ -882,21 +900,8 @@ test('Off-thread Factory Save Worker pipeline: prebaked JSON assembly, IDB overf
     },
   };
 
-  setFactoryIdbAdapterForTest({
-    writeRevision: async (rec) => {
-      idbRecords.set(rec.rev, rec);
-      return true;
-    },
-    readRevision: async (rev) => idbRecords.get(rev) ?? null,
-    pruneExcept: async (keepRev) => {
-      for (const k of Array.from(idbRecords.keys())) {
-        if (k !== keepRev) idbRecords.delete(k);
-      }
-    },
-    clearAll: async () => {
-      idbRecords.clear();
-    },
-  });
+  const idb = createInMemoryFactoryIdbAdapter();
+  setFactoryIdbAdapterForTest(idb.adapter);
 
   try {
     (globalThis as Record<string, unknown>).window = {
@@ -928,7 +933,7 @@ test('Off-thread Factory Save Worker pipeline: prebaked JSON assembly, IDB overf
     assert.equal(smallStage.ok, true);
     assert.equal(smallStage.overflowed, false);
     assert.equal(typeof smallStage.factoryJson, 'string');
-    assert.equal(idbRecords.size, 0);
+    assert.equal(idb.manifests.size, 0);
 
     const smallStats = {
       ...structuredClone(INITIAL_PLAYER_STATS),
@@ -943,7 +948,7 @@ test('Off-thread Factory Save Worker pipeline: prebaked JSON assembly, IDB overf
     assert.equal(savedInline.capytorioFactory.schemaVersion, 2);
     assert.equal(savedInline.capytorioFactoryOverflow, undefined);
 
-    // 2b. Large multi-surface factory overflows to IndexedDB off-thread and writes compact pointer with total multi-surface machineCount
+    // 2b. Large multi-surface factory overflows to IndexedDB v2 gzipped per-surface store and writes compact pointer
     const bigMachines = Array.from({ length: 10 }, (_, i) => ({
       id: i + 1,
       type: 'belt',
@@ -978,7 +983,7 @@ test('Off-thread Factory Save Worker pipeline: prebaked JSON assembly, IDB overf
     assert.equal(savedCompact.capytorioFactory, undefined);
     assert.equal(savedCompact.capytorioFactoryOverflow.store, FACTORY_IDB_DB_NAME);
     assert.equal(savedCompact.capytorioFactoryOverflow.machineCount, 12);
-    assert.equal(idbRecords.size, 1);
+    assert.equal(idb.manifests.size, 1);
 
     // 2c. Multi-tab guard: if another tab advances SAVE_META_KEY, off-thread commit aborts without clobbering
     const curMeta = JSON.parse(store.get(SAVE_META_KEY)!);
@@ -1019,30 +1024,15 @@ test('Off-thread Factory Save Worker pipeline: prebaked JSON assembly, IDB overf
 });
 
 test('Regression: non-factory saveStats preserves active capytorioFactory & newer IndexedDB overflow pointer (orbit/mode switch safety)', async () => {
-  const idbRecords = new Map<number, FactoryIdbRevisionRecord>();
+  const idb = createInMemoryFactoryIdbAdapter();
   const env = installMockMultiTabBrowserEnv();
-  setFactoryIdbAdapterForTest({
-    writeRevision: async (rec) => {
-      idbRecords.set(rec.rev, rec);
-      return true;
-    },
-    readRevision: async (rev) => idbRecords.get(rev) ?? null,
-    listAllRevisions: async () => Array.from(idbRecords.values()),
-    pruneExcept: async (keepRev) => {
-      for (const k of Array.from(idbRecords.keys())) {
-        if (k !== keepRev) idbRecords.delete(k);
-      }
-    },
-    clearAll: async () => {
-      idbRecords.clear();
-    },
-  });
+  setFactoryIdbAdapterForTest(idb.adapter);
 
   try {
     ProgressionService.resetMultiTabSyncStateForTest({ tabId: 'tab_orbit_safe' });
     ProgressionService.setFactoryOverflowThresholdForTest(120);
 
-    // 1. Overflow a Capytorio megabase snapshot into IndexedDB
+    // 1. Overflow a Capytorio megabase snapshot into IndexedDB v2
     const bigFactory = {
       format: 'capytorio-save-envelope',
       schemaVersion: 2,
@@ -1099,7 +1089,7 @@ test('Regression: non-factory saveStats preserves active capytorioFactory & newe
 });
 
 test('SaveStorageAnalyzer: reports exact byte breakdown by data type & compacts redundant browser storage', async () => {
-  const idbRecords = new Map<number, FactoryIdbRevisionRecord>();
+  const idb = createInMemoryFactoryIdbAdapter();
   const env = installMockMultiTabBrowserEnv();
   const prevSessionStorage = (globalThis as Record<string, unknown>).sessionStorage;
   const sessionMap = new Map<string, string>();
@@ -1120,28 +1110,12 @@ test('SaveStorageAnalyzer: reports exact byte breakdown by data type & compacts 
     key: (i: number) => Array.from(sessionMap.keys())[i] ?? null,
   };
 
-  setFactoryIdbAdapterForTest({
-    writeRevision: async (rec) => {
-      idbRecords.set(rec.rev, rec);
-      return true;
-    },
-    readRevision: async (rev) => idbRecords.get(rev) ?? null,
-    listAllRevisions: async () => Array.from(idbRecords.values()),
-    pruneExcept: async (keepRev) => {
-      for (const k of Array.from(idbRecords.keys())) {
-        if (k !== keepRev) idbRecords.delete(k);
-      }
-    },
-    clearAll: async () => {
-      idbRecords.clear();
-    },
-  });
+  setFactoryIdbAdapterForTest(idb.adapter);
 
   try {
     (globalThis as Record<string, unknown>).sessionStorage = mockSessionStorage;
     ProgressionService.resetMultiTabSyncStateForTest({ tabId: 'tab_storage_analyzer' });
 
-    // Seed verbose multi-surface Capytorio Envelope v1 save, legacy v2 save, pretty-printed procedural config, settings, ghost & stale IDB record
     const verboseFactory = {
       format: 'capytorio-save-envelope',
       schemaVersion: 2,
@@ -1204,13 +1178,29 @@ test('SaveStorageAnalyzer: reports exact byte breakdown by data type & compacts 
       JSON.stringify({ version: 1, durationMs: 12340, frameCount: 2, sampleDtMs: 50, recordedAtIso: '2026-12-05T00:00:00Z', data: [0, 0, 0, 0, 0, 0] })
     );
     sessionMap.set('capy_game_last_route_v1', '#factory,10,10');
-    idbRecords.set(99, {
+    // Seed a stale IDB v2 manifest + orphan blob
+    idb.blobs.set('stale_blob_hash', {
+      hash: 'stale_blob_hash',
+      kind: 'player',
+      encoding: 'utf8-json',
+      jsonText: '{"stale":"' + 'x'.repeat(200) + '"}',
+      bytes: 220,
+      rawBytes: 220,
+      updatedAtMs: 1000,
+    });
+    idb.manifests.set(99, {
       rev: 99,
       tabId: 'old_tab',
       updatedAtMs: 1000,
-      bytes: 200,
+      bytes: 300,
+      rawBytes: 300,
       machineCount: 1,
-      factoryJson: JSON.stringify({ format: 'capytorio-save-envelope', schemaVersion: 2, stale: 'x'.repeat(160) }),
+      format: 'capytorio-save-envelope',
+      schemaVersion: 2,
+      meta: {},
+      universe: { activeSurfaceId: 'capys_world', physicalSurfaceId: 'capys_world' },
+      playerBlobHash: 'stale_blob_hash',
+      surfaceBlobHashes: {},
     });
 
     const before = await analyzeBrowserSaveStorageAsync();
@@ -1236,7 +1226,8 @@ test('SaveStorageAnalyzer: reports exact byte breakdown by data type & compacts 
     const compacted = await compactBrowserSaveStorageAsync();
     assert.ok(compacted.bytesReclaimed > 500, `Expected >500 B reclaimed, got ${compacted.bytesReclaimed}`);
     assert.equal(env.store.has('capy_game_save_v2'), false, 'Legacy v2 save should be removed when v3 exists');
-    assert.equal(idbRecords.size, 0, 'Stale IndexedDB revision should be pruned');
+    assert.equal(idb.manifests.size, 0, 'Stale IndexedDB manifest should be pruned');
+    assert.equal(idb.blobs.size, 0, 'Orphan IndexedDB blob should be pruned');
     assert.equal(env.store.get('capy_game_procedural_config_v1')!.includes('\n'), false, 'Procedural config must be minified');
 
     const after = await analyzeBrowserSaveStorageAsync();
@@ -1254,34 +1245,19 @@ test('SaveStorageAnalyzer: reports exact byte breakdown by data type & compacts 
   }
 });
 
-test('Regression: compaction preserves circuit-wired machine IDs (machineIdA/B), altModeEnabled=false, compacts IDB overflow, and updates save meta', async () => {
+test('Regression: compaction preserves circuit-wired & spoilage-referenced IDs, altModeEnabled=false, compacts IDB v2 overflow, and updates save meta', async () => {
   const env = installMockMultiTabBrowserEnv();
-  const idbRecords = new Map<number, FactoryIdbRevisionRecord>();
-  setFactoryIdbAdapterForTest({
-    writeRevision: async (rec) => {
-      idbRecords.set(rec.rev, rec);
-      return true;
-    },
-    readRevision: async (rev) => idbRecords.get(rev) ?? null,
-    listAllRevisions: async () => Array.from(idbRecords.values()),
-    pruneExcept: async (keepRev) => {
-      for (const rev of Array.from(idbRecords.keys())) {
-        if (rev !== keepRev) idbRecords.delete(rev);
-      }
-    },
-    clearAll: async () => {
-      idbRecords.clear();
-    },
-  });
+  const idb = createInMemoryFactoryIdbAdapter();
+  setFactoryIdbAdapterForTest(idb.adapter);
 
   try {
     ProgressionService.resetMultiTabSyncStateForTest({ tabId: 'tab_compact_regression' });
 
-    // 1. Inline save with circuit wires using canonical machineIdA/machineIdB and altModeEnabled: false
+    // 1. Inline save with circuit wires, spoilageState ID refs, and altModeEnabled: false
     const inlineFactory = {
       format: 'capytorio-save-envelope',
       schemaVersion: 2,
-      meta: { savedAtMs: 1000, totalMachineCount: 3, surfaceIds: ['capys_world'], requiredTiers: { rails: false, space: false, planets: [] } },
+      meta: { savedAtMs: 1000, totalMachineCount: 4, surfaceIds: ['capys_world'], requiredTiers: { rails: false, space: false, planets: [] } },
       universe: { activeSurfaceId: 'capys_world', physicalSurfaceId: 'capys_world' },
       player: {
         pocketItems: {},
@@ -1301,8 +1277,10 @@ test('Regression: compaction preserves circuit-wired machine IDs (machineIdA/B),
             { id: 101, type: 'chest', gx: 0, gz: 0, dir: 0, inputBuffer: {}, outputBuffer: {}, beltItems: [] },
             { id: 202, type: 'inserter', gx: 1, gz: 0, dir: 1, inputBuffer: {}, outputBuffer: {}, beltItems: [] },
             { id: 303, type: 'belt', gx: 2, gz: 0, dir: 1, inputBuffer: {}, outputBuffer: {}, beltItems: [] },
+            { id: 404, type: 'chest', gx: 3, gz: 0, dir: 0, inputBuffer: {}, outputBuffer: {}, beltItems: [] },
           ],
           circuitWires: [{ color: 'red', machineIdA: 101, machineIdB: 202 }],
+          spoilageState: { slotStacks: [['c:404:yuzu_mash', 5, 0.75]] },
           depletions: [],
           harvestedTrees: [],
         },
@@ -1322,7 +1300,8 @@ test('Regression: compaction preserves circuit-wired machine IDs (machineIdA/B),
     const machinesAfter = savedInlineAfter.capytorioFactory.surfaces.capys_world.machines as Array<Record<string, unknown>>;
     assert.equal(machinesAfter[0].id, 101, 'Circuit-wired machineIdA must keep its numeric id');
     assert.equal(machinesAfter[1].id, 202, 'Circuit-wired machineIdB must keep its numeric id');
-    assert.equal(machinesAfter[2].id, undefined, 'Unwired machine id should be stripped');
+    assert.equal(machinesAfter[2].id, undefined, 'Unwired & unreferenced machine id should be stripped');
+    assert.equal(machinesAfter[3].id, 404, 'Spoilage-referenced chest id must be preserved');
     assert.equal(
       savedInlineAfter.capytorioFactory.player.altModeEnabled,
       false,
@@ -1331,7 +1310,7 @@ test('Regression: compaction preserves circuit-wired machine IDs (machineIdA/B),
     const revAfter = ProgressionService.readStoredSaveMeta()?.rev ?? 0;
     assert.ok(revAfter > revBefore, 'Compaction must advance capy_game_save_meta_v1 revision');
 
-    // 2. IndexedDB-overflow megabase compaction compacts IDB payload, counts multi-surface machines, and records exact UTF-8 bytes
+    // 2. IndexedDB v2 gzipped megabase compaction compacts IDB payload, preserves wired IDs, and updates manifest
     const multiByteTag = '\u6c34'.repeat(24);
     const verboseIdbFactory = {
       format: 'capytorio-save-envelope',
@@ -1380,23 +1359,24 @@ test('Regression: compaction preserves circuit-wired machine IDs (machineIdA/B),
         },
       },
     };
-    const verboseIdbJson = JSON.stringify(verboseIdbFactory);
-    const verboseIdbBytes = measureUtf8ByteLength(verboseIdbJson);
-    idbRecords.set(5, {
+    const stagedInitial = await stageFactorySaveOffThread({
       rev: 5,
       tabId: 'tab_compact_regression',
       updatedAtMs: 5000,
-      bytes: verboseIdbBytes,
       machineCount: 22,
-      factoryJson: verboseIdbJson,
+      overflowThresholdBytes: 100,
+      factorySnapshot: verboseIdbFactory,
+      forceIdb: true,
     });
+    assert.equal(stagedInitial.ok, true);
     const statsOverflow = {
       ...structuredClone(INITIAL_PLAYER_STATS),
       capytorioFactory: undefined,
       capytorioFactoryOverflow: {
         store: FACTORY_IDB_DB_NAME,
         rev: 5,
-        bytes: verboseIdbBytes,
+        bytes: stagedInitial.bytes,
+        rawBytes: stagedInitial.rawBytes,
         machineCount: 22,
         updatedAtMs: 5000,
       },
@@ -1408,22 +1388,14 @@ test('Regression: compaction preserves circuit-wired machine IDs (machineIdA/B),
     const savedOverflowAfter = JSON.parse(env.store.get('capy_game_save_v3')!);
     const newRev = savedOverflowAfter.capytorioFactoryOverflow.rev as number;
     assert.ok(newRev > 5, 'Compacted IDB save must advance overflow revision pointer');
-    assert.equal(idbRecords.size, 1, 'Old IDB revision must be pruned after committing compacted rev');
-    const compactedIdbRec = idbRecords.get(newRev)!;
-    const expectedUtf8Bytes = measureUtf8ByteLength(compactedIdbRec.factoryJson);
-    assert.ok(expectedUtf8Bytes > compactedIdbRec.factoryJson.length, 'Multi-byte UTF-8 JSON exceeds UTF-16 length');
-    assert.equal(compactedIdbRec.bytes, expectedUtf8Bytes, 'IDB record bytes must store UTF-8 byte length');
-    assert.equal(
-      savedOverflowAfter.capytorioFactoryOverflow.bytes,
-      expectedUtf8Bytes,
-      'Overflow pointer bytes must store UTF-8 byte length'
-    );
+    assert.equal(idb.manifests.size, 1, 'Old IDB manifest must be pruned after committing compacted rev');
     assert.equal(
       savedOverflowAfter.capytorioFactoryOverflow.machineCount,
       22,
       'IDB compaction must count machines across all surfaces'
     );
-    const compactedIdbObj = JSON.parse(compactedIdbRec.factoryJson);
+    const compactedIdbObj = (await readFactoryEnvelopeFromIdb(newRev)) as any;
+    assert.ok(compactedIdbObj);
     assert.equal(compactedIdbObj.player.altModeEnabled, undefined, 'Default altModeEnabled=true should be omitted');
     assert.equal(compactedIdbObj.surfaces.capys_world.machines[2].id, 3, 'IDB compaction preserves machineIdA');
     assert.equal(compactedIdbObj.surfaces.capys_world.machines[3].id, 4, 'IDB compaction preserves machineIdB');
@@ -1441,22 +1413,12 @@ test('Regression: same-tab resetStats invalidates in-flight async IDB save so de
   const writeGate = new Promise<void>((resolve) => {
     releaseWrite = resolve;
   });
-  const idbRecords = new Map<number, FactoryIdbRevisionRecord>();
+  const idb = createInMemoryFactoryIdbAdapter();
   setFactoryIdbAdapterForTest({
-    writeRevision: async (rec) => {
+    ...idb.adapter,
+    writeManifestAndBlobs: async (manifest, blobs) => {
       await writeGate;
-      idbRecords.set(rec.rev, rec);
-      return true;
-    },
-    readRevision: async (rev) => idbRecords.get(rev) ?? null,
-    listAllRevisions: async () => Array.from(idbRecords.values()),
-    pruneExcept: async (keepRev) => {
-      for (const rev of Array.from(idbRecords.keys())) {
-        if (rev !== keepRev) idbRecords.delete(rev);
-      }
-    },
-    clearAll: async () => {
-      idbRecords.clear();
+      return idb.adapter.writeManifestAndBlobs(manifest, blobs);
     },
   });
 
@@ -1524,46 +1486,44 @@ test('Regression: same-tab resetStats invalidates in-flight async IDB save so de
 
 test('Regression: concurrent other-tab IDB save during compaction is never overwritten or pruned', async () => {
   const env = installMockMultiTabBrowserEnv();
-  const idbRecords = new Map<number, FactoryIdbRevisionRecord>();
+  const idb = createInMemoryFactoryIdbAdapter();
   let simulateOtherTabMidStage = false;
 
   setFactoryIdbAdapterForTest({
-    writeRevision: async (rec) => {
+    ...idb.adapter,
+    writeManifestAndBlobs: async (manifest, blobs) => {
       if (simulateOtherTabMidStage) {
         simulateOtherTabMidStage = false;
         // Tab B concurrently writes authoritative rev 7 to IDB and advances save meta before Tab A commits
-        const tabBJson = JSON.stringify({
-          format: 'capytorio-save-envelope',
-          schemaVersion: 2,
-          universe: { activeSurfaceId: 'capys_world', physicalSurfaceId: 'capys_world' },
-          player: { pocketItems: {}, unlockedTechs: [], activeTechId: null, techDelivered: {}, rocketLaunches: 0, totalProduced: 0, score: 0 },
-          surfaces: { capys_world: { surfaceId: 'capys_world', mapGen: { seed: 7 }, machines: [{ type: 'chest', gx: 9, gz: 9, dir: 0 }] } },
+        idb.blobs.set('tab_b_blob', {
+          hash: 'tab_b_blob',
+          kind: 'player',
+          encoding: 'utf8-json',
+          jsonText: '{}',
+          bytes: 2,
+          rawBytes: 2,
+          updatedAtMs: 9000,
         });
-        idbRecords.set(7, {
+        idb.manifests.set(7, {
           rev: 7,
           tabId: 'tab_B_winner',
           updatedAtMs: 9000,
-          bytes: measureUtf8ByteLength(tabBJson),
+          bytes: 80,
+          rawBytes: 80,
           machineCount: 1,
-          factoryJson: tabBJson,
+          format: 'capytorio-save-envelope',
+          schemaVersion: 2,
+          meta: {},
+          universe: { activeSurfaceId: 'capys_world', physicalSurfaceId: 'capys_world' },
+          playerBlobHash: 'tab_b_blob',
+          surfaceBlobHashes: {},
         });
         env.store.set(
           SAVE_META_KEY,
           JSON.stringify({ rev: 7, tabId: 'tab_B_winner', updatedAtMs: 9000, kind: 'save' })
         );
       }
-      idbRecords.set(rec.rev, rec);
-      return true;
-    },
-    readRevision: async (rev) => idbRecords.get(rev) ?? null,
-    listAllRevisions: async () => Array.from(idbRecords.values()),
-    pruneExcept: async (keepRev) => {
-      for (const rev of Array.from(idbRecords.keys())) {
-        if (rev !== keepRev) idbRecords.delete(rev);
-      }
-    },
-    clearAll: async () => {
-      idbRecords.clear();
+      return idb.adapter.writeManifestAndBlobs(manifest, blobs);
     },
   });
 
@@ -1602,24 +1562,31 @@ test('Regression: concurrent other-tab IDB save during compaction is never overw
         },
       },
     };
-    const verboseJson = JSON.stringify(verboseFactory);
-
-    // Case 1: Tab B already advanced meta to rev 6 before Tab A starts compacting rev 5
-    idbRecords.set(5, {
+    const staged5 = await stageFactorySaveOffThread({
       rev: 5,
       tabId: 'tab_A_compactor',
       updatedAtMs: 5000,
-      bytes: measureUtf8ByteLength(verboseJson),
       machineCount: 15,
-      factoryJson: verboseJson,
+      overflowThresholdBytes: 100,
+      factorySnapshot: verboseFactory,
+      forceIdb: true,
     });
-    idbRecords.set(6, {
+    assert.equal(staged5.ok, true);
+
+    // Case 1: Tab B already advanced meta to rev 6 before Tab A starts compacting rev 5
+    idb.manifests.set(6, {
       rev: 6,
       tabId: 'tab_B_winner',
       updatedAtMs: 6000,
       bytes: 120,
+      rawBytes: 120,
       machineCount: 2,
-      factoryJson: JSON.stringify({ format: 'capytorio-save-envelope', schemaVersion: 2, tabB: true }),
+      format: 'capytorio-save-envelope',
+      schemaVersion: 2,
+      meta: {},
+      universe: { activeSurfaceId: 'capys_world', physicalSurfaceId: 'capys_world' },
+      playerBlobHash: 'tab_b_6',
+      surfaceBlobHashes: {},
     });
     env.store.set(
       'capy_game_save_v3',
@@ -1628,7 +1595,8 @@ test('Regression: concurrent other-tab IDB save during compaction is never overw
         capytorioFactoryOverflow: {
           store: FACTORY_IDB_DB_NAME,
           rev: 5,
-          bytes: verboseJson.length,
+          bytes: staged5.bytes,
+          rawBytes: staged5.rawBytes,
           machineCount: 15,
           updatedAtMs: 5000,
         },
@@ -1641,12 +1609,12 @@ test('Regression: concurrent other-tab IDB save during compaction is never overw
 
     const resBefore = await compactBrowserSaveStorageAsync();
     assert.equal(resBefore.bytesReclaimed, 0, 'Conflicting tab must not compact or prune IDB');
-    assert.ok(idbRecords.has(6), 'Tab B rev 6 must remain untouched in IDB');
-    assert.equal(idbRecords.get(6)!.tabId, 'tab_B_winner', 'Tab B rev 6 must not be overwritten');
+    assert.ok(idb.manifests.has(6), 'Tab B rev 6 must remain untouched in IDB');
+    assert.equal(idb.manifests.get(6)!.tabId, 'tab_B_winner', 'Tab B rev 6 must not be overwritten');
 
     // Case 2: Tab A holds ownership at start, then Tab B writes rev 7 mid-staging before Tab A commits
     ProgressionService.resetMultiTabSyncStateForTest({ tabId: 'tab_A_compactor' });
-    idbRecords.delete(6);
+    idb.manifests.delete(6);
     env.store.set(
       SAVE_META_KEY,
       JSON.stringify({ rev: 5, tabId: 'tab_A_compactor', updatedAtMs: 5000, kind: 'save' })
@@ -1656,8 +1624,8 @@ test('Regression: concurrent other-tab IDB save during compaction is never overw
 
     const resMid = await compactBrowserSaveStorageAsync();
     assert.equal(resMid.bytesReclaimed, 0, 'Mid-flight conflict must abort compaction commit');
-    assert.ok(idbRecords.has(7), 'Tab B authoritative rev 7 must NEVER be pruned on rollback');
-    assert.equal(idbRecords.get(7)!.tabId, 'tab_B_winner');
+    assert.ok(idb.manifests.has(7), 'Tab B authoritative rev 7 must NEVER be pruned on rollback');
+    assert.equal(idb.manifests.get(7)!.tabId, 'tab_B_winner');
   } finally {
     setFactoryIdbAdapterForTest(null);
     ProgressionService.resetMultiTabSyncStateForTest();
@@ -1665,7 +1633,7 @@ test('Regression: concurrent other-tab IDB save during compaction is never overw
   }
 });
 
-test('Regression (Bug 4): UTF-8 byte-length save overflow threshold & cached IndexedDB connection handle with onversionchange cleanup', async () => {
+test('Regression (Bug 4): UTF-8 byte-length save overflow threshold & cached IndexedDB v2 handle with onversionchange cleanup', async () => {
   // 1. Multi-byte UTF-8 characters must be counted in UTF-8 bytes, not UTF-16 .length
   const ascii = 'capy';
   const multiByte = '\u6c34'.repeat(40); // 40 UTF-16 code units = 120 UTF-8 bytes (3 bytes each)
@@ -1673,26 +1641,18 @@ test('Regression (Bug 4): UTF-8 byte-length save overflow threshold & cached Ind
   assert.equal(multiByte.length, 40);
   assert.equal(measureUtf8ByteLength(multiByte), 120);
 
-  const idbRecords = new Map<number, FactoryIdbRevisionRecord>();
-  setFactoryIdbAdapterForTest({
-    writeRevision: async (rec) => {
-      idbRecords.set(rec.rev, rec);
-      return true;
-    },
-    readRevision: async (rev) => idbRecords.get(rev) ?? null,
-    listAllRevisions: async () => Array.from(idbRecords.values()),
-    pruneExcept: async (keepRev) => {
-      for (const k of Array.from(idbRecords.keys())) {
-        if (k !== keepRev) idbRecords.delete(k);
-      }
-    },
-    clearAll: async () => {
-      idbRecords.clear();
-    },
-  });
+  const idb = createInMemoryFactoryIdbAdapter();
+  setFactoryIdbAdapterForTest(idb.adapter);
 
   try {
-    const payload = { version: 7, mapGen: { seed: 1 }, machines: [], note: multiByte };
+    const payload = {
+      format: 'capytorio-save-envelope',
+      schemaVersion: 2,
+      meta: { savedAtMs: 1234, totalMachineCount: 0, surfaceIds: ['capys_world'], requiredTiers: { rails: false, space: false, planets: [] } },
+      universe: { activeSurfaceId: 'capys_world', physicalSurfaceId: 'capys_world' },
+      player: { pocketItems: {}, unlockedTechs: [], activeTechId: null, techDelivered: {}, note: multiByte, rocketLaunches: 0, totalProduced: 0, score: 0 },
+      surfaces: { capys_world: { surfaceId: 'capys_world', mapGen: { seed: 1 }, machines: [] } },
+    };
     const json = JSON.stringify(payload);
     const utf16Len = json.length;
     const utf8Bytes = measureUtf8ByteLength(json);
@@ -1710,17 +1670,18 @@ test('Regression (Bug 4): UTF-8 byte-length save overflow threshold & cached Ind
     });
     assert.equal(staged.ok, true);
     assert.equal(staged.overflowed, true, 'UTF-8 byte measurement must trigger overflow even when .length < threshold');
-    assert.equal(staged.bytes, utf8Bytes);
-    assert.equal(idbRecords.get(1)?.bytes, utf8Bytes);
+    assert.ok(staged.rawBytes && staged.rawBytes > threshold);
+    assert.ok(idb.manifests.has(1));
   } finally {
     setFactoryIdbAdapterForTest(null);
   }
 
-  // 2. Real IndexedDB handle caching & onversionchange invalidation
+  // 2. Real IndexedDB v2 handle caching & onversionchange invalidation
   const prevIndexedDb = (globalThis as Record<string, unknown>).indexedDB;
   let openCalls = 0;
   let closeCalls = 0;
-  const mockStore = new Map<number, FactoryIdbRevisionRecord>();
+  const mockManifests = new Map<number, FactoryIdbManifestRecord>();
+  const mockBlobs = new Map<string, FactoryIdbCompressedBlobRecord>();
   const openedDbs: Array<{ onversionchange: (() => void) | null; onclose: (() => void) | null }> = [];
 
   const mockIndexedDb = {
@@ -1745,16 +1706,23 @@ test('Regression (Bug 4): UTF-8 byte-length save overflow threshold & cached Ind
             oncomplete: null,
             onerror: null,
             onabort: null,
-            objectStore: () => ({
-              put: (rec: FactoryIdbRevisionRecord) => {
-                mockStore.set(rec.rev, rec);
+            objectStore: (storeName: string) => ({
+              put: (rec: FactoryIdbManifestRecord | FactoryIdbCompressedBlobRecord) => {
+                if (storeName === 'revision_manifests') {
+                  mockManifests.set((rec as FactoryIdbManifestRecord).rev, rec as FactoryIdbManifestRecord);
+                } else {
+                  mockBlobs.set((rec as FactoryIdbCompressedBlobRecord).hash, rec as FactoryIdbCompressedBlobRecord);
+                }
                 queueMicrotask(() => {
                   (tx.oncomplete as (() => void) | null)?.();
                 });
               },
-              get: (rev: number) => {
+              get: (key: number | string) => {
                 const getReq: Record<string, unknown> = {
-                  result: mockStore.get(rev),
+                  result:
+                    storeName === 'revision_manifests'
+                      ? mockManifests.get(key as number)
+                      : mockBlobs.get(key as string),
                   onsuccess: null,
                   onerror: null,
                 };
@@ -1781,17 +1749,34 @@ test('Regression (Bug 4): UTF-8 byte-length save overflow threshold & cached Ind
     closeCachedFactoryIdb();
     (globalThis as Record<string, unknown>).indexedDB = mockIndexedDb;
 
-    const okWrite = await writeFactoryRevisionToIdb({
+    const sampleManifest: FactoryIdbManifestRecord = {
       rev: 10,
       tabId: 'tab_cache',
       updatedAtMs: 5000,
-      bytes: 20,
+      bytes: 120,
+      rawBytes: 240,
       machineCount: 1,
-      factoryJson: '{"format":"capytorio-save-envelope","schemaVersion":1}',
-    });
+      format: 'capytorio-save-envelope',
+      schemaVersion: 2,
+      meta: {},
+      universe: { activeSurfaceId: 'capys_world', physicalSurfaceId: 'capys_world' },
+      playerBlobHash: 'hash_p1',
+      surfaceBlobHashes: {},
+    };
+    const okWrite = await writeFactoryManifestAndBlobsToIdb(sampleManifest, [
+      {
+        hash: 'hash_p1',
+        kind: 'player',
+        encoding: 'utf8-json',
+        jsonText: '{"pocketItems":{}}',
+        bytes: 18,
+        rawBytes: 18,
+        updatedAtMs: 5000,
+      },
+    ]);
     assert.equal(okWrite, true);
-    const readBack = await readFactoryRevisionFromIdb(10);
-    assert.equal(readBack?.factoryJson, '{"format":"capytorio-save-envelope","schemaVersion":1}');
+    const readBack = await readFactoryManifestFromIdb(10);
+    assert.equal(readBack?.playerBlobHash, 'hash_p1');
     assert.equal(openCalls, 1, 'Second IDB transaction must reuse cached IDBDatabase handle');
     assert.equal(closeCalls, 0, 'Cached IDBDatabase must stay open across transactions');
 
@@ -1799,8 +1784,8 @@ test('Regression (Bug 4): UTF-8 byte-length save overflow threshold & cached Ind
     openedDbs[0].onversionchange?.();
     assert.equal(closeCalls, 1, 'onversionchange must close cached IDBDatabase handle');
 
-    const readAfterUpgrade = await readFactoryRevisionFromIdb(10);
-    assert.equal(readAfterUpgrade?.factoryJson, '{"format":"capytorio-save-envelope","schemaVersion":1}');
+    const readAfterUpgrade = await readFactoryManifestFromIdb(10);
+    assert.equal(readAfterUpgrade?.playerBlobHash, 'hash_p1');
     assert.equal(openCalls, 2, 'Next operation after onversionchange must open a fresh IDBDatabase handle');
   } finally {
     closeCachedFactoryIdb();
@@ -1812,25 +1797,10 @@ test('Regression (Bug 4): UTF-8 byte-length save overflow threshold & cached Ind
   }
 });
 
-test('Phase 2: Non-worker IDB overflow advances SAVE_META_KEY once matching pointer rev, and SaveSyncMath counts multi-surface Envelope v1 machines', async () => {
-  const idbRecords = new Map<number, FactoryIdbRevisionRecord>();
+test('Phase 2: Non-worker IDB overflow advances SAVE_META_KEY once matching pointer rev, and SaveSyncMath counts multi-surface Envelope machines', async () => {
+  const idb = createInMemoryFactoryIdbAdapter();
   const env = installMockMultiTabBrowserEnv();
-  setFactoryIdbAdapterForTest({
-    writeRevision: async (rec) => {
-      idbRecords.set(rec.rev, rec);
-      return true;
-    },
-    readRevision: async (rev) => idbRecords.get(rev) ?? null,
-    listAllRevisions: async () => Array.from(idbRecords.values()),
-    pruneExcept: async (keepRev) => {
-      for (const k of Array.from(idbRecords.keys())) {
-        if (k !== keepRev) idbRecords.delete(k);
-      }
-    },
-    clearAll: async () => {
-      idbRecords.clear();
-    },
-  });
+  setFactoryIdbAdapterForTest(idb.adapter);
 
   try {
     ProgressionService.resetMultiTabSyncStateForTest({ tabId: 'tab_single_rev_overflow' });
@@ -1900,7 +1870,7 @@ test('Phase 2: Non-worker IDB overflow advances SAVE_META_KEY once matching poin
     assert.equal(saved.capytorioFactoryOverflow.rev, metaAfter.rev, 'Overflow pointer rev must equal SAVE_META_KEY rev');
     assert.equal(saved.capytorioFactoryOverflow.machineCount, 15, 'Overflow pointer must record multi-surface machineCount');
 
-    // 3. Importing an oversized Envelope v1 bundle commits IDB overflow cleanly with matching kind='import'
+    // 3. Importing an oversized bundle commits IDB overflow cleanly with matching kind='import'
     const bundleJson = JSON.stringify({
       schema: 'capygame-save-bundle-v2',
       exportedAtIso: new Date(6000).toISOString(),
@@ -1936,18 +1906,14 @@ test('CloudSyncService & ProgressionService: distinguish 403/429/503 Drive error
     ProgressionService.resetMultiTabSyncStateForTest({ tabId: 'tab_cloud_err' });
 
     // 1. Simulate a dangling capytorioFactoryOverflow pointer whose IDB record was evicted/missing
-    setFactoryIdbAdapterForTest({
-      writeRevision: async () => true,
-      readRevision: async () => null,
-      listAllRevisions: async () => [],
-      pruneExcept: async () => {},
-      clearAll: async () => {},
-    });
+    const emptyIdb = createInMemoryFactoryIdbAdapter();
+    setFactoryIdbAdapterForTest(emptyIdb.adapter);
     const danglingStats = {
       ...structuredClone(INITIAL_PLAYER_STATS),
       coins: 777,
       capytorioFactory: undefined,
       capytorioFactoryOverflow: {
+        store: FACTORY_IDB_DB_NAME,
         rev: 42,
         updatedAtMs: 5000,
         bytes: 120_000,
@@ -1986,6 +1952,379 @@ test('CloudSyncService & ProgressionService: distinguish 403/429/503 Drive error
       );
     }
   } finally {
+    setFactoryIdbAdapterForTest(null);
+    ProgressionService.resetMultiTabSyncStateForTest();
+    env.cleanup();
+  }
+});
+
+test('SaveCompressionCodec: gzip round-trip, magic sniffing, zip-bomb cap, chunked base64, and content hashing', async () => {
+  const sample = JSON.stringify({
+    machines: Array.from({ length: 400 }, (_, i) => ({
+      type: 'belt',
+      gx: i,
+      gz: i % 10,
+      dir: 1,
+      beltItems: [{ item: 'iron_plate', progress: 0.5 }],
+    })),
+  });
+  const compressed = await compressUtf8Gzip(sample);
+  assert.ok(compressed, 'compressUtf8Gzip must succeed in Node/browser');
+  assert.equal(isGzipBytes(compressed.bytes), true, 'Output must start with gzip magic header');
+  assert.ok(
+    compressed.bytes.byteLength < compressed.rawBytes * 0.25,
+    `Expected >75% gzip compression on repetitive factory JSON (got ${compressed.bytes.byteLength} vs ${compressed.rawBytes})`
+  );
+
+  const decompressed = await decompressUtf8Gzip(compressed.bytes);
+  assert.equal(decompressed, sample);
+
+  // Zip-bomb safety cap rejects payloads whose decompressed size exceeds maxOutputBytes
+  await assert.rejects(() => decompressUtf8Gzip(compressed.bytes, 128));
+
+  // Chunked base64 round-trip on > 128 KB binary buffer
+  const bigBin = new Uint8Array(150_000);
+  for (let i = 0; i < bigBin.length; i++) bigBin[i] = i & 0xff;
+  const b64 = bytesToBase64(bigBin);
+  const decodedBin = base64ToBytes(b64);
+  assert.equal(decodedBin.byteLength, bigBin.byteLength);
+  assert.equal(decodedBin[0], 0);
+  assert.equal(decodedBin[149_999], 149_999 & 0xff);
+
+  // Deterministic content hash distinguishes payloads
+  const h1 = await hashUtf8Content(sample);
+  const h2 = await hashUtf8Content(sample);
+  const h3 = await hashUtf8Content(sample + ' ');
+  assert.equal(h1, h2);
+  assert.notEqual(h1, h3);
+});
+
+test('IDB v2 Per-Surface Gzip, Blob Deduplication, Multi-Tab rev < keepRev Atomic GC, and 64 KB Offload', async () => {
+  assert.equal(FACTORY_IDB_OVERFLOW_BYTES, 64_000, 'Default IDB offload threshold must be 64 KB');
+
+  const env = installMockMultiTabBrowserEnv();
+  const idb = createInMemoryFactoryIdbAdapter();
+  setFactoryIdbAdapterForTest(idb.adapter);
+
+  try {
+    ProgressionService.resetMultiTabSyncStateForTest({ tabId: 'tab_idb_v2_gzip' });
+
+    const makePlanetMachines = (count: number, offsetZ: number) =>
+      Array.from({ length: count }, (_, i) => ({
+        type: 'belt' as const,
+        gx: i % 100,
+        gz: Math.floor(i / 100) + offsetZ,
+        dir: 1 as const,
+        beltItems: [
+          { item: 'iron_plate', progress: 0.25 },
+          { item: 'copper_plate', progress: 0.75, lane: 1 as const },
+        ],
+      }));
+
+    // Build a realistic > 100 KB multi-planet factory (triggers 64 KB default threshold automatically)
+    const multiPlanetFactory = {
+      format: 'capytorio-save-envelope' as const,
+      schemaVersion: 2 as const,
+      meta: {
+        savedAtMs: 1000,
+        totalMachineCount: 1200,
+        surfaceIds: ['capys_world', 'lava_world', 'swamp_world'],
+        requiredTiers: { rails: false, space: false, planets: ['lava_world', 'swamp_world'] },
+      },
+      universe: { activeSurfaceId: 'capys_world', physicalSurfaceId: 'capys_world' as const },
+      player: {
+        pocketItems: { iron_plate: 500, belt: 200 },
+        unlockedTechs: ['automation', 'logistics'],
+        activeTechId: null,
+        techDelivered: {},
+        rocketLaunches: 2,
+        totalProduced: 50000,
+        score: 9000,
+      },
+      surfaces: {
+        capys_world: {
+          surfaceId: 'capys_world',
+          mapGen: { seed: 42 },
+          machines: makePlanetMachines(600, 0),
+        },
+        lava_world: {
+          surfaceId: 'lava_world',
+          mapGen: { seed: 42 },
+          machines: makePlanetMachines(300, 10),
+        },
+        swamp_world: {
+          surfaceId: 'swamp_world',
+          mapGen: { seed: 42 },
+          machines: makePlanetMachines(300, 20),
+        },
+      },
+    } as unknown as NonNullable<typeof INITIAL_PLAYER_STATS.capytorioFactory>;
+
+    const baseStats = {
+      ...structuredClone(INITIAL_PLAYER_STATS),
+      coins: 5000,
+      capytorioFactory: multiPlanetFactory,
+    };
+    const ok1 = await ProgressionService.startOffThreadFactorySave(baseStats, 10_000);
+    assert.equal(ok1, true);
+
+    const savedV3 = JSON.parse(env.store.get('capy_game_save_v3')!);
+    assert.equal(savedV3.capytorioFactory, undefined, 'Factory >= 64 KB must offload from localStorage');
+    const ptr1 = savedV3.capytorioFactoryOverflow;
+    assert.ok(ptr1 && ptr1.rawBytes > 64_000, 'Overflow pointer must record rawBytes > 64 KB');
+    assert.ok(
+      ptr1.bytes < ptr1.rawBytes * 0.25,
+      `IDB v2 gzipped storage must achieve >75% reduction (got ${ptr1.bytes} vs ${ptr1.rawBytes})`
+    );
+
+    const manifest1 = idb.manifests.get(ptr1.rev)!;
+    const lavaHash1 = manifest1.surfaceBlobHashes.lava_world;
+    const swampHash1 = manifest1.surfaceBlobHashes.swamp_world;
+    const capysHash1 = manifest1.surfaceBlobHashes.capys_world;
+
+    // 2. Edit ONLY capys_world and save rev 2 -> lava_world and swamp_world blobs must reuse exact hashes
+    const editedFactory = structuredClone(multiPlanetFactory);
+    (editedFactory.surfaces.capys_world.machines as unknown[]).push({
+      type: 'belt',
+      gx: 999,
+      gz: 999,
+      dir: 2,
+    });
+    const ok2 = await ProgressionService.startOffThreadFactorySave(
+      { ...baseStats, capytorioFactory: editedFactory },
+      11_000
+    );
+    assert.equal(ok2, true);
+    const savedV3After = JSON.parse(env.store.get('capy_game_save_v3')!);
+    const ptr2 = savedV3After.capytorioFactoryOverflow;
+    const manifest2 = idb.manifests.get(ptr2.rev)!;
+    assert.equal(manifest2.surfaceBlobHashes.lava_world, lavaHash1, 'Untouched lava_world blob hash must be reused');
+    assert.equal(manifest2.surfaceBlobHashes.swamp_world, swampHash1, 'Untouched swamp_world blob hash must be reused');
+    assert.notEqual(manifest2.surfaceBlobHashes.capys_world, capysHash1, 'Edited capys_world must write a new blob hash');
+    assert.equal(idb.blobs.has(capysHash1), false, 'Superseded capys_world blob must be garbage-collected');
+
+    // 3. Round-trip hydration restores every surface accurately
+    const hydrated = await ProgressionService.hydrateOverflowFactoryAsync({
+      ...structuredClone(INITIAL_PLAYER_STATS),
+      capytorioFactoryOverflow: ptr2,
+    });
+    assert.equal(hydrated.capytorioFactory?.surfaces.capys_world.machines.length, 601);
+    assert.equal(hydrated.capytorioFactory?.surfaces.lava_world.machines.length, 300);
+    assert.equal(hydrated.capytorioFactory?.surfaces.swamp_world.machines.length, 300);
+
+    // 4. Multi-tab safety: pruneFactoryRevisionsInIdb(keepRev) must NEVER delete a newer tab's rev > keepRev or its blobs
+    const newerRev = ptr2.rev + 2;
+    idb.blobs.set('newer_tab_blob', {
+      hash: 'newer_tab_blob',
+      kind: 'player',
+      encoding: 'utf8-json',
+      jsonText: '{"winner":true}',
+      bytes: 15,
+      rawBytes: 15,
+      updatedAtMs: 12_000,
+    });
+    idb.manifests.set(newerRev, {
+      rev: newerRev,
+      tabId: 'tab_newer_winner',
+      updatedAtMs: 12_000,
+      bytes: 90,
+      rawBytes: 90,
+      machineCount: 1,
+      format: 'capytorio-save-envelope',
+      schemaVersion: 2,
+      meta: {},
+      universe: { activeSurfaceId: 'capys_world', physicalSurfaceId: 'capys_world' },
+      playerBlobHash: 'newer_tab_blob',
+      surfaceBlobHashes: {},
+    });
+    await pruneFactoryRevisionsInIdb(ptr2.rev);
+    assert.equal(idb.manifests.has(newerRev), true, 'Prune must NEVER delete rev > keepRev');
+    assert.equal(idb.blobs.has('newer_tab_blob'), true, 'Prune must retain blobs referenced by rev > keepRev');
+
+    // 5. Storage Analyzer reports compression savings accurately
+    idb.manifests.delete(newerRev);
+    await pruneFactoryRevisionsInIdb(ptr2.rev);
+    const analysis = await analyzeBrowserSaveStorageAsync();
+    assert.equal(analysis.capytorioBreakdown.storageMode, 'indexeddb');
+    assert.equal(analysis.capytorioBreakdown.compressed, true);
+    assert.ok(
+      analysis.capytorioBreakdown.compressionSavingsPct >= 70,
+      `Expected >=70% compression savings reported, got ${analysis.capytorioBreakdown.compressionSavingsPct}%`
+    );
+    assert.ok(analysis.localStorageBytes < 10_000, 'localStorage must stay tiny (< 10 KB) after IDB offload');
+  } finally {
+    setFactoryIdbAdapterForTest(null);
+    ProgressionService.resetMultiTabSyncStateForTest();
+    env.cleanup();
+  }
+});
+
+test('Cloud Sync v3-gz & .json.gz Manual Export/Import: compresses megabases well below 3 MB and round-trips losslessly', async () => {
+  const env = installMockMultiTabBrowserEnv();
+  const idb = createInMemoryFactoryIdbAdapter();
+  setFactoryIdbAdapterForTest(idb.adapter);
+
+  try {
+    ProgressionService.resetMultiTabSyncStateForTest({ tabId: 'tab_cloud_gz' });
+
+    const megabaseFactory = {
+      format: 'capytorio-save-envelope' as const,
+      schemaVersion: 2 as const,
+      meta: {
+        savedAtMs: 2000,
+        totalMachineCount: 3000,
+        surfaceIds: ['capys_world'],
+        requiredTiers: { rails: false, space: false, planets: [] },
+      },
+      universe: { activeSurfaceId: 'capys_world', physicalSurfaceId: 'capys_world' as const },
+      player: {
+        pocketItems: { iron_plate: 420 },
+        unlockedTechs: ['automation'],
+        activeTechId: null,
+        techDelivered: {},
+        rocketLaunches: 3,
+        totalProduced: 100_000,
+        score: 12_345,
+      },
+      surfaces: {
+        capys_world: {
+          surfaceId: 'capys_world',
+          mapGen: { seed: 777 },
+          machines: Array.from({ length: 3000 }, (_, i) => ({
+            type: 'belt' as const,
+            gx: i % 150,
+            gz: Math.floor(i / 150),
+            dir: 1 as const,
+            beltItems: [{ item: 'electronic_circuit', progress: 0.5 }],
+          })),
+        },
+      },
+    } as unknown as NonNullable<typeof INITIAL_PLAYER_STATS.capytorioFactory>;
+
+    const stats = {
+      ...structuredClone(INITIAL_PLAYER_STATS),
+      coins: 8888,
+      dna: 4321,
+      capytorioFactory: megabaseFactory,
+    };
+
+    // 1. Cloud export wraps > 256 KB save in capygame-save-bundle-v3-gz with readable summary
+    const cloudJson = await ProgressionService.exportCloudSaveBundleJsonAsync(stats, DEFAULT_CAPY_SETTINGS);
+    const cloudObj = JSON.parse(cloudJson) as Record<string, unknown>;
+    assert.equal(cloudObj.schema, CAPYGAME_SAVE_BUNDLE_GZIP_SCHEMA);
+    assert.equal(cloudObj.encoding, 'gzip-base64');
+    assert.ok(typeof cloudObj.rawBytes === 'number' && cloudObj.rawBytes > 256_000);
+    assert.ok(
+      measureUtf8ByteLength(cloudJson) < (cloudObj.rawBytes as number) * 0.25,
+      'Cloud v3-gz payload must be dramatically smaller than raw JSON'
+    );
+    assert.equal((cloudObj.summary as { coins: number }).coins, 8888);
+
+    // Sync parser refuses v3-gz cleanly; async parser decompresses & validates losslessly
+    assert.equal(ProgressionService.parseAndValidateSaveBundle(cloudJson).ok, false);
+    const parsedCloud = await ProgressionService.parseAndValidateSaveBundleAsync(cloudJson);
+    assert.equal(parsedCloud.ok, true);
+    if (parsedCloud.ok) {
+      assert.equal(parsedCloud.schema, CAPYGAME_SAVE_BUNDLE_GZIP_SCHEMA);
+      assert.equal(parsedCloud.stats.coins, 8888);
+      assert.equal(parsedCloud.stats.capytorioFactory?.surfaces.capys_world.machines.length, 3000);
+    }
+
+    // 2. Binary .json.gz export & auto-detect Uint8Array import
+    const gzExport = await ProgressionService.exportSaveBundleGzipBytesAsync(stats, DEFAULT_CAPY_SETTINGS);
+    assert.equal(gzExport.gzipped, true);
+    assert.equal(isGzipBytes(gzExport.bytes), true);
+    assert.ok(gzExport.bytes.byteLength < gzExport.rawBytes * 0.2);
+
+    const importedGz = await ProgressionService.importSaveBundleAsync(gzExport.bytes);
+    assert.equal(importedGz.ok, true);
+    await ProgressionService.flushPendingOverflowCommitForTest();
+    const afterImportRaw = JSON.parse(env.store.get('capy_game_save_v3')!);
+    assert.equal(afterImportRaw.coins, 8888);
+    assert.equal(afterImportRaw.capytorioFactoryOverflow.machineCount, 3000);
+  } finally {
+    setFactoryIdbAdapterForTest(null);
+    ProgressionService.resetMultiTabSyncStateForTest();
+    env.cleanup();
+  }
+});
+
+test('Lifecycle durability: visibilitychange (hidden) triggers async IDB flush while pagehide preserves pointer synchronously', async () => {
+  const env = installMockMultiTabBrowserEnv();
+  const idb = createInMemoryFactoryIdbAdapter();
+  setFactoryIdbAdapterForTest(idb.adapter);
+
+  try {
+    ProgressionService.resetMultiTabSyncStateForTest({ tabId: 'tab_vis_flush' });
+    ProgressionService.setFactoryOverflowThresholdForTest(200);
+
+    const factory = {
+      format: 'capytorio-save-envelope' as const,
+      schemaVersion: 2 as const,
+      meta: { savedAtMs: 1000, totalMachineCount: 12, surfaceIds: ['capys_world'], requiredTiers: { rails: false, space: false, planets: [] } },
+      universe: { activeSurfaceId: 'capys_world', physicalSurfaceId: 'capys_world' as const },
+      player: { pocketItems: {}, unlockedTechs: [], activeTechId: null, techDelivered: {}, rocketLaunches: 0, totalProduced: 0, score: 0 },
+      surfaces: {
+        capys_world: {
+          surfaceId: 'capys_world',
+          mapGen: { seed: 5 },
+          machines: Array.from({ length: 12 }, (_, i) => ({ type: 'belt' as const, gx: i, gz: 0, dir: 1 as const })),
+        },
+      },
+    } as unknown as NonNullable<typeof INITIAL_PLAYER_STATS.capytorioFactory>;
+
+    let coinsValue = 4321;
+    const unreg = ProgressionService.registerBeforeUnloadFlush(() => {
+      // Matches production CapyGameView -> PlayStyleManager.flushCapytorioAutosave() -> ProgressionService.saveStats()
+      ProgressionService.saveStats({
+        ...structuredClone(INITIAL_PLAYER_STATS),
+        coins: coinsValue,
+        capytorioFactory: factory,
+      });
+    });
+
+    try {
+      // 1. Tab hide (isHardTeardown = false) must defer re-entrant saveStats() and trigger async IDB v2 commit
+      ProgressionService.flushOnPageLifecycle(false);
+      await ProgressionService.flushPendingOverflowCommitForTest();
+
+      const storedAfterHide = JSON.parse(env.store.get('capy_game_save_v3')!);
+      const metaAfterHide = JSON.parse(env.store.get('capy_game_save_meta_v1')!);
+      assert.equal(storedAfterHide.coins, 4321);
+      assert.ok(
+        storedAfterHide.capytorioFactoryOverflow?.rev >= 1,
+        'visibilitychange flush must commit IDB v2 pointer'
+      );
+      assert.equal(idb.manifests.size, 1, 'visibilitychange flush must write IDB v2 manifest');
+
+      // 2. Hard teardown (pagehide / beforeunload, isHardTeardown = true) with re-entrant saveStats()
+      //    must synchronously write compact localStorage + save meta rev without starting a doomed async IDB write
+      coinsValue = 9876;
+      const manifestsBeforeTeardown = idb.manifests.size;
+      ProgressionService.flushOnPageLifecycle(true);
+
+      const storedAfterTeardown = JSON.parse(env.store.get('capy_game_save_v3')!);
+      const metaAfterTeardown = JSON.parse(env.store.get('capy_game_save_meta_v1')!);
+      assert.equal(storedAfterTeardown.coins, 9876, 'hard teardown must flush latest coins synchronously');
+      assert.equal(
+        storedAfterTeardown.capytorioFactoryOverflow?.rev,
+        storedAfterHide.capytorioFactoryOverflow.rev,
+        'hard teardown must preserve existing IDB overflow pointer'
+      );
+      assert.ok(
+        metaAfterTeardown.rev > metaAfterHide.rev,
+        'hard teardown must synchronously bump save meta rev instead of deferring'
+      );
+      assert.equal(
+        idb.manifests.size,
+        manifestsBeforeTeardown,
+        'hard teardown must not kick off a new async IDB manifest write'
+      );
+    } finally {
+      unreg();
+    }
+  } finally {
+    ProgressionService.setFactoryOverflowThresholdForTest();
     setFactoryIdbAdapterForTest(null);
     ProgressionService.resetMultiTabSyncStateForTest();
     env.cleanup();

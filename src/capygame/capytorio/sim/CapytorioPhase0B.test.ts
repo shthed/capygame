@@ -28,9 +28,8 @@ import {
 } from './CapytorioUniverseManager';
 import {
   FACTORY_IDB_DB_NAME,
+  createInMemoryFactoryIdbAdapter,
   setFactoryIdbAdapterForTest,
-  type FactoryIdbAdapter,
-  type FactoryIdbRevisionRecord,
 } from '../../services/FactoryIndexedDbStore';
 import { ProgressionService } from '../../services/ProgressionService';
 import { INITIAL_PLAYER_STATS, type PlayerStats } from '../../types';
@@ -61,30 +60,9 @@ function createMemoryStorage(): Storage {
   };
 }
 
-function createMemoryIdbAdapter(): {
-  adapter: FactoryIdbAdapter;
-  records: Map<number, FactoryIdbRevisionRecord>;
-} {
-  const records = new Map<number, FactoryIdbRevisionRecord>();
-  const adapter: FactoryIdbAdapter = {
-    async writeRevision(record) {
-      records.set(record.rev, { ...record });
-      return true;
-    },
-    async readRevision(rev) {
-      const hit = records.get(rev);
-      return hit ? { ...hit } : null;
-    },
-    async pruneExcept(keepRev) {
-      for (const k of Array.from(records.keys())) {
-        if (k !== keepRev) records.delete(k);
-      }
-    },
-    async clearAll() {
-      records.clear();
-    },
-  };
-  return { adapter, records };
+function createMemoryIdbAdapter() {
+  const { adapter, manifests } = createInMemoryFactoryIdbAdapter();
+  return { adapter, records: manifests };
 }
 
 test('Phase 0B: boiler archetype split, frozen zero-alloc footprints, and legacy boiler serialization migration', () => {
@@ -523,3 +501,61 @@ test('Phase 0B: PlayStyleManager lazily delegates to CapytorioPlayController wit
     'src/capygame/capytorio/index.ts must contain strictly type-only exports (zero runtime imports)'
   );
 });
+
+test('Phase 0B: CapytorioUniverseManager keeps surfaceEpoch strictly monotonic across hydrateUniverse and never serves stale cachedSnapshot after non-topology edits + surface switch', () => {
+  const capysWorld = new CapytorioFactoryEngine();
+  capysWorld.resetToBlankStarterField();
+  capysWorld.addPocketItem('assembling_machine_1', 2);
+  const asmRes = capysWorld.placeMachine('assembling_machine_1', 4, 4, 0);
+  assert.equal(asmRes.ok, true);
+  const asm = asmRes.machine!;
+  asm.recipeId = 'iron_gear_wheel';
+
+  const lava = new CapytorioFactoryEngine();
+  lava.resetToBlankStarterField();
+
+  const universe = new CapytorioUniverseManager(capysWorld, 'capys_world');
+  universe.registerSurface('lava_world', lava, false);
+
+  // Serialize once while capys_world is active
+  const snap1 = universe.serializeUniverse();
+  const epochs1 = (snap1 as unknown as { __capySurfaceEpochs?: Record<string, number> })
+    .__capySurfaceEpochs!;
+  assert.ok(epochs1 && epochs1.capys_world > 0 && epochs1.lava_world > 0);
+
+  // Edit recipe (non-topology mutation: topologyRevision, machines.size, spilledItems.length unchanged)
+  const topoBefore = capysWorld.topologyRevision;
+  asm.recipeId = 'copper_cable';
+  assert.equal(capysWorld.topologyRevision, topoBefore, 'Recipe change does not bump topologyRevision');
+
+  // Switch active surface to lava_world so capys_world becomes inactive
+  assert.equal(universe.switchActiveSurface('lava_world'), true);
+
+  // Next serializeUniverse() must capture the updated recipe on now-inactive capys_world
+  const snap2 = universe.serializeUniverse();
+  const savedAsm = snap2.surfaces.capys_world.machines.find((m) => m.gx === 4 && m.gz === 4);
+  assert.equal(
+    savedAsm?.recipeId,
+    'copper_cable',
+    'Non-topology edit before switchActiveSurface must not be dropped by stale cachedSnapshot'
+  );
+
+  // Hydrate universe (which calls surfaces.clear()) and verify epochs keep increasing strictly
+  const epochs2 = (snap2 as unknown as { __capySurfaceEpochs?: Record<string, number> })
+    .__capySurfaceEpochs!;
+  const maxEpochBeforeHydrate = Math.max(epochs2.capys_world, epochs2.lava_world);
+
+  universe.hydrateUniverse(snap2, () => {
+    const fresh = new CapytorioFactoryEngine();
+    fresh.resetToBlankStarterField();
+    return fresh;
+  });
+  const snap3 = universe.serializeUniverse();
+  const epochs3 = (snap3 as unknown as { __capySurfaceEpochs?: Record<string, number> })
+    .__capySurfaceEpochs!;
+  assert.ok(
+    epochs3.capys_world > maxEpochBeforeHydrate && epochs3.lava_world > maxEpochBeforeHydrate,
+    `surfaceEpoch must remain strictly monotonic after hydrateUniverse (prev max=${maxEpochBeforeHydrate}, next=${JSON.stringify(epochs3)})`
+  );
+});
+
