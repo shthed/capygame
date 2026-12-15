@@ -395,13 +395,13 @@ export function serializeCapytorioSurfaceSnapshot(
       ...(m.quality && m.quality !== 'normal' ? { quality: m.quality } : {}),
       ...(typeof m.craftProgress === 'number' &&
       Number.isFinite(m.craftProgress) &&
-      m.craftProgress > 0
-        ? { craftProgress: Math.max(0, Math.min(10, m.craftProgress)) }
+      m.craftProgress > 0.0005
+        ? { craftProgress: +Math.max(0, Math.min(10, m.craftProgress)).toFixed(3) }
         : {}),
       ...(typeof m.productivityProgress === 'number' &&
       Number.isFinite(m.productivityProgress) &&
-      m.productivityProgress > 0
-        ? { productivityProgress: Math.max(0, Math.min(10, m.productivityProgress)) }
+      m.productivityProgress > 0.0005
+        ? { productivityProgress: +Math.max(0, Math.min(10, m.productivityProgress)).toFixed(3) }
         : {}),
       ...(m.scienceDrainRemainder && m.scienceDrainRemainder > 0.001
         ? { scienceDrainRemainder: +Math.max(0, Math.min(1, m.scienceDrainRemainder)).toFixed(3) }

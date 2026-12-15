@@ -42,6 +42,7 @@ export interface CapySaveSyncPanelProps {
   saveJsonDraft: string;
   savePortabilityFeedback: { tone: 'ok' | 'error'; message: string } | null;
   onExportSaveBundleFile: () => void;
+  onExportSaveBundleGzipFile?: () => void;
   onCopySaveBundleJson: () => void;
   onToggleSaveJsonPasteOpen: () => void;
   onChangeSaveJsonDraft: (val: string) => void;
@@ -130,6 +131,7 @@ export const CapySaveSyncPanel: React.FC<CapySaveSyncPanelProps> = ({
   saveJsonDraft,
   savePortabilityFeedback,
   onExportSaveBundleFile,
+  onExportSaveBundleGzipFile,
   onCopySaveBundleJson,
   onToggleSaveJsonPasteOpen,
   onChangeSaveJsonDraft,
@@ -196,9 +198,9 @@ export const CapySaveSyncPanel: React.FC<CapySaveSyncPanelProps> = ({
   const getCurrentLocalSummary = (): SaveSnapshotSummary =>
     ProgressionService.getLocalSnapshotSummary(stats, proceduralConfig);
 
-  const stageLocalImportPreview = (rawJson: string, sourceLabel: string) => {
+  const stageLocalImportPreview = async (input: string | Uint8Array, sourceLabel: string) => {
     setLocalError(null);
-    const parsed = ProgressionService.parseAndValidateSaveBundle(rawJson);
+    const parsed = await ProgressionService.parseAndValidateSaveBundleAsync(input);
     if (!parsed.ok) {
       setLocalError(parsed.error);
       return;
@@ -208,7 +210,7 @@ export const CapySaveSyncPanel: React.FC<CapySaveSyncPanelProps> = ({
     setPendingConfirm({
       kind: 'import_local',
       sourceLabel,
-      rawJson,
+      rawJson: parsed.normalizedJsonText ?? (typeof input === 'string' ? input : ''),
       localSummary,
       incomingSummary: parsed.summary,
       comparison,
@@ -219,10 +221,10 @@ export const CapySaveSyncPanel: React.FC<CapySaveSyncPanelProps> = ({
   const handleFileObject = async (file: File | null | undefined) => {
     if (!file) return;
     try {
-      const text = await file.text();
-      stageLocalImportPreview(text, file.name || 'Imported JSON file');
+      const buf = await file.arrayBuffer();
+      await stageLocalImportPreview(new Uint8Array(buf), file.name || 'Imported save file');
     } catch {
-      setLocalError('Could not read the selected JSON file.');
+      setLocalError('Could not read the selected save file.');
     }
   };
 
@@ -318,7 +320,7 @@ export const CapySaveSyncPanel: React.FC<CapySaveSyncPanelProps> = ({
       }
 
       setCloudMeta(remote.metadata);
-      const parsed = ProgressionService.parseAndValidateSaveBundle(remote.jsonText);
+      const parsed = await ProgressionService.parseAndValidateSaveBundleAsync(remote.jsonText);
       if (!parsed.ok) {
         setCloudStatus({
           tone: 'error',
@@ -332,7 +334,7 @@ export const CapySaveSyncPanel: React.FC<CapySaveSyncPanelProps> = ({
         kind: 'cloud_conflict',
         provider: account.provider,
         cloudMeta: remote.metadata,
-        cloudRawJson: remote.jsonText,
+        cloudRawJson: parsed.normalizedJsonText ?? remote.jsonText,
         localSummary,
         cloudSummary: parsed.summary,
         comparison,
@@ -354,7 +356,7 @@ export const CapySaveSyncPanel: React.FC<CapySaveSyncPanelProps> = ({
       let cloudSummary: SaveSnapshotSummary | null = null;
       if (remote) {
         setCloudMeta(remote.metadata);
-        const parsed = ProgressionService.parseAndValidateSaveBundle(remote.jsonText);
+        const parsed = await ProgressionService.parseAndValidateSaveBundleAsync(remote.jsonText);
         if (parsed.ok) cloudSummary = parsed.summary;
       }
       setPendingConfirm({
@@ -378,7 +380,7 @@ export const CapySaveSyncPanel: React.FC<CapySaveSyncPanelProps> = ({
     setCloudBusy('Uploading save to cloud...');
     setCloudStatus(null);
     try {
-      const json = await ProgressionService.exportSaveBundleJsonAsync(
+      const json = await ProgressionService.exportCloudSaveBundleJsonAsync(
         stats,
         gameSettings,
         undefined,
@@ -462,6 +464,18 @@ export const CapySaveSyncPanel: React.FC<CapySaveSyncPanelProps> = ({
               <Download className="w-3 h-3" />
               <span>Export JSON</span>
             </button>
+            {onExportSaveBundleGzipFile && (
+              <button
+                type="button"
+                data-testid="settings-export-save-gz-btn"
+                onClick={onExportSaveBundleGzipFile}
+                title="Download compact gzipped .json.gz backup (~90% smaller for large factories)"
+                className="flex items-center gap-1 px-2.5 py-1 rounded text-[11px] font-mono bg-teal-500/15 hover:bg-teal-500/25 text-teal-200 border border-teal-400/35 cursor-pointer"
+              >
+                <Download className="w-3 h-3" />
+                <span>Export .gz</span>
+              </button>
+            )}
             <button
               type="button"
               data-testid="settings-copy-save-btn"
@@ -494,7 +508,7 @@ export const CapySaveSyncPanel: React.FC<CapySaveSyncPanelProps> = ({
         <input
           ref={saveImportFileInputRef}
           type="file"
-          accept=".json,application/json"
+          accept=".json,.gz,application/json,application/gzip"
           data-testid="settings-import-save-input"
           onChange={handleFileInputChange}
           className="hidden"
@@ -502,7 +516,7 @@ export const CapySaveSyncPanel: React.FC<CapySaveSyncPanelProps> = ({
 
         {isDraggingFile && (
           <div className="text-[11px] font-mono text-sky-300 text-center py-2 rounded border border-dashed border-sky-400/60 bg-sky-500/10">
-            Drop your CapyGame .json save file to preview and restore
+            Drop your CapyGame .json or .json.gz save file to preview and restore
           </div>
         )}
 
@@ -512,7 +526,7 @@ export const CapySaveSyncPanel: React.FC<CapySaveSyncPanelProps> = ({
               data-testid="settings-import-json-textarea"
               value={saveJsonDraft}
               onChange={(e) => onChangeSaveJsonDraft(e.target.value)}
-              placeholder="Paste capygame-save-bundle-v2 (or v1) JSON here..."
+              placeholder="Paste capygame-save-bundle-v3-gz or v2 JSON here..."
               rows={5}
               className="w-full rounded-lg bg-zinc-900 border border-white/15 p-2 text-[11px] font-mono text-zinc-100 focus:outline-none focus:border-sky-400/60"
             />
@@ -521,7 +535,7 @@ export const CapySaveSyncPanel: React.FC<CapySaveSyncPanelProps> = ({
                 type="button"
                 data-testid="settings-apply-import-json-btn"
                 disabled={!saveJsonDraft.trim()}
-                onClick={() => stageLocalImportPreview(saveJsonDraft, 'Pasted JSON backup')}
+                onClick={() => void stageLocalImportPreview(saveJsonDraft, 'Pasted JSON backup')}
                 className="px-3 py-1 rounded text-[11px] font-mono bg-sky-500/20 hover:bg-sky-500/30 disabled:opacity-40 text-sky-200 border border-sky-400/40 cursor-pointer"
               >
                 Preview &amp; Import

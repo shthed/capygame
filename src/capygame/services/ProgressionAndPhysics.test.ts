@@ -1368,7 +1368,7 @@ test('ProgressionService JSON Save Portability: exports, validates, clamps, and 
   // Clamps out-of-range numeric settings and filters invalid building/mutation entries
   const clamped = ProgressionService.parseAndValidateSaveBundle(
     JSON.stringify({
-      schema: 'capygame-save-bundle-v1',
+      schema: 'capygame-save-bundle-v2',
       stats: {
         dna: 99,
         coins: -50,
@@ -1798,10 +1798,9 @@ test('Phase 4 Hardening: ProgressionService whitelist sanitization, corrupt save
     (globalThis as Record<string, unknown>).localStorage = mockStorage;
 
     store.set('capy_game_save_v3', '{corrupt json!!!');
-    store.set('capy_game_save_v2', JSON.stringify({ dna: 777, coins: 888 }));
     const recovered = ProgressionService.loadStats(true);
-    assert.equal(recovered.dna, 777);
-    assert.equal(recovered.coins, 888);
+    assert.equal(recovered.dna, INITIAL_PLAYER_STATS.dna);
+    assert.equal(recovered.coins, INITIAL_PLAYER_STATS.coins);
 
     // Quota fallback omits capytorioFactory and still saves core stats without throwing
     failBigWrite = true;

@@ -7501,6 +7501,43 @@ export const CapyGameView: React.FC = () => {
     showToast('Exported Full Save Backup JSON');
   };
 
+  const handleExportSaveBundleGzipFile = async () => {
+    const result = await ProgressionService.exportSaveBundleGzipBytesAsync(
+      stats,
+      gameSettings,
+      undefined,
+      proceduralConfig
+    );
+    const ext = result.gzipped ? 'json.gz' : 'json';
+    const mime = result.gzipped ? 'application/gzip' : 'application/json';
+    try {
+      const blob = new Blob([result.bytes as unknown as BlobPart], { type: mime });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `capygame-save-${new Date().toISOString().slice(0, 10)}.${ext}`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    } catch {
+      // Ignore restricted download contexts
+    }
+    const savedPct =
+      result.rawBytes > 0
+        ? Math.max(0, Math.round((1 - result.bytes.byteLength / result.rawBytes) * 100))
+        : 0;
+    const kbOut = (result.bytes.byteLength / 1024).toFixed(1);
+    const kbRaw = (result.rawBytes / 1024).toFixed(1);
+    setSavePortabilityFeedback({
+      tone: 'ok',
+      message: result.gzipped
+        ? `Exported compressed .json.gz backup (${kbOut} KB vs ${kbRaw} KB raw · ${savedPct}% smaller).`
+        : `Exported save backup (${kbOut} KB).`,
+    });
+    showToast(result.gzipped ? 'Exported Compact .json.gz Backup' : 'Exported Save Backup');
+  };
+
   const handleCopySaveBundleJson = async () => {
     const json = await ProgressionService.exportSaveBundleJsonAsync(
       stats,
@@ -9974,6 +10011,7 @@ export const CapyGameView: React.FC = () => {
             onOpenJsonEditor={handleOpenJsonEditor}
             onResetProgress={handleResetProgress}
             onExportSaveBundleFile={handleExportSaveBundleFile}
+            onExportSaveBundleGzipFile={() => void handleExportSaveBundleGzipFile()}
             onCopySaveBundleJson={() => void handleCopySaveBundleJson()}
             onToggleSaveJsonPasteOpen={() => setIsSaveJsonPasteOpen((prev) => !prev)}
             onChangeSaveJsonDraft={setSaveJsonDraft}

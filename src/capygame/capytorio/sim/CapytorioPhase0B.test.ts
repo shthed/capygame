@@ -28,9 +28,8 @@ import {
 } from './CapytorioUniverseManager';
 import {
   FACTORY_IDB_DB_NAME,
+  createInMemoryFactoryIdbAdapter,
   setFactoryIdbAdapterForTest,
-  type FactoryIdbAdapter,
-  type FactoryIdbRevisionRecord,
 } from '../../services/FactoryIndexedDbStore';
 import { ProgressionService } from '../../services/ProgressionService';
 import { INITIAL_PLAYER_STATS, type PlayerStats } from '../../types';
@@ -61,30 +60,9 @@ function createMemoryStorage(): Storage {
   };
 }
 
-function createMemoryIdbAdapter(): {
-  adapter: FactoryIdbAdapter;
-  records: Map<number, FactoryIdbRevisionRecord>;
-} {
-  const records = new Map<number, FactoryIdbRevisionRecord>();
-  const adapter: FactoryIdbAdapter = {
-    async writeRevision(record) {
-      records.set(record.rev, { ...record });
-      return true;
-    },
-    async readRevision(rev) {
-      const hit = records.get(rev);
-      return hit ? { ...hit } : null;
-    },
-    async pruneExcept(keepRev) {
-      for (const k of Array.from(records.keys())) {
-        if (k !== keepRev) records.delete(k);
-      }
-    },
-    async clearAll() {
-      records.clear();
-    },
-  };
-  return { adapter, records };
+function createMemoryIdbAdapter() {
+  const { adapter, manifests } = createInMemoryFactoryIdbAdapter();
+  return { adapter, records: manifests };
 }
 
 test('Phase 0B: boiler archetype split, frozen zero-alloc footprints, and legacy boiler serialization migration', () => {
