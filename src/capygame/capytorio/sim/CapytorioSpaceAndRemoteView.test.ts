@@ -1369,6 +1369,45 @@ test('Regression: CapytorioSpacePlatformRenderer 1200 m world-origin, foundation
   assert.equal(hullInternals.edgeTrussMesh.count, hullInternals.edgeBulkheadMesh.count);
   assert.ok(hullInternals.edgeCornerMesh.count >= 4, 'Outer corners must have reinforced armored gussets');
 
+  // Verify every underside perimeter truss braces symmetrically inward toward its owning tile (N/S/W/E)
+  const topPt = new THREE.Vector3();
+  const botPt = new THREE.Vector3();
+  const midPt = new THREE.Vector3();
+  const tilePos = new THREE.Vector3();
+  const tileCentersX = new Float32Array(foundationMesh.count);
+  const tileCentersZ = new Float32Array(foundationMesh.count);
+  for (let t = 0; t < foundationMesh.count; t++) {
+    foundationMesh.getMatrixAt(t, mat);
+    tilePos.setFromMatrixPosition(mat);
+    tileCentersX[t] = tilePos.x;
+    tileCentersZ[t] = tilePos.z;
+  }
+  for (let i = 0; i < hullInternals.edgeTrussMesh.count; i++) {
+    hullInternals.edgeTrussMesh.getMatrixAt(i, mat);
+    midPt.setFromMatrixPosition(mat);
+    topPt.set(0, 0.36, 0).applyMatrix4(mat);
+    botPt.set(0, -0.36, 0).applyMatrix4(mat);
+    let bestIdx = 0;
+    let bestD2 = Infinity;
+    for (let t = 0; t < tileCentersX.length; t++) {
+      const dx = midPt.x - tileCentersX[t];
+      const dz = midPt.z - tileCentersZ[t];
+      const d2 = dx * dx + dz * dz;
+      if (d2 < bestD2) {
+        bestD2 = d2;
+        bestIdx = t;
+      }
+    }
+    const tx = tileCentersX[bestIdx];
+    const tz = tileCentersZ[bestIdx];
+    const topDistSq = (topPt.x - tx) ** 2 + (topPt.z - tz) ** 2;
+    const botDistSq = (botPt.x - tx) ** 2 + (botPt.z - tz) ** 2;
+    assert.ok(
+      topDistSq > botDistSq + 0.25,
+      `Underside truss #${i} must brace inward toward its tile (topDistSq=${topDistSq.toFixed(3)}, botDistSq=${botDistSq.toFixed(3)})`
+    );
+  }
+
   renderer.dispose();
 });
 

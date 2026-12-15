@@ -452,7 +452,7 @@ export class CapytorioSpacePlatformRenderer implements CapytorioSpacePlatformRen
 
         // Angled structural space-frame girder strut descending inward under the outer bulkhead into the keel
         _dummy.position.set(ex + tiltZ * 0.24, -0.56, ez + tiltX * 0.24);
-        _dummy.rotation.set(tiltX * 0.42, 0, tiltZ * 0.42);
+        _dummy.rotation.set(-tiltX * 0.42, 0, tiltZ * 0.42);
         _dummy.scale.set(1, 1, 1);
         _dummy.updateMatrix();
         this.edgeTrussMesh.setMatrixAt(edgeCount, _dummy.matrix);
