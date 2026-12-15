@@ -2273,23 +2273,53 @@ test('Lifecycle durability: visibilitychange (hidden) triggers async IDB flush w
       },
     } as unknown as NonNullable<typeof INITIAL_PLAYER_STATS.capytorioFactory>;
 
+    let coinsValue = 4321;
     const unreg = ProgressionService.registerBeforeUnloadFlush(() => {
-      ProgressionService.scheduleSaveStats({
+      // Matches production CapyGameView -> PlayStyleManager.flushCapytorioAutosave() -> ProgressionService.saveStats()
+      ProgressionService.saveStats({
         ...structuredClone(INITIAL_PLAYER_STATS),
-        coins: 4321,
+        coins: coinsValue,
         capytorioFactory: factory,
       });
     });
 
     try {
-      // Tab hide (isHardTeardown = false) must trigger async IDB v2 commit
+      // 1. Tab hide (isHardTeardown = false) must defer re-entrant saveStats() and trigger async IDB v2 commit
       ProgressionService.flushOnPageLifecycle(false);
       await ProgressionService.flushPendingOverflowCommitForTest();
 
-      const stored = JSON.parse(env.store.get('capy_game_save_v3')!);
-      assert.equal(stored.coins, 4321);
-      assert.ok(stored.capytorioFactoryOverflow?.rev >= 1, 'visibilitychange flush must commit IDB v2 pointer');
+      const storedAfterHide = JSON.parse(env.store.get('capy_game_save_v3')!);
+      const metaAfterHide = JSON.parse(env.store.get('capy_game_save_meta_v1')!);
+      assert.equal(storedAfterHide.coins, 4321);
+      assert.ok(
+        storedAfterHide.capytorioFactoryOverflow?.rev >= 1,
+        'visibilitychange flush must commit IDB v2 pointer'
+      );
       assert.equal(idb.manifests.size, 1, 'visibilitychange flush must write IDB v2 manifest');
+
+      // 2. Hard teardown (pagehide / beforeunload, isHardTeardown = true) with re-entrant saveStats()
+      //    must synchronously write compact localStorage + save meta rev without starting a doomed async IDB write
+      coinsValue = 9876;
+      const manifestsBeforeTeardown = idb.manifests.size;
+      ProgressionService.flushOnPageLifecycle(true);
+
+      const storedAfterTeardown = JSON.parse(env.store.get('capy_game_save_v3')!);
+      const metaAfterTeardown = JSON.parse(env.store.get('capy_game_save_meta_v1')!);
+      assert.equal(storedAfterTeardown.coins, 9876, 'hard teardown must flush latest coins synchronously');
+      assert.equal(
+        storedAfterTeardown.capytorioFactoryOverflow?.rev,
+        storedAfterHide.capytorioFactoryOverflow.rev,
+        'hard teardown must preserve existing IDB overflow pointer'
+      );
+      assert.ok(
+        metaAfterTeardown.rev > metaAfterHide.rev,
+        'hard teardown must synchronously bump save meta rev instead of deferring'
+      );
+      assert.equal(
+        idb.manifests.size,
+        manifestsBeforeTeardown,
+        'hard teardown must not kick off a new async IDB manifest write'
+      );
     } finally {
       unreg();
     }

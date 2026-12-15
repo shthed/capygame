@@ -211,7 +211,7 @@ function isPlainEmptyObject(v: unknown): boolean {
 
 /**
  * Strips redundant verbose default fields from a single `CapytorioSurfaceSnapshot`
- * without altering gameplay values or breaking Envelope v1 hydration.
+ * without altering gameplay values or breaking Envelope v2 hydration.
  */
 function compactCapytorioSurfaceSnapshot(
   surface: Record<string, unknown>
@@ -348,7 +348,7 @@ function compactCapytorioSurfaceSnapshot(
 }
 
 /**
- * Compacts verbose default fields inside a parsed `CapytorioSaveEnvelope v1`
+ * Compacts verbose default fields inside a parsed `CapytorioSaveEnvelope v2`
  * (each surface snapshot under `surfaces` plus optional player defaults) cleanly.
  */
 function compactCapytorioSaveEnvelope(
@@ -1160,7 +1160,7 @@ export async function analyzeBrowserSaveStorageAsync(): Promise<StorageAnalysisR
  * - Deletes obsolete v1/v2 save keys only when v3 exists and parses cleanly
  * - Minifies pretty-printed procedural world config JSON
  * - Prunes stale IndexedDB factory revisions
- * - Compacts verbose legacy defaults inside an inline Capytorio v7 save
+ * - Compacts verbose default fields inside a Capytorio Envelope v2 save and offloads oversized inline factories to IDB v2
  */
 export async function compactBrowserSaveStorageAsync(): Promise<StorageCompactionResult> {
   const local = typeof localStorage !== 'undefined' ? localStorage : null;

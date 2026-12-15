@@ -4785,8 +4785,7 @@ export const CapyGameView: React.FC = () => {
         if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
           syncUrlHash(true);
           flushWindowUiStateRef.current();
-          managerRef.current?.flushCapytorioAutosave();
-          ProgressionService.flushPendingSave();
+          ProgressionService.flushOnPageLifecycle(false);
           isWindowFocusedRef.current = false;
           altTapCandidateRef.current = false;
           clearHeldInputs();
@@ -4968,8 +4967,7 @@ export const CapyGameView: React.FC = () => {
       const handlePageLeaveFlushHash = () => {
         syncUrlHash(true);
         flushWindowUiStateRef.current();
-        managerRef.current?.flushCapytorioAutosave();
-        ProgressionService.flushPendingSave();
+        ProgressionService.flushOnPageLifecycle(true);
       };
       const unregisterBeforeUnloadFlush = ProgressionService.registerBeforeUnloadFlush(() => {
         syncUrlHash(true);

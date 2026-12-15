@@ -291,10 +291,9 @@ async function clearAllRevisionsInWorker(): Promise<boolean> {
 
 const workerScope = self as DedicatedWorkerGlobalScope;
 
-workerScope.onmessage = async (event: MessageEvent<WorkerInboundMessage>) => {
-  const msg = event.data;
-  if (!msg) return;
+let workerMessageQueue: Promise<void> = Promise.resolve();
 
+async function handleWorkerMessage(msg: WorkerInboundMessage): Promise<void> {
   if (msg.type === 'stage_factory_save') {
     if (msg.deltaPayload) {
       try {
@@ -475,4 +474,12 @@ workerScope.onmessage = async (event: MessageEvent<WorkerInboundMessage>) => {
       ok,
     } satisfies WorkerOutboundMessage);
   }
+}
+
+workerScope.onmessage = (event: MessageEvent<WorkerInboundMessage>) => {
+  const msg = event.data;
+  if (!msg) return;
+  const next = workerMessageQueue.then(() => handleWorkerMessage(msg));
+  workerMessageQueue = next.catch(() => {});
+  return next;
 };

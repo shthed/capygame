@@ -69,10 +69,11 @@ export function extractEnvelopeParts(snapshot: unknown): ExtractedEnvelopeParts 
 export async function buildCompressedBlobRecord(
   kind: FactoryIdbBlobKind,
   jsonText: string,
-  updatedAtMs: number
+  updatedAtMs: number,
+  precomputed?: { hash: string; rawBytes: number }
 ): Promise<FactoryIdbCompressedBlobRecord> {
-  const rawBytes = measureUtf8ByteLength(jsonText);
-  const hash = await hashUtf8Content(jsonText);
+  const rawBytes = precomputed?.rawBytes ?? measureUtf8ByteLength(jsonText);
+  const hash = precomputed?.hash ?? (await hashUtf8Content(jsonText));
   const compressed = await compressUtf8Gzip(jsonText);
   if (compressed && compressed.bytes.byteLength < rawBytes) {
     return {
@@ -179,7 +180,7 @@ export async function buildManifestStagePlan(options: {
       // metadata only if needed. In practice worker/store pass existingBlobMeta.
     }
 
-    const blob = await buildCompressedBlobRecord(kind, jsonText, updatedAtMs);
+    const blob = await buildCompressedBlobRecord(kind, jsonText, updatedAtMs, { hash, rawBytes });
     newBlobsByHash.set(blob.hash, blob);
     referencedUniqueBlobs.set(blob.hash, { bytes: blob.bytes, rawBytes: blob.rawBytes });
     return { hash: blob.hash, bytes: blob.bytes, rawBytes: blob.rawBytes };

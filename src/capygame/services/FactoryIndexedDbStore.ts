@@ -193,6 +193,10 @@ function scheduleSaveWorkerIdleShutdown(): void {
   (factorySaveIdleTimer as unknown as { unref?: () => void }).unref?.();
 }
 
+export function clearWorkerSyncedSurfaceEpochs(): void {
+  workerSyncedSurfaceEpochs.clear();
+}
+
 export function disposeFactorySaveWorker(): void {
   clearSaveWorkerIdleTimer();
   workerSyncedSurfaceEpochs.clear();
@@ -480,6 +484,7 @@ export async function stageFactorySaveSyncOrIdbFallback(
       };
     }
 
+    workerSyncedSurfaceEpochs.clear();
     const ok = await writeFactoryManifestAndBlobsToIdb(plan.manifest, plan.newBlobs);
     return {
       ok,

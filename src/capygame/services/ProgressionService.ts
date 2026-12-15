@@ -56,6 +56,7 @@ import {
   FACTORY_IDB_DB_NAME,
   canUseFactorySaveWorker,
   clearAllFactoryRevisionsInIdb,
+  clearWorkerSyncedSurfaceEpochs,
   measureUtf8ByteLength,
   disposeFactorySaveWorker,
   pruneFactoryRevisionsInIdb,
@@ -69,6 +70,7 @@ import {
   compressUtf8Gzip,
   decodeUtf8Bytes,
   decompressUtf8Gzip,
+  encodeUtf8Bytes,
   isGzipBytes,
 } from './SaveCompressionCodec';
 import { clearPersistedLocationRoute } from '../engine/UrlHashRoute';
@@ -192,6 +194,7 @@ export class ProgressionService {
   private static cachedSettings: CapyGameSettings | null = null;
   private static saveTimerId: ReturnType<typeof setTimeout> | null = null;
   private static pendingFlush = false;
+  private static inLifecycleFlush = false;
   private static lifecycleHooked = false;
   private static localWriteEpoch = 0;
 
@@ -297,6 +300,7 @@ export class ProgressionService {
     }
     try {
       const nowMs = Date.now();
+      clearWorkerSyncedSurfaceEpochs();
       localStorage.setItem(SAVE_KEY, rawJson);
       this.localWriteEpoch++;
       this.recordLocalSaveTimestampMs(nowMs);
@@ -556,6 +560,7 @@ export class ProgressionService {
     this.hasUnsavedLocalChanges = false;
     this.pendingExternalMeta = null;
     this.conflictState = null;
+    clearWorkerSyncedSurfaceEpochs();
     this.syncRevisionFromStorage();
 
     const stats = this.loadStats(true);
@@ -651,6 +656,7 @@ export class ProgressionService {
     this.cachedStats = null;
     this.cachedSettings = null;
     this.pendingFlush = false;
+    this.inLifecycleFlush = false;
     this.localWriteEpoch = 0;
     this.tabId = options?.tabId ?? this.generateTabId();
     this.lastKnownRev = 0;
@@ -685,12 +691,17 @@ export class ProgressionService {
     if (this.beforeUnloadFlushers.size > 0 && !this.autosavePaused) {
       const storedMeta = this.readStoredSaveMeta();
       if (!this.isStoredMetaConflicting(storedMeta)) {
-        for (const flusher of this.beforeUnloadFlushers) {
-          try {
-            flusher();
-          } catch (e) {
-            console.warn('Failed to run pre-unload state flusher', e);
+        this.inLifecycleFlush = true;
+        try {
+          for (const flusher of this.beforeUnloadFlushers) {
+            try {
+              flusher();
+            } catch (e) {
+              console.warn('Failed to run pre-unload state flusher', e);
+            }
           }
+        } finally {
+          this.inLifecycleFlush = false;
         }
       }
     }
@@ -1366,7 +1377,7 @@ export class ProgressionService {
         gzipped: true,
       };
     }
-    const rawUtf8 = new TextEncoder().encode(json);
+    const rawUtf8 = encodeUtf8Bytes(json);
     return {
       bytes: rawUtf8,
       rawBytes: rawUtf8.byteLength,
@@ -1633,6 +1644,7 @@ export class ProgressionService {
     this.pendingExternalMeta = null;
     this.conflictState = null;
     this.queuedOffThreadFactorySave = null;
+    clearWorkerSyncedSurfaceEpochs();
     this.localWriteEpoch++;
 
     const importedClean: PlayerStats = {
@@ -1739,6 +1751,7 @@ export class ProgressionService {
     const tabId = this.getTabId();
 
     const commitPromise = (async (): Promise<boolean> => {
+      clearWorkerSyncedSurfaceEpochs();
       // Phase 1: Durably stage the oversized factory into IndexedDB v2 (gzipped per-surface blobs)
       const staged = await stageFactorySaveSyncOrIdbFallback({
         rev: targetRev,
@@ -2289,6 +2302,13 @@ export class ProgressionService {
     this.cachedStats = this.mergePreservedFactoryFields(stats);
     this.hasUnsavedLocalChanges = true;
     this.pendingFlush = true;
+    if (this.inLifecycleFlush) {
+      if (this.saveTimerId !== null) {
+        clearTimeout(this.saveTimerId);
+        this.saveTimerId = null;
+      }
+      return true;
+    }
     return this.flushPendingSave();
   }
 

@@ -332,6 +332,29 @@ describe('WorkerProtocols — Off-thread Web Worker message handlers', () => {
       assert.equal(mockIdb.manifests.size, 0);
       assert.equal(mockIdb.blobs.size, 0);
       assert.equal(scope.posted[5].data.ok, true);
+
+      // 6. FIFO queue serialization: unawaited clear_all immediately followed by stage_factory_save
+      //    must finish clearing BEFORE staging rev 14 so rev 14 is never wiped by interleaving
+      const pClear = scope.onmessage!({ data: { type: 'clear_all', requestId: 7 } });
+      const pStage = scope.onmessage!({
+        data: {
+          type: 'stage_factory_save',
+          requestId: 8,
+          rev: 14,
+          tabId: 'tab-a',
+          updatedAtMs: 5000,
+          machineCount: 80,
+          overflowThresholdBytes: 10,
+          factorySnapshot: bigEnv11,
+          forceIdb: true,
+        },
+      });
+      await Promise.all([pClear, pStage]);
+      assert.equal(scope.posted[6].data.requestId, 7, 'clear_all must resolve strictly before stage_factory_save');
+      assert.equal(scope.posted[7].data.requestId, 8, 'stage_factory_save must resolve strictly after clear_all');
+      assert.equal(scope.posted[7].data.ok, true);
+      assert.equal(mockIdb.manifests.has(14), true, 'FIFO queue must preserve rev 14 written after clear_all');
+      assert.ok(mockIdb.blobs.size > 0, 'FIFO queue must preserve blobs for rev 14');
     } finally {
       if (origSelf === undefined) delete (globalThis as any).self;
       else (globalThis as any).self = origSelf;

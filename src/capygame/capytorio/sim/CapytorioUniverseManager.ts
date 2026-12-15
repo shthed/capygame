@@ -50,6 +50,12 @@ const VALID_PLANET_IDS: ReadonlySet<string> = new Set<CapytorioPlanetId>([
   'penguin_world',
 ]);
 
+/**
+ * Strictly monotonic cross-instance epoch counter so surface epochs never reset
+ * or collide across `hydrateUniverse()`, WorldGen resets, or manager recreation.
+ */
+let globalSurfaceEpoch = 0;
+
 interface SurfaceEntry {
   surfaceId: CapytorioSurfaceId;
   properties: CapytorioSurfaceProperties;
@@ -178,7 +184,7 @@ export class CapytorioUniverseManager implements CapytorioUniverseHostLike {
       backgroundAccumSec: 0,
       lastSteppedSimSec: this.universeSimSec,
       offloadGeneration: 0,
-      surfaceEpoch: (prevEntry?.surfaceEpoch ?? 0) + 1,
+      surfaceEpoch: ++globalSurfaceEpoch,
     };
     this.surfaces.set(surfaceId, nextEntry);
     if (prevEntry) {
@@ -561,7 +567,13 @@ export class CapytorioUniverseManager implements CapytorioUniverseHostLike {
       nextEntry.engine.copySharedPlayerStateFrom(prevEntry.engine);
     }
     if (prevEntry) {
+      prevEntry.cachedSnapshot = undefined;
+      prevEntry.cachedSnapshotWorkerSec = undefined;
       this.tryOffloadSurfaceToWorker(prevEntry, prevEntry.lastSteppedSimSec);
+    }
+    if (nextEntry) {
+      nextEntry.cachedSnapshot = undefined;
+      nextEntry.cachedSnapshotWorkerSec = undefined;
     }
     if (nextEntry && this.bgWorkerBridge.isSurfaceOffloaded(surfaceId)) {
       const expectedGen = ++nextEntry.offloadGeneration;
@@ -596,6 +608,14 @@ export class CapytorioUniverseManager implements CapytorioUniverseHostLike {
 
     if (prevEntry && nextEntry) {
       nextEntry.engine.copySharedPlayerStateFrom(prevEntry.engine);
+    }
+    if (prevEntry) {
+      prevEntry.cachedSnapshot = undefined;
+      prevEntry.cachedSnapshotWorkerSec = undefined;
+    }
+    if (nextEntry) {
+      nextEntry.cachedSnapshot = undefined;
+      nextEntry.cachedSnapshotWorkerSec = undefined;
     }
     if (nextEntry && this.bgWorkerBridge.isSurfaceOffloaded(surfaceId)) {
       const expectedGen = ++nextEntry.offloadGeneration;
@@ -859,13 +879,18 @@ export class CapytorioUniverseManager implements CapytorioUniverseHostLike {
             return entry.cachedSnapshot;
           }
           const snap: CapytorioSurfaceSnapshot = { ...cp.state, surfaceId };
-          entry.surfaceEpoch++;
-          entry.cachedSnapshot = snap;
-          entry.cachedSnapshotWorkerSec = cp.lastSteppedSimSec;
-          entry.cachedSnapshotSteppedSec = entry.lastSteppedSimSec;
-          entry.cachedSnapshotTopologyRev = entry.engine.topologyRevision;
-          entry.cachedSnapshotMachineCount = entry.engine.machines.size;
-          entry.cachedSnapshotSpilledCount = entry.engine.spilledItems.length;
+          entry.surfaceEpoch = ++globalSurfaceEpoch;
+          if (isInactive) {
+            entry.cachedSnapshot = snap;
+            entry.cachedSnapshotWorkerSec = cp.lastSteppedSimSec;
+            entry.cachedSnapshotSteppedSec = entry.lastSteppedSimSec;
+            entry.cachedSnapshotTopologyRev = entry.engine.topologyRevision;
+            entry.cachedSnapshotMachineCount = entry.engine.machines.size;
+            entry.cachedSnapshotSpilledCount = entry.engine.spilledItems.length;
+          } else {
+            entry.cachedSnapshot = undefined;
+            entry.cachedSnapshotWorkerSec = undefined;
+          }
           return snap;
         }
       }
@@ -881,13 +906,18 @@ export class CapytorioUniverseManager implements CapytorioUniverseHostLike {
         return entry.cachedSnapshot;
       }
       const snap = entry.engine.serializeSurface(surfaceId);
-      entry.surfaceEpoch++;
-      entry.cachedSnapshot = snap;
-      entry.cachedSnapshotWorkerSec = undefined;
-      entry.cachedSnapshotSteppedSec = entry.lastSteppedSimSec;
-      entry.cachedSnapshotTopologyRev = entry.engine.topologyRevision;
-      entry.cachedSnapshotMachineCount = entry.engine.machines.size;
-      entry.cachedSnapshotSpilledCount = entry.engine.spilledItems.length;
+      entry.surfaceEpoch = ++globalSurfaceEpoch;
+      if (isInactive) {
+        entry.cachedSnapshot = snap;
+        entry.cachedSnapshotWorkerSec = undefined;
+        entry.cachedSnapshotSteppedSec = entry.lastSteppedSimSec;
+        entry.cachedSnapshotTopologyRev = entry.engine.topologyRevision;
+        entry.cachedSnapshotMachineCount = entry.engine.machines.size;
+        entry.cachedSnapshotSpilledCount = entry.engine.spilledItems.length;
+      } else {
+        entry.cachedSnapshot = undefined;
+        entry.cachedSnapshotWorkerSec = undefined;
+      }
       return snap;
     };
 
