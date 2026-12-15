@@ -100,6 +100,7 @@ import {
   resolveUniverseBandForLogMeters,
 } from '../engine/UrlHashRoute';
 import {
+  applyStartupHashRouteToWindowState,
   persistGameWindowState,
   readPersistedGameWindowState,
   shouldSkipPersistedWindowRestore,
@@ -473,7 +474,11 @@ export const CapyGameView: React.FC = () => {
     ProgressionService.getConflictState()
   );
   const [gameSettings, setGameSettings] = useState<CapyGameSettings>(() => {
-    const loaded = ProgressionService.loadSettings();
+    let loaded = ProgressionService.loadSettings();
+    const explicitHashRoute = readCurrentWindowHashRoute();
+    if (explicitHashRoute?.kind === 'factory' && explicitHashRoute.visualTheme) {
+      loaded = { ...loaded, capytorioVisualTheme: explicitHashRoute.visualTheme };
+    }
     try {
       if (
         typeof window !== 'undefined' &&
@@ -524,9 +529,13 @@ export const CapyGameView: React.FC = () => {
   const initialWindowStateRef = useRef<PersistedGameWindowState | null | undefined>(undefined);
   if (initialWindowStateRef.current === undefined) {
     const search = typeof window !== 'undefined' ? window.location.search : '';
-    initialWindowStateRef.current = shouldSkipPersistedWindowRestore(search)
+    const restored = shouldSkipPersistedWindowRestore(search)
       ? null
       : readPersistedGameWindowState();
+    initialWindowStateRef.current = applyStartupHashRouteToWindowState(
+      restored,
+      readCurrentWindowHashRoute()
+    );
   }
   const initialWindowState = initialWindowStateRef.current;
 
@@ -3343,7 +3352,18 @@ export const CapyGameView: React.FC = () => {
 
     const initialStats = ProgressionService.loadStats(true);
     setStats(initialStats);
-    const initialSettings = ProgressionService.loadSettings();
+    const loadedInitialSettings = ProgressionService.loadSettings();
+    const startupExplicitHashRoute = readCurrentWindowHashRoute();
+    const initialSettings: CapyGameSettings =
+      startupExplicitHashRoute?.kind === 'factory' && startupExplicitHashRoute.visualTheme
+        ? {
+            ...loadedInitialSettings,
+            capytorioVisualTheme: startupExplicitHashRoute.visualTheme,
+          }
+        : loadedInitialSettings;
+    if (initialSettings.capytorioVisualTheme !== loadedInitialSettings.capytorioVisualTheme) {
+      ProgressionService.saveSettings(initialSettings);
+    }
 
     let cancelled = false;
     let cleanupFn: (() => void) | null = null;
@@ -4948,6 +4968,23 @@ export const CapyGameView: React.FC = () => {
         if (parsed.kind === 'factory') {
           setAllFeaturesUnlocked(true);
           setActiveMode('capytorio');
+          if (
+            parsed.visualTheme &&
+            gameSettingsRef.current.capytorioVisualTheme !== parsed.visualTheme
+          ) {
+            updateGameSettings({ capytorioVisualTheme: parsed.visualTheme });
+          }
+          if (parsed.openBlueprintLibrary) {
+            setIsBountiesOpen(false);
+            setIsJsonEditorOpen(false);
+            setIsDebugReportOpen(false);
+            setIsFirstRunSetupOpen(false);
+            setCapytorioMapSearchOpen(false);
+            setCapytorioGraphsOpen(false);
+            mgr.exitCapytorioRemoteView();
+            setIsCapytorioRemoteViewOpen(false);
+            setCapytorioDrawerTab('blueprints');
+          }
         } else if (parsed.kind === 'forest') {
           setAllFeaturesUnlocked(true);
           setActiveMode(parsed.subMode);
@@ -6368,6 +6405,9 @@ export const CapyGameView: React.FC = () => {
       if (managerRef.current) {
         managerRef.current.updateSettings(next);
         setGpuTelemetry(managerRef.current.getGpuEngineTelemetry());
+        if (patch.capytorioVisualTheme !== undefined) {
+          syncUrlHash(true);
+        }
       }
       return next;
     });

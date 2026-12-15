@@ -5174,7 +5174,7 @@ export class PlayStyleManager {
   }
 
   /**
-   * Navigates immediately to a parsed URL hash route (`#factory,gx,gz,zoom`, `#zoom,level`, `#forest,...`).
+   * Navigates immediately to a parsed URL hash route (`#factory,gx,gz,zoom`, `#blueprint`, `#capytorio,...`, `#zoom,level`, `#forest,...`).
    */
   public applyUrlHashRoute(route: UrlHashRoute): void {
     if (this.disposed) return;
@@ -5185,9 +5185,22 @@ export class PlayStyleManager {
       return;
     }
     if (route.kind === 'factory') {
+      if (route.visualTheme && this.settings.capytorioVisualTheme !== route.visualTheme) {
+        this.settings = {
+          ...this.settings,
+          capytorioVisualTheme: route.visualTheme,
+        };
+        this.applyCapytorioBioSettingsToLoadedSurfaces();
+        this.capytorioRenderer?.setVisualTheme(route.visualTheme);
+        if (this.capytorioEngine) {
+          this.emitCapytorioSnapshot();
+        }
+      }
       if (!this.seamlessZoomActive && this.currentMode === 'capytorio' && this.cosmicStage === 'playing') {
         this.applyRestoredCapytorioZoom(route.zoom);
-        this.setCapytorioLocation(route.gx, route.gz);
+        if (route.hasCoords) {
+          this.setCapytorioLocation(route.gx, route.gz);
+        }
       } else {
         this.enterCapytorio(true, {
           gx: route.gx,
@@ -5248,6 +5261,7 @@ export class PlayStyleManager {
     }
 
     if (this.currentMode === 'capytorio') {
+      const visualTheme = this.settings.capytorioVisualTheme === 'classic' ? 'classic' : 'bio';
       const liveZoom =
         Number.isFinite(this.capytorioObliqueZoomDist) && this.capytorioObliqueZoomDist > 0
           ? this.capytorioObliqueZoomDist
@@ -5258,16 +5272,18 @@ export class PlayStyleManager {
           gx: worldToCapytorioGridX(this.ufoFlightState.airPosX),
           gz: worldToCapytorioGridZ(this.ufoFlightState.airPosZ),
           hasCoords: true,
+          visualTheme,
           zoom: liveZoom,
         };
       }
-      // Keep `#factory,0,0,<zoom>` stable when standing at the default Landing Pad spawn spot
+      // Keep `#factory,0,0,<zoom>` / `#capytorio,0,0,<zoom>` stable when standing at the default Landing Pad spawn spot
       if (Math.hypot(this.heroLocalPos.x, this.heroLocalPos.z - 4.35) < 0.85) {
         return {
           kind: 'factory',
           gx: 0,
           gz: 0,
           hasCoords: true,
+          visualTheme,
           zoom: liveZoom,
         };
       }
@@ -5276,6 +5292,7 @@ export class PlayStyleManager {
         gx: worldToCapytorioGridX(CAPYTORIO_WORLD_ORIGIN_X + this.heroLocalPos.x),
         gz: worldToCapytorioGridZ(CAPYTORIO_WORLD_ORIGIN_Z + this.heroLocalPos.z),
         hasCoords: true,
+        visualTheme,
         zoom: liveZoom,
       };
     }
@@ -6096,16 +6113,7 @@ export class PlayStyleManager {
         this.capytorioEngine.setMaxSausageDogLength(nextMaxDogLength);
         capytorioSettingChanged = true;
       }
-      const nextVisualTheme = newSettings.capytorioVisualTheme === 'classic' ? 'classic' : 'bio';
-      const nextBioSettings = {
-        visualTheme: nextVisualTheme,
-        honeyFuel: newSettings.capytorioBioHoneyFuel !== false,
-        dogWorkShifts: Boolean(newSettings.capytorioBioDogWorkShifts),
-        dogLeashMining: newSettings.capytorioBioDogLeashMining !== false,
-        rippleOrePhysics: newSettings.capytorioBioRippleOrePhysics !== false,
-        deepDigQuality: newSettings.capytorioBioDeepDigQuality !== false,
-        beeConstruction: newSettings.capytorioBioBeeConstruction !== false,
-      } as const;
+      const nextBioSettings = this.buildCapytorioBioWorldSettings(newSettings);
       const curBio = this.capytorioEngine.bioSettings;
       if (
         curBio.visualTheme !== nextBioSettings.visualTheme ||
@@ -6116,7 +6124,7 @@ export class PlayStyleManager {
         curBio.deepDigQuality !== nextBioSettings.deepDigQuality ||
         curBio.beeConstruction !== nextBioSettings.beeConstruction
       ) {
-        this.capytorioEngine.applyBioWorldSettings(nextBioSettings);
+        this.applyCapytorioBioSettingsToLoadedSurfaces(nextBioSettings);
         capytorioSettingChanged = true;
       }
       if (capytorioSettingChanged) {
@@ -8940,18 +8948,9 @@ export class PlayStyleManager {
             );
             this.capytorioEngine.bioInstantBuildBypass = false;
             this.capytorioEngine.bioDogShiftBypass = false;
-            this.capytorioEngine.applyBioWorldSettings({
-              visualTheme: this.settings.capytorioVisualTheme === 'classic' ? 'classic' : 'bio',
-              honeyFuel: this.settings.capytorioBioHoneyFuel !== false,
-              dogWorkShifts: Boolean(this.settings.capytorioBioDogWorkShifts),
-              dogLeashMining: this.settings.capytorioBioDogLeashMining !== false,
-              rippleOrePhysics: this.settings.capytorioBioRippleOrePhysics !== false,
-              deepDigQuality: this.settings.capytorioBioDeepDigQuality !== false,
-              beeConstruction: this.settings.capytorioBioBeeConstruction !== false,
-            });
-            this.capytorioRenderer?.setVisualTheme(
-              this.settings.capytorioVisualTheme === 'classic' ? 'classic' : 'bio'
-            );
+            const initialBioSettings = this.buildCapytorioBioWorldSettings(this.settings);
+            this.capytorioEngine.applyBioWorldSettings(initialBioSettings);
+            this.capytorioRenderer?.setVisualTheme(initialBioSettings.visualTheme);
             this.capytorioUniverse = new runtime.CapytorioUniverseManager(
               this.capytorioEngine,
               initialFactory?.universe?.activeSurfaceId ?? 'capys_world',
@@ -8970,9 +8969,11 @@ export class PlayStyleManager {
                 eng.freeBuildMode = Boolean(this.settings.capytorioFreeBuildMode);
                 eng.setPeacefulSausageDogs(Boolean(this.settings.capytorioPeacefulSausageDogs));
                 eng.setMaxSausageDogLength(this.settings.capytorioMaxSausageDogLength ?? 24);
+                eng.applyBioWorldSettings(initialBioSettings);
                 return eng;
               });
               this.capytorioEngine = this.capytorioUniverse.getActiveEngine();
+              this.applyCapytorioBioSettingsToLoadedSurfaces(initialBioSettings);
               this.capytorioController?.syncAfterUniverseHydrate();
             }
             if (this.pendingCapytorioPlanetSurface) {
@@ -9030,6 +9031,31 @@ export class PlayStyleManager {
         });
     }
     return this.capytorioLoadPromise;
+  }
+
+  private buildCapytorioBioWorldSettings(settings: CapyGameSettings = this.settings) {
+    return {
+      visualTheme: (settings.capytorioVisualTheme === 'classic' ? 'classic' : 'bio') as
+        | 'classic'
+        | 'bio',
+      honeyFuel: settings.capytorioBioHoneyFuel !== false,
+      dogWorkShifts: Boolean(settings.capytorioBioDogWorkShifts),
+      dogLeashMining: settings.capytorioBioDogLeashMining !== false,
+      rippleOrePhysics: settings.capytorioBioRippleOrePhysics !== false,
+      deepDigQuality: settings.capytorioBioDeepDigQuality !== false,
+      beeConstruction: settings.capytorioBioBeeConstruction !== false,
+    };
+  }
+
+  private applyCapytorioBioSettingsToLoadedSurfaces(
+    bioSettings = this.buildCapytorioBioWorldSettings(this.settings)
+  ): void {
+    if (this.capytorioUniverse) {
+      for (const surfaceId of this.capytorioUniverse.listSurfaces()) {
+        this.capytorioUniverse.getSurfaceEngine(surfaceId)?.applyBioWorldSettings(bioSettings);
+      }
+    }
+    this.capytorioEngine?.applyBioWorldSettings(bioSettings);
   }
 
   private ensureCapytorioRenderer(): Capytorio3DRenderer | null {

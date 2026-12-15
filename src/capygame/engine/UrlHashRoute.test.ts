@@ -51,32 +51,84 @@ function createThrowingStorage(): LocationStorageLike {
 }
 
 describe('UrlHashRoute', () => {
-  it('parses and formats factory routes including /#factory,0,0 and signed grid coordinates', () => {
+  it('parses and formats factory routes including /#factory,0,0, #capytorio bio theme, and signed grid coordinates', () => {
     const home = parseUrlHashRoute('#factory,0,0');
-    assert.deepEqual(home, { kind: 'factory', gx: 0, gz: 0, hasCoords: true });
+    assert.deepEqual(home, {
+      kind: 'factory',
+      gx: 0,
+      gz: 0,
+      hasCoords: true,
+      visualTheme: 'classic',
+    });
     assert.equal(formatUrlHashRoute(home!), '#factory,0,0');
     assert.equal(isSurfaceUrlHashRoute(home), true);
 
     const slashPrefixed = parseUrlHashRoute('#/factory,24,-15');
-    assert.deepEqual(slashPrefixed, { kind: 'factory', gx: 24, gz: -15, hasCoords: true });
+    assert.deepEqual(slashPrefixed, {
+      kind: 'factory',
+      gx: 24,
+      gz: -15,
+      hasCoords: true,
+      visualTheme: 'classic',
+    });
     assert.equal(formatUrlHashRoute(slashPrefixed!), '#factory,24,-15');
 
     const bare = parseUrlHashRoute('#factory');
-    assert.deepEqual(bare, { kind: 'factory', gx: 0, gz: 0, hasCoords: false });
+    assert.deepEqual(bare, {
+      kind: 'factory',
+      gx: 0,
+      gz: 0,
+      hasCoords: false,
+      visualTheme: 'classic',
+    });
     assert.equal(formatUrlHashRoute(bare!), '#factory,0,0');
 
-    const alias = parseUrlHashRoute('#capytorio,-120,45');
-    assert.deepEqual(alias, { kind: 'factory', gx: -120, gz: 45, hasCoords: true });
-    assert.equal(formatUrlHashRoute(alias!), '#factory,-120,45');
+    const capytorioBio = parseUrlHashRoute('#capytorio,-120,45');
+    assert.deepEqual(capytorioBio, {
+      kind: 'factory',
+      gx: -120,
+      gz: 45,
+      hasCoords: true,
+      visualTheme: 'bio',
+    });
+    assert.equal(formatUrlHashRoute(capytorioBio!), '#capytorio,-120,45');
+
+    const bareCapytorio = parseUrlHashRoute('#capytorio');
+    assert.deepEqual(bareCapytorio, {
+      kind: 'factory',
+      gx: 0,
+      gz: 0,
+      hasCoords: false,
+      visualTheme: 'bio',
+    });
+    assert.equal(formatUrlHashRoute(bareCapytorio!), '#capytorio,0,0');
 
     const slashSep = parseUrlHashRoute('#factory/8/-3');
-    assert.deepEqual(slashSep, { kind: 'factory', gx: 8, gz: -3, hasCoords: true });
+    assert.deepEqual(slashSep, {
+      kind: 'factory',
+      gx: 8,
+      gz: -3,
+      hasCoords: true,
+      visualTheme: 'classic',
+    });
 
     const clamped = parseUrlHashRoute('#factory,999999,-999999');
-    assert.deepEqual(clamped, { kind: 'factory', gx: 100000, gz: -100000, hasCoords: true });
+    assert.deepEqual(clamped, {
+      kind: 'factory',
+      gx: 100000,
+      gz: -100000,
+      hasCoords: true,
+      visualTheme: 'classic',
+    });
 
     const negZero = parseUrlHashRoute('#factory,-0,-0.2');
-    assert.deepEqual(negZero, { kind: 'factory', gx: 0, gz: 0, hasCoords: true });
+    assert.deepEqual(negZero, {
+      kind: 'factory',
+      gx: 0,
+      gz: 0,
+      hasCoords: true,
+      visualTheme: 'classic',
+    });
     assert.equal(Object.is(negZero!.gx, -0), false);
     assert.equal(Object.is(negZero!.gz, -0), false);
   });
@@ -245,7 +297,13 @@ describe('UrlHashRoute', () => {
     // Empty hash (e.g. AI Studio preview iframe reload) restores persisted Factory location
     const fromReload = resolveInitialLocationRoute('', backend);
     assert.equal(fromReload.source, 'storage');
-    assert.deepEqual(fromReload.route, { kind: 'factory', gx: 32, gz: -18, hasCoords: true });
+    assert.deepEqual(fromReload.route, {
+      kind: 'factory',
+      gx: 32,
+      gz: -18,
+      hasCoords: true,
+      visualTheme: 'classic',
+    });
 
     // Explicit URL hash always overrides persisted storage
     const fromExplicitHash = resolveInitialLocationRoute('#zoom,galaxy', backend);
@@ -659,13 +717,14 @@ describe('WindowUiState (Exact Game Window & Menu Persistence)', () => {
     assert.equal(store.getItem(LAST_ROUTE_STORAGE_KEY), null);
   });
 
-  it('persists and round-trips view height (zoom) in #factory, #forest, and #zoom URLs while staying backward-compatible', () => {
+  it('persists and round-trips view height (zoom) in #factory, #capytorio, #forest, and #zoom URLs while staying backward-compatible', () => {
     const factoryZoom = parseUrlHashRoute('#factory,186,-364,29.9');
     assert.deepEqual(factoryZoom, {
       kind: 'factory',
       gx: 186,
       gz: -364,
       hasCoords: true,
+      visualTheme: 'classic',
       zoom: 29.9,
     });
     assert.equal(formatUrlHashRoute(factoryZoom!), '#factory,186,-364,29.9');
@@ -676,9 +735,21 @@ describe('WindowUiState (Exact Game Window & Menu Persistence)', () => {
       gx: -12,
       gz: 8,
       hasCoords: true,
+      visualTheme: 'classic',
       zoom: 0.85,
     });
     assert.equal(formatUrlHashRoute(factoryClose!), '#factory,-12,8,0.85');
+
+    const capytorioZoom = parseUrlHashRoute('#capytorio,-12,8,1.75');
+    assert.deepEqual(capytorioZoom, {
+      kind: 'factory',
+      gx: -12,
+      gz: 8,
+      hasCoords: true,
+      visualTheme: 'bio',
+      zoom: 1.75,
+    });
+    assert.equal(formatUrlHashRoute(capytorioZoom!), '#capytorio,-12,8,1.75');
 
     const forestZoom = parseUrlHashRoute('#forest,14,-6,1.85');
     assert.deepEqual(forestZoom, {
@@ -712,12 +783,141 @@ describe('WindowUiState (Exact Game Window & Menu Persistence)', () => {
     assert.ok(midZoom && midZoom.kind === 'zoom');
     assert.equal(formatUrlHashRoute(midZoom!), '#zoom,1.25');
 
-    // Persisting and reloading via storage preserves exact factory zoom
+    // Persisting and reloading via storage preserves exact factory zoom and theme
     const store = createMemoryStorage();
     persistLocationRoute(factoryZoom!, { local: store, session: store });
     const reloaded = resolveInitialLocationRoute('', { local: store, session: store });
     assert.equal(reloaded.source, 'storage');
     assert.deepEqual(reloaded.route, factoryZoom);
+
+    persistLocationRoute(capytorioZoom!, { local: store, session: store });
+    const reloadedBio = resolveInitialLocationRoute('', { local: store, session: store });
+    assert.equal(reloadedBio.source, 'storage');
+    assert.deepEqual(reloadedBio.route, capytorioZoom);
+  });
+
+  it('parses, formats, persists, and wires #blueprint (classic mechanical) and #capytorio (bio) shortcuts', async () => {
+    const bp = parseUrlHashRoute('#blueprint');
+    assert.deepEqual(bp, {
+      kind: 'factory',
+      gx: 0,
+      gz: 0,
+      hasCoords: false,
+      visualTheme: 'classic',
+      openBlueprintLibrary: true,
+    });
+    assert.equal(formatUrlHashRoute(bp!), '#blueprint');
+    assert.equal(isSurfaceUrlHashRoute(bp), true);
+
+    assert.deepEqual(parseUrlHashRoute('#blueprints'), bp);
+    assert.deepEqual(parseUrlHashRoute('#blueprint-library'), bp);
+    assert.deepEqual(parseUrlHashRoute('#/blueprint'), bp);
+    assert.deepEqual(parseUrlHashRoute('#factory,blueprint'), bp);
+
+    const bpWithCoords = parseUrlHashRoute('#blueprint,24,-15,2.45');
+    assert.deepEqual(bpWithCoords, {
+      kind: 'factory',
+      gx: 24,
+      gz: -15,
+      hasCoords: true,
+      visualTheme: 'classic',
+      zoom: 2.45,
+      openBlueprintLibrary: true,
+    });
+    assert.equal(formatUrlHashRoute(bpWithCoords!), '#blueprint,24,-15,2.45');
+
+    const bioBp = parseUrlHashRoute('#capytorio,blueprint');
+    assert.deepEqual(bioBp, {
+      kind: 'factory',
+      gx: 0,
+      gz: 0,
+      hasCoords: false,
+      visualTheme: 'bio',
+      openBlueprintLibrary: true,
+    });
+    assert.equal(formatUrlHashRoute(bioBp!), '#capytorio,blueprint');
+
+    const bioBpCoords = parseUrlHashRoute('#capytorio,blueprint,12,-8,1.5');
+    assert.deepEqual(bioBpCoords, {
+      kind: 'factory',
+      gx: 12,
+      gz: -8,
+      hasCoords: true,
+      visualTheme: 'bio',
+      zoom: 1.5,
+      openBlueprintLibrary: true,
+    });
+    assert.equal(formatUrlHashRoute(bioBpCoords!), '#capytorio,blueprint,12,-8,1.5');
+
+    // Persisting a #blueprint launch strips transient openBlueprintLibrary while keeping theme & coords
+    const store = createMemoryStorage();
+    assert.equal(persistLocationRoute(bp!, { local: store, session: store }), '#factory,0,0');
+    assert.equal(store.getItem(LAST_ROUTE_STORAGE_KEY), '#factory,0,0');
+
+    assert.equal(
+      persistLocationRoute(bioBpCoords!, { local: store, session: store }),
+      '#capytorio,12,-8,1.5'
+    );
+    assert.equal(store.getItem(LAST_ROUTE_STORAGE_KEY), '#capytorio,12,-8,1.5');
+
+    // Startup window-state helper opens blueprints drawer and clears conflicting persisted modals
+    const {
+      applyStartupHashRouteToWindowState,
+      createDefaultPersistedGameWindowState,
+    } = await import('./WindowUiState');
+    const conflictingSaved = {
+      ...createDefaultPersistedGameWindowState(1234),
+      isSettingsOpen: true,
+      isPediaOpen: true,
+      isMenuOpen: true,
+      isPerfLogOpen: true,
+      isCapytorioMapSearchOpen: true,
+      isCapytorioGraphsOpen: true,
+      isCapytorioRemoteViewOpen: true,
+      capytorioDrawerTab: 'inventory' as const,
+    };
+    const overridden = applyStartupHashRouteToWindowState(conflictingSaved, bp);
+    assert.ok(overridden);
+    assert.equal(overridden!.capytorioDrawerTab, 'blueprints');
+    assert.equal(overridden!.isSettingsOpen, false);
+    assert.equal(overridden!.isPediaOpen, false);
+    assert.equal(overridden!.isMenuOpen, false);
+    assert.equal(overridden!.isPerfLogOpen, false);
+    assert.equal(overridden!.isCapytorioMapSearchOpen, false);
+    assert.equal(overridden!.isCapytorioGraphsOpen, false);
+    assert.equal(overridden!.isCapytorioRemoteViewOpen, false);
+
+    // Cold boot with null restored state still opens blueprints drawer cleanly
+    const freshOverride = applyStartupHashRouteToWindowState(null, bp);
+    assert.ok(freshOverride);
+    assert.equal(freshOverride!.capytorioDrawerTab, 'blueprints');
+
+    // Non-blueprint routes leave restored window state untouched
+    assert.equal(
+      applyStartupHashRouteToWindowState(conflictingSaved, parseUrlHashRoute('#factory')),
+      conflictingSaved
+    );
+
+    // Wiring guardrails across CapyGameView, PlayStyleManager, and CapytorioPlayController
+    const viewSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'src/capygame/components/CapyGameView.tsx'),
+      'utf8'
+    );
+    const managerSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'src/capygame/engine/PlayStyleManager.ts'),
+      'utf8'
+    );
+    const ctrlSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'src/capygame/capytorio/sim/CapytorioPlayController.ts'),
+      'utf8'
+    );
+    assert.match(viewSrc, /applyStartupHashRouteToWindowState\(/);
+    assert.match(viewSrc, /if \(parsed\.openBlueprintLibrary\)/);
+    assert.match(viewSrc, /setCapytorioMapSearchOpen\(false\)/);
+    assert.match(viewSrc, /setCapytorioDrawerTab\('blueprints'\)/);
+    assert.match(viewSrc, /capytorioVisualTheme:\s*parsed\.visualTheme/);
+    assert.match(managerSrc, /if \(route\.visualTheme && this\.settings\.capytorioVisualTheme !== route\.visualTheme\)/);
+    assert.match(ctrlSrc, /renderer\.setVisualTheme\(/);
   });
 });
 

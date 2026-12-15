@@ -481,6 +481,47 @@ export function shouldSkipPersistedWindowRestore(search: string): boolean {
   }
 }
 
+/**
+ * Applies explicit startup hash-route drawer overrides (such as `#blueprint`) onto any
+ * restored window state so previously persisted modals/overlays never hide or block
+ * the requested shortcut drawer on boot.
+ */
+export function applyStartupHashRouteToWindowState(
+  restored: PersistedGameWindowState | null,
+  explicitHashRoute: { kind: string; openBlueprintLibrary?: boolean } | null
+): PersistedGameWindowState | null {
+  if (
+    !explicitHashRoute ||
+    explicitHashRoute.kind !== 'factory' ||
+    !explicitHashRoute.openBlueprintLibrary
+  ) {
+    return restored;
+  }
+  const base = restored ? { ...restored } : createDefaultPersistedGameWindowState();
+  base.capytorioDrawerTab = 'blueprints';
+  base.inspectedTileGx = null;
+  base.inspectedTileGz = null;
+  base.isPediaOpen = false;
+  base.isSettingsOpen = false;
+  base.isFirstRunSetupOpen = false;
+  base.isPrivacyOpen = false;
+  base.isTermsOpen = false;
+  base.isFeedbackOpen = false;
+  base.isJsonEditorOpen = false;
+  base.isDebugReportOpen = false;
+  base.isBountiesOpen = false;
+  base.isMenuOpen = false;
+  base.isScaleAtlasOpen = false;
+  base.isStickerBookOpen = false;
+  base.isOpticsOpen = false;
+  base.isInfographicExpanded = false;
+  base.isPerfLogOpen = false;
+  base.isCapytorioMapSearchOpen = false;
+  base.isCapytorioGraphsOpen = false;
+  base.isCapytorioRemoteViewOpen = false;
+  return base;
+}
+
 export function persistGameWindowState(
   state: PersistedGameWindowState,
   backend?: WindowUiStorageBackend

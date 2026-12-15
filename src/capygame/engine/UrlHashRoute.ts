@@ -1,4 +1,5 @@
 import {
+  CapytorioVisualTheme,
   ForestSubMode,
   MAX_UNIVERSE_LOG_METERS,
   MIN_UNIVERSE_LOG_METERS,
@@ -14,6 +15,14 @@ export interface FactoryUrlHashRoute {
   hasCoords: boolean;
   /** Optional saved oblique camera zoom distance (e.g. `#factory,12,-8,2.45`). */
   zoom?: number;
+  /**
+   * Visual theme requested by the route prefix:
+   * - `#factory` and `#blueprint` -> `'classic'` (Classic Mechanical)
+   * - `#capytorio` -> `'bio'` (Living Bio-World)
+   */
+  visualTheme?: CapytorioVisualTheme;
+  /** Optional shortcut flag (e.g. `#blueprint`) to open the Blueprint Library drawer on arrival. */
+  openBlueprintLibrary?: boolean;
 }
 
 export interface ZoomUrlHashRoute {
@@ -237,11 +246,19 @@ function formatZoomToken(value: number, min: number, max: number): string {
   return `${rounded}`;
 }
 
+function isBlueprintShortcutToken(token: string | undefined): boolean {
+  if (!token) return false;
+  const key = normalizeTokenKey(token);
+  return key === 'blueprint' || key === 'blueprints' || key === 'blueprint_library';
+}
+
 /**
  * Parses a URL hash fragment into a strongly-typed CapyGame route.
  *
  * Supported formats:
- * - `#factory` / `#factory,0,0` / `#factory,24,-15` / `#factory,24,-15,2.45` / `#capytorio,24,-15,2.45`
+ * - `#factory` / `#factory,0,0` / `#factory,24,-15` / `#factory,24,-15,2.45` (Classic Mechanical theme)
+ * - `#blueprint` / `#blueprints` / `#blueprint,24,-15` / `#factory,blueprint` (Classic Mechanical theme + open Blueprint Library)
+ * - `#capytorio` / `#capytorio,24,-15,2.45` / `#capytorio,blueprint` (Living Bio-World theme)
  * - `#zoom` / `#zoom,planet` / `#zoom,galaxy` / `#zoom,7.1` / `#zoom,-8.5`
  * - `#forest` / `#forest,10,-12` / `#forest,10,-12,1.6` / `#forest,spore` / `#forest,runner,4,-18,1.8`
  * - Direct forest aliases: `#sanctuary`, `#spore`, `#runner`, `#fallguys`
@@ -289,11 +306,16 @@ export function parseUrlHashRoute(rawHash: string | null | undefined): UrlHashRo
     };
   }
 
-  if (head === 'factory' || head === 'capytorio') {
-    const gxNum = parseFiniteNumber(tokens[1]);
-    const gzNum = parseFiniteNumber(tokens[2]);
+  const directBlueprint = isBlueprintShortcutToken(head);
+  if (head === 'factory' || head === 'capytorio' || directBlueprint) {
+    const subBlueprint = !directBlueprint && isBlueprintShortcutToken(tokens[1]);
+    const openBlueprintLibrary = directBlueprint || subBlueprint;
+    const visualTheme: CapytorioVisualTheme = head === 'capytorio' ? 'bio' : 'classic';
+    const coordOffset = subBlueprint ? 2 : 1;
+    const gxNum = parseFiniteNumber(tokens[coordOffset]);
+    const gzNum = parseFiniteNumber(tokens[coordOffset + 1]);
     const hasCoords = gxNum !== null && gzNum !== null;
-    const zoomNum = hasCoords ? parseFiniteNumber(tokens[3]) : null;
+    const zoomNum = hasCoords ? parseFiniteNumber(tokens[coordOffset + 2]) : null;
     const zoom =
       zoomNum !== null && zoomNum > 0
         ? clampZoom(zoomNum, MIN_FACTORY_URL_ZOOM, MAX_FACTORY_URL_ZOOM)
@@ -303,7 +325,9 @@ export function parseUrlHashRoute(rawHash: string | null | undefined): UrlHashRo
       gx: hasCoords ? clampInt(gxNum, -MAX_FACTORY_GRID_COORD, MAX_FACTORY_GRID_COORD) : 0,
       gz: hasCoords ? clampInt(gzNum, -MAX_FACTORY_GRID_COORD, MAX_FACTORY_GRID_COORD) : 0,
       hasCoords,
+      visualTheme,
       ...(zoom !== undefined ? { zoom } : {}),
+      ...(openBlueprintLibrary ? { openBlueprintLibrary: true } : {}),
     };
   }
 
@@ -404,10 +428,16 @@ export function formatUrlHashRoute(route: UrlHashRoute): string {
   if (route.kind === 'factory') {
     const gx = clampInt(route.gx, -MAX_FACTORY_GRID_COORD, MAX_FACTORY_GRID_COORD);
     const gz = clampInt(route.gz, -MAX_FACTORY_GRID_COORD, MAX_FACTORY_GRID_COORD);
-    if (typeof route.zoom === 'number' && Number.isFinite(route.zoom) && route.zoom > 0) {
-      return `#factory,${gx},${gz},${formatZoomToken(route.zoom, MIN_FACTORY_URL_ZOOM, MAX_FACTORY_URL_ZOOM)}`;
+    const zoomSuffix =
+      typeof route.zoom === 'number' && Number.isFinite(route.zoom) && route.zoom > 0
+        ? `,${formatZoomToken(route.zoom, MIN_FACTORY_URL_ZOOM, MAX_FACTORY_URL_ZOOM)}`
+        : '';
+    if (route.openBlueprintLibrary) {
+      const bpPrefix = route.visualTheme === 'bio' ? '#capytorio,blueprint' : '#blueprint';
+      return route.hasCoords ? `${bpPrefix},${gx},${gz}${zoomSuffix}` : bpPrefix;
     }
-    return `#factory,${gx},${gz}`;
+    const prefix = route.visualTheme === 'bio' ? '#capytorio' : '#factory';
+    return `${prefix},${gx},${gz}${zoomSuffix}`;
   }
 
   if (route.kind === 'zoom') {
@@ -544,7 +574,18 @@ export function persistLocationRoute(
   const parsed =
     typeof routeOrHash === 'string' ? parseUrlHashRoute(routeOrHash) : routeOrHash;
   if (!parsed || parsed.kind === 'simlab') return null;
-  const canonical = formatUrlHashRoute(parsed);
+  const routeToPersist: UrlHashRoute =
+    parsed.kind === 'factory' && parsed.openBlueprintLibrary
+      ? {
+          kind: 'factory',
+          gx: parsed.gx,
+          gz: parsed.gz,
+          hasCoords: parsed.hasCoords,
+          ...(parsed.zoom !== undefined ? { zoom: parsed.zoom } : {}),
+          ...(parsed.visualTheme ? { visualTheme: parsed.visualTheme } : {}),
+        }
+      : parsed;
+  const canonical = formatUrlHashRoute(routeToPersist);
   const store = backend ?? getDefaultStorageBackend();
 
   if (store.local) {
