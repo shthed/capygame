@@ -1300,6 +1300,40 @@ test('Regression: CapytorioSpacePlatformRenderer 1200 m world-origin, foundation
   mat.decompose(pos, quat, scaleB);
   assert.ok(scaleB.z > scaleA.z * 5, `Transit streaks should elongate with velocity (${scaleA.z} -> ${scaleB.z})`);
 
+  // Verify streak wraparound continuity across >290m scroll distance (zero periodic simultaneous teleport!)
+  const prevZ = new Float32Array(internals.streakMesh.count);
+  for (let i = 0; i < prevZ.length; i++) {
+    internals.streakMesh.getMatrixAt(i, mat);
+    pos.setFromMatrixPosition(mat);
+    prevZ[i] = pos.z;
+  }
+  const spanZ = 290;
+  for (let step = 0; step < 60; step++) {
+    renderer.sync(snapshot.surfaceId, spaceEngine, platEngine, CAPYTORIO_WORLD_ORIGIN_X, 0, 0.05, 1.5 + step * 0.05, true);
+    let wrappedCount = 0;
+    for (let i = 0; i < prevZ.length; i++) {
+      internals.streakMesh.getMatrixAt(i, mat);
+      pos.setFromMatrixPosition(mat);
+      const dz = pos.z - prevZ[i];
+      if (dz < 0) {
+        // Wrapped from +halfZ edge back to -halfZ edge: true forward delta modulo spanZ must be small & positive
+        const wrappedStep = dz + spanZ;
+        assert.ok(
+          wrappedStep > 0 && wrappedStep < 25,
+          `Streak ${i} teleported mid-viewport (dz=${dz}, wrappedStep=${wrappedStep})`
+        );
+        wrappedCount++;
+      } else {
+        assert.ok(dz > 0 && dz < 25, `Streak ${i} jumped unexpectedly (dz=${dz})`);
+      }
+      prevZ[i] = pos.z;
+    }
+    assert.ok(
+      wrappedCount < prevZ.length * 0.3,
+      `Too many streaks wrapped simultaneously on frame ${step} (${wrappedCount}/${prevZ.length})`
+    );
+  }
+
   // 5. PlayStyleManager source guard: applySurfaceDrawDistanceAndCulling must never re-enable blue sky on Space Platforms
   const playStyleSrc = fs.readFileSync(
     path.resolve(process.cwd(), 'src/capygame/engine/PlayStyleManager.ts'),

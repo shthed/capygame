@@ -7055,6 +7055,7 @@ export class SeamlessUniverseSimulator {
         this.planetCloudPatchMeshes[c].visible = false;
       }
       if (this.planetOrbitalGlint) this.planetOrbitalGlint.visible = false;
+      if (this.planetaryRingMesh) this.planetaryRingMesh.visible = false;
       if (this.planetCapytorioBeacon) this.planetCapytorioBeacon.visible = false;
       if (this.planetForestBeacon) this.planetForestBeacon.visible = false;
     } else if (planetLayer) {

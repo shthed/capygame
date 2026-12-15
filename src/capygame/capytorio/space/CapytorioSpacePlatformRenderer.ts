@@ -66,7 +66,6 @@ export class CapytorioSpacePlatformRenderer implements CapytorioSpacePlatformRen
 
   private lastSurfaceId = '';
   private lastFoundationRevision = -1;
-  private streakScrollZ = 0;
 
   constructor() {
     this.root = new THREE.Group();
@@ -237,9 +236,8 @@ export class CapytorioSpacePlatformRenderer implements CapytorioSpacePlatformRen
     const safeDt = Number.isFinite(dt) ? Math.max(0, Math.min(0.1, dt)) : 0.016;
     const speedKmS = Math.max(0, view.velocityKmPerSec);
     const speedRatio = Math.min(1, speedKmS / 350);
-    const scrollRate = 2.8 + speedKmS * 0.42;
+    const stepZ = (2.8 + speedKmS * 0.42) * safeDt;
     const spanZ = STREAK_FIELD_HALF_Z * 2;
-    this.streakScrollZ = (this.streakScrollZ + scrollRate * safeDt) % spanZ;
 
     const streakMat = this.streakMesh.material as THREE.MeshBasicMaterial;
     const regionLoc = view.destinationPlanetId ?? view.locationPlanetId;
@@ -258,10 +256,11 @@ export class CapytorioSpacePlatformRenderer implements CapytorioSpacePlatformRen
     const baseStreakLen = 0.28 + speedRatio * 10.5;
     for (let i = 0; i < MAX_SPACE_STREAKS; i++) {
       const sp = this.streakSpeed[i];
-      let relZ = this.streakBaseZ[i] + this.streakScrollZ * sp;
+      let relZ = this.streakBaseZ[i] + stepZ * sp;
       if (relZ > STREAK_FIELD_HALF_Z) {
         relZ -= spanZ * Math.floor((relZ + STREAK_FIELD_HALF_Z) / spanZ);
       }
+      this.streakBaseZ[i] = relZ;
       const w = this.streakWidth[i] * (1.0 - speedRatio * 0.35);
       const len = baseStreakLen * (0.65 + sp * 0.55);
       _dummy.position.set(camX + this.streakBaseX[i], this.streakBaseY[i], camZ + relZ);
