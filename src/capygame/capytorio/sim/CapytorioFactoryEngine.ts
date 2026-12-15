@@ -10277,7 +10277,9 @@ export class CapytorioFactoryEngine {
       if (!doesRecipeMeetSurfaceConditions(rec, this.surfaceProperties)) return false;
       this.selectedRecipeId = recipeId;
       if (m.recipeId !== recipeId) {
-        this.ensureFluidNetworkSynced();
+        if (this.blueprintPasteBatchDepth === 0) {
+          this.ensureFluidNetworkSynced();
+        }
         const beforeSnap = this.snapshotMachineForUndo(m);
         for (const [k, v] of Object.entries(m.inputBuffer) as Array<[CapytorioItemId, number]>) {
           if (v > 0) this.addPocketItem(k, v);
@@ -10308,7 +10310,9 @@ export class CapytorioFactoryEngine {
           if (ejectedLabels.length > 0) {
             m.modules = kept;
             this.powerDirty = true;
-            this.recomputePowerMetrics();
+            if (this.blueprintPasteBatchDepth === 0) {
+              this.recomputePowerMetrics();
+            }
             const destLabel = spilledToDeck
               ? 'platform deck'
               : this.surfaceId.startsWith('space_platform')
@@ -10319,7 +10323,9 @@ export class CapytorioFactoryEngine {
         }
         this.topologyRevision++;
         this.fluidNetwork.markDirty();
-        this.ensureFluidNetworkSynced();
+        if (this.blueprintPasteBatchDepth === 0) {
+          this.ensureFluidNetworkSynced();
+        }
         this.recordHistoryDelta(
           `Set Recipe: ${rec.name}`,
           m.gx,
@@ -15173,7 +15179,9 @@ export class CapytorioFactoryEngine {
     if (installed > 0) {
       this.powerDirty = true;
       this.topologyRevision++;
-      this.recomputePowerMetrics();
+      if (this.blueprintPasteBatchDepth === 0) {
+        this.recomputePowerMetrics();
+      }
     }
     return installed;
   }

@@ -1087,14 +1087,44 @@ test('Factorio 1.1 blueprint detection, legacy entity/item/recipe auto-migration
         { entity_number: 18, name: 'medium-electric-pole', position: { x: 0.5, y: 9.5 }, neighbours: [19] },
         { entity_number: 19, name: 'medium-electric-pole', position: { x: 6.5, y: 9.5 }, neighbours: [18] },
         { entity_number: 20, name: 'roboport', position: { x: 12.0, y: 11.0 }, control_behavior: { read_logistics: true, read_robot_stats: true } },
+        // Factorio 1.1 arithmetic + decider combinators referencing `stack-inserter` -> `bulk_inserter`
+        {
+          entity_number: 21,
+          name: 'arithmetic-combinator',
+          position: { x: 0.5, y: 12.0 },
+          direction: 0,
+          control_behavior: {
+            arithmetic_conditions: {
+              first_signal: { type: 'item', name: 'stack-inserter' },
+              second_constant: 2,
+              operation: '*',
+              output_signal: { type: 'item', name: 'stack-inserter' },
+            },
+          },
+        },
+        {
+          entity_number: 22,
+          name: 'decider-combinator',
+          position: { x: 2.5, y: 12.0 },
+          direction: 0,
+          control_behavior: {
+            decider_conditions: {
+              first_signal: { type: 'item', name: 'stack-inserter' },
+              comparator: '>',
+              constant: 5,
+              output_signal: { type: 'item', name: 'stack-inserter' },
+              copy_count_from_input: true,
+            },
+          },
+        },
       ],
     },
   });
 
   const decoded = await decodeFactorioBlueprintString(factorio11Payload);
   assert.equal(decoded.ok, true, `Factorio 1.1 decode failed: ${decoded.error}`);
-  assert.equal(decoded.skippedTotalCount, 0, 'All 20 Factorio 1.1 entities must decode without skips');
-  assert.equal(decoded.importedEntityCount, 20);
+  assert.equal(decoded.skippedTotalCount, 0, 'All 22 Factorio 1.1 entities must decode without skips');
+  assert.equal(decoded.importedEntityCount, 22);
   assert.equal(decoded.migratedLegacyCount, 8, '1.1 stack-inserter + 2 filter inserters + 5 legacy logistic chests must report as migrated');
   assert.equal(decoded.unmappedRecipeTotalCount, 2, 'red-wire and rocket-control-unit must report as unmapped recipes');
   assert.deepEqual(
@@ -1145,6 +1175,14 @@ test('Factorio 1.1 blueprint detection, legacy entity/item/recipe auto-migration
   assert.equal(belt12.circuitBehavior?.enableDisable, false);
   assert.equal(belt12.circuitBehavior?.readContents, true);
 
+  // Verify 1.1 arithmetic & decider combinator signals migrate stack-inserter -> bulk_inserter
+  const arith = bp.entries.find((e) => e.toolId === 'arithmetic_combinator')!;
+  assert.equal(arith.arithmeticConfig?.leftSignal, 'bulk_inserter');
+  assert.equal(arith.arithmeticConfig?.outputSignal, 'bulk_inserter');
+  const decider = bp.entries.find((e) => e.toolId === 'decider_combinator')!;
+  assert.equal(decider.deciderConfig?.conditions?.[0]?.leftSignal, 'bulk_inserter');
+  assert.equal(decider.deciderConfig?.outputs?.[0]?.signal, 'bulk_inserter');
+
   // Verify 1.1 pole neighbours decoded as connector-5 copper wire
   assert.ok(
     bp.wires?.some((w) => w.fromConnector === 5 && w.toConnector === 5),
@@ -1168,7 +1206,7 @@ test('Factorio 1.1 blueprint detection, legacy entity/item/recipe auto-migration
   engine.selectedRecipeId = 'iron_gear_wheel';
   await engine.importFactorioBlueprintString(factorio11Payload);
   const paste = engine.pasteBlueprintAt(0, 0);
-  assert.equal(paste.placedCount, 20, 'All 20 entities must place with zero splitter overlaps');
+  assert.equal(paste.placedCount, 22, 'All 22 entities must place with zero splitter overlaps');
   assert.equal(paste.skippedCount, 0);
   assert.equal(engine.getMachineAt(0, 5)?.recipeId, 'efficiency_module');
   assert.equal(engine.getMachineAt(3, 5)?.recipeId, 'barrel');
@@ -1241,6 +1279,39 @@ test('Factorio orientation parity for inserters, pipe-to-ground, and chemical-pl
     engine.fluidNetwork.getPrimarySegmentIdForMachine(pipeOuterWest.id),
     engine.fluidNetwork.getPrimarySegmentIdForMachine(ptgEast.id),
     'Outer West surface pipe must share fluid segment through paired underground pipes'
+  );
+
+  // Verify facing light-oil-cracking chemical plants align water/light_oil/petroleum_gas ports with zero mixing warnings
+  assert.equal(
+    engine.fluidNetwork.segments.some((s) => s.hasMixingWarning),
+    false,
+    'Facing light-oil-cracking chemical plants must produce zero fluid-mixing warnings'
+  );
+  const pipeWaterA = engine.getMachineAt(4, 8)!; // entity 9
+  const pipeWaterB = engine.getMachineAt(5, 8)!; // entity 10
+  const pipeLightOil = engine.getMachineAt(5, 6)!; // entity 12
+  const pipePetGas = engine.getMachineAt(9, 6)!; // entity 13
+  const waterSegA = engine.fluidNetwork.getPrimarySegmentIdForMachine(pipeWaterA.id)!;
+  const waterSegB = engine.fluidNetwork.getPrimarySegmentIdForMachine(pipeWaterB.id)!;
+  const lightOilSeg = engine.fluidNetwork.getPrimarySegmentIdForMachine(pipeLightOil.id)!;
+  const petGasSeg = engine.fluidNetwork.getPrimarySegmentIdForMachine(pipePetGas.id)!;
+  assert.equal(waterSegA, waterSegB, 'Shared water bridge pipes between facing chemical plants must share one fluid segment');
+  assert.equal(engine.fluidNetwork.getSegmentById(waterSegA)?.filterFluidId, 'water');
+  assert.equal(engine.fluidNetwork.getSegmentById(lightOilSeg)?.filterFluidId, 'light_oil');
+  assert.notEqual(waterSegA, lightOilSeg);
+  // Seed water + light_oil into plant 11's aligned input pipes and confirm live crafting outputs petroleum_gas into pipe 13
+  engine.fluidNetwork.pushFluidToSegment(waterSegA, 'water', 100, 15);
+  engine.fluidNetwork.pushFluidToSegment(lightOilSeg, 'light_oil', 100, 25);
+  for (let i = 0; i < 60; i++) engine.step(0.05);
+  const petGasRuntime = engine.fluidNetwork.getSegmentById(petGasSeg);
+  assert.equal(
+    petGasRuntime?.fluidId,
+    'petroleum_gas',
+    'Imported Factorio chemical-plant (light-oil-cracking) must output petroleum_gas into East output pipe'
+  );
+  assert.ok(
+    (petGasRuntime?.amount ?? 0) > 0,
+    `Expected petroleum_gas volume > 0 in output pipe (got ${petGasRuntime?.amount ?? 0})`
   );
 
   // Verify lossless round-trip export -> re-decode back to exact Capytorio orientations & mirror flags
