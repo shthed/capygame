@@ -1365,6 +1365,9 @@ export class CapytorioPlayController {
       if (this.host.settings.capytorioLod) {
         renderer.setLodSettings(this.host.settings.capytorioLod);
       }
+      renderer.setVisualTheme(
+        this.host.settings.capytorioVisualTheme === 'classic' ? 'classic' : 'bio'
+      );
       this.host.capytorioRenderer = renderer;
       this.host.capytorioGroup.add(renderer.root);
       const syncedPlanetKeys = new Map<string, string>();
