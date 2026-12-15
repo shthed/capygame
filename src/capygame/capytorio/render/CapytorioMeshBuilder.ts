@@ -619,7 +619,10 @@ export class Capytorio3DRenderer {
     if (clean === this.visualTheme) return;
     this.visualTheme = clean;
     this.instancedMachineBatcher?.resetTemplatesForThemeSwap();
-    this.beeConstructionAnimator?.clearActiveVisuals();
+    if (this.beeConstructionAnimator) {
+      this.beeConstructionAnimator.clearActiveVisuals();
+      this.beeConstructionAnimator.root.visible = clean === 'bio';
+    }
     this.activeMachineGroups.forEach((group) => {
       this.root.remove(group);
       this.disposeMachineGroupPerInstanceMaterials(group);
@@ -4362,8 +4365,8 @@ export class Capytorio3DRenderer {
       this.myceliumRenderer.sync(this.myceliumSyncCtx);
     }
 
-    // 1c2. Universal 112-Building Physical Bee Construction Animator + Starter Companion Bees
-    const showBeeConstruction = visible && (isBioTheme || !isSpacePlatform);
+    // 1c2. Universal 112-Building Physical Bee Construction Animator + Starter Companion Bees (Living Bio-World only)
+    const showBeeConstruction = visible && isBioTheme;
     this.beeConstructionAnimator.root.visible = showBeeConstruction;
     if (showBeeConstruction) {
       this.beeConstructionSyncCtx.system = engine.bioBeeConstructionSystem;

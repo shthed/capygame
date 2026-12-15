@@ -1,5 +1,9 @@
 # Changelog
 
+## [1.137.1] - 2026-12-15
+
+- **No Starter Companion Bees in Classic Mechanical Mode:** Removed the 4 orbiting Starter Companion Bees and physical bee construction animations whenever the **Classic Mechanical** visual theme is active (including `#factory` and `#blueprint` deep links), so placed buildings snap into place immediately in classic style without bees flying around your Capybara. Switching back to **Living Bio-World** (`#capytorio`) restores your companion bees right away (see the [Capytorio Reference](./CAPYTORIO.md)). *(Est. ~1.5h by hand / ~8m AI)*
+
 ## [1.137.0] - 2026-12-15 ([#238](https://github.com/shthed/capygame/pull/238))
 
 - **Direct `#blueprint` Shortcut to the Blueprint Library:** Added a `#blueprint` (also `#blueprints`) URL shortcut that jumps straight into your Capytorio factory and opens the **Blueprint Library** immediately—clearing any previously open popups or overlays so you can browse, import, or stamp blueprints in one click (see the [Capytorio Reference](./CAPYTORIO.md)). *(Est. ~3h by hand / ~12m AI)*

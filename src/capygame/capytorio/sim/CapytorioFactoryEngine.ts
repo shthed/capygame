@@ -3224,6 +3224,7 @@ export class CapytorioFactoryEngine {
     if (
       (!this.bioTutorialActiveFlag &&
         (this.bioInstantBuildBypass || this.tutorialAutopilotActiveFlag)) ||
+      this.bioSettings.visualTheme !== 'bio' ||
       !this.bioSettings.beeConstruction ||
       this.surfaceId.startsWith('space_platform') ||
       isCapytorioTileOverlayItem(toolId) ||
@@ -19128,11 +19129,13 @@ export class CapytorioFactoryEngine {
     this.bioHoneyStepCtx.mushroomPoleCount = this.bioMushroomPoleCount;
     this.bioHoneySystem.step(this.bioHoneyStepCtx);
     // Step Universal 112-Building Physical Bee Construction System + 4 Starter Companion Bees
-    this.bioBeeStepCtx.dt = clampedDt;
-    this.bioBeeStepCtx.timeSec = this.bioElapsedTimeSec;
-    this.bioBeeStepCtx.heroLx = this.heroLx;
-    this.bioBeeStepCtx.heroLz = this.heroLz;
-    this.bioBeeConstructionSystem.step(this.bioBeeStepCtx);
+    if (this.bioSettings.visualTheme === 'bio' || this.bioBeeConstructionSystem.jobs.length > 0) {
+      this.bioBeeStepCtx.dt = clampedDt;
+      this.bioBeeStepCtx.timeSec = this.bioElapsedTimeSec;
+      this.bioBeeStepCtx.heroLx = this.heroLx;
+      this.bioBeeStepCtx.heroLz = this.heroLz;
+      this.bioBeeConstructionSystem.step(this.bioBeeStepCtx);
+    }
     // Step Symbiotic Dog Workforce Shifts, Physical Leash-Walk & Tethered Ripple-Drop Miners
     this.bioDogStepCtx.dt = clampedDt;
     this.bioDogStepCtx.timeSec = this.bioElapsedTimeSec;
