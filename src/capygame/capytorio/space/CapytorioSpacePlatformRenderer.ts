@@ -3,10 +3,13 @@
  * Isolated inside the lazy `feature-capytorio-space` Rollup chunk.
  *
  * Renders with zero per-frame allocations:
- * - Deep-space orbital starfield backdrop dome tracking the camera
- * - Instanced `space_platform_foundation` metallic beveled deck tiles (capacity 2048)
+ * - Instanced `space_platform_foundation` metallic beveled deck tiles + structural under-deck keel (capacity 2048)
+ * - Kinetic parallax space-dust & velocity-reactive transit streaks (`MAX_SPACE_STREAKS = 140`)
  * - Instanced drifting asteroid chunks (`MAX_ASTEROID_CHUNKS = 64`) tinted by kind
- * - Pooled animated thruster exhaust plumes (`MAX_THRUSTER_PLUMES = 32`)
+ * - Dual-layer animated ion/plasma thruster plumes (`plumeMesh` outer cone + `plumeCoreMesh` incandescent core)
+ *
+ * Deep space, Milky Way starfield, sweeping curved orbital planet limbs, and the live 3D CapySol
+ * solar system transit ecliptic are rendered behind the platform by `SeamlessUniverseSimulator`.
  */
 
 import * as THREE from 'three';
@@ -28,7 +31,9 @@ import { MAX_ASTEROID_CHUNKS } from './CapytorioSpacePlatformEngine';
 
 const MAX_FOUNDATION_TILES = 2048;
 const MAX_THRUSTER_PLUMES = 32;
-const STAR_COUNT = 900;
+const MAX_SPACE_STREAKS = 140;
+const STREAK_FIELD_HALF_X = 135;
+const STREAK_FIELD_HALF_Z = 145;
 
 // Module-scoped zero-alloc scratch objects
 const _dummy = new THREE.Object3D();
@@ -46,12 +51,18 @@ const ASTEROID_TIER_SCALES = [0.65, 1.0, 1.45, 2.05] as const;
 export class CapytorioSpacePlatformRenderer implements CapytorioSpacePlatformRendererHandle {
   public readonly root: THREE.Group;
 
-  private readonly voidPlane: THREE.Mesh;
-  private readonly starPoints: THREE.Points;
+  private readonly streakMesh: THREE.InstancedMesh;
+  private readonly streakBaseX: Float32Array;
+  private readonly streakBaseY: Float32Array;
+  private readonly streakBaseZ: Float32Array;
+  private readonly streakSpeed: Float32Array;
+  private readonly streakWidth: Float32Array;
   private readonly foundationMesh: THREE.InstancedMesh;
   private readonly foundationFrameMesh: THREE.InstancedMesh;
+  private readonly foundationUnderSkirtMesh: THREE.InstancedMesh;
   private readonly asteroidMesh: THREE.InstancedMesh;
   private readonly plumeMesh: THREE.InstancedMesh;
+  private readonly plumeCoreMesh: THREE.InstancedMesh;
 
   private lastSurfaceId = '';
   private lastFoundationRevision = -1;
@@ -61,21 +72,12 @@ export class CapytorioSpacePlatformRenderer implements CapytorioSpacePlatformRen
     this.root.name = 'CapytorioSpacePlatformRenderer';
     this.root.visible = false;
 
-    // 1. Deep-space backdrop disc below the platform deck so orbital darkness frames the factory cleanly
-    const voidGeo = new THREE.CircleGeometry(360, 48);
-    voidGeo.rotateX(-Math.PI / 2);
-    const voidMat = new THREE.MeshBasicMaterial({
-      color: 0x030712,
-      depthWrite: false,
-    });
-    this.voidPlane = new THREE.Mesh(voidGeo, voidMat);
-    this.voidPlane.position.y = -14;
-    this.voidPlane.renderOrder = -20;
-    this.root.add(this.voidPlane);
-
-    // 2. Deterministic orbital starfield below & around the Space Platform
-    const starPositions = new Float32Array(STAR_COUNT * 3);
-    const starColors = new Float32Array(STAR_COUNT * 3);
+    // 1. Kinetic parallax space-dust & velocity-reactive transit streaks (zero per-frame allocs)
+    this.streakBaseX = new Float32Array(MAX_SPACE_STREAKS);
+    this.streakBaseY = new Float32Array(MAX_SPACE_STREAKS);
+    this.streakBaseZ = new Float32Array(MAX_SPACE_STREAKS);
+    this.streakSpeed = new Float32Array(MAX_SPACE_STREAKS);
+    this.streakWidth = new Float32Array(MAX_SPACE_STREAKS);
     let seed = 0x2468ace1;
     const nextRand = (): number => {
       seed ^= seed << 13;
@@ -83,56 +85,44 @@ export class CapytorioSpacePlatformRenderer implements CapytorioSpacePlatformRen
       seed ^= seed << 5;
       return (seed >>> 0) / 4294967296;
     };
-    for (let i = 0; i < STAR_COUNT; i++) {
-      const ang = nextRand() * Math.PI * 2;
-      const rad = 18 + Math.pow(nextRand(), 0.55) * 260;
-      starPositions[i * 3] = Math.cos(ang) * rad;
-      starPositions[i * 3 + 1] = -12.5 + nextRand() * 8.5;
-      starPositions[i * 3 + 2] = Math.sin(ang) * rad;
-      const tint = nextRand();
-      if (tint < 0.25) {
-        starColors[i * 3] = 0.72;
-        starColors[i * 3 + 1] = 0.88;
-        starColors[i * 3 + 2] = 1.0;
-      } else if (tint < 0.45) {
-        starColors[i * 3] = 1.0;
-        starColors[i * 3 + 1] = 0.93;
-        starColors[i * 3 + 2] = 0.78;
-      } else {
-        starColors[i * 3] = 0.92;
-        starColors[i * 3 + 1] = 0.96;
-        starColors[i * 3 + 2] = 1.0;
-      }
+    for (let i = 0; i < MAX_SPACE_STREAKS; i++) {
+      this.streakBaseX[i] = (nextRand() - 0.5) * STREAK_FIELD_HALF_X * 2;
+      this.streakBaseY[i] = -18 + nextRand() * 14.5;
+      this.streakBaseZ[i] = (nextRand() - 0.5) * STREAK_FIELD_HALF_Z * 2;
+      this.streakSpeed[i] = 0.65 + nextRand() * 1.15;
+      this.streakWidth[i] = 0.08 + nextRand() * 0.14;
     }
-    const starGeo = new THREE.BufferGeometry();
-    starGeo.setAttribute('position', new THREE.BufferAttribute(starPositions, 3));
-    starGeo.setAttribute('color', new THREE.BufferAttribute(starColors, 3));
-    const starMat = new THREE.PointsMaterial({
-      size: 1.35,
-      vertexColors: true,
+    const streakGeo = new THREE.PlaneGeometry(1.0, 1.0);
+    streakGeo.rotateX(-Math.PI / 2);
+    const streakMat = new THREE.MeshBasicMaterial({
+      color: 0xe2e8f0,
       transparent: true,
-      opacity: 0.92,
-      sizeAttenuation: true,
+      opacity: 0.42,
+      blending: THREE.AdditiveBlending,
       depthWrite: false,
+      side: THREE.DoubleSide,
     });
-    this.starPoints = new THREE.Points(starGeo, starMat);
-    this.starPoints.frustumCulled = false;
-    this.root.add(this.starPoints);
+    this.streakMesh = new THREE.InstancedMesh(streakGeo, streakMat, MAX_SPACE_STREAKS);
+    this.streakMesh.count = MAX_SPACE_STREAKS;
+    this.streakMesh.frustumCulled = false;
+    this.streakMesh.renderOrder = -6;
+    this.root.add(this.streakMesh);
 
-    // 3. Instanced `space_platform_foundation` metallic hull plates + subtle recessed edge trim
+    // 2. Instanced `space_platform_foundation` metallic hull plates, inset trim & structural under-deck keel
     const plateGeo = new THREE.BoxGeometry(
       CAPYTORIO_TILE_SIZE * 0.96,
       0.24,
       CAPYTORIO_TILE_SIZE * 0.96
     );
     const plateMat = new THREE.MeshStandardMaterial({
-      color: 0x475569,
-      metalness: 0.65,
-      roughness: 0.38,
+      color: 0x4b5563,
+      metalness: 0.72,
+      roughness: 0.34,
     });
     this.foundationMesh = new THREE.InstancedMesh(plateGeo, plateMat, MAX_FOUNDATION_TILES);
     this.foundationMesh.count = 0;
     this.foundationMesh.receiveShadow = true;
+    this.foundationMesh.castShadow = true;
     this.foundationMesh.frustumCulled = false;
     this.root.add(this.foundationMesh);
 
@@ -143,8 +133,8 @@ export class CapytorioSpacePlatformRenderer implements CapytorioSpacePlatformRen
     );
     const frameMat = new THREE.MeshStandardMaterial({
       color: 0x94a3b8,
-      metalness: 0.72,
-      roughness: 0.32,
+      metalness: 0.78,
+      roughness: 0.28,
     });
     this.foundationFrameMesh = new THREE.InstancedMesh(frameGeo, frameMat, MAX_FOUNDATION_TILES);
     this.foundationFrameMesh.count = 0;
@@ -152,15 +142,36 @@ export class CapytorioSpacePlatformRenderer implements CapytorioSpacePlatformRen
     this.foundationFrameMesh.frustumCulled = false;
     this.root.add(this.foundationFrameMesh);
 
-    // 4. Instanced drifting asteroid chunks (zero-alloc SoA sync)
+    const underSkirtGeo = new THREE.BoxGeometry(
+      CAPYTORIO_TILE_SIZE * 0.86,
+      0.22,
+      CAPYTORIO_TILE_SIZE * 0.86
+    );
+    const underSkirtMat = new THREE.MeshStandardMaterial({
+      color: 0x1e293b,
+      metalness: 0.82,
+      roughness: 0.44,
+    });
+    this.foundationUnderSkirtMesh = new THREE.InstancedMesh(
+      underSkirtGeo,
+      underSkirtMat,
+      MAX_FOUNDATION_TILES
+    );
+    this.foundationUnderSkirtMesh.count = 0;
+    this.foundationUnderSkirtMesh.frustumCulled = false;
+    this.root.add(this.foundationUnderSkirtMesh);
+
+    // 3. Instanced drifting asteroid chunks (zero-alloc SoA sync)
     const asteroidGeo = new THREE.DodecahedronGeometry(0.95, 0);
     const asteroidMat = new THREE.MeshStandardMaterial({
       color: 0xffffff,
-      metalness: 0.35,
-      roughness: 0.75,
+      metalness: 0.42,
+      roughness: 0.68,
     });
     this.asteroidMesh = new THREE.InstancedMesh(asteroidGeo, asteroidMat, MAX_ASTEROID_CHUNKS);
     this.asteroidMesh.count = 0;
+    this.asteroidMesh.castShadow = true;
+    this.asteroidMesh.receiveShadow = true;
     this.asteroidMesh.frustumCulled = false;
     // Pre-initialize instanceColor buffer so setColorAt never allocates during frames
     _color.setHex(ASTEROID_COLORS[0]);
@@ -172,13 +183,13 @@ export class CapytorioSpacePlatformRenderer implements CapytorioSpacePlatformRen
     }
     this.root.add(this.asteroidMesh);
 
-    // 5. Pooled animated thruster exhaust plumes
-    const plumeGeo = new THREE.ConeGeometry(1.1, 6.2, 10, 1, true);
+    // 4. Dual-layer pooled animated ion/plasma thruster plumes (outer sheath + hot incandescent core)
+    const plumeGeo = new THREE.ConeGeometry(1.15, 6.4, 12, 1, true);
     plumeGeo.rotateX(Math.PI / 2); // Point cone tip toward +Z (aft)
     const plumeMat = new THREE.MeshBasicMaterial({
       color: 0x38bdf8,
       transparent: true,
-      opacity: 0.78,
+      opacity: 0.76,
       side: THREE.DoubleSide,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
@@ -187,6 +198,21 @@ export class CapytorioSpacePlatformRenderer implements CapytorioSpacePlatformRen
     this.plumeMesh.count = 0;
     this.plumeMesh.frustumCulled = false;
     this.root.add(this.plumeMesh);
+
+    const plumeCoreGeo = new THREE.ConeGeometry(0.56, 4.4, 10, 1, true);
+    plumeCoreGeo.rotateX(Math.PI / 2);
+    const plumeCoreMat = new THREE.MeshBasicMaterial({
+      color: 0xe0f2fe,
+      transparent: true,
+      opacity: 0.92,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    this.plumeCoreMesh = new THREE.InstancedMesh(plumeCoreGeo, plumeCoreMat, MAX_THRUSTER_PLUMES);
+    this.plumeCoreMesh.count = 0;
+    this.plumeCoreMesh.frustumCulled = false;
+    this.root.add(this.plumeCoreMesh);
   }
 
   public sync(
@@ -195,7 +221,7 @@ export class CapytorioSpacePlatformRenderer implements CapytorioSpacePlatformRen
     engine: CapytorioFactoryEngine,
     camX: number,
     camZ: number,
-    _dt: number,
+    dt: number,
     timeSec: number,
     visible: boolean
   ): void {
@@ -206,11 +232,46 @@ export class CapytorioSpacePlatformRenderer implements CapytorioSpacePlatformRen
     }
     this.root.visible = true;
 
-    // Keep orbital starfield & deep-space backdrop centered beneath camera
-    this.voidPlane.position.set(camX, -14, camZ);
-    this.starPoints.position.set(camX, 0, camZ);
+    // 1. Update kinetic parallax space-dust & velocity-reactive transit streaks (zero allocations)
+    const safeDt = Number.isFinite(dt) ? Math.max(0, Math.min(0.1, dt)) : 0.016;
+    const speedKmS = Math.max(0, view.velocityKmPerSec);
+    const speedRatio = Math.min(1, speedKmS / 350);
+    const stepZ = (2.8 + speedKmS * 0.42) * safeDt;
+    const spanZ = STREAK_FIELD_HALF_Z * 2;
 
-    // 1. Rebuild foundation tile instances only when topology or active platform changes
+    const streakMat = this.streakMesh.material as THREE.MeshBasicMaterial;
+    const regionLoc = view.destinationPlanetId ?? view.locationPlanetId;
+    if (regionLoc === 'lava_world') {
+      _color.setHex(0xfde68a);
+    } else if (regionLoc === 'booped_planet') {
+      _color.setHex(0xfda4af);
+    } else if (regionLoc === 'solar_system_edge' || regionLoc === 'penguin_world') {
+      _color.setHex(0xbae6fd);
+    } else {
+      _color.setHex(0xe2e8f0);
+    }
+    streakMat.color.copy(_color);
+    streakMat.opacity = 0.24 + speedRatio * 0.46;
+
+    const baseStreakLen = 0.28 + speedRatio * 10.5;
+    for (let i = 0; i < MAX_SPACE_STREAKS; i++) {
+      const sp = this.streakSpeed[i];
+      let relZ = this.streakBaseZ[i] + stepZ * sp;
+      if (relZ > STREAK_FIELD_HALF_Z) {
+        relZ -= spanZ * Math.floor((relZ + STREAK_FIELD_HALF_Z) / spanZ);
+      }
+      this.streakBaseZ[i] = relZ;
+      const w = this.streakWidth[i] * (1.0 - speedRatio * 0.35);
+      const len = baseStreakLen * (0.65 + sp * 0.55);
+      _dummy.position.set(camX + this.streakBaseX[i], this.streakBaseY[i], camZ + relZ);
+      _dummy.rotation.set(0, 0, 0);
+      _dummy.scale.set(w, 1, len);
+      _dummy.updateMatrix();
+      this.streakMesh.setMatrixAt(i, _dummy.matrix);
+    }
+    this.streakMesh.instanceMatrix.needsUpdate = true;
+
+    // 2. Rebuild foundation tile instances + under-deck structural keel only when topology changes
     if (this.lastSurfaceId !== surfaceId || this.lastFoundationRevision !== view.foundationRevision) {
       this.lastSurfaceId = surfaceId;
       this.lastFoundationRevision = view.foundationRevision;
@@ -231,14 +292,20 @@ export class CapytorioSpacePlatformRenderer implements CapytorioSpacePlatformRen
         _dummy.position.set(wx, -0.01, wz);
         _dummy.updateMatrix();
         this.foundationFrameMesh.setMatrixAt(i, _dummy.matrix);
+
+        _dummy.position.set(wx, -0.35, wz);
+        _dummy.updateMatrix();
+        this.foundationUnderSkirtMesh.setMatrixAt(i, _dummy.matrix);
       }
       this.foundationMesh.count = count;
       this.foundationMesh.instanceMatrix.needsUpdate = true;
       this.foundationFrameMesh.count = count;
       this.foundationFrameMesh.instanceMatrix.needsUpdate = true;
+      this.foundationUnderSkirtMesh.count = count;
+      this.foundationUnderSkirtMesh.instanceMatrix.needsUpdate = true;
     }
 
-    // 2. Sync drifting asteroid chunks from SoA typed arrays
+    // 3. Sync drifting asteroid chunks from SoA typed arrays
     let chunkDrawCount = 0;
     for (let i = 0; i < view.maxChunks; i++) {
       if (view.chunkActive[i] === 0) continue;
@@ -262,11 +329,11 @@ export class CapytorioSpacePlatformRenderer implements CapytorioSpacePlatformRen
       this.asteroidMesh.instanceColor.needsUpdate = true;
     }
 
-    // 3. Sync animated thruster exhaust plumes when platform thrusters are firing
+    // 4. Sync dual-layer animated thruster exhaust plumes when platform thrusters are firing
     let plumeCount = 0;
     const thrustActive = view.thrustMn > 0.1 || view.velocityKmPerSec > 0.5;
     if (thrustActive) {
-      const thrustScale = Math.min(2.2, 0.65 + view.thrustMn / 120);
+      const thrustScale = Math.min(2.35, 0.68 + view.thrustMn / 115 + speedRatio * 0.35);
       const machines = engine.getMachineListReadonly();
       for (let i = 0; i < machines.length; i++) {
         const m = machines[i];
@@ -276,40 +343,60 @@ export class CapytorioSpacePlatformRenderer implements CapytorioSpacePlatformRen
         const cz = capytorioMachineCenterWorldZ(m.gz, fp.height);
         const aftDx = -DIR_DX[m.dir];
         const aftDz = -DIR_DZ[m.dir];
+        const rotY = -m.dir * (Math.PI * 0.5);
+
         const flicker = 0.88 + 0.18 * Math.sin(timeSec * 28 + m.id * 1.7);
         const plumeLenScale = thrustScale * flicker;
         const aftOffset = 5.4 + 3.1 * plumeLenScale;
         _dummy.position.set(cx + aftDx * aftOffset, 1.85, cz + aftDz * aftOffset);
-        _dummy.rotation.set(0, -m.dir * (Math.PI * 0.5), 0);
-        _dummy.scale.set(0.95, 0.95, plumeLenScale);
+        _dummy.rotation.set(0, rotY, 0);
+        _dummy.scale.set(0.98, 0.98, plumeLenScale);
         _dummy.updateMatrix();
         this.plumeMesh.setMatrixAt(plumeCount, _dummy.matrix);
+
+        const coreFlicker = 0.84 + 0.22 * Math.sin(timeSec * 46 + m.id * 2.9);
+        const coreLenScale = thrustScale * coreFlicker * 0.88;
+        const coreAftOffset = 5.15 + 2.15 * coreLenScale;
+        _dummy.position.set(cx + aftDx * coreAftOffset, 1.85, cz + aftDz * coreAftOffset);
+        _dummy.rotation.set(0, rotY, 0);
+        _dummy.scale.set(0.9, 0.9, coreLenScale);
+        _dummy.updateMatrix();
+        this.plumeCoreMesh.setMatrixAt(plumeCount, _dummy.matrix);
+
         plumeCount++;
       }
     }
     this.plumeMesh.count = plumeCount;
     this.plumeMesh.visible = plumeCount > 0;
+    this.plumeCoreMesh.count = plumeCount;
+    this.plumeCoreMesh.visible = plumeCount > 0;
     if (plumeCount > 0) {
       this.plumeMesh.instanceMatrix.needsUpdate = true;
+      this.plumeCoreMesh.instanceMatrix.needsUpdate = true;
     }
   }
 
   public dispose(): void {
+    this.streakMesh.dispose();
     this.foundationMesh.dispose();
     this.foundationFrameMesh.dispose();
+    this.foundationUnderSkirtMesh.dispose();
     this.asteroidMesh.dispose();
     this.plumeMesh.dispose();
-    this.voidPlane.geometry.dispose();
-    (this.voidPlane.material as THREE.Material).dispose();
-    this.starPoints.geometry.dispose();
-    (this.starPoints.material as THREE.Material).dispose();
+    this.plumeCoreMesh.dispose();
+    this.streakMesh.geometry.dispose();
+    (this.streakMesh.material as THREE.Material).dispose();
     this.foundationMesh.geometry.dispose();
     (this.foundationMesh.material as THREE.Material).dispose();
     this.foundationFrameMesh.geometry.dispose();
     (this.foundationFrameMesh.material as THREE.Material).dispose();
+    this.foundationUnderSkirtMesh.geometry.dispose();
+    (this.foundationUnderSkirtMesh.material as THREE.Material).dispose();
     this.asteroidMesh.geometry.dispose();
     (this.asteroidMesh.material as THREE.Material).dispose();
     this.plumeMesh.geometry.dispose();
     (this.plumeMesh.material as THREE.Material).dispose();
+    this.plumeCoreMesh.geometry.dispose();
+    (this.plumeCoreMesh.material as THREE.Material).dispose();
   }
 }

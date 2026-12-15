@@ -141,6 +141,10 @@ export interface CapytorioAsteroidChunkRenderView {
   readonly thrustMn: number;
   readonly inTransit: boolean;
   readonly velocityKmPerSec: number;
+  readonly locationPlanetId: CapytorioSpaceLocationId;
+  readonly destinationPlanetId: CapytorioSpaceLocationId | null;
+  readonly transitProgress01: number;
+  readonly solarPowerPct: number;
 }
 
 export type CapytorioTriggerEventType =

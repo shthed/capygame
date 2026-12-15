@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import * as THREE from 'three';
 import {
   CAPYTORIO_ALL_TECHS,
@@ -1270,6 +1272,78 @@ test('Regression: CapytorioSpacePlatformRenderer 1200 m world-origin, foundation
   assert.ok(pEast, 'East-facing thruster plume must align with thruster Z center');
   assert.ok(Math.abs(pEast.y - 1.85) < 1e-3);
   assert.ok(pEast.x < eastCx - 5.4, 'East-facing thruster plume must extend aft (-X)');
+
+  // 4. RenderView exposes live orbital/transit telemetry, structural hull keel, dual-layer core & velocity streaks
+  assert.equal(rv.locationPlanetId, 'capys_world');
+  assert.equal(rv.destinationPlanetId, null);
+  assert.equal(rv.solarPowerPct, 300);
+  const internals = renderer as unknown as {
+    voidPlane?: unknown;
+    foundationUnderSkirtMesh: THREE.InstancedMesh;
+    plumeCoreMesh: THREE.InstancedMesh;
+    streakMesh: THREE.InstancedMesh;
+  };
+  assert.equal(internals.voidPlane, undefined, 'Legacy opaque-no-depthWrite voidPlane must be removed');
+  assert.equal(internals.foundationUnderSkirtMesh.count, foundationMesh.count);
+  assert.equal(internals.plumeCoreMesh.count, 2);
+
+  const scaleA = new THREE.Vector3();
+  const scaleB = new THREE.Vector3();
+  const quat = new THREE.Quaternion();
+  internals.streakMesh.getMatrixAt(0, mat);
+  mat.decompose(pos, quat, scaleA);
+  (rv as { velocityKmPerSec: number }).velocityKmPerSec = 379;
+  (rv as { inTransit: boolean }).inTransit = true;
+  (rv as { destinationPlanetId: string | null }).destinationPlanetId = 'lava_world';
+  renderer.sync(snapshot.surfaceId, spaceEngine, platEngine, CAPYTORIO_WORLD_ORIGIN_X, 0, 0.016, 1.5, true);
+  internals.streakMesh.getMatrixAt(0, mat);
+  mat.decompose(pos, quat, scaleB);
+  assert.ok(scaleB.z > scaleA.z * 5, `Transit streaks should elongate with velocity (${scaleA.z} -> ${scaleB.z})`);
+
+  // Verify streak wraparound continuity across >290m scroll distance (zero periodic simultaneous teleport!)
+  const prevZ = new Float32Array(internals.streakMesh.count);
+  for (let i = 0; i < prevZ.length; i++) {
+    internals.streakMesh.getMatrixAt(i, mat);
+    pos.setFromMatrixPosition(mat);
+    prevZ[i] = pos.z;
+  }
+  const spanZ = 290;
+  for (let step = 0; step < 60; step++) {
+    renderer.sync(snapshot.surfaceId, spaceEngine, platEngine, CAPYTORIO_WORLD_ORIGIN_X, 0, 0.05, 1.5 + step * 0.05, true);
+    let wrappedCount = 0;
+    for (let i = 0; i < prevZ.length; i++) {
+      internals.streakMesh.getMatrixAt(i, mat);
+      pos.setFromMatrixPosition(mat);
+      const dz = pos.z - prevZ[i];
+      if (dz < 0) {
+        // Wrapped from +halfZ edge back to -halfZ edge: true forward delta modulo spanZ must be small & positive
+        const wrappedStep = dz + spanZ;
+        assert.ok(
+          wrappedStep > 0 && wrappedStep < 25,
+          `Streak ${i} teleported mid-viewport (dz=${dz}, wrappedStep=${wrappedStep})`
+        );
+        wrappedCount++;
+      } else {
+        assert.ok(dz > 0 && dz < 25, `Streak ${i} jumped unexpectedly (dz=${dz})`);
+      }
+      prevZ[i] = pos.z;
+    }
+    assert.ok(
+      wrappedCount < prevZ.length * 0.3,
+      `Too many streaks wrapped simultaneously on frame ${step} (${wrappedCount}/${prevZ.length})`
+    );
+  }
+
+  // 5. PlayStyleManager source guard: applySurfaceDrawDistanceAndCulling must never re-enable blue sky on Space Platforms
+  const playStyleSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/capygame/engine/PlayStyleManager.ts'),
+    'utf8'
+  );
+  assert.ok(
+    playStyleSrc.includes('this.isViewingCapytorioSpacePlatform()') &&
+      playStyleSrc.includes('this.seamlessUniverse.updateForSpacePlatformView('),
+    'PlayStyleManager must guard sky dome on Space Platforms and drive SeamlessUniverseSimulator.updateForSpacePlatformView'
+  );
 
   renderer.dispose();
 });

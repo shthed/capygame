@@ -43,6 +43,7 @@ export const SUITE_GROUPS = {
     'src/capygame/engine/UniverseAndGpuMath.test.ts',
     'src/capygame/engine/gpu/HardwareGpuAndVfx.test.ts',
     'src/capygame/universe/UniverseTierTransitionMath.test.ts',
+    'src/capygame/universe/SpacePlatformBackdropMath.test.ts',
     'src/capygame/forest/ForestPlacementMath.test.ts',
     'src/capygame/forest/ForestGamesLogic.test.ts',
     'src/capygame/universe/forestMicroSpecimens.test.ts',
@@ -194,6 +195,7 @@ const SUITE_WEIGHT_HINT = {
   'src/capygame/services/AudioAndNativeBridge.test.ts': 0.2,
   'src/capygame/forest/ForestGamesLogic.test.ts': 0.1,
   'src/capygame/universe/UniverseTierTransitionMath.test.ts': 0.2,
+  'src/capygame/universe/SpacePlatformBackdropMath.test.ts': 0.2,
   'src/capygame/capytorio/simlab/SimLabRunner.test.ts': 0.1,
 };
 

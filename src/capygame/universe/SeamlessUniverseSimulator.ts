@@ -78,6 +78,28 @@ import {
   type OrbitalPlanetId,
   type OrbitalPlanetOrbitSpec,
 } from '../engine/OrbitalFlightPhysics';
+import type { CapytorioSpaceLocationId } from '../capytorio/space/CapytorioSpaceContracts';
+import {
+  SPACE_PLATFORM_SOLAR_ORRERY_GAMMA,
+  computeOrbitalLimbPlacement,
+  computeSolarEclipticPlacement,
+  computeSpacePlatformVisualWeights,
+  createSpacePlatformLimbPlacement,
+  createSpacePlatformSolarPlacement,
+  createSpacePlatformSolarPose,
+  createSpacePlatformVisualWeights,
+  evaluateSpacePlatformSolarPose,
+  evaluateTransferArcPoint,
+  type SpacePlatformVisualWeights,
+} from './SpacePlatformBackdropMath';
+
+export interface SpacePlatformViewStateInput {
+  readonly locationPlanetId: CapytorioSpaceLocationId;
+  readonly destinationPlanetId: CapytorioSpaceLocationId | null;
+  readonly inTransit: boolean;
+  readonly transitProgress01: number;
+  readonly solarPowerPct: number;
+}
 
 const _universeBandLogMetersDescending: readonly number[] = UNIVERSE_SCALE_BANDS.map(
   (b) => b.logMeters
@@ -372,6 +394,22 @@ export class SeamlessUniverseSimulator {
   private planetCloudPatchMats: THREE.ShaderMaterial[] = [];
   private lastPlanetSurfaceFocusBlend: number = 0;
   private backdropScaleApplied: number = 1.0;
+  private spacePlatformModeActive: boolean = false;
+  private readonly spacePlatformWeightsScratch = createSpacePlatformVisualWeights();
+  private readonly spacePlatformSolarPoseScratch = createSpacePlatformSolarPose();
+  private readonly spacePlatformLimbPlaceScratch = createSpacePlatformLimbPlacement();
+  private readonly spacePlatformSolarPlaceScratch = createSpacePlatformSolarPlacement();
+  private readonly spacePlatformOriginScratch = { x: 0, z: 0 };
+  private readonly spacePlatformDestScratch = { x: 0, z: 0 };
+  private readonly spacePlatformArcPtScratch = { x: 0, z: 0 };
+  private readonly spacePlatformSunDirScratch = new THREE.Vector3(0.45, 0.72, 0.52).normalize();
+  private spacePlatformTransitArcLine: THREE.Line | null = null;
+  private spacePlatformDestRingMesh: THREE.Mesh | null = null;
+  private spacePlatformEdgeMarker: THREE.Mesh | null = null;
+  private spacePlatformBoopedMarker: THREE.Mesh | null = null;
+  private boopedPlanetGroup: THREE.Group | null = null;
+  private boopedPlanetShardsGroup: THREE.Group | null = null;
+  private boopedPlanetMat: THREE.ShaderMaterial | null = null;
   private capytorioPlanetBundles = new Map<
     CapytorioPlanetId,
     {
@@ -5004,6 +5042,9 @@ export class SeamlessUniverseSimulator {
     forceSurfaceTangentLock: boolean | number = false
   ): UniverseScaleBandSpec {
     this.ensureLayersBuilt();
+    if (this.spacePlatformModeActive) {
+      this.resetSpacePlatformModeOverrides();
+    }
     this.elapsed += dt;
 
     const tangentLockWeight =
@@ -5900,6 +5941,9 @@ export class SeamlessUniverseSimulator {
   }
 
   public hide() {
+    if (this.spacePlatformModeActive) {
+      this.resetSpacePlatformModeOverrides();
+    }
     this.rootGroup.visible = false;
     this.rootGroup.matrixWorldAutoUpdate = false;
     this.celestialBackdropGroup.visible = false;
@@ -6506,6 +6550,676 @@ export class SeamlessUniverseSimulator {
     }
   }
 
+  /**
+   * Returns the latest normalized CapySol directional sunlight vector in Space Platform world frame.
+   */
+  public getSpacePlatformSunDir(out: THREE.Vector3): THREE.Vector3 {
+    return out.copy(this.spacePlatformSunDirScratch);
+  }
+
+  private resolveSpaceLocationSolarPos(
+    locationId: CapytorioSpaceLocationId,
+    out: { x: number; z: number }
+  ): { x: number; z: number } {
+    if (isCapytorioPlanetId(locationId)) {
+      const planet =
+        this.solarPlanetsByCapytorioId.get(locationId) ??
+        this.solarPlanetsByCapytorioId.get('capys_world') ??
+        this.capyEarthPlanet;
+      if (planet) {
+        const ang = planet.pivot.rotation.y;
+        const cosA = Math.cos(ang);
+        const sinA = Math.sin(ang);
+        out.x = planet.bodyMesh.position.x * cosA + planet.bodyMesh.position.z * sinA;
+        out.z = -planet.bodyMesh.position.x * sinA + planet.bodyMesh.position.z * cosA;
+        return out;
+      }
+    }
+    const penguin =
+      this.solarPlanetsByCapytorioId.get('penguin_world') ??
+      this.solarPlanetsByCapytorioId.get('capys_world') ??
+      this.capyEarthPlanet;
+    const baseR = penguin ? Math.max(8.5, penguin.currentOrbitWorldR) : 13.0;
+    const baseAng = penguin ? penguin.pivot.rotation.y : 0.18;
+    const isBooped = locationId === 'booped_planet';
+    const r = baseR * (isBooped ? 1.92 : 1.44);
+    const ang = baseAng + (isBooped ? 0.42 : 0.24);
+    out.x = Math.cos(ang) * r;
+    out.z = -Math.sin(ang) * r;
+    return out;
+  }
+
+  private ensureSpacePlatformTransitVisuals(): void {
+    if (!this.solarEclipticGroup) return;
+    if (!this.spacePlatformTransitArcLine) {
+      const arcSegs = 48;
+      const positions = new Float32Array((arcSegs + 1) * 3);
+      const colors = new Float32Array((arcSegs + 1) * 3);
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+      geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+      const mat = new THREE.LineBasicMaterial({
+        vertexColors: true,
+        transparent: true,
+        opacity: 0.9,
+        depthWrite: false,
+      });
+      const line = new THREE.Line(geo, mat);
+      line.name = 'SpacePlatformTransitArc';
+      line.frustumCulled = false;
+      line.visible = false;
+      line.renderOrder = -14;
+      this.solarEclipticGroup.add(line);
+      this.spacePlatformTransitArcLine = line;
+    }
+    if (!this.spacePlatformDestRingMesh) {
+      const ringGeo = new THREE.RingGeometry(0.42, 0.56, 36);
+      ringGeo.rotateX(-Math.PI / 2);
+      const ringMat = new THREE.MeshBasicMaterial({
+        color: 0xf59e0b,
+        transparent: true,
+        opacity: 0.85,
+        side: THREE.DoubleSide,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      const ring = new THREE.Mesh(ringGeo, ringMat);
+      ring.name = 'SpacePlatformDestRing';
+      ring.frustumCulled = false;
+      ring.visible = false;
+      ring.renderOrder = -13;
+      this.solarEclipticGroup.add(ring);
+      this.spacePlatformDestRingMesh = ring;
+    }
+    if (!this.spacePlatformEdgeMarker) {
+      const edgeGeo = new THREE.RingGeometry(0.55, 0.78, 36);
+      edgeGeo.rotateX(-Math.PI / 2);
+      const edgeMat = new THREE.MeshBasicMaterial({
+        color: 0x67e8f9,
+        transparent: true,
+        opacity: 0.78,
+        side: THREE.DoubleSide,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      const marker = new THREE.Mesh(edgeGeo, edgeMat);
+      marker.name = 'SpacePlatformSolarEdgeMarker';
+      marker.frustumCulled = false;
+      marker.visible = false;
+      marker.renderOrder = -13;
+      this.solarEclipticGroup.add(marker);
+      this.spacePlatformEdgeMarker = marker;
+    }
+    if (!this.spacePlatformBoopedMarker) {
+      const boopGeo = new THREE.OctahedronGeometry(0.38, 1);
+      const boopMat = new THREE.MeshBasicMaterial({
+        color: 0xf43f5e,
+        transparent: true,
+        opacity: 0.9,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      const marker = new THREE.Mesh(boopGeo, boopMat);
+      marker.name = 'SpacePlatformBoopedMarker';
+      marker.frustumCulled = false;
+      marker.visible = false;
+      marker.renderOrder = -13;
+      this.solarEclipticGroup.add(marker);
+      this.spacePlatformBoopedMarker = marker;
+    }
+  }
+
+  private ensureBoopedPlanetGroup(): THREE.Group {
+    if (this.boopedPlanetGroup) return this.boopedPlanetGroup;
+    const grp = new THREE.Group();
+    grp.name = 'BoopedPlanetFracturedOrbitalLimb';
+    grp.visible = false;
+    grp.matrixWorldAutoUpdate = false;
+
+    const r = PLANET_BASE_RADIUS;
+    const boopedMat = new THREE.ShaderMaterial({
+      transparent: true,
+      depthWrite: true,
+      uniforms: {
+        uSunDir: { value: _sharedSunDir },
+        uTime: { value: 0 },
+        uOpacity: { value: 1.0 },
+      },
+      vertexShader: `
+        varying vec3 vNormalW;
+        varying vec3 vLocalPos;
+        varying vec3 vViewDir;
+        void main() {
+          vLocalPos = normalize(position);
+          vec4 wp = modelMatrix * vec4(position, 1.0);
+          vNormalW = normalize(mat3(modelMatrix) * normal);
+          vViewDir = normalize(cameraPosition - wp.xyz);
+          gl_Position = projectionMatrix * viewMatrix * wp;
+        }
+      `,
+      fragmentShader: `
+        varying vec3 vNormalW;
+        varying vec3 vLocalPos;
+        varying vec3 vViewDir;
+        uniform vec3 uSunDir;
+        uniform float uTime;
+        uniform float uOpacity;
+
+        float hash3(vec3 p) {
+          return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453123);
+        }
+        float vnoise(vec3 p) {
+          vec3 i = floor(p);
+          vec3 f = fract(p);
+          f = f * f * (3.0 - 2.0 * f);
+          float n000 = hash3(i);
+          float n100 = hash3(i + vec3(1.0, 0.0, 0.0));
+          float n010 = hash3(i + vec3(0.0, 1.0, 0.0));
+          float n110 = hash3(i + vec3(1.0, 1.0, 0.0));
+          float n001 = hash3(i + vec3(0.0, 0.0, 1.0));
+          float n101 = hash3(i + vec3(1.0, 0.0, 1.0));
+          float n011 = hash3(i + vec3(0.0, 1.0, 1.0));
+          float n111 = hash3(i + vec3(1.0, 1.0, 1.0));
+          return mix(
+            mix(mix(n000, n100, f.x), mix(n010, n110, f.x), f.y),
+            mix(mix(n001, n101, f.x), mix(n011, n111, f.x), f.y),
+            f.z
+          );
+        }
+
+        void main() {
+          vec3 n = normalize(vNormalW);
+          vec3 l = normalize(uSunDir);
+          vec3 v = normalize(vViewDir);
+          float ndl = max(0.0, dot(n, l));
+          float rim = pow(1.0 - max(0.0, dot(n, v)), 2.8);
+
+          // Ridged crustal fracture pattern with glowing promethium-crimson magma veins
+          float n1 = vnoise(vLocalPos * 5.2);
+          float n2 = vnoise(vLocalPos * 12.5 + vec3(3.1, 1.7, 4.9));
+          float ridge = 1.0 - abs(n1 * 2.0 - 1.0);
+          float crack = smoothstep(0.84, 0.97, ridge * 0.72 + (1.0 - abs(n2 * 2.0 - 1.0)) * 0.34);
+          float pulse = 0.85 + 0.15 * sin(uTime * 1.9 + n1 * 9.0);
+
+          vec3 crustBase = mix(vec3(0.08, 0.06, 0.11), vec3(0.22, 0.16, 0.25), n2);
+          vec3 litCrust = crustBase * (0.14 + ndl * 0.92);
+          vec3 fissureGlow = mix(vec3(0.95, 0.16, 0.38), vec3(1.0, 0.65, 0.28), crack) * crack * 1.95 * pulse;
+          vec3 rimGlow = vec3(0.92, 0.24, 0.56) * rim * (0.55 + ndl * 0.75);
+
+          gl_FragColor = vec4(litCrust + fissureGlow + rimGlow, uOpacity);
+        }
+      `,
+    });
+    this.boopedPlanetMat = boopedMat;
+
+    const coreMesh = new THREE.Mesh(
+      new THREE.SphereGeometry(r, this.isSoftwareGl ? 24 : 48, this.isSoftwareGl ? 18 : 36),
+      boopedMat
+    );
+    coreMesh.renderOrder = -22;
+    grp.add(coreMesh);
+
+    // Orbiting shattered crustal shards framing the fractured Booped Planet limb
+    const shardsGroup = new THREE.Group();
+    const shardGeo = new THREE.DodecahedronGeometry(0.55, 0);
+    const shardMat = new THREE.MeshStandardMaterial({
+      color: 0x3b243f,
+      emissive: 0xbe123c,
+      emissiveIntensity: 0.45,
+      roughness: 0.78,
+      metalness: 0.3,
+    });
+    const shardCount = this.isSoftwareGl ? 14 : 26;
+    const shardInst = new THREE.InstancedMesh(shardGeo, shardMat, shardCount);
+    const dummy = this.spacePlatformDummyScratch;
+    for (let i = 0; i < shardCount; i++) {
+      const ang = (i / shardCount) * Math.PI * 2 + (i % 3) * 0.14;
+      const rad = r * (1.14 + ((i * 37) % 100) / 360);
+      const yOff = (((i * 53) % 100) / 100 - 0.5) * r * 0.46;
+      const sc = 0.65 + ((i * 29) % 100) / 75;
+      dummy.position.set(Math.cos(ang) * rad, yOff, Math.sin(ang) * rad);
+      dummy.rotation.set(i * 0.7, i * 1.1, i * 0.4);
+      dummy.scale.set(sc * 1.35, sc * 0.72, sc);
+      dummy.updateMatrix();
+      shardInst.setMatrixAt(i, dummy.matrix);
+    }
+    shardInst.instanceMatrix.needsUpdate = true;
+    shardInst.renderOrder = -20;
+    shardsGroup.add(shardInst);
+    grp.add(shardsGroup);
+    this.boopedPlanetShardsGroup = shardsGroup;
+
+    this.rootGroup.add(grp);
+    this.boopedPlanetGroup = grp;
+    return grp;
+  }
+
+  private resetSpacePlatformModeOverrides(): void {
+    this.spacePlatformModeActive = false;
+    if (this.spacePlatformTransitArcLine) {
+      this.spacePlatformTransitArcLine.visible = false;
+    }
+    if (this.spacePlatformDestRingMesh) {
+      this.spacePlatformDestRingMesh.visible = false;
+    }
+    if (this.spacePlatformEdgeMarker) {
+      this.spacePlatformEdgeMarker.visible = false;
+    }
+    if (this.spacePlatformBoopedMarker) {
+      this.spacePlatformBoopedMarker.visible = false;
+    }
+    if (this.boopedPlanetGroup) {
+      this.boopedPlanetGroup.visible = false;
+      this.boopedPlanetGroup.matrixWorldAutoUpdate = false;
+    }
+    if (this.planetGlobeContainer) {
+      this.planetGlobeContainer.position.set(0, 0, 0);
+      this.planetGlobeContainer.scale.setScalar(1);
+    }
+    if (this.planetSurfaceAlignGroup) {
+      this.planetSurfaceAlignGroup.quaternion.identity();
+    }
+    if (this.solarFocusContainer) {
+      this.solarFocusContainer.position.set(0, 0, 0);
+      this.solarFocusContainer.rotation.set(0.34, 0, 0);
+      this.solarFocusContainer.scale.setScalar(1);
+    }
+    if (this.solarEclipticGroup) {
+      this.solarEclipticGroup.position.set(0, 0, 0);
+      this.solarEclipticGroup.rotation.set(0, 0, 0);
+      this.solarEclipticGroup.scale.setScalar(1);
+    }
+    for (let i = 0; i < this.layers.length; i++) {
+      const layer = this.layers[i];
+      if (layer.spec.id === 'planet' || layer.spec.id === 'stellar_systems') {
+        layer.group.position.set(0, 0, 0);
+        layer.group.rotation.set(0, 0, 0);
+        layer.group.scale.setScalar(1);
+      }
+    }
+    this.rootGroup.position.set(0, 0, 0);
+    this.rootGroup.scale.setScalar(1);
+    // Force next updateForLogScale to re-apply the player's true Infinite Zoom gamma
+    this.lastGammaApplied = -1;
+  }
+
+  /**
+   * Zero-allocation 3D deep-space backdrop driver for Capytorio Space Platforms:
+   * - 360-degree Milky Way & Planckian PSF starfield
+   * - Sweeping curved orbital planet limb (baked map, clouds, Rayleigh glow, live Sun terminator)
+   * - Live 3D CapySol solar system ecliptic & colored transfer trajectory arc directly beneath
+   *   the platform during interplanetary transit and at Solar System Edge
+   * - Fractured glowing Booped Planet world limb at endgame deep-space destination
+   */
+  public updateForSpacePlatformView(
+    dt: number,
+    camWx: number,
+    camWz: number,
+    altitudeRadius: number,
+    cameraPos: THREE.Vector3,
+    cameraFar: number,
+    view: SpacePlatformViewStateInput | null
+  ): SpacePlatformVisualWeights {
+    this.ensureLayersBuilt();
+    this.elapsed += dt;
+    this.spacePlatformModeActive = true;
+
+    const locationId: CapytorioSpaceLocationId = view?.locationPlanetId ?? 'capys_world';
+    const destId: CapytorioSpaceLocationId | null = view?.destinationPlanetId ?? null;
+    const inTransit = Boolean(view?.inTransit && destId);
+    const progress01 = view?.transitProgress01 ?? 0;
+
+    // 1. Activate only `stellar_systems` and `planet` layers; keep all unrelated cosmic bands hidden
+    let stellarLayer: (typeof this.layers)[number] | null = null;
+    let planetLayer: (typeof this.layers)[number] | null = null;
+    for (let i = 0; i < this.layers.length; i++) {
+      const layer = this.layers[i];
+      if (layer.spec.id === 'stellar_systems') {
+        stellarLayer = layer;
+      } else if (layer.spec.id === 'planet') {
+        planetLayer = layer;
+      } else {
+        layer.group.visible = false;
+        layer.group.matrixWorldAutoUpdate = false;
+      }
+    }
+    if (stellarLayer && !stellarLayer.populated) {
+      this.populateScaleLayer(stellarLayer);
+    }
+    if (planetLayer && !planetLayer.populated) {
+      this.populateScaleLayer(planetLayer);
+    }
+
+    this.rootGroup.visible = true;
+    this.rootGroup.matrixWorldAutoUpdate = true;
+    this.rootGroup.position.set(0, 0, 0);
+    this.rootGroup.scale.setScalar(1);
+    this.forestGroveGroup.visible = false;
+    this.forestGroveGroup.matrixWorldAutoUpdate = false;
+
+    // 2. Persistent 360-degree Milky Way & pinpoint starfield centered on camera
+    this.celestialBackdropGroup.visible = true;
+    this.celestialBackdropGroup.matrixWorldAutoUpdate = true;
+    if (this.celestialStarPoints && this.celestialStarMat) {
+      this.celestialStarPoints.visible = true;
+      this.celestialStarMat.opacity = 1.0;
+    }
+    if (this.quantumFieldPoints) {
+      this.quantumFieldPoints.visible = false;
+    }
+    const safeFar = Number.isFinite(cameraFar) && cameraFar > 1000 ? cameraFar : 28000;
+    const starDomeScale = Math.max(1.0, Math.min(30.0, (safeFar * 0.44) / 840));
+    this.setCelestialBackdropTransform(starDomeScale, cameraPos);
+
+    // 3. Apply orrery-legible solar system scale & gently advance CapySol planet orbits
+    if (Math.abs(this.lastGammaApplied - SPACE_PLATFORM_SOLAR_ORRERY_GAMMA) > 1e-4) {
+      this.applySolarSystemRescaler(SPACE_PLATFORM_SOLAR_ORRERY_GAMMA);
+    }
+    const orbitRate = dt * 0.065;
+    for (let i = 0; i < this.solarPlanets.length; i++) {
+      const sp = this.solarPlanets[i];
+      sp.pivot.rotation.y += sp.angularSpeed * orbitRate;
+      sp.bodyMesh.rotation.y += dt * 0.14;
+      sp.orbitLine.visible = true;
+    }
+    if (this.solarSunMat?.uniforms?.uTime) {
+      this.solarSunMat.uniforms.uTime.value = this.elapsed;
+    }
+
+    // 4. Compute exact live CapySol coordinates, ship heading & crossfade weights (zero allocations)
+    const originPos = this.resolveSpaceLocationSolarPos(locationId, this.spacePlatformOriginScratch);
+    const destPos = destId
+      ? this.resolveSpaceLocationSolarPos(destId, this.spacePlatformDestScratch)
+      : originPos;
+
+    const weights = computeSpacePlatformVisualWeights(
+      locationId,
+      destId,
+      inTransit,
+      progress01,
+      altitudeRadius,
+      this.spacePlatformWeightsScratch
+    );
+    const pose = evaluateSpacePlatformSolarPose(
+      originPos.x,
+      originPos.z,
+      destPos.x,
+      destPos.z,
+      inTransit,
+      progress01,
+      this.spacePlatformSolarPoseScratch
+    );
+
+    // Sync live heliocentric Sun direction to both planet globe shaders and vacuum lighting
+    this.spacePlatformSunDirScratch.set(pose.sunDirX, pose.sunDirY, pose.sunDirZ).normalize();
+    _sharedSunDir.copy(this.spacePlatformSunDirScratch);
+
+    // 5. Sweeping Curved Orbital Planet Limb (or fractured Booped Planet world)
+    const showBoopedLimb = weights.boopedLimbWeight > 0.01;
+    const showPlanetLimb =
+      !showBoopedLimb &&
+      weights.activeLimbWeight > 0.01 &&
+      isCapytorioPlanetId(weights.activeLimbId);
+
+    if (showBoopedLimb) {
+      const boopedGrp = this.ensureBoopedPlanetGroup();
+      const limb = computeOrbitalLimbPlacement(
+        altitudeRadius,
+        weights.boopedLimbWeight,
+        weights.activeLimbPhase,
+        this.spacePlatformLimbPlaceScratch
+      );
+      boopedGrp.visible = true;
+      boopedGrp.matrixWorldAutoUpdate = true;
+      boopedGrp.position.set(camWx + limb.offsetX, limb.offsetY, camWz + limb.offsetZ);
+      boopedGrp.scale.setScalar(limb.sphereRadius / PLANET_BASE_RADIUS);
+      boopedGrp.rotation.y += dt * 0.024;
+      if (this.boopedPlanetShardsGroup) {
+        this.boopedPlanetShardsGroup.rotation.y -= dt * 0.048;
+      }
+      if (this.boopedPlanetMat) {
+        this.boopedPlanetMat.uniforms.uTime.value = this.elapsed;
+        this.boopedPlanetMat.uniforms.uOpacity.value = weights.boopedLimbWeight;
+        this.boopedPlanetMat.depthWrite = weights.boopedLimbWeight > 0.25;
+      }
+    } else if (this.boopedPlanetGroup) {
+      this.boopedPlanetGroup.visible = false;
+      this.boopedPlanetGroup.matrixWorldAutoUpdate = false;
+    }
+
+    if (planetLayer && showPlanetLimb && isCapytorioPlanetId(weights.activeLimbId)) {
+      if (this.focusedOrbitalPlanetId !== weights.activeLimbId) {
+        this.setFocusedOrbitalPlanet(weights.activeLimbId);
+      }
+      const limb = computeOrbitalLimbPlacement(
+        altitudeRadius,
+        weights.activeLimbWeight,
+        weights.activeLimbPhase,
+        this.spacePlatformLimbPlaceScratch
+      );
+      planetLayer.group.visible = true;
+      planetLayer.group.matrixWorldAutoUpdate = true;
+      planetLayer.group.position.set(camWx + limb.offsetX, limb.offsetY, camWz + limb.offsetZ);
+      planetLayer.group.rotation.set(0, 0, 0);
+      planetLayer.group.scale.setScalar(limb.sphereRadius / PLANET_BASE_RADIUS);
+
+      if (this.planetSurfaceAlignGroup) {
+        this.planetSurfaceAlignGroup.quaternion.identity();
+      }
+      if (this.planetGlobeContainer) {
+        this.planetGlobeContainer.position.set(0, 0, 0);
+        this.planetGlobeContainer.scale.setScalar(1);
+        this.planetGlobeContainer.rotation.y += dt * 0.018;
+      }
+
+      const limbAlpha = weights.activeLimbWeight;
+      const pSpec = getCapytorioPlanetOrbitSpec(weights.activeLimbId);
+      if (this.planetGlobeMesh && this.planetGlobeMat) {
+        this.planetGlobeMesh.visible = true;
+        this.planetGlobeMesh.renderOrder = -24;
+        const gU = this.planetGlobeMat.uniforms;
+        if (gU?.uOpacity) gU.uOpacity.value = limbAlpha;
+        if (gU?.uTime) gU.uTime.value = this.elapsed;
+        if (gU?.uDetailScale) gU.uDetailScale.value = 0.0;
+        if (gU?.uCapysWorldDetailFade) gU.uCapysWorldDetailFade.value = 0.0;
+        if (gU?.uCapysWorldRegionalFade) gU.uCapysWorldRegionalFade.value = 0.0;
+        if (gU?.uCapysWorldContinentalFade) gU.uCapysWorldContinentalFade.value = 0.0;
+        if (gU?.uSurfaceHandoffBlend) gU.uSurfaceHandoffBlend.value = 0.0;
+        if (gU?.uHazeStrength) gU.uHazeStrength.value = 0.0;
+        this.planetGlobeMat.depthWrite = limbAlpha > 0.25;
+      }
+      if (this.planetCloudMesh && this.planetCloudSphereMat) {
+        const cloudOp = Math.min(0.68, Math.max(0.18, pSpec.cloudDensity * 0.92)) * limbAlpha;
+        this.planetCloudMesh.visible = cloudOp > 0.015;
+        this.planetCloudMesh.renderOrder = -21;
+        this.planetCloudMesh.rotation.y += dt * 0.008;
+        if (this.planetCloudSphereMat.uniforms?.uOpacity) {
+          this.planetCloudSphereMat.uniforms.uOpacity.value = cloudOp;
+        }
+        if (this.planetCloudSphereMat.uniforms?.uTime) {
+          this.planetCloudSphereMat.uniforms.uTime.value = this.elapsed;
+        }
+      }
+      if (this.planetRayleighMesh && this.planetRayleighMat) {
+        this.planetRayleighMesh.visible = limbAlpha > 0.015;
+        this.planetRayleighMesh.renderOrder = -19;
+        if (this.planetRayleighMat.uniforms?.uOpacity) {
+          this.planetRayleighMat.uniforms.uOpacity.value = limbAlpha * 0.95;
+        }
+      }
+      // Keep surface-handoff LOD patches and landing beacons hidden in orbital platform backdrop
+      if (this.planetLod1Mesh) this.planetLod1Mesh.visible = false;
+      if (this.planetLod2Mesh) this.planetLod2Mesh.visible = false;
+      if (this.planetLod3Mesh) this.planetLod3Mesh.visible = false;
+      for (let c = 0; c < this.planetCloudPatchMeshes.length; c++) {
+        this.planetCloudPatchMeshes[c].visible = false;
+      }
+      if (this.planetOrbitalGlint) this.planetOrbitalGlint.visible = false;
+      if (this.planetaryRingMesh) this.planetaryRingMesh.visible = false;
+      if (this.planetCapytorioBeacon) this.planetCapytorioBeacon.visible = false;
+      if (this.planetForestBeacon) this.planetForestBeacon.visible = false;
+    } else if (planetLayer) {
+      planetLayer.group.visible = false;
+      planetLayer.group.matrixWorldAutoUpdate = false;
+    }
+
+    // 6. Live 3D CapySol Solar System Ecliptic (during transit, Solar System Edge, or wide zoom-out)
+    if (stellarLayer && this.solarFocusContainer && this.solarEclipticGroup) {
+      const solarAlpha = weights.solarEclipticWeight;
+      if (solarAlpha > 0.015) {
+        this.ensureSpacePlatformTransitVisuals();
+        const isSolarEdgeParked = !inTransit && locationId === 'solar_system_edge';
+        const solarPlace = computeSolarEclipticPlacement(
+          altitudeRadius,
+          camWx,
+          camWz,
+          pose,
+          isSolarEdgeParked,
+          this.spacePlatformSolarPlaceScratch
+        );
+
+        stellarLayer.group.visible = true;
+        stellarLayer.group.matrixWorldAutoUpdate = true;
+        stellarLayer.group.position.set(0, 0, 0);
+        stellarLayer.group.rotation.set(0, 0, 0);
+        stellarLayer.group.scale.setScalar(1);
+
+        this.solarFocusContainer.position.set(
+          solarPlace.posX,
+          -solarPlace.depthY,
+          solarPlace.posZ
+        );
+        this.solarFocusContainer.rotation.set(0, pose.eclipticRotY, 0);
+        this.solarFocusContainer.scale.setScalar(solarPlace.solarScale);
+        this.solarEclipticGroup.position.set(0, 0, 0);
+        this.solarEclipticGroup.rotation.set(0, 0, 0);
+        this.solarEclipticGroup.scale.setScalar(1);
+
+        // Apply solar opacity cleanly across tracked stellar-system materials
+        for (let m = 0; m < stellarLayer.materials.length; m++) {
+          const entry = stellarLayer.materials[m];
+          const finalOpacity = Math.min(1.0, entry.baseOpacity * solarAlpha);
+          if (entry.shaderOpacityUniform) {
+            entry.shaderOpacityUniform.value = finalOpacity;
+          } else {
+            entry.mat.opacity = finalOpacity;
+          }
+          if (entry.shaderTimeUniform) {
+            entry.shaderTimeUniform.value = this.elapsed;
+          }
+          entry.mat.depthWrite = solarAlpha > 0.25 ? entry.defaultDepthWrite : false;
+        }
+        if (this.solarCoronaSprite) {
+          this.solarCoronaSprite.visible = true;
+          (this.solarCoronaSprite.material as THREE.SpriteMaterial).opacity = 0.85 * solarAlpha;
+        }
+        if (this.sunStarBeacon) {
+          this.sunStarBeacon.visible = true;
+        }
+        for (let pIdx = 0; pIdx < this.solarPlanets.length; pIdx++) {
+          this.solarPlanets[pIdx].glintPoint.visible = true;
+        }
+
+        // Update glowing Transfer Trajectory Arc & destination beacon in-place (zero allocations)
+        if (this.spacePlatformTransitArcLine) {
+          if (inTransit && destId) {
+            this.spacePlatformTransitArcLine.visible = true;
+            const posAttr = this.spacePlatformTransitArcLine.geometry.attributes
+              .position as THREE.BufferAttribute;
+            const colAttr = this.spacePlatformTransitArcLine.geometry.attributes
+              .color as THREE.BufferAttribute;
+            const pArr = posAttr.array as Float32Array;
+            const cArr = colAttr.array as Float32Array;
+            const segCount = posAttr.count - 1;
+            const pt = this.spacePlatformArcPtScratch;
+            for (let s = 0; s <= segCount; s++) {
+              const u = s / segCount;
+              evaluateTransferArcPoint(originPos.x, originPos.z, destPos.x, destPos.z, u, pt);
+              pArr[s * 3] = pt.x;
+              pArr[s * 3 + 1] = 0.04;
+              pArr[s * 3 + 2] = pt.z;
+
+              const distToShip = Math.abs(u - progress01);
+              if (distToShip < 0.05) {
+                // Bright white-cyan pulse directly beneath the flying ship
+                cArr[s * 3] = 0.92;
+                cArr[s * 3 + 1] = 0.98;
+                cArr[s * 3 + 2] = 1.0;
+              } else if (u < progress01) {
+                // Completed wake in cool orbital cyan
+                cArr[s * 3] = 0.22;
+                cArr[s * 3 + 1] = 0.74;
+                cArr[s * 3 + 2] = 0.97;
+              } else {
+                // Remaining approach vector in warm amber-gold
+                cArr[s * 3] = 0.98;
+                cArr[s * 3 + 1] = 0.68;
+                cArr[s * 3 + 2] = 0.16;
+              }
+            }
+            posAttr.needsUpdate = true;
+            colAttr.needsUpdate = true;
+            (this.spacePlatformTransitArcLine.material as THREE.LineBasicMaterial).opacity =
+              0.92 * solarAlpha;
+          } else {
+            this.spacePlatformTransitArcLine.visible = false;
+          }
+        }
+
+        if (this.spacePlatformDestRingMesh) {
+          if (inTransit && destId) {
+            this.spacePlatformDestRingMesh.visible = true;
+            this.spacePlatformDestRingMesh.position.set(destPos.x, 0.05, destPos.z);
+            const pulseScale = 1.0 + 0.14 * Math.sin(this.elapsed * 3.2);
+            this.spacePlatformDestRingMesh.scale.setScalar(pulseScale);
+            (this.spacePlatformDestRingMesh.material as THREE.MeshBasicMaterial).opacity =
+              0.82 * solarAlpha;
+          } else {
+            this.spacePlatformDestRingMesh.visible = false;
+          }
+        }
+
+        const involvesEdge = locationId === 'solar_system_edge' || destId === 'solar_system_edge';
+        if (this.spacePlatformEdgeMarker) {
+          if (involvesEdge) {
+            const edgePos = this.resolveSpaceLocationSolarPos(
+              'solar_system_edge',
+              this.spacePlatformArcPtScratch
+            );
+            this.spacePlatformEdgeMarker.visible = true;
+            this.spacePlatformEdgeMarker.position.set(edgePos.x, 0.03, edgePos.z);
+            (this.spacePlatformEdgeMarker.material as THREE.MeshBasicMaterial).opacity =
+              0.78 * solarAlpha;
+          } else {
+            this.spacePlatformEdgeMarker.visible = false;
+          }
+        }
+
+        const involvesBooped = locationId === 'booped_planet' || destId === 'booped_planet';
+        if (this.spacePlatformBoopedMarker) {
+          if (involvesBooped) {
+            const boopPos = this.resolveSpaceLocationSolarPos(
+              'booped_planet',
+              this.spacePlatformArcPtScratch
+            );
+            this.spacePlatformBoopedMarker.visible = true;
+            this.spacePlatformBoopedMarker.position.set(boopPos.x, 0.05, boopPos.z);
+            this.spacePlatformBoopedMarker.rotation.y = this.elapsed * 0.9;
+            (this.spacePlatformBoopedMarker.material as THREE.MeshBasicMaterial).opacity =
+              0.9 * solarAlpha;
+          } else {
+            this.spacePlatformBoopedMarker.visible = false;
+          }
+        }
+      } else {
+        stellarLayer.group.visible = false;
+        stellarLayer.group.matrixWorldAutoUpdate = false;
+      }
+    }
+
+    return weights;
+  }
+
   public dispose() {
     this.disposed = true;
     this.forestDiorama = null;
@@ -6524,6 +7238,13 @@ export class SeamlessUniverseSimulator {
     this.planetForestPoint = null;
     this.planetForestBeacon = null;
     this.spacePlatformInstanced = null;
+    this.spacePlatformTransitArcLine = null;
+    this.spacePlatformDestRingMesh = null;
+    this.spacePlatformEdgeMarker = null;
+    this.spacePlatformBoopedMarker = null;
+    this.boopedPlanetGroup = null;
+    this.boopedPlanetShardsGroup = null;
+    this.boopedPlanetMat = null;
     this.planetLodMats.length = 0;
     this.planetCloudPatchMeshes.length = 0;
     this.planetCloudPatchMats.length = 0;
