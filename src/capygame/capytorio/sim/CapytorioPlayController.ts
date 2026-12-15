@@ -1751,6 +1751,10 @@ export class CapytorioPlayController {
       this.physicalSurfaceId = this.host.capytorioUniverse.getPhysicalSurfaceId();
       this.viewedSurfaceId = this.physicalSurfaceId;
     }
+    this.perSurfaceRemoteCam.clear();
+    this.railPlannerAnchor = null;
+    this.remoteCamTargetLocalX = null;
+    this.remoteCamTargetLocalZ = null;
     this.host.capytorioEngine.resetToBlankStarterField();
     this.host.markCapytorioDirty();
     this.host.flushCapytorioAutosave();
@@ -1780,6 +1784,10 @@ export class CapytorioPlayController {
         this.physicalSurfaceId = this.host.capytorioUniverse.getPhysicalSurfaceId();
         this.viewedSurfaceId = this.physicalSurfaceId;
       }
+      this.perSurfaceRemoteCam.clear();
+      this.railPlannerAnchor = null;
+      this.remoteCamTargetLocalX = null;
+      this.remoteCamTargetLocalZ = null;
     }
     const applied = this.host.capytorioEngine.applyMapGenConfig(config, resetFactory);
     if (resetFactory) {

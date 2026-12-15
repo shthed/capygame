@@ -9307,6 +9307,7 @@ export class PlayStyleManager {
           }
           if (this.capytorioUniverse) {
             this.capytorioEngine = this.capytorioUniverse.resetUniverseToSingleSurface('capys_world');
+            this.capytorioController?.syncAfterUniverseHydrate();
           }
           this.capytorioEngine.resetToBlankStarterField();
         }
@@ -9324,6 +9325,7 @@ export class PlayStyleManager {
       }
       if (this.capytorioUniverse) {
         this.capytorioEngine = this.capytorioUniverse.resetUniverseToSingleSurface('capys_world');
+        this.capytorioController?.syncAfterUniverseHydrate();
       }
       this.capytorioEngine.resetToBlankStarterField();
     }

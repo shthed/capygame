@@ -3583,6 +3583,8 @@ function notifyLuaListeners(): void {
   }
 }
 
+let _cachedHydratedCatalogSnapshot: ParsedCapytorioLuaCatalog | null = null;
+
 function commitParsedCatalog(
   parsed: ParsedCapytorioLuaCatalog,
   mode: CapytorioLuaSourceMode,
@@ -3723,8 +3725,6 @@ function commitParsedCatalog(
   notifyLuaListeners();
   return getCapytorioLuaCatalogInfo();
 }
-
-let _cachedHydratedCatalogSnapshot: ParsedCapytorioLuaCatalog | null = null;
 
 /**
  * Returns the currently committed parsed Lua catalog snapshot for zero-fetch transfer
