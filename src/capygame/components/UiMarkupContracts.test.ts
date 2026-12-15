@@ -345,12 +345,35 @@ describe('UiMarkupContracts — Capytorio Vehicle HUD, Remote View, Victory Bann
       remoteView: {
         active: true,
         physicalSurfaceId: 'capys_world' as const,
-        viewedSurfaceId: 'lava_world' as const,
-        viewedSurfaceName: 'Lava World',
-        isViewingSpacePlatform: false,
+        viewedSurfaceId: 'space_platform_1' as const,
+        viewedSurfaceName: 'Capy Transport Ship',
+        isViewingSpacePlatform: true,
         visitedPlanets: ['capys_world' as const, 'lava_world' as const],
         isActivelyRemoteViewing: true,
       },
+      spacePlatforms: [
+        {
+          surfaceId: 'space_platform_1',
+          name: 'Capy Transport Ship',
+          locationPlanetId: 'capys_world' as const,
+          destinationPlanetId: 'lava_world' as const,
+          inTransit: true,
+          transitProgress01: 0.18,
+          routeDistanceKm: 15000,
+          velocityKmPerSec: 379,
+          thrustMn: 60,
+          foundationCount: 754,
+          solarPowerPct: 300,
+          hubMachineId: 1,
+          hubSlotCount: 59,
+          orbitalRequests: [],
+          schedule: [],
+          scheduleIndex: 0,
+          schedulePaused: false,
+          scheduleWaitElapsedSec: 0,
+          activeAsteroidCount: 4,
+        },
+      ],
     };
     const remoteHtml = renderToStaticMarkup(
       React.createElement(CapytorioRemoteViewBar, {
@@ -360,7 +383,29 @@ describe('UiMarkupContracts — Capytorio Vehicle HUD, Remote View, Victory Bann
       })
     );
     assert.ok(remoteHtml.length > 0, 'Active remote view must render remote surface banner');
-    assert.ok(remoteHtml.includes('Lava World'));
+    assert.ok(remoteHtml.includes('Capy Transport Ship'));
+    assert.ok(remoteHtml.includes('data-testid="capytorio-remote-view-collapse-btn"'));
+    assert.ok(
+      remoteHtml.includes('Capys -&gt; Lava 18% (379 km/s)'),
+      'Expanded remote menu must show friendly planet labels instead of raw capys_world IDs'
+    );
+    assert.equal(remoteHtml.includes('capys_world -&gt; lava_world'), false);
+
+    const collapsedHtml = renderToStaticMarkup(
+      React.createElement(CapytorioRemoteViewBar, {
+        snap: remoteSnap,
+        collapsed: true,
+        onToggleCollapsed: noop,
+        onSelectSurface: noop,
+        onExitRemoteView: noop,
+      })
+    );
+    assert.ok(collapsedHtml.includes('data-testid="capytorio-remote-view-pill"'));
+    assert.ok(collapsedHtml.includes('data-testid="capytorio-remote-view-expand-btn"'));
+    assert.ok(collapsedHtml.includes('data-testid="capytorio-remote-view-exit-btn"'));
+    assert.ok(collapsedHtml.includes('Capy Transport Ship'));
+    assert.ok(collapsedHtml.includes('18%'));
+    assert.equal(collapsedHtml.includes('CapySol Planets'), false);
   });
 
   it('CapytorioVictoryBanner toggles visibility and exposes Booped Planet continuation CTA', () => {

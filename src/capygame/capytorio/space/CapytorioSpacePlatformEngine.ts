@@ -240,6 +240,10 @@ function syncRenderViewRef(rt: SpacePlatformRuntime): void {
     thrustMn: number;
     inTransit: boolean;
     velocityKmPerSec: number;
+    locationPlanetId: CapytorioSpaceLocationId;
+    destinationPlanetId: CapytorioSpaceLocationId | null;
+    transitProgress01: number;
+    solarPowerPct: number;
   };
   rv.activeCount = rt.activeChunkCount;
   rv.foundationCoords = rt.foundationCoords;
@@ -248,6 +252,10 @@ function syncRenderViewRef(rt: SpacePlatformRuntime): void {
   rv.thrustMn = rt.thrustMn;
   rv.inTransit = rt.inTransit;
   rv.velocityKmPerSec = rt.velocityKmPerSec;
+  rv.locationPlanetId = rt.locationPlanetId;
+  rv.destinationPlanetId = rt.destinationPlanetId;
+  rv.transitProgress01 = rt.transitProgress01;
+  rv.solarPowerPct = rt.solarPowerPct;
 }
 
 function createRuntimeRecord(
@@ -321,6 +329,10 @@ function createRuntimeRecord(
       thrustMn: 0,
       inTransit: false,
       velocityKmPerSec: 0,
+      locationPlanetId,
+      destinationPlanetId: null,
+      transitProgress01: 0,
+      solarPowerPct,
     },
   };
   return rt;

@@ -643,6 +643,27 @@ const CapytorioHudInner: React.FC<CapytorioHudInnerProps> = React.memo(({
   const [mapPinsBySurface, setMapPinsBySurface] = useState<Record<string, CapytorioMapSearchPin[]>>({});
   const activeSurfacePins = mapPinsBySurface[activeSearchSurfaceId] ?? [];
   const activeSurfacePinCount = activeSurfacePins.length;
+  const remoteViewActive = Boolean(snap.remoteView?.active);
+  const remoteViewActivelyRemote = Boolean(
+    snap.remoteView?.isActivelyRemoteViewing ??
+      (snap.remoteView?.viewedSurfaceId &&
+        snap.remoteView?.physicalSurfaceId &&
+        snap.remoteView.viewedSurfaceId !== snap.remoteView.physicalSurfaceId)
+  );
+  const [remoteViewMenuCollapsed, setRemoteViewMenuCollapsed] = useState(false);
+  const prevRemoteViewActiveRef = useRef(false);
+
+  useEffect(() => {
+    const wasActive = prevRemoteViewActiveRef.current;
+    prevRemoteViewActiveRef.current = remoteViewActive;
+    if (!remoteViewActive) {
+      setRemoteViewMenuCollapsed(false);
+      return;
+    }
+    if (!wasActive && remoteViewActivelyRemote && typeof window !== 'undefined' && window.innerWidth < 640) {
+      setRemoteViewMenuCollapsed(true);
+    }
+  }, [remoteViewActive, remoteViewActivelyRemote]);
 
   const handleToggleMapPin = (res: CapytorioMapSearchResult) => {
     setMapPinsBySurface((prev) => {
@@ -988,7 +1009,14 @@ const CapytorioHudInner: React.FC<CapytorioHudInnerProps> = React.memo(({
         <Suspense fallback={null}>
           <LazyCapytorioRemoteViewBar
             snap={snap}
-            onSelectSurface={(sid) => onOpenRemoteViewSurface(sid)}
+            collapsed={remoteViewMenuCollapsed}
+            onToggleCollapsed={() => setRemoteViewMenuCollapsed((prev) => !prev)}
+            onSelectSurface={(sid) => {
+              onOpenRemoteViewSurface(sid);
+              if (typeof window !== 'undefined' && window.innerWidth < 640) {
+                setRemoteViewMenuCollapsed(true);
+              }
+            }}
             onExitRemoteView={onExitRemoteView}
             onFlyUfoToPlanet={
               onFlyToPlanet ? (pid) => onFlyToPlanet(pid, false) : undefined

@@ -171,6 +171,7 @@ import {
   sampleGhostRunAtTime,
   saveBestYuzuGhostRunIfFaster,
 } from './physics/YuzuGhostRecorder';
+import { computeSpacePlatformSunLightIntensity } from '../universe/SpacePlatformBackdropMath';
 import {
   applyStampedeGateInto,
   canEatSanctuaryFruit,
@@ -893,6 +894,7 @@ export class PlayStyleManager {
   private readonly ufoCinematicCamLookAt = new THREE.Vector3();
   private capytorioObliqueZoomDist: number = 1.0;
   private capytorioPlanetFadeActive: boolean = false;
+  private spacePlatformLightingActive: boolean = false;
   private readonly heroSkeletalState: CapySkeletalSimState = createCapySkeletalSimState();
   private readonly heroAnatomyCutaway: AnatomyCutawayWeights = createAnatomyCutawayScratch();
   private readonly heroAnatomyCameraState: CapyAnatomyCameraState = createCapyAnatomyCameraState();
@@ -6246,6 +6248,45 @@ export class PlayStyleManager {
         : this.capytorioObliqueZoomDist * CAPYTORIO_OBLIQUE_BASE_RADIUS_M;
     const liveCamAltY = Math.max(0, this.camera.position.y);
     const activeCapytorioAltRadius = Math.max(targetCapytorioAltRadius, liveCamAltY);
+    const viewingSpacePlatform =
+      isSurfaceVisible &&
+      this.cosmicStage === 'playing' &&
+      !this.seamlessZoomActive &&
+      this.isViewingCapytorioSpacePlatform();
+
+    if (viewingSpacePlatform) {
+      const desiredNear = Math.max(0.08, Math.min(2.0, activeCapytorioAltRadius * 0.008));
+      const desiredFar = Math.max(farInfo.cameraFar, activeCapytorioAltRadius * 64.0, 28000);
+      if (
+        Math.abs(this.camera.near - desiredNear) > desiredNear * 0.08 ||
+        Math.abs(this.camera.far - desiredFar) > Math.max(1.0, desiredFar * 0.05)
+      ) {
+        this.camera.near = desiredNear;
+        this.camera.far = desiredFar;
+        this.camera.updateProjectionMatrix();
+      }
+      this.setSkyDomeAlpha(0);
+      this.setSceneBackgroundHex(0x02040a);
+      if (this.worldEnv) {
+        this.worldEnv.mountainMesh.visible = false;
+        this.worldEnv.cloudGroup.visible = false;
+      }
+      if (this.oceanMesh) {
+        this.oceanMesh.visible = false;
+      }
+      this.archipelagoStructuresGroup.visible = false;
+      this.archipelagoStructuresGroup.matrixWorldAutoUpdate = false;
+      if (this.seamlessUniverse) {
+        this.seamlessUniverse.forestGroveGroup.visible = false;
+        this.seamlessUniverse.forestGroveGroup.matrixWorldAutoUpdate = false;
+      }
+      return;
+    }
+
+    if (this.spacePlatformLightingActive) {
+      this.restorePlanetaryLightingAfterSpacePlatform();
+    }
+
     const isCapytorioObliqueHighAlt =
       isSurfaceVisible &&
       this.cosmicStage === 'playing' &&
@@ -12968,22 +13009,45 @@ export class PlayStyleManager {
       this.currentMode
     );
     this.profiler.startPhase('gpu_shadow_cascade');
-    this.gpuEngine.updateLightingAndShadowCascade(
-      dt,
-      this.heroCapy.position.x,
-      this.heroCapy.position.y,
-      this.heroCapy.position.z,
-      heroGroundY,
-      this.heroCapy.visible,
-      this.worldEnv.currentNightFactor,
-      this.worldEnv.currentSunDir,
-      this.worldEnv.currentMoonDir,
-      this.worldEnv.activeShadowCaster,
-      this.worldEnv.getDayPhaseLabel(),
-      this.worldEnv.timeOfDayHours,
-      this.worldEnv.currentIblEnvIntensity,
-      this.computeDynamicShadowHalfExtent()
-    );
+    if (this.isViewingCapytorioSpacePlatform() && this.seamlessUniverse) {
+      const capyZone = ZONE_LOCATIONS.capytorio;
+      const platX = capyZone.x + (this.capytorioController?.getRemoteCamLocalX() ?? 0);
+      const platZ = capyZone.z + (this.capytorioController?.getRemoteCamLocalZ() ?? 0);
+      this.seamlessUniverse.getSpacePlatformSunDir(_tempVec3);
+      this.gpuEngine.updateLightingAndShadowCascade(
+        dt,
+        platX,
+        0,
+        platZ,
+        0,
+        false,
+        0.0,
+        _tempVec3,
+        this.worldEnv.currentMoonDir,
+        'sun',
+        'Orbit',
+        12.0,
+        0.58,
+        this.computeDynamicShadowHalfExtent()
+      );
+    } else {
+      this.gpuEngine.updateLightingAndShadowCascade(
+        dt,
+        this.heroCapy.position.x,
+        this.heroCapy.position.y,
+        this.heroCapy.position.z,
+        heroGroundY,
+        this.heroCapy.visible,
+        this.worldEnv.currentNightFactor,
+        this.worldEnv.currentSunDir,
+        this.worldEnv.currentMoonDir,
+        this.worldEnv.activeShadowCaster,
+        this.worldEnv.getDayPhaseLabel(),
+        this.worldEnv.timeOfDayHours,
+        this.worldEnv.currentIblEnvIntensity,
+        this.computeDynamicShadowHalfExtent()
+      );
+    }
     this.profiler.endPhase('gpu_shadow_cascade');
 
     // AAA Velocity-Reactive Dynamic FOV, Quadratic Camera Trauma & Zero-Allocation GPU VFX Step
@@ -18945,6 +19009,27 @@ export class PlayStyleManager {
     );
   }
 
+  private isViewingCapytorioSpacePlatform(): boolean {
+    if (this.currentMode !== 'capytorio') return false;
+    const viewedSurfaceId =
+      this.capytorioController?.isRemoteViewActive()
+        ? this.capytorioController.getViewedSurfaceId()
+        : this.activeCapytorioPlanetId;
+    return typeof viewedSurfaceId === 'string' && viewedSurfaceId.startsWith('space_platform');
+  }
+
+  private restorePlanetaryLightingAfterSpacePlatform(): void {
+    this.spacePlatformLightingActive = false;
+    if (!this.worldEnv) return;
+    this.worldEnv.ambientLight.intensity = this.worldEnv.lastAmbientIntensity;
+    this.worldEnv.hemiLight.intensity = this.worldEnv.lastHemiIntensity;
+    this.worldEnv.hemiLight.color.setHex(0xbfe3ff);
+    this.worldEnv.hemiLight.groundColor.setHex(0x1e2c1a);
+    this.worldEnv.sunLight.intensity = this.worldEnv.lastSunIntensity;
+    this.worldEnv.sunLight.color.setHex(0xffe8c2);
+    this.worldEnv.moonLight.intensity = this.worldEnv.lastMoonIntensity;
+  }
+
   private syncCapytorioHighAltitudePlanetSurface(
     dt: number,
     wx: number,
@@ -18954,17 +19039,15 @@ export class PlayStyleManager {
   ): void {
     if (!this.seamlessUniverse || this.seamlessZoomActive) return;
 
-    // Respect Remote View target surface: zero-gravity Space Platforms must keep deep-space void
-    // with no planetary daylight sky or tangent-locked planet globe bleeding underneath.
+    // Respect Remote View target surface: zero-gravity Space Platforms render in pitch-black
+    // deep space with Milky Way starfield, sweeping orbital planet limb, live 3D CapySol solar
+    // system transit ecliptic, and real vacuum directional sunlight + subtle planetshine.
     const viewedSurfaceId =
       this.capytorioController?.isRemoteViewActive()
         ? this.capytorioController.getViewedSurfaceId()
         : this.activeCapytorioPlanetId;
     if (viewedSurfaceId.startsWith('space_platform')) {
-      if (this.capytorioPlanetFadeActive) {
-        this.capytorioPlanetFadeActive = false;
-        this.seamlessUniverse.hide();
-      }
+      this.capytorioPlanetFadeActive = true;
       this.setSkyDomeAlpha(0);
       _colorHelper.setHex(0x02040a);
       if (this.scene.background instanceof THREE.Color) {
@@ -18972,7 +19055,50 @@ export class PlayStyleManager {
       } else {
         this.scene.background = _colorHelper.clone();
       }
+
+      const spaceEngine =
+        this.capytorioUniverse?.spacePlatformEngine ??
+        this.capytorioEngine?.spacePlatformEngine ??
+        null;
+      const view = spaceEngine?.getRenderView(viewedSurfaceId) ?? null;
+      const weights = this.seamlessUniverse.updateForSpacePlatformView(
+        dt,
+        wx,
+        wz,
+        pose.altitudeRadius,
+        this.camera.position,
+        this.camera.far,
+        view
+      );
+
+      // Apply crisp vacuum sunlight scaled by CapySol solar distance + subtle planetshine bounce
+      if (this.worldEnv) {
+        this.spacePlatformLightingActive = true;
+        const solarPct = view?.solarPowerPct ?? 300;
+        this.worldEnv.sunLight.intensity = computeSpacePlatformSunLightIntensity(solarPct);
+        this.worldEnv.sunLight.color.setHex(0xfff9ed);
+        this.worldEnv.moonLight.intensity = 0;
+        this.worldEnv.ambientLight.intensity = 0.2;
+        this.worldEnv.hemiLight.intensity = 0.34 + weights.planetshineWeight * 0.22;
+        this.worldEnv.hemiLight.color.setHex(0x1e293b);
+
+        _colorHelper.setHex(0x0f172a);
+        if (weights.planetshineWeight > 0.01 && weights.activeLimbId) {
+          if (weights.activeLimbId === 'booped_planet') {
+            _colorHelper2.setHex(0xbe123c);
+          } else {
+            const limbSpec = getCapytorioPlanetOrbitSpec(weights.activeLimbId);
+            _colorHelper2.setHex(limbSpec.colorHex);
+          }
+          _colorHelper.lerp(_colorHelper2, weights.planetshineWeight * 0.55);
+        }
+        this.worldEnv.hemiLight.groundColor.copy(_colorHelper);
+      }
       return;
+    }
+
+    if (this.spacePlatformLightingActive) {
+      this.restorePlanetaryLightingAfterSpacePlatform();
     }
 
     const displayPlanet: CapytorioPlanetId = isCapytorioPlanetId(viewedSurfaceId)
