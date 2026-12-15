@@ -1745,8 +1745,15 @@ export class CapytorioPlayController {
       this.exitRemoteView();
     }
     this.host.stopCapytorioStarterTutorial(false);
+    if (this.host.capytorioUniverse) {
+      const kept = this.host.capytorioUniverse.resetUniverseToSingleSurface(this.physicalSurfaceId);
+      this.host.capytorioEngine = kept;
+      this.physicalSurfaceId = this.host.capytorioUniverse.getPhysicalSurfaceId();
+      this.viewedSurfaceId = this.physicalSurfaceId;
+    }
     this.host.capytorioEngine.resetToBlankStarterField();
     this.host.markCapytorioDirty();
+    this.host.flushCapytorioAutosave();
     this.host.emitTelemetry();
     AudioService.playSplash();
     this.host.callbacks.onModeNotification?.(
@@ -1762,6 +1769,18 @@ export class CapytorioPlayController {
     if (!this.host.capytorioEngine) return null;
     const silent = options?.silent === true;
     const flushAutosave = options?.flushAutosave ?? !silent;
+    if (resetFactory) {
+      if (this.remoteViewActive) {
+        this.exitRemoteView();
+      }
+      this.host.stopCapytorioStarterTutorial(false);
+      if (this.host.capytorioUniverse) {
+        const kept = this.host.capytorioUniverse.resetUniverseToSingleSurface(this.physicalSurfaceId);
+        this.host.capytorioEngine = kept;
+        this.physicalSurfaceId = this.host.capytorioUniverse.getPhysicalSurfaceId();
+        this.viewedSurfaceId = this.physicalSurfaceId;
+      }
+    }
     const applied = this.host.capytorioEngine.applyMapGenConfig(config, resetFactory);
     if (resetFactory) {
       this.host.customCapytorioUfoSite = null;

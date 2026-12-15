@@ -9305,6 +9305,9 @@ export class PlayStyleManager {
           if (this.capytorioController?.isRemoteViewActive()) {
             this.capytorioController.exitRemoteView();
           }
+          if (this.capytorioUniverse) {
+            this.capytorioEngine = this.capytorioUniverse.resetUniverseToSingleSurface('capys_world');
+          }
           this.capytorioEngine.resetToBlankStarterField();
         }
         if (options?.markDirty === false) {
@@ -9318,6 +9321,9 @@ export class PlayStyleManager {
     } else {
       if (this.capytorioController?.isRemoteViewActive()) {
         this.capytorioController.exitRemoteView();
+      }
+      if (this.capytorioUniverse) {
+        this.capytorioEngine = this.capytorioUniverse.resetUniverseToSingleSurface('capys_world');
       }
       this.capytorioEngine.resetToBlankStarterField();
     }

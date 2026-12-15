@@ -2082,3 +2082,120 @@ test('Seed 190201735 Sequential (Red -> Green -> Military -> Blue) matches Full 
     resetActiveCapytorioMapGenToDefault();
   }
 });
+
+test('Main Bus head apron protection: buildBeltDragAction(..., allowReleaseInlineApproach=false) never overwrites reserved tiles and Seed 2497431678 isolates Iron & Copper Main Bus trunks with an underground crossing', () => {
+  try {
+    // 1. Direct unit guard: when allowReleaseInlineApproach === false, buildBeltDragAction must not step onto a reserved inline approach tile
+    const unitEngine = new CapytorioFactoryEngine();
+    unitEngine.resetToBlankStarterField();
+    const reserved = new Set<string>([tileKey(6, 5)]); // Reserved sibling feeder sitting on goal's inline approach tile (goal=(5,5), dir=3 -> inline=(6,5))
+    const drag = buildBeltDragAction(
+      unitEngine,
+      { gx: 9, gz: 5 },
+      { gx: 5, gz: 5 },
+      3,
+      reserved,
+      'Copper Main Bus Feed',
+      'Must never overwrite reserved Iron feeder at (6, 5)',
+      true,
+      undefined,
+      false
+    );
+    assert.ok(drag, 'buildBeltDragAction must still find a clean side-load / underground approach around reserved (6, 5)');
+    assert.equal(
+      drag!.path.some((p) => p.gx === 6 && p.gz === 5),
+      false,
+      'buildBeltDragAction(..., allowReleaseInlineApproach=false) must never overwrite reserved tile (6, 5)'
+    );
+
+    // 2. Live multi-stage regression on Seed 2497431678 (Starter -> Red + Green Science Spine):
+    // Iron and Copper Main Bus trunks (t=1 & t=2) must never contaminate each other!
+    const engine = createEngineForSeed(2497431678);
+    engine.freeBuildMode = true;
+    const hero = { x: 0, z: 4.35 };
+    const host = {
+      getHeroLocalPos: (out: { x: number; z: number }) => {
+        out.x = hero.x;
+        out.z = hero.z;
+      },
+      setSelectedTool: () => {},
+    };
+
+    const starter = new CapytorioStarterTutorialRunner(engine, host);
+    starter.setSpeed(1);
+    starter.start();
+    for (let i = 0; i < 12000; i++) {
+      stepAutopilot(engine, starter, hero, 0.05);
+      if (starter.getStatus() === 'completed' || starter.getStatus() === 'blocked') break;
+    }
+    assert.equal(starter.getStatus(), 'completed', 'Seed 2497431678 Starter must complete');
+
+    const red = new CapytorioTutorialScienceRunner(engine, host, {
+      focusScience: 'red',
+      createStarterRunner: (eng, h) => new CapytorioStarterTutorialRunner(eng, h),
+      createCoalPowerRunner: (eng, h) => new CapytorioCoalPowerTutorialRunner(eng, h),
+    });
+    red.setSpeed(4);
+    red.start();
+    for (let i = 0; i < 8000; i++) {
+      stepAutopilot(engine, red, hero, 0.05);
+      if (red.getStatus() === 'completed' || red.getStatus() === 'blocked') break;
+    }
+    assert.equal(
+      red.getStatus(),
+      'completed',
+      `Seed 2497431678 Red Science must complete (blocked=${red.getSnapshot().blockedReason})`
+    );
+
+    // Let plates flow along both Main Bus trunks for 10 sim seconds and verify zero iron/copper mixing on the Main Bus!
+    for (let i = 0; i < 200; i++) {
+      engine.step(0.05);
+    }
+
+    const inferred = inferLiveSpineFromEngine(engine);
+    const seg = inferred.rootSegment;
+    assert.ok(seg, 'Seed 2497431678 must have a live Science spine');
+    const ironT = getMainBusLaneTForItem(seg!, 'iron_plate');
+    const copperT = getMainBusLaneTForItem(seg!, 'copper_plate');
+    assert.ok(ironT !== null && copperT !== null, 'Seed 2497431678 must have both Iron and Copper Main Bus lanes');
+
+    const maxS = Math.max(seg!.nextSA, seg!.nextSB, 20);
+    let copperOnIronBus = 0;
+    let ironOnCopperBus = 0;
+    let copperOnCopperBus = 0;
+    let ironOnIronBus = 0;
+    for (let s = 0; s <= maxS; s++) {
+      const ironW = spineLocalToWorld(seg!, s, ironT!);
+      const ironM = engine.getMachineAt(ironW.gx, ironW.gz);
+      if (ironM && (ironM.type === 'belt' || ironM.type === 'tunnel' || ironM.type === 'splitter')) {
+        for (const bi of ironM.beltItems) {
+          if (bi.item === 'copper_plate') copperOnIronBus++;
+          if (bi.item === 'iron_plate') ironOnIronBus++;
+        }
+      }
+      const copperW = spineLocalToWorld(seg!, s, copperT!);
+      const copperM = engine.getMachineAt(copperW.gx, copperW.gz);
+      if (copperM && (copperM.type === 'belt' || copperM.type === 'tunnel' || copperM.type === 'splitter')) {
+        for (const bi of copperM.beltItems) {
+          if (bi.item === 'iron_plate') ironOnCopperBus++;
+          if (bi.item === 'copper_plate') copperOnCopperBus++;
+        }
+      }
+    }
+    assert.equal(
+      ironOnCopperBus,
+      0,
+      `Seed 2497431678 Copper Main Bus (t=${copperT}) must have 0 iron_plate contamination, found ${ironOnCopperBus}`
+    );
+    assert.equal(
+      copperOnIronBus,
+      0,
+      `Seed 2497431678 Iron Main Bus (t=${ironT}) must have 0 copper_plate contamination, found ${copperOnIronBus}`
+    );
+    assert.ok(ironOnIronBus > 0, 'Seed 2497431678 Iron Main Bus must actively carry iron_plate');
+    assert.ok(copperOnCopperBus > 0, 'Seed 2497431678 Copper Main Bus must actively carry copper_plate');
+  } finally {
+    resetActiveCapytorioMapGenToDefault();
+  }
+});
+

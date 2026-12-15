@@ -292,7 +292,7 @@ export class CapytorioUniverseManager implements CapytorioUniverseHostLike {
     }
   }
 
-  /** Releases every worker-hosted surface (used before a full universe rehydrate). */
+  /** Releases every worker-hosted surface (used before a full universe rehydrate or reset). */
   private releaseAllOffloadedSurfaces(): void {
     for (const entry of this.surfaceList) {
       if (this.bgWorkerBridge.isSurfaceOffloaded(entry.surfaceId)) {
@@ -300,6 +300,78 @@ export class CapytorioUniverseManager implements CapytorioUniverseHostLike {
         this.bgWorkerBridge.unregisterBackgroundSurface(entry.surfaceId);
       }
     }
+  }
+
+  /**
+   * Resets the entire multi-planet universe back to a single clean planetary surface:
+   * - Unregisters & terminates all offloaded background worker surfaces (zero stale checkpoints)
+   * - Disposes and removes every other planetary surface (e.g. Lava/Zappy/Swamp/Penguin Worlds)
+   *   and every Space Platform surface
+   * - Resets `spacePlatformEngine`, `visitedPlanets`, and universe simulation clocks
+   */
+  public resetUniverseToSingleSurface(
+    preferredSurfaceId?: CapytorioPlanetId
+  ): CapytorioFactoryEngine {
+    this.releaseAllOffloadedSurfaces();
+    this.bgWorkerBridge.dispose();
+
+    let keepId: CapytorioPlanetId = 'capys_world';
+    if (
+      preferredSurfaceId &&
+      VALID_PLANET_IDS.has(preferredSurfaceId) &&
+      this.surfaces.has(preferredSurfaceId)
+    ) {
+      keepId = preferredSurfaceId;
+    } else if (this.surfaces.has(this.physicalSurfaceId)) {
+      keepId = this.physicalSurfaceId;
+    } else if (this.surfaces.has('capys_world')) {
+      keepId = 'capys_world';
+    } else {
+      for (let i = 0; i < this.surfaceList.length; i++) {
+        const sid = this.surfaceList[i].surfaceId;
+        if (VALID_PLANET_IDS.has(sid)) {
+          keepId = sid as CapytorioPlanetId;
+          break;
+        }
+      }
+    }
+
+    const keepEntry = this.surfaces.get(keepId) ?? this.surfaceList[0];
+    if (!keepEntry) {
+      throw new Error('CapytorioUniverseManager has no registered surfaces');
+    }
+
+    for (const [sid, entry] of this.surfaces.entries()) {
+      if (sid !== keepEntry.surfaceId) {
+        entry.engine.dispose();
+        this.surfaces.delete(sid);
+      }
+    }
+    this.surfaceList.length = 0;
+    this.surfaceList.push(keepEntry);
+    keepEntry.backgroundAccumSec = 0;
+    keepEntry.lastSteppedSimSec = 0;
+    keepEntry.offloadGeneration++;
+
+    const resolvedKeepId = VALID_PLANET_IDS.has(keepEntry.surfaceId)
+      ? (keepEntry.surfaceId as CapytorioPlanetId)
+      : 'capys_world';
+    this.activeSurfaceId = keepEntry.surfaceId;
+    this.physicalSurfaceId = resolvedKeepId;
+    this.hydratedViewedSurfaceId = keepEntry.surfaceId;
+    this.hydratedRemoteViewActive = false;
+
+    this.visitedPlanets.clear();
+    this.visitedPlanets.add(resolvedKeepId);
+    keepEntry.engine.visitedPlanets.clear();
+    keepEntry.engine.visitedPlanets.add(resolvedKeepId);
+
+    this.spacePlatformEngine?.reset();
+    this.stashedSpacePlatforms = null;
+    this.universeSimSec = 0;
+    this.workerBgAccumSec = 0;
+
+    return keepEntry.engine;
   }
 
   public unregisterSurface(surfaceId: CapytorioSurfaceId): boolean {

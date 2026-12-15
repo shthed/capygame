@@ -1775,7 +1775,26 @@ export class TutorialSmartBeltExecutor {
     // Surface transport belt tile: drive real SmartBeltDragSession and enforce exact planned dir!
     const dir = this.computeTileDirection(this.cursor, action.finalDirOverride);
     const existing = this.engine.getMachineAt(tile.gx, tile.gz);
-    if (existing && existing.type === 'belt') {
+    let existingIsForeignCrossingBelt = false;
+    if (existing && existing.type === 'belt' && existing.dir !== dir && this.cursor > 0) {
+      const prevTile = this.activePath[this.cursor - 1];
+      const exDx = existing.dir === 1 ? 1 : existing.dir === 3 ? -1 : 0;
+      const exDz = existing.dir === 2 ? 1 : existing.dir === 0 ? -1 : 0;
+      const backGx = tile.gx - exDx;
+      const backGz = tile.gz - exDz;
+      const backM = this.engine.getMachineAt(backGx, backGz);
+      const fedFromForeignBack =
+        Boolean(
+          backM &&
+            (backM.type === 'belt' || backM.type === 'tunnel' || backM.type === 'splitter') &&
+            backM.dir === existing.dir &&
+            (backGx !== prevTile.gx || backGz !== prevTile.gz)
+        );
+      if (fedFromForeignBack || existing.beltItems.length > 0) {
+        existingIsForeignCrossingBelt = true;
+      }
+    }
+    if (existing && existing.type === 'belt' && !existingIsForeignCrossingBelt) {
       existing.dir = dir;
       this.dragSession = this.engine.createSmartBeltDragSession(
         'transport_belt',
@@ -1793,8 +1812,8 @@ export class TutorialSmartBeltExecutor {
       return { done: false, cooldownSec: computeTutorialBeltStepCooldownSec(isStraight, speed), placedStraightSurface: isStraight };
     }
 
-    if (existing && existing.type !== 'belt') {
-      // Obstacle appeared mid-drag — dynamically re-route remaining path once or twice
+    if (existing && (existing.type !== 'belt' || existingIsForeignCrossingBelt)) {
+      // Obstacle (or live foreign crossing belt) appeared mid-drag — dynamically re-route remaining path once or twice
       if (this.rerouteCount < 2 && this.cursor > 0 && this.cursor < this.activePath.length - 1) {
         this.rerouteCount++;
         this.dragSession = null;

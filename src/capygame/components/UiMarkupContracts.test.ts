@@ -518,6 +518,99 @@ describe('UiMarkupContracts — CapytorioHud Assembling Machine Inspector', () =
       'Recipe search input must stay hidden until Change recipe is pressed'
     );
   });
+
+  it('shows No recipe selected instead of Wooden chest when an assembler has no recipeId and renders tutorialRecipeBypass recipes', () => {
+    const engine = new CapytorioFactoryEngine();
+    engine.freeBuildMode = false;
+    engine.addPocketItem('assembling_machine_1', 2);
+    const placeRes = engine.placeMachine('assembling_machine_1', 6, 6, 1);
+    assert.equal(placeRes.ok, true);
+    const asm = engine.getMachineAt(6, 6)!;
+
+    // 1) Unset recipeId must render "No recipe selected" (never falsely show "Wooden chest")
+    asm.recipeId = undefined;
+    engine.inspectTileAt(6, 6);
+    const unsetHtml = renderToStaticMarkup(
+      React.createElement(CapytorioMachineInspectorModal, {
+        snap: engine.getUiSnapshot(),
+        drawerTab: 'inspect',
+        setDrawerTab: noop,
+        luaCatalogInfo: getCapytorioLuaCatalogInfo(),
+        inspectTapGuardRef: { current: { armed: false, openedAtMs: 0, hoverSuppressed: false } },
+        assemblerSearchInputRef: { current: null },
+        showSlotTooltip: noop,
+        hideSlotTooltip: noop,
+        handlePlaceMoreBuilding: noop,
+        handleCraftMoreBuilding: noop,
+        onOpenPedia: noop,
+        onSelectTool: noop,
+        onMineTileAt: noop,
+        onMoveMachineAt: noop,
+        onCollectAllOutputs: noop,
+        onFuelGenerator: noop,
+        onInsertInputs: noop,
+        onTakeOutputs: noop,
+        onRotateMachineAt: noop,
+        onSelectAssemblerRecipe: noop,
+        onCopyEntitySettings: noop,
+        onPasteEntitySettings: noop,
+        onSetSplitterConfig: noop,
+        onSetInserterConfig: noop,
+        onSetChestSlotLimit: noop,
+      })
+    );
+    assert.ok(
+      unsetHtml.includes('No recipe selected'),
+      'Assembler with undefined recipeId must render "No recipe selected"'
+    );
+    assert.equal(
+      unsetHtml.includes('Wooden chest'),
+      false,
+      'Assembler with undefined recipeId must never falsely display "Wooden chest"'
+    );
+
+    // 2) Recipe assigned via tutorialRecipeBypass while tech is not unlocked must still display its true recipe
+    asm.tutorialRecipeBypass = true;
+    asm.recipeId = 'chemical_science_pack';
+    const bypassHtml = renderToStaticMarkup(
+      React.createElement(CapytorioMachineInspectorModal, {
+        snap: engine.getUiSnapshot(),
+        drawerTab: 'inspect',
+        setDrawerTab: noop,
+        luaCatalogInfo: getCapytorioLuaCatalogInfo(),
+        inspectTapGuardRef: { current: { armed: false, openedAtMs: 0, hoverSuppressed: false } },
+        assemblerSearchInputRef: { current: null },
+        showSlotTooltip: noop,
+        hideSlotTooltip: noop,
+        handlePlaceMoreBuilding: noop,
+        handleCraftMoreBuilding: noop,
+        onOpenPedia: noop,
+        onSelectTool: noop,
+        onMineTileAt: noop,
+        onMoveMachineAt: noop,
+        onCollectAllOutputs: noop,
+        onFuelGenerator: noop,
+        onInsertInputs: noop,
+        onTakeOutputs: noop,
+        onRotateMachineAt: noop,
+        onSelectAssemblerRecipe: noop,
+        onCopyEntitySettings: noop,
+        onPasteEntitySettings: noop,
+        onSetSplitterConfig: noop,
+        onSetInserterConfig: noop,
+        onSetChestSlotLimit: noop,
+      })
+    );
+    assert.ok(
+      bypassHtml.includes('Chemical science pack'),
+      'Assembler with tutorialRecipeBypass recipe must display its actual recipe name'
+    );
+    assert.equal(
+      bypassHtml.includes('Wooden chest'),
+      false,
+      'Assembler with tutorialRecipeBypass recipe must never fall back to Wooden chest'
+    );
+  });
 });
 
 function buildBaseDirectorSnapshot(

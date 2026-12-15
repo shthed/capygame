@@ -7,6 +7,12 @@
  */
 
 import {
+  applyPrecompiledCapytorioCatalog,
+  ensureCapytorioCatalogLoaded,
+  isCapytorioCatalogHydrated,
+} from '../core/CapytorioData';
+import type { ParsedCapytorioLuaCatalog } from '../core/CapytorioLuaParser';
+import {
   CapytorioFactoryEngine,
   type CapytorioFactoryExtensions,
 } from '../sim/CapytorioFactoryEngine';
@@ -40,6 +46,10 @@ export interface CapytorioBgSurfaceCheckpoint {
 }
 
 export type CapytorioBgSimInboundMessage =
+  | {
+      type: 'hydrate_catalog';
+      catalog: ParsedCapytorioLuaCatalog;
+    }
   | {
       type: 'register_surface';
       surfaceId: CapytorioSurfaceId;
@@ -184,7 +194,17 @@ export function createBackgroundSimWorkerRuntime(
   let queue: Promise<void> = Promise.resolve();
 
   const processMessage = async (msg: CapytorioBgSimInboundMessage): Promise<void> => {
+    if (msg.type === 'hydrate_catalog') {
+      if (msg.catalog && Array.isArray(msg.catalog.recipes) && msg.catalog.recipes.length > 0) {
+        applyPrecompiledCapytorioCatalog(msg.catalog, 'live_server');
+      }
+      return;
+    }
+
     if (msg.type === 'register_surface') {
+      if (!isCapytorioCatalogHydrated()) {
+        await ensureCapytorioCatalogLoaded();
+      }
       const prev = surfaces.get(msg.surfaceId);
       if (prev) {
         prev.engine.dispose();

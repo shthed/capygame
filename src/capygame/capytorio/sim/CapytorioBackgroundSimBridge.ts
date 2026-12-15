@@ -7,6 +7,11 @@
  * on planet switch—with automatic zero-throw synchronous fallback in Node.js tests.
  */
 
+import {
+  getCapytorioLuaCatalogInfo,
+  getHydratedCapytorioCatalogSnapshot,
+  isCapytorioCatalogHydrated,
+} from '../core/CapytorioData';
 import type {
   CapytorioBackgroundWorkerTechContext,
   CapytorioSurfaceSnapshot,
@@ -30,6 +35,7 @@ export class CapytorioBackgroundSimBridge {
   private worker: CapytorioBgWorkerLike | null = null;
   private workerFailed = false;
   private stepInFlight = false;
+  private syncedCatalogVersion = -1;
   private nextRequestId = 1;
   private readonly workerFactory?: () => CapytorioBgWorkerLike | null;
   private onCheckpointsUpdated: ((surfaceIds: CapytorioSurfaceId[]) => void) | null = null;
@@ -153,6 +159,7 @@ export class CapytorioBackgroundSimBridge {
         this.handleWorkerFailure();
       };
       this.worker = worker;
+      this.syncedCatalogVersion = -1;
       return worker;
     } catch {
       this.workerFailed = true;
@@ -160,9 +167,27 @@ export class CapytorioBackgroundSimBridge {
     }
   }
 
+  private syncCatalogToWorker(worker: CapytorioBgWorkerLike): boolean {
+    const info = getCapytorioLuaCatalogInfo();
+    if (this.syncedCatalogVersion === info.version && info.hydrated) {
+      return true;
+    }
+    const snapshot = getHydratedCapytorioCatalogSnapshot();
+    if (!snapshot) {
+      return false;
+    }
+    worker.postMessage({
+      type: 'hydrate_catalog',
+      catalog: snapshot,
+    });
+    this.syncedCatalogVersion = info.version;
+    return true;
+  }
+
   private handleWorkerFailure(): void {
     this.workerFailed = true;
     this.stepInFlight = false;
+    this.syncedCatalogVersion = -1;
     this.offloadedSurfaces.clear();
     if (this.worker) {
       try {
@@ -189,8 +214,14 @@ export class CapytorioBackgroundSimBridge {
     simSec: number,
     techContext?: CapytorioBackgroundWorkerTechContext
   ): boolean {
+    // Never offload a surface to a browser Web Worker before the Lua recipe/entity catalog is hydrated
+    // (an unhydrated worker realm would strip every assembler's recipeId during surface hydration!).
+    if (!this.workerFactory && !isCapytorioCatalogHydrated()) return false;
     const worker = this.ensureWorker();
     if (!worker) return false;
+    if (!this.syncCatalogToWorker(worker) && !this.workerFactory) {
+      return false;
+    }
     this.offloadedSurfaces.add(surfaceId);
     this.latestSnapshots.set(surfaceId, {
       surfaceId,
@@ -289,6 +320,7 @@ export class CapytorioBackgroundSimBridge {
 
   public dispose(): void {
     this.stepInFlight = false;
+    this.syncedCatalogVersion = -1;
     this.offloadedSurfaces.clear();
     this.latestSummaries.clear();
     this.latestSnapshots.clear();

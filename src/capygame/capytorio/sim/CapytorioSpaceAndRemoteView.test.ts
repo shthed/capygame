@@ -2452,6 +2452,52 @@ test('F11-T2-06: Duplicate consecutive stop avoids infinite loop and mid-transit
   }
 });
 
+test('Map seed / factory reset via resetUniverseToSingleSurface wipes Penguin World, secondary planets, Space Platforms, and visitedPlanets', () => {
+  const rig = setupFueledTransportShip();
+  try {
+    // Build machines on Capys World and Penguin World (simulating an old-seed multi-planet save)
+    const capysEng = rig.universe.getSurfaceEngine('capys_world')!;
+    capysEng.freeBuildMode = true;
+    const capysChest = capysEng.placeMachine('wooden_chest', 6, 6, 0);
+    assert.equal(capysChest.ok, true);
+
+    setActiveCapytorioPlanet('penguin_world');
+    const penguinEng = rig.createSurfaceEngine('penguin_world', {
+      ...DEFAULT_CAPYTORIO_SURFACE_PROPERTIES.penguin_world,
+    });
+    penguinEng.resetToBlankStarterField();
+    penguinEng.freeBuildMode = true;
+    const penSpot = findDryRect(penguinEng, 2, 2, 0, 0);
+    assert.equal(penguinEng.placeMachine('wooden_chest', penSpot.gx, penSpot.gz, 0).ok, true);
+    rig.universe.registerSurface('penguin_world', penguinEng, false);
+    rig.universe.markPlanetVisited('penguin_world');
+    setActiveCapytorioPlanet('capys_world');
+
+    assert.ok(rig.universe.listSurfaces().includes('penguin_world'));
+    assert.ok(rig.universe.listSurfaces().includes(rig.sid));
+    assert.ok(rig.universe.getVisitedPlanets().includes('penguin_world'));
+
+    // Reset the entire universe to Capys World (as triggered on map seed change / factory reset)
+    const kept = rig.universe.resetUniverseToSingleSurface('capys_world');
+    kept.resetToBlankStarterField();
+
+    assert.deepEqual(rig.universe.listSurfaces(), ['capys_world']);
+    assert.deepEqual(rig.universe.getVisitedPlanets(), ['capys_world']);
+    assert.equal(rig.universe.getSurfaceEngine('penguin_world'), null);
+    assert.equal(rig.spaceEngine.getPlatformCount(), 0);
+    assert.equal(kept.machines.size, 0);
+
+    const saved = rig.universe.serializeUniverse();
+    assert.deepEqual(Object.keys(saved.surfaces), ['capys_world']);
+    assert.equal(saved.surfaces.penguin_world, undefined);
+    assert.equal(saved.surfaces.capys_world.machines.length, 0);
+  } finally {
+    rig.universe.dispose();
+    setActiveCapytorioPlanet('capys_world');
+    resetActiveCapytorioMapGenToDefault();
+  }
+});
+
 
 
 
