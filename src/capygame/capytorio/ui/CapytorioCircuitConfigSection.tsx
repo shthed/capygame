@@ -486,11 +486,12 @@ export const CapytorioCircuitConfigSection: React.FC<CapytorioCircuitConfigSecti
               </label>
               {beeportActive && (
                 <>
-                  <div className="grid grid-cols-2 gap-1">
+                  <div className="grid grid-cols-3 gap-1">
                     {(
                       [
-                        { id: 'logistic_contents', label: 'Logistic contents' },
+                        { id: 'logistic_contents', label: 'Logistic' },
                         { id: 'bee_stats', label: 'Bee stats' },
+                        { id: 'both', label: 'Both' },
                       ] as ReadonlyArray<{ id: BeeportCircuitReadMode; label: string }>
                     ).map((opt) => {
                       const active = beeportMode === opt.id;
@@ -513,7 +514,7 @@ export const CapytorioCircuitConfigSection: React.FC<CapytorioCircuitConfigSecti
                       );
                     })}
                   </div>
-                  {beeportMode === 'bee_stats' && (
+                  {(beeportMode === 'bee_stats' || beeportMode === 'both') && (
                     <div className="grid grid-cols-2 gap-1 pt-0.5">
                       <label className="flex items-center justify-between gap-1 text-[8px] text-[#9aa0ac]">
                         <span>Avail Forager</span>

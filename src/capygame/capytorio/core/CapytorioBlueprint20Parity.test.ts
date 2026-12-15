@@ -1054,4 +1054,331 @@ test('Copied tileable pole slices auto-wire to pre-existing live factory poles w
   assert.equal(pastedPoles[1].powerNetworkId, 1, 'Second pole in pasted slice must share main power network 1');
 });
 
+// lore-guard:allow-interop-fixture:start
+test('Factorio 1.1 blueprint detection, legacy entity/item/recipe auto-migration, neighbours, circuit_enable_disable, dual beeport mode, and unset removed recipes', async () => {
+  const factorio11Payload = JSON.stringify({
+    blueprint: {
+      item: 'blueprint',
+      label: 'Legacy 1.1 MegaMall Slice',
+      version: 281479278886912, // Factorio 1.1.110.0
+      entities: [
+        // Presence of 1.1 `stack-inserter` MUST NOT trigger Factorio 2.0 16-way compass decoding
+        { entity_number: 1, name: 'stack-inserter', position: { x: 0.5, y: 0.5 }, direction: 6 },
+        { entity_number: 2, name: 'filter-inserter', position: { x: 1.5, y: 0.5 }, direction: 4, filters: [{ index: 1, name: 'effectivity-module' }], override_stack_size: 4 },
+        { entity_number: 3, name: 'stack-filter-inserter', position: { x: 2.5, y: 0.5 }, direction: 2, filters: [{ index: 1, name: 'empty-barrel' }] },
+        // All 5 legacy 1.1 logistic chest names + bar + 1.1 request_filters array
+        { entity_number: 4, name: 'logistic-chest-passive-provider', position: { x: 0.5, y: 2.5 }, bar: 10 },
+        { entity_number: 5, name: 'logistic-chest-active-provider', position: { x: 1.5, y: 2.5 }, bar: 5 },
+        { entity_number: 6, name: 'logistic-chest-storage', position: { x: 2.5, y: 2.5 }, filter: 'effectivity-module-2' },
+        { entity_number: 7, name: 'logistic-chest-buffer', position: { x: 3.5, y: 2.5 }, bar: 4, request_filters: [{ index: 1, name: 'logistic-chest-passive-provider', count: 50 }] },
+        { entity_number: 8, name: 'logistic-chest-requester', position: { x: 4.5, y: 2.5 }, request_filters: [{ index: 1, name: 'used-up-uranium-fuel-cell', count: 20 }] },
+        // West-facing (dir=6 -> 1x2) & South-facing (dir=4 -> 2x1) splitters adjacent to belts (zero collisions)
+        { entity_number: 9, name: 'splitter', position: { x: 6.5, y: 1.0 }, direction: 6 },
+        { entity_number: 10, name: 'transport-belt', position: { x: 7.5, y: 0.5 }, direction: 6 },
+        { entity_number: 11, name: 'splitter', position: { x: 10.0, y: 0.5 }, direction: 4 },
+        { entity_number: 12, name: 'transport-belt', position: { x: 9.5, y: 1.5 }, direction: 4, control_behavior: { circuit_enable_disable: false, circuit_read_hand_contents: true, circuit_contents_read_mode: 1, circuit_condition: { first_signal: { type: 'item', name: 'iron-plate' }, comparator: '>', constant: 10 } } },
+        // Legacy renamed recipes + removed 2.0 recipes (`red-wire`, `green-wire`, `rocket-control-unit`)
+        { entity_number: 13, name: 'assembling-machine-3', position: { x: 1.5, y: 6.5 }, recipe: 'effectivity-module' },
+        { entity_number: 14, name: 'assembling-machine-3', position: { x: 4.5, y: 6.5 }, recipe: 'empty-barrel' },
+        { entity_number: 15, name: 'assembling-machine-3', position: { x: 7.5, y: 6.5 }, recipe: 'logistic-chest-passive-provider' },
+        { entity_number: 16, name: 'assembling-machine-3', position: { x: 10.5, y: 6.5 }, recipe: 'red-wire' },
+        { entity_number: 17, name: 'assembling-machine-3', position: { x: 13.5, y: 6.5 }, recipe: 'rocket-control-unit' },
+        // Factorio 1.1 pole copper `neighbours` + dual roboport read flags (`read_logistics` + `read_robot_stats`)
+        { entity_number: 18, name: 'medium-electric-pole', position: { x: 0.5, y: 9.5 }, neighbours: [19] },
+        { entity_number: 19, name: 'medium-electric-pole', position: { x: 6.5, y: 9.5 }, neighbours: [18] },
+        { entity_number: 20, name: 'roboport', position: { x: 12.0, y: 11.0 }, control_behavior: { read_logistics: true, read_robot_stats: true } },
+        // Factorio 1.1 arithmetic + decider combinators referencing `stack-inserter` -> `bulk_inserter`
+        {
+          entity_number: 21,
+          name: 'arithmetic-combinator',
+          position: { x: 0.5, y: 12.0 },
+          direction: 0,
+          control_behavior: {
+            arithmetic_conditions: {
+              first_signal: { type: 'item', name: 'stack-inserter' },
+              second_constant: 2,
+              operation: '*',
+              output_signal: { type: 'item', name: 'stack-inserter' },
+            },
+          },
+        },
+        {
+          entity_number: 22,
+          name: 'decider-combinator',
+          position: { x: 2.5, y: 12.0 },
+          direction: 0,
+          control_behavior: {
+            decider_conditions: {
+              first_signal: { type: 'item', name: 'stack-inserter' },
+              comparator: '>',
+              constant: 5,
+              output_signal: { type: 'item', name: 'stack-inserter' },
+              copy_count_from_input: true,
+            },
+          },
+        },
+      ],
+    },
+  });
+
+  const decoded = await decodeFactorioBlueprintString(factorio11Payload);
+  assert.equal(decoded.ok, true, `Factorio 1.1 decode failed: ${decoded.error}`);
+  assert.equal(decoded.skippedTotalCount, 0, 'All 22 Factorio 1.1 entities must decode without skips');
+  assert.equal(decoded.importedEntityCount, 22);
+  assert.equal(decoded.migratedLegacyCount, 8, '1.1 stack-inserter + 2 filter inserters + 5 legacy logistic chests must report as migrated');
+  assert.equal(decoded.unmappedRecipeTotalCount, 2, 'red-wire and rocket-control-unit must report as unmapped recipes');
+  assert.deepEqual(
+    decoded.unmappedRecipes?.map((r) => r.name),
+    ['red-wire', 'rocket-control-unit']
+  );
+
+  const bp = decoded.blueprints[0];
+  const byPos = (dx: number, dz: number) => bp.entries.find((e) => e.dx === dx && e.dz === dz)!;
+
+  // Verify 1.1 stack-inserter -> bulk_inserter, filter-inserter -> fast_inserter, stack-filter-inserter -> bulk_inserter
+  // and 180-degree inserter direction translation (Factorio dir=6 West pickup -> Capytorio dir=1 East drop)
+  const ins1 = byPos(0, 0);
+  assert.equal(ins1.toolId, 'bulk_inserter');
+  assert.equal(ins1.dir, 1, 'Factorio 1.1 dir=6 (West pickup) must translate to Capytorio dir=1 (East drop)');
+  const ins2 = byPos(1, 0);
+  assert.equal(ins2.toolId, 'fast_inserter');
+  assert.equal(ins2.dir, 0, 'Factorio 1.1 dir=4 (South pickup) must translate to Capytorio dir=0 (North drop)');
+  assert.deepEqual(ins2.inserterFilters, ['efficiency_module']);
+  assert.equal(ins2.inserterStackLimit, 4);
+  const ins3 = byPos(2, 0);
+  assert.equal(ins3.toolId, 'bulk_inserter');
+  assert.equal(ins3.dir, 3, 'Factorio 1.1 dir=2 (East pickup) must translate to Capytorio dir=3 (West drop)');
+  assert.deepEqual(ins3.inserterFilters, ['barrel']);
+
+  // Verify legacy chests, bar, storage filter, and 1.1 request_filters migration
+  assert.equal(byPos(0, 2).toolId, 'passive_provider_chest');
+  assert.equal(byPos(0, 2).chestSlotLimit, 10);
+  assert.equal(byPos(1, 2).toolId, 'active_provider_chest');
+  assert.equal(byPos(2, 2).toolId, 'storage_chest');
+  assert.equal(byPos(2, 2).logisticConfig?.storageFilter, 'efficiency_module_2');
+  assert.equal(byPos(3, 2).toolId, 'buffer_chest');
+  assert.equal(byPos(3, 2).logisticConfig?.requests?.[0]?.item, 'passive_provider_chest');
+  assert.equal(byPos(4, 2).toolId, 'requester_chest');
+  assert.equal(byPos(4, 2).logisticConfig?.requests?.[0]?.item, 'depleted_uranium_fuel_cell');
+
+  // Verify West (dir=6 -> 3) and South (dir=4 -> 2) splitters decoded without colliding with adjacent belts
+  const westSplitter = byPos(6, 0);
+  assert.equal(westSplitter.toolId, 'splitter');
+  assert.equal(westSplitter.dir, 3);
+  const southSplitter = byPos(9, 0);
+  assert.equal(southSplitter.toolId, 'splitter');
+  assert.equal(southSplitter.dir, 2);
+
+  // Verify 1.1 circuit_enable_disable: false honored even with a circuit_condition present
+  const belt12 = byPos(9, 1);
+  assert.equal(belt12.dir, 2);
+  assert.equal(belt12.circuitBehavior?.enableDisable, false);
+  assert.equal(belt12.circuitBehavior?.readContents, true);
+
+  // Verify 1.1 arithmetic & decider combinator signals migrate stack-inserter -> bulk_inserter
+  const arith = bp.entries.find((e) => e.toolId === 'arithmetic_combinator')!;
+  assert.equal(arith.arithmeticConfig?.leftSignal, 'bulk_inserter');
+  assert.equal(arith.arithmeticConfig?.outputSignal, 'bulk_inserter');
+  const decider = bp.entries.find((e) => e.toolId === 'decider_combinator')!;
+  assert.equal(decider.deciderConfig?.conditions?.[0]?.leftSignal, 'bulk_inserter');
+  assert.equal(decider.deciderConfig?.outputs?.[0]?.signal, 'bulk_inserter');
+
+  // Verify 1.1 pole neighbours decoded as connector-5 copper wire
+  assert.ok(
+    bp.wires?.some((w) => w.fromConnector === 5 && w.toConnector === 5),
+    'Factorio 1.1 pole neighbours must decode as connector-5 copper wires'
+  );
+
+  // Verify dual roboport read flags (`read_logistics` + `read_robot_stats`) decode as `both` and round-trip
+  const beeport = bp.entries.find((e) => e.toolId === 'beeport')!;
+  assert.equal(beeport.circuitBehavior?.beeportReadMode, 'both');
+  const reEncoded = await encodeFactorioBlueprintString(bp);
+  const reDecoded = await decodeFactorioBlueprintString(reEncoded);
+  assert.equal(
+    reDecoded.blueprints[0].entries.find((e) => e.toolId === 'beeport')?.circuitBehavior?.beeportReadMode,
+    'both'
+  );
+
+  // Paste into live engine with a non-empty selectedRecipeId and verify removed 1.1 recipes stay unset
+  const engine = new CapytorioFactoryEngine();
+  engine.resetToBlankStarterField();
+  engine.freeBuildMode = true;
+  engine.selectedRecipeId = 'iron_gear_wheel';
+  await engine.importFactorioBlueprintString(factorio11Payload);
+  const paste = engine.pasteBlueprintAt(0, 0);
+  assert.equal(paste.placedCount, 22, 'All 22 entities must place with zero splitter overlaps');
+  assert.equal(paste.skippedCount, 0);
+  assert.equal(engine.getMachineAt(0, 5)?.recipeId, 'efficiency_module');
+  assert.equal(engine.getMachineAt(3, 5)?.recipeId, 'barrel');
+  assert.equal(engine.getMachineAt(6, 5)?.recipeId, 'passive_provider_chest');
+  assert.equal(engine.getMachineAt(9, 5)?.recipeId, undefined, 'Removed 1.1 red-wire recipe must remain unset on paste');
+  assert.equal(engine.getMachineAt(12, 5)?.recipeId, undefined, 'Removed 1.1 rocket-control-unit recipe must remain unset on paste');
+});
+
+test('Factorio orientation parity for inserters, pipe-to-ground, and chemical-plant works functionally in live simulation and round-trips losslessly', async () => {
+  const payload = JSON.stringify({
+    blueprint: {
+      item: 'blueprint',
+      label: 'Orientation Parity Test',
+      version: 281479278886912, // Factorio 1.1.110.0
+      entities: [
+        // 1. Inserter: Factorio dir=6 (West pickup -> East drop): picks from chest at (0.5, 0.5) and drops into chest at (2.5, 0.5)
+        { entity_number: 1, name: 'iron-chest', position: { x: 0.5, y: 0.5 } },
+        { entity_number: 2, name: 'fast-inserter', position: { x: 1.5, y: 0.5 }, direction: 6 },
+        { entity_number: 3, name: 'iron-chest', position: { x: 2.5, y: 0.5 } },
+        // 2. Pipe-to-ground pair: West mouth at (0.5, 4.5) dir=6 <-> East mouth at (4.5, 4.5) dir=2, with outer pipes
+        { entity_number: 4, name: 'pipe', position: { x: -0.5, y: 4.5 } },
+        { entity_number: 5, name: 'pipe-to-ground', position: { x: 0.5, y: 4.5 }, direction: 6 },
+        { entity_number: 6, name: 'pipe-to-ground', position: { x: 4.5, y: 4.5 }, direction: 2 },
+        { entity_number: 7, name: 'pipe', position: { x: 5.5, y: 4.5 } },
+        // 3. Two facing chemical plants (`light-oil-cracking`) with shared interleaved water/light-oil inputs between them
+        //    and petroleum gas output on outer sides (copied directly from real Factorio cracking layout)
+        { entity_number: 8, name: 'chemical-plant', position: { x: 1.5, y: 9.5 }, direction: 2, recipe: 'light-oil-cracking' },
+        { entity_number: 9, name: 'pipe', position: { x: 3.5, y: 8.5 } }, // East-top (water)
+        { entity_number: 10, name: 'pipe', position: { x: 4.5, y: 8.5 } }, // Connects to West-bottom of plant 11 (water!)
+        { entity_number: 11, name: 'chemical-plant', position: { x: 6.5, y: 7.5 }, direction: 6, recipe: 'light-oil-cracking' },
+        { entity_number: 12, name: 'pipe', position: { x: 4.5, y: 6.5 } }, // West-top of plant 11 (light-oil)
+        { entity_number: 13, name: 'pipe', position: { x: 8.5, y: 6.5 } }, // East output of plant 11 (petroleum-gas)
+        { entity_number: 14, name: 'substation', position: { x: 2.0, y: 2.0 } },
+        { entity_number: 15, name: 'solar-panel', position: { x: 6.5, y: 2.5 } },
+      ],
+    },
+  });
+
+  const engine = new CapytorioFactoryEngine();
+  engine.resetToBlankStarterField();
+  engine.freeBuildMode = true;
+  const imp = await engine.importFactorioBlueprintString(payload);
+  assert.equal(imp.ok, true);
+  const paste = engine.pasteBlueprintAt(0, 0);
+  assert.equal(paste.placedCount, 15, 'All 15 entities including facing light-oil-cracking chemical plants must place with zero fluid-mixing errors');
+  assert.equal(paste.skippedCount, 0);
+
+  // Verify live inserter actually moves iron_plate from West chest (dx=1, dz=0) -> East chest (dx=3, dz=0)
+  const srcChest = engine.getMachineAt(1, 0)!;
+  const dstChest = engine.getMachineAt(3, 0)!;
+  srcChest.outputBuffer.iron_plate = 5;
+  for (let i = 0; i < 60; i++) engine.step(0.05);
+  assert.ok(
+    (dstChest.outputBuffer.iron_plate ?? 0) > 0,
+    `Imported Factorio inserter (dir=6 West) must transfer items West -> East (got dst=${dstChest.outputBuffer.iron_plate ?? 0})`
+  );
+
+  // Verify underground pipe pair linked underground AND connected to outer surface pipes
+  const ptgWest = engine.getMachineAt(1, 4)!;
+  const ptgEast = engine.getMachineAt(5, 4)!;
+  const link = engine.fluidNetwork.getUndergroundLinkForMachine(ptgWest.id);
+  assert.ok(link, 'Factorio pipe-to-ground pair must link underground after 180-degree codec translation');
+  assert.equal(
+    link.machineIdA === ptgEast.id || link.machineIdB === ptgEast.id,
+    true,
+    'West pipe-to-ground must pair with East pipe-to-ground'
+  );
+  const pipeOuterWest = engine.getMachineAt(0, 4)!;
+  assert.equal(
+    engine.fluidNetwork.getPrimarySegmentIdForMachine(pipeOuterWest.id),
+    engine.fluidNetwork.getPrimarySegmentIdForMachine(ptgEast.id),
+    'Outer West surface pipe must share fluid segment through paired underground pipes'
+  );
+
+  // Verify facing light-oil-cracking chemical plants align water/light_oil/petroleum_gas ports with zero mixing warnings
+  assert.equal(
+    engine.fluidNetwork.segments.some((s) => s.hasMixingWarning),
+    false,
+    'Facing light-oil-cracking chemical plants must produce zero fluid-mixing warnings'
+  );
+  const pipeWaterA = engine.getMachineAt(4, 8)!; // entity 9
+  const pipeWaterB = engine.getMachineAt(5, 8)!; // entity 10
+  const pipeLightOil = engine.getMachineAt(5, 6)!; // entity 12
+  const pipePetGas = engine.getMachineAt(9, 6)!; // entity 13
+  const waterSegA = engine.fluidNetwork.getPrimarySegmentIdForMachine(pipeWaterA.id)!;
+  const waterSegB = engine.fluidNetwork.getPrimarySegmentIdForMachine(pipeWaterB.id)!;
+  const lightOilSeg = engine.fluidNetwork.getPrimarySegmentIdForMachine(pipeLightOil.id)!;
+  const petGasSeg = engine.fluidNetwork.getPrimarySegmentIdForMachine(pipePetGas.id)!;
+  assert.equal(waterSegA, waterSegB, 'Shared water bridge pipes between facing chemical plants must share one fluid segment');
+  assert.equal(engine.fluidNetwork.getSegmentById(waterSegA)?.filterFluidId, 'water');
+  assert.equal(engine.fluidNetwork.getSegmentById(lightOilSeg)?.filterFluidId, 'light_oil');
+  assert.notEqual(waterSegA, lightOilSeg);
+  // Seed water + light_oil into plant 11's aligned input pipes and confirm live crafting outputs petroleum_gas into pipe 13
+  engine.fluidNetwork.pushFluidToSegment(waterSegA, 'water', 100, 15);
+  engine.fluidNetwork.pushFluidToSegment(lightOilSeg, 'light_oil', 100, 25);
+  for (let i = 0; i < 60; i++) engine.step(0.05);
+  const petGasRuntime = engine.fluidNetwork.getSegmentById(petGasSeg);
+  assert.equal(
+    petGasRuntime?.fluidId,
+    'petroleum_gas',
+    'Imported Factorio chemical-plant (light-oil-cracking) must output petroleum_gas into East output pipe'
+  );
+  assert.ok(
+    (petGasRuntime?.amount ?? 0) > 0,
+    `Expected petroleum_gas volume > 0 in output pipe (got ${petGasRuntime?.amount ?? 0})`
+  );
+
+  // Verify lossless round-trip export -> re-decode back to exact Capytorio orientations & mirror flags
+  const saved = engine.blueprintLibrary[0]!;
+  const exported = await encodeFactorioBlueprintString(saved);
+  const redecoded = await decodeFactorioBlueprintString(exported);
+  assert.equal(redecoded.ok, true);
+  assert.equal(redecoded.blueprints[0].entries.length, saved.entries.length);
+  for (let i = 0; i < saved.entries.length; i++) {
+    assert.equal(redecoded.blueprints[0].entries[i].dir, saved.entries[i].dir, `Entry ${i} (${saved.entries[i].toolId}) dir must round-trip losslessly`);
+    assert.equal(
+      Boolean(redecoded.blueprints[0].entries[i].flipped),
+      Boolean(saved.entries[i].flipped),
+      `Entry ${i} (${saved.entries[i].toolId}) flipped flag must round-trip losslessly`
+    );
+  }
+});
+
+test('Batched pasteBlueprintAt stamps 1,200+ mixed entities quickly with full power & fluid topology sync', async () => {
+  const entities: Array<Record<string, unknown>> = [];
+  let n = 1;
+  // Build a 60x20 mixed grid (1,200 entities: belts, inserters, pipes, poles, chests)
+  for (let z = 0; z < 20; z++) {
+    for (let x = 0; x < 60; x++) {
+      const name =
+        z % 5 === 0
+          ? x % 6 === 0
+            ? 'medium-electric-pole'
+            : 'pipe'
+          : z % 5 === 1
+            ? 'fast-inserter'
+            : z % 5 === 2
+              ? 'iron-chest'
+              : 'transport-belt';
+      entities.push({
+        entity_number: n++,
+        name,
+        position: { x: x + 0.5, y: z + 0.5 },
+        direction: 4,
+      });
+    }
+  }
+  const raw = JSON.stringify({
+    blueprint: { item: 'blueprint', label: 'Batch 1200', version: 562949958139904, entities },
+  });
+  const engine = new CapytorioFactoryEngine();
+  engine.resetToBlankStarterField();
+  engine.freeBuildMode = true;
+  const imp = await engine.importFactorioBlueprintString(raw);
+  assert.equal(imp.ok, true);
+  const t0 = performance.now();
+  const res = engine.pasteBlueprintAt(-30, -10);
+  const elapsedMs = performance.now() - t0;
+  assert.equal(res.placedCount, 1200);
+  assert.equal(res.skippedCount, 0);
+  assert.ok(
+    elapsedMs < 2000,
+    `Batched 1,200-entity paste should complete well under 2,000 ms (took ${elapsedMs.toFixed(1)} ms)`
+  );
+  // Ensure fluid & electric topologies were flushed cleanly by endBlueprintPasteBatch
+  assert.ok(engine.fluidNetwork.segments.length > 0, 'Fluid segments must be synced after batched paste');
+  assert.ok(
+    (engine.getElectricNetworkSnapshot(1)?.poleCount ?? 0) > 0,
+    'Electric networks must be synced after batched paste'
+  );
+});
+// lore-guard:allow-interop-fixture:end
+
+
 

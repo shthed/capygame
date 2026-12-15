@@ -492,6 +492,50 @@ export const CapytorioBlueprintLibraryDrawer: React.FC<CapytorioBlueprintLibrary
                 </button>
               </div>
 
+              {(blueprintImportReport.migratedLegacyCount ?? 0) > 0 && (
+                <div
+                  role="status"
+                  data-testid="capytorio-blueprint-import-migrated"
+                  className="flex items-start gap-2 px-2.5 py-1.5 rounded-[2px] bg-[#132933] border border-[#0284c7] text-[11px] text-[#bae6fd]"
+                >
+                  <Check className="w-3.5 h-3.5 text-[#38bdf8] shrink-0 mt-0.5" />
+                  <div className="min-w-0">
+                    Auto-migrated{' '}
+                    <strong className="font-mono">{blueprintImportReport.migratedLegacyCount}</strong>{' '}
+                    legacy Factorio 1.1{' '}
+                    {blueprintImportReport.migratedLegacyCount === 1 ? 'entity' : 'entities'} to 2.0
+                    equivalents.
+                  </div>
+                </div>
+              )}
+
+              {(blueprintImportReport.unmappedRecipeTotalCount ?? 0) > 0 &&
+                blueprintImportReport.unmappedRecipes && (
+                  <div
+                    role="status"
+                    data-testid="capytorio-blueprint-import-unmapped-recipes"
+                    className="flex items-start gap-2 px-2.5 py-2 rounded-[2px] bg-[#2c2313] border border-[#b45309] text-[11px] text-[#fde68a]"
+                  >
+                    <AlertTriangle className="w-3.5 h-3.5 text-[#fbbf24] shrink-0 mt-0.5" />
+                    <div className="min-w-0">
+                      <div className="font-semibold text-[#fcd34d]">
+                        Left {blueprintImportReport.unmappedRecipeTotalCount} assembler
+                        {blueprintImportReport.unmappedRecipeTotalCount === 1 ? '' : 's'} unset for
+                        removed/unknown{' '}
+                        {blueprintImportReport.unmappedRecipeTotalCount === 1
+                          ? 'recipe'
+                          : 'recipes'}
+                        :
+                      </div>
+                      <div className="font-mono text-[10px] text-[#fde68a] break-words mt-0.5">
+                        {blueprintImportReport.unmappedRecipes
+                          .map((r) => `${r.name} ×${r.count}`)
+                          .join(' · ')}
+                      </div>
+                    </div>
+                  </div>
+                )}
+
               {blueprintImportReport.skippedTotalCount > 0 && (
                 <div
                   role="status"

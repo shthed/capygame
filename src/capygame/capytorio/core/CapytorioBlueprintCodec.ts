@@ -99,6 +99,9 @@ export interface FactorioBlueprintImportResult {
   importedEntityCount: number;
   skippedEntities: FactorioSkippedEntity[];
   skippedTotalCount: number;
+  migratedLegacyCount?: number;
+  unmappedRecipes?: FactorioSkippedEntity[];
+  unmappedRecipeTotalCount?: number;
   error?: string;
 }
 
@@ -293,11 +296,58 @@ const BASE_MACHINE_TO_FACTORIO_ENTITY: Record<CapytorioMachineType, string> = {
   lab: 'lab',
 };
 
-export function mapFactorioEntityToCapytorioTool(factorioName: string): {
+/**
+ * Factorio 1.1 -> 2.0/2.1 decode-only entity migrations (never emitted on 2.0 export).
+ * Note: Factorio 1.1 `stack-inserter` is migrated to `bulk_inserter` only when `!isV2`,
+ * while Factorio 2.0/Space Age `stack-inserter` stays mapped to `stack_inserter`.
+ */
+const FACTORIO_11_LEGACY_ENTITY_ALIASES: Readonly<Record<string, string>> = Object.freeze({
+  'logistic-chest-passive-provider': 'passive_provider_chest',
+  'logistic-chest-active-provider': 'active_provider_chest',
+  'logistic-chest-storage': 'storage_chest',
+  'logistic-chest-buffer': 'buffer_chest',
+  'logistic-chest-requester': 'requester_chest',
+  'filter-inserter': 'fast_inserter',
+  'stack-filter-inserter': 'bulk_inserter',
+});
+
+/**
+ * Factorio 1.1 -> 2.0/2.1 decode-only item/recipe/signal ID migrations.
+ */
+const FACTORIO_11_LEGACY_ITEM_ALIASES: Readonly<Record<string, string>> = Object.freeze({
+  logistic_chest_passive_provider: 'passive_provider_chest',
+  logistic_chest_active_provider: 'active_provider_chest',
+  logistic_chest_storage: 'storage_chest',
+  logistic_chest_buffer: 'buffer_chest',
+  logistic_chest_requester: 'requester_chest',
+  filter_inserter: 'fast_inserter',
+  stack_filter_inserter: 'bulk_inserter',
+  effectivity_module: 'efficiency_module',
+  effectivity_module_2: 'efficiency_module_2',
+  effectivity_module_3: 'efficiency_module_3',
+  empty_barrel: 'barrel',
+  used_up_uranium_fuel_cell: 'depleted_uranium_fuel_cell',
+});
+
+export function mapFactorioEntityToCapytorioTool(
+  factorioName: string,
+  isV2: boolean = true
+): {
   toolId: string;
   baseType: CapytorioMachineType;
+  migratedLegacy?: boolean;
 } | null {
   const key = factorioName.trim().toLowerCase();
+  // Factorio 1.1 `stack-inserter` migrated to `bulk-inserter` in Factorio 2.0
+  if (!isV2 && key === 'stack-inserter') {
+    const placeable = CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE.bulk_inserter;
+    return placeable ? { toolId: 'bulk_inserter', baseType: placeable.baseType, migratedLegacy: true } : null;
+  }
+  const legacyToolId = FACTORIO_11_LEGACY_ENTITY_ALIASES[key];
+  if (legacyToolId) {
+    const placeable = CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE[legacyToolId];
+    return placeable ? { toolId: legacyToolId, baseType: placeable.baseType, migratedLegacy: true } : null;
+  }
   const nativeId = toNativeCapyId(key);
   const toolId =
     FACTORIO_ENTITY_TO_CAPYTORIO[key] ??
@@ -320,7 +370,10 @@ export function mapCapytorioEntryToFactorioEntityName(entry: CapytorioBlueprintE
   return BASE_MACHINE_TO_FACTORIO_ENTITY[entry.baseType] ?? 'transport-belt';
 }
 
-export function mapFactorioItemOrRecipeToCapytorio(rawName: unknown): string | undefined {
+export function mapFactorioItemOrRecipeToCapytorio(
+  rawName: unknown,
+  isV2: boolean = true
+): string | undefined {
   let str: string | null = null;
   if (typeof rawName === 'string') {
     str = rawName;
@@ -335,7 +388,11 @@ export function mapFactorioItemOrRecipeToCapytorio(rawName: unknown): string | u
   if (/^signal-[A-Z]$/.test(trimmed)) {
     return `signal_${trimmed[7]}`;
   }
-  return toNativeCapyId(trimmed);
+  const nativeId = toNativeCapyId(trimmed);
+  if (!isV2 && nativeId === 'stack_inserter') {
+    return 'bulk_inserter';
+  }
+  return FACTORIO_11_LEGACY_ITEM_ALIASES[nativeId] ?? nativeId;
 }
 
 export function extractFactorioQuality(raw: unknown): CapytorioQualityId | undefined {
@@ -357,11 +414,11 @@ export function mapCapytorioItemOrRecipeToFactorio(capyId: string): string {
   return toExternalFactorioHyphenId(capyId);
 }
 
-function mapFactorioSignalToCapytorio(sig: unknown): string | undefined {
+function mapFactorioSignalToCapytorio(sig: unknown, isV2: boolean = true): string | undefined {
   if (!sig) return undefined;
-  if (typeof sig === 'string') return mapFactorioItemOrRecipeToCapytorio(sig);
+  if (typeof sig === 'string') return mapFactorioItemOrRecipeToCapytorio(sig, isV2);
   if (typeof sig === 'object' && typeof (sig as { name?: unknown }).name === 'string') {
-    return mapFactorioItemOrRecipeToCapytorio((sig as { name: string }).name);
+    return mapFactorioItemOrRecipeToCapytorio((sig as { name: string }).name, isV2);
   }
   return undefined;
 }
@@ -674,6 +731,7 @@ interface FactorioRawControlBehavior {
   use_colors?: boolean;
   color_mode?: number;
   circuit_enabled?: boolean;
+  circuit_enable_disable?: boolean;
   circuit_condition?: FactorioRawCondition;
   circuit_read_contents?: boolean;
   circuit_contents_read_mode?: number;
@@ -775,6 +833,8 @@ interface FactorioRawEntity {
       green?: Array<{ entity_id?: number; circuit_id?: number }>;
     }
   >;
+  // Factorio 1.1 electric pole copper wire connections
+  neighbours?: number[];
 }
 
 interface FactorioRawScheduleWaitCondition {
@@ -875,7 +935,6 @@ const FACTORIO_20_EXCLUSIVE_ENTITY_NAMES = new Set<string>([
   'turbo-transport-belt',
   'turbo-underground-belt',
   'turbo-splitter',
-  'stack-inserter',
   'heating-tower',
   'fusion-reactor',
   'fusion-generator',
@@ -897,9 +956,15 @@ const FACTORIO_20_EXCLUSIVE_ENTITY_NAMES = new Set<string>([
 ]);
 
 function isFactorio2Version(version: unknown, entities: FactorioRawEntity[], bp?: FactorioRawBlueprint): boolean {
-  // Factorio 2.0 encodes major version 2 in bits 48..63 (>= 2 * 2^48 = 562949953421312)
-  if (typeof version === 'number' && Number.isFinite(version) && version >= 562949953421312) {
-    return true;
+  // Factorio uint64 version encodes `(major << 48) | (minor << 32) | (patch << 16) | dev`
+  // major >= 2 -> >= 2 * 2^48 (562949953421312); major === 1 -> [2^48, 2 * 2^48)
+  if (typeof version === 'number' && Number.isFinite(version) && version > 0) {
+    if (version >= 562949953421312) {
+      return true;
+    }
+    if (version >= 281474976710656) {
+      return false;
+    }
   }
   if (bp) {
     if (Array.isArray(bp.wires) || Array.isArray(bp.parameters)) {
@@ -991,11 +1056,14 @@ export function encodeFactorioDirectionV2(dir: CapytorioDirection): number {
   return (((dir % 4) + 4) % 4) * 4;
 }
 
-function decodeCondition(raw: FactorioRawCondition | undefined): CircuitConditionConfig | undefined {
+function decodeCondition(
+  raw: FactorioRawCondition | undefined,
+  isV2: boolean = true
+): CircuitConditionConfig | undefined {
   if (!raw) return undefined;
-  const left = mapFactorioSignalToCapytorio(raw.first_signal);
+  const left = mapFactorioSignalToCapytorio(raw.first_signal, isV2);
   if (!left) return undefined;
-  const rightSignal = mapFactorioSignalToCapytorio(raw.second_signal);
+  const rightSignal = mapFactorioSignalToCapytorio(raw.second_signal, isV2);
   const out: CircuitConditionConfig = {
     leftSignal: left,
     comparator: normalizeFactorioComparator(raw.comparator),
@@ -1047,7 +1115,10 @@ function encodeCondition(cond: CircuitConditionConfig, includeCompareType: boole
   return out;
 }
 
-function decodeWaitCondition(raw: FactorioRawScheduleWaitCondition): CapytorioTrainWaitCondition | null {
+function decodeWaitCondition(
+  raw: FactorioRawScheduleWaitCondition,
+  isV2: boolean = true
+): CapytorioTrainWaitCondition | null {
   if (!raw || typeof raw.type !== 'string') return null;
   const compareType: 'AND' | 'OR' | undefined =
     raw.compare_type === 'or' ? 'OR' : raw.compare_type === 'and' ? 'AND' : undefined;
@@ -1072,7 +1143,7 @@ function decodeWaitCondition(raw: FactorioRawScheduleWaitCondition): CapytorioTr
         ...(compareType ? { compareType } : {}),
       };
     case 'item_count': {
-      const cond = decodeCondition(raw.condition);
+      const cond = decodeCondition(raw.condition, isV2);
       return {
         type: 'item_count',
         itemId: (cond?.leftSignal as CapytorioItemId) ?? 'iron_ore',
@@ -1082,7 +1153,7 @@ function decodeWaitCondition(raw: FactorioRawScheduleWaitCondition): CapytorioTr
       };
     }
     case 'fluid_count': {
-      const cond = decodeCondition(raw.condition);
+      const cond = decodeCondition(raw.condition, isV2);
       return {
         type: 'fluid_count',
         fluidId: (cond?.leftSignal as CapytorioFluidId) ?? 'water',
@@ -1093,7 +1164,7 @@ function decodeWaitCondition(raw: FactorioRawScheduleWaitCondition): CapytorioTr
     }
     case 'circuit':
     case 'circuit_condition': {
-      const cond = decodeCondition(raw.condition);
+      const cond = decodeCondition(raw.condition, isV2);
       return {
         type: 'circuit_condition',
         signalId: cond?.leftSignal ?? 'signal_A',
@@ -1151,7 +1222,11 @@ function encodeWaitCondition(wc: CapytorioTrainWaitCondition): FactorioRawSchedu
   }
 }
 
-function decodeInterrupt(raw: FactorioRawScheduleInterrupt, idx: number): CapytorioTrainInterrupt | null {
+function decodeInterrupt(
+  raw: FactorioRawScheduleInterrupt,
+  idx: number,
+  isV2: boolean = true
+): CapytorioTrainInterrupt | null {
   if (!raw || typeof raw !== 'object') return null;
   const firstCond = Array.isArray(raw.conditions) ? raw.conditions[0] : undefined;
   let triggerType: CapytorioTrainInterrupt['triggerType'] = 'circuit_condition';
@@ -1168,7 +1243,7 @@ function decodeInterrupt(raw: FactorioRawScheduleInterrupt, idx: number): Capyto
   } else if (firstCond?.type === 'fluid_count' && firstCond.condition?.first_signal?.name === 'signal-fluid-parameter') {
     triggerType = 'any_fluid_wildcard';
   } else if (firstCond?.condition) {
-    const parsed = decodeCondition(firstCond.condition);
+    const parsed = decodeCondition(firstCond.condition, isV2);
     signalId = parsed?.leftSignal;
     comparator = parsed?.comparator;
     threshold = parsed?.rightConstant;
@@ -1177,7 +1252,7 @@ function decodeInterrupt(raw: FactorioRawScheduleInterrupt, idx: number): Capyto
   const waitConditions: CapytorioTrainWaitCondition[] = [];
   if (target && Array.isArray(target.wait_conditions)) {
     for (let i = 0; i < target.wait_conditions.length; i++) {
-      const wc = decodeWaitCondition(target.wait_conditions[i]);
+      const wc = decodeWaitCondition(target.wait_conditions[i], isV2);
       if (wc) waitConditions.push(wc);
     }
   }
@@ -1355,11 +1430,17 @@ function mapRailEntryToFactorioName(r: CapytorioBlueprintRailEntry): string {
   }
 }
 
+interface DecodeBlueprintDiagnostics {
+  migratedLegacyCount: number;
+  unmappedRecipeMap: Map<string, number>;
+}
+
 function decodeSingleBlueprintObject(
   bp: FactorioRawBlueprint,
   fallbackLabel: string,
   skippedMap: Map<string, number>,
-  bookPath?: string[]
+  bookPath?: string[],
+  diagnostics?: DecodeBlueprintDiagnostics
 ): DecodedFactorioBlueprint | null {
   const rawEntities = Array.isArray(bp.entities) ? bp.entities : [];
   const rawTiles = Array.isArray(bp.tiles) ? bp.tiles : [];
@@ -1425,11 +1506,14 @@ function decodeSingleBlueprintObject(
       }
     }
 
-    const mapped = mapFactorioEntityToCapytorioTool(ent.name);
+    const mapped = mapFactorioEntityToCapytorioTool(ent.name, isV2);
     if (!mapped) {
       const skippedName = ent.name.trim() || 'unknown-entity';
       skippedMap.set(skippedName, (skippedMap.get(skippedName) ?? 0) + 1);
       continue;
+    }
+    if (mapped.migratedLegacy && diagnostics) {
+      diagnostics.migratedLegacyCount++;
     }
 
     const variantItemId = mapped.toolId;
@@ -1437,9 +1521,20 @@ function decodeSingleBlueprintObject(
     const turretDir8: (0 | 1 | 2 | 3 | 4 | 5 | 6 | 7) | undefined = is8WayTurret
       ? ((Math.round(decodeFactorioDir16(ent.direction, isV2) / 2) & 7) as 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7)
       : undefined;
-    const dir: CapytorioDirection = is8WayTurret
+    const rawDir: CapytorioDirection = is8WayTurret
       ? (Math.floor(turretDir8! / 2) as CapytorioDirection)
       : decodeFactorioDirection(ent.direction, isV2);
+    // Codec-boundary orientation parity with Factorio:
+    // - Inserters: Factorio `direction` points toward pickup; Capytorio `dir` points toward drop (+2 mod 4).
+    // - Underground pipes: Factorio `direction` points along the surface opening; Capytorio `dir` points underground (+2 mod 4).
+    // - Chemical plants: Factorio `dir=0` has inputs North / outputs South; Capytorio has inputs South / outputs North (+2 mod 4 & inverted X mirror).
+    const invertDir180 =
+      mapped.baseType === 'inserter' ||
+      variantItemId === 'pipe_to_ground' ||
+      variantItemId === 'chemical_plant';
+    const dir: CapytorioDirection = invertDir180
+      ? (((rawDir + 2) % 4) as CapytorioDirection)
+      : rawDir;
     const fp =
       is8WayTurret && (turretDir8! & 1) === 1
         ? { width: 3, height: 3 }
@@ -1451,12 +1546,20 @@ function decodeSingleBlueprintObject(
     const gz = Math.round(posY - fp.height * 0.5);
 
     const entQuality = extractFactorioQuality(ent.quality);
+    const flipped =
+      variantItemId === 'chemical_plant'
+        ? ent.mirror === true
+          ? undefined
+          : true
+        : ent.mirror === true && canCapytorioToolFlip(mapped.toolId)
+          ? true
+          : undefined;
     const entryCore: Omit<CapytorioBlueprintEntry, 'dx' | 'dz'> = {
       toolId: mapped.toolId,
       baseType: mapped.baseType,
       dir,
       ...(turretDir8 !== undefined ? { turretDir8 } : {}),
-      flipped: ent.mirror === true && canCapytorioToolFlip(mapped.toolId) ? true : undefined,
+      flipped,
       ...(entQuality && entQuality !== 'normal' ? { quality: entQuality } : {}),
     };
 
@@ -1465,13 +1568,19 @@ function decodeSingleBlueprintObject(
     }
 
     if (mapped.baseType === 'assembler' && typeof ent.recipe === 'string') {
-      const mappedRecipe = mapFactorioItemOrRecipeToCapytorio(ent.recipe) as CapytorioRecipeId | undefined;
+      const mappedRecipe = mapFactorioItemOrRecipeToCapytorio(ent.recipe, isV2) as CapytorioRecipeId | undefined;
       if (mappedRecipe && (RECIPE_BY_ID.has(mappedRecipe) || mappedRecipe.startsWith('parameter_'))) {
         entryCore.recipeId = mappedRecipe;
       } else if (mappedRecipe && mappedRecipe.endsWith('_barrel')) {
         const fillCandidate = `fill_${mappedRecipe}` as CapytorioRecipeId;
         if (RECIPE_BY_ID.has(fillCandidate)) {
           entryCore.recipeId = fillCandidate;
+        }
+      }
+      if (!entryCore.recipeId && diagnostics) {
+        const rawRec = ent.recipe.trim();
+        if (rawRec) {
+          diagnostics.unmappedRecipeMap.set(rawRec, (diagnostics.unmappedRecipeMap.get(rawRec) ?? 0) + 1);
         }
       }
       const recQuality = extractFactorioQuality(ent.recipe_quality);
@@ -1487,7 +1596,7 @@ function decodeSingleBlueprintObject(
       if (ent.output_priority === 'left' || ent.output_priority === 'right') {
         entryCore.splitterOutputPriority = ent.output_priority;
       }
-      const filterId = mapFactorioItemOrRecipeToCapytorio(ent.filter);
+      const filterId = mapFactorioItemOrRecipeToCapytorio(ent.filter, isV2);
       if (filterId) {
         entryCore.splitterFilterItem = filterId as CapytorioItemId;
         const fq = extractFactorioQuality(ent.filter);
@@ -1505,7 +1614,7 @@ function decodeSingleBlueprintObject(
         let hasAnyQuality = false;
         for (let fi = 0; fi < ent.filters.length; fi++) {
           const rawF = ent.filters[fi];
-          const id = mapFactorioItemOrRecipeToCapytorio(rawF);
+          const id = mapFactorioItemOrRecipeToCapytorio(rawF, isV2);
           if (id && !filters.includes(id as CapytorioItemId)) {
             filters.push(id as CapytorioItemId);
             const fq = extractFactorioQuality(rawF);
@@ -1643,7 +1752,7 @@ function decodeSingleBlueprintObject(
       } else if (Array.isArray(ent.request_filters)) {
         for (let fi = 0; fi < ent.request_filters.length; fi++) {
           const f = ent.request_filters[fi];
-          const itemId = mapFactorioItemOrRecipeToCapytorio(f?.name) as CapytorioItemId | undefined;
+          const itemId = mapFactorioItemOrRecipeToCapytorio(f?.name, isV2) as CapytorioItemId | undefined;
           if (!itemId) continue;
           const count = Math.max(1, Math.round(typeof f.count === 'number' ? f.count : 1));
           const qual = extractFactorioQuality(f.quality);
@@ -1657,7 +1766,7 @@ function decodeSingleBlueprintObject(
 
       const storageFilter =
         mapped.toolId === 'storage_chest'
-          ? (mapFactorioItemOrRecipeToCapytorio(ent.filter) as CapytorioItemId | undefined)
+          ? (mapFactorioItemOrRecipeToCapytorio(ent.filter, isV2) as CapytorioItemId | undefined)
           : undefined;
 
       if (requests.length > 0 || requestFromBuffers || trashUnrequested || storageFilter) {
@@ -1692,7 +1801,7 @@ function decodeSingleBlueprintObject(
             if (Array.isArray(sec.filters)) {
               for (let fi = 0; fi < sec.filters.length; fi++) {
                 const f = sec.filters[fi];
-                const sigId = mapFactorioItemOrRecipeToCapytorio(f?.name);
+                const sigId = mapFactorioItemOrRecipeToCapytorio(f?.name, isV2);
                 if (!sigId) continue;
                 const count =
                   typeof f.count === 'number' && Number.isFinite(f.count)
@@ -1707,7 +1816,7 @@ function decodeSingleBlueprintObject(
         } else if (Array.isArray(cb.filters)) {
           for (let fi = 0; fi < cb.filters.length; fi++) {
             const f = cb.filters[fi];
-            const sigId = mapFactorioSignalToCapytorio(f?.signal ?? f?.name);
+            const sigId = mapFactorioSignalToCapytorio(f?.signal ?? f?.name, isV2);
             if (!sigId) continue;
             const count = typeof f.count === 'number' && Number.isFinite(f.count) ? Math.trunc(f.count) : 0;
             signals.push({ signal: sigId, count });
@@ -1724,12 +1833,12 @@ function decodeSingleBlueprintObject(
       } else if (mapped.toolId === 'arithmetic_combinator' && cb.arithmetic_conditions) {
         const ac = cb.arithmetic_conditions;
         const arithCfg: ArithmeticCombinatorConfig = {
-          leftSignal: mapFactorioSignalToCapytorio(ac.first_signal) ?? null,
+          leftSignal: mapFactorioSignalToCapytorio(ac.first_signal, isV2) ?? null,
           ...(typeof ac.first_constant === 'number' ? { leftConstant: Math.trunc(ac.first_constant) } : {}),
           operation: normalizeFactorioArithmeticOp(ac.operation),
-          rightSignal: mapFactorioSignalToCapytorio(ac.second_signal) ?? null,
+          rightSignal: mapFactorioSignalToCapytorio(ac.second_signal, isV2) ?? null,
           ...(typeof ac.second_constant === 'number' ? { rightConstant: Math.trunc(ac.second_constant) } : {}),
-          outputSignal: mapFactorioSignalToCapytorio(ac.output_signal) ?? 'signal_A',
+          outputSignal: mapFactorioSignalToCapytorio(ac.output_signal, isV2) ?? 'signal_A',
         };
         entryCore.arithmeticConfig = arithCfg;
       } else if (mapped.toolId === 'decider_combinator' && cb.decider_conditions) {
@@ -1738,17 +1847,17 @@ function decodeSingleBlueprintObject(
         const outputs: DeciderCombinatorConfig['outputs'] = [];
         if (Array.isArray(dc.conditions)) {
           for (let ci = 0; ci < dc.conditions.length; ci++) {
-            const parsed = decodeCondition(dc.conditions[ci]);
+            const parsed = decodeCondition(dc.conditions[ci], isV2);
             if (parsed) conditions.push(parsed);
           }
         } else {
-          const single = decodeCondition(dc);
+          const single = decodeCondition(dc, isV2);
           if (single) conditions.push(single);
         }
         if (Array.isArray(dc.outputs)) {
           for (let oi = 0; oi < dc.outputs.length; oi++) {
             const o = dc.outputs[oi];
-            const sig = mapFactorioSignalToCapytorio(o?.signal);
+            const sig = mapFactorioSignalToCapytorio(o?.signal, isV2);
             if (sig) {
               outputs.push({
                 signal: sig,
@@ -1763,7 +1872,7 @@ function decodeSingleBlueprintObject(
             }
           }
         } else if (dc.output_signal) {
-          const sig = mapFactorioSignalToCapytorio(dc.output_signal);
+          const sig = mapFactorioSignalToCapytorio(dc.output_signal, isV2);
           if (sig) {
             outputs.push({ signal: sig, copyCountFromInput: dc.copy_count_from_input !== false });
           }
@@ -1777,8 +1886,8 @@ function decodeSingleBlueprintObject(
           mode: mapSelectorModeFromFactorio(cb.operation),
           ...(typeof cb.select_max === 'boolean' ? { sortDescending: cb.select_max } : {}),
           ...(typeof cb.index_constant === 'number' ? { indexConstant: Math.max(0, Math.trunc(cb.index_constant)) } : {}),
-          ...(cb.index_signal ? { indexSignal: mapFactorioSignalToCapytorio(cb.index_signal) ?? null } : {}),
-          ...(cb.count_signal ? { countOutputSignal: mapFactorioSignalToCapytorio(cb.count_signal) } : {}),
+          ...(cb.index_signal ? { indexSignal: mapFactorioSignalToCapytorio(cb.index_signal, isV2) ?? null } : {}),
+          ...(cb.count_signal ? { countOutputSignal: mapFactorioSignalToCapytorio(cb.count_signal, isV2) } : {}),
           ...(typeof cb.random_update_interval === 'number'
             ? { randomIntervalTicks: Math.max(1, Math.trunc(cb.random_update_interval)) }
             : {}),
@@ -1793,7 +1902,7 @@ function decodeSingleBlueprintObject(
               }
             : {}),
           ...(cb.select_quality_from_signal
-            ? { qualityTargetSignal: mapFactorioSignalToCapytorio(cb.select_quality_from_signal) }
+            ? { qualityTargetSignal: mapFactorioSignalToCapytorio(cb.select_quality_from_signal, isV2) }
             : {}),
           ...(typeof cb.select_quality_copy_count === 'boolean'
             ? { copyTargetCount: cb.select_quality_copy_count }
@@ -1839,17 +1948,17 @@ function decodeSingleBlueprintObject(
         if (Array.isArray(cb.parameters)) {
           for (let ri = 0; ri < cb.parameters.length; ri++) {
             const p = cb.parameters[ri];
-            const cond = decodeCondition(p?.condition);
+            const cond = decodeCondition(p?.condition, isV2);
             if (!cond) continue;
             rules.push({
               condition: cond,
-              ...(p.icon ? { iconItemId: mapFactorioSignalToCapytorio(p.icon) } : {}),
+              ...(p.icon ? { iconItemId: mapFactorioSignalToCapytorio(p.icon, isV2) } : {}),
               ...(typeof p.text === 'string' ? { label: p.text.slice(0, 64) } : {}),
             });
           }
         }
         const dpCfg: DisplayPanelConfig = {
-          ...(ent.icon ? { iconItemId: mapFactorioSignalToCapytorio(ent.icon) } : {}),
+          ...(ent.icon ? { iconItemId: mapFactorioSignalToCapytorio(ent.icon, isV2) } : {}),
           ...(typeof ent.text === 'string' ? { label: ent.text.slice(0, 64) } : {}),
           ...(typeof ent.always_show === 'boolean' ? { showInAltMode: ent.always_show } : {}),
           ...(rules.length > 0 ? { rules } : {}),
@@ -1857,12 +1966,17 @@ function decodeSingleBlueprintObject(
         entryCore.displayPanelConfig = dpCfg;
       }
 
-      // Generic & Factorio 2.0 entity circuit behavior
-      const parsedCircCond = decodeCondition(cb.circuit_condition);
+      // Generic & Factorio 2.0/1.1 entity circuit behavior
+      const parsedCircCond = decodeCondition(cb.circuit_condition, isV2);
       const circBeh: EntityCircuitBehavior = {};
-      if (cb.circuit_enabled === true || parsedCircCond) {
-        circBeh.enableDisable = cb.circuit_enabled !== false;
+      const explicitEnableFlag =
+        cb.circuit_enabled !== undefined ? cb.circuit_enabled : cb.circuit_enable_disable;
+      if (explicitEnableFlag === true || (parsedCircCond && explicitEnableFlag !== false)) {
+        circBeh.enableDisable = true;
         if (parsedCircCond) circBeh.condition = parsedCircCond;
+      } else if (parsedCircCond) {
+        circBeh.enableDisable = false;
+        circBeh.condition = parsedCircCond;
       }
       if (cb.circuit_read_contents === true || cb.circuit_read_hand_contents === true) {
         circBeh.readContents = true;
@@ -1881,39 +1995,41 @@ function decodeSingleBlueprintObject(
       if (cb.circuit_read_ingredients === true) circBeh.readIngredients = true;
       if (cb.circuit_read_working === true) circBeh.readWorking = true;
       if (cb.circuit_working_signal) {
-        const sig = mapFactorioSignalToCapytorio(cb.circuit_working_signal);
+        const sig = mapFactorioSignalToCapytorio(cb.circuit_working_signal, isV2);
         if (sig) circBeh.workingSignal = sig;
       }
       if (cb.circuit_read_recipe_finished === true) circBeh.readRecipeFinished = true;
       if (cb.circuit_recipe_finished_signal) {
-        const sig = mapFactorioSignalToCapytorio(cb.circuit_recipe_finished_signal);
+        const sig = mapFactorioSignalToCapytorio(cb.circuit_recipe_finished_signal, isV2);
         if (sig) circBeh.recipeFinishedSignal = sig;
       }
       if (cb.circuit_include_in_crafting === true) circBeh.readContentsIncludeInCrafting = true;
-      if (cb.read_robot_stats === true) {
+      if (cb.read_robot_stats === true && cb.read_logistics === true) {
+        circBeh.beeportReadMode = 'both';
+      } else if (cb.read_robot_stats === true) {
         circBeh.beeportReadMode = 'bee_stats';
       } else if (cb.read_logistics === true) {
         circBeh.beeportReadMode = 'logistic_contents';
       }
       if (cb.available_logistic_output_signal) {
-        const sig = mapFactorioSignalToCapytorio(cb.available_logistic_output_signal);
+        const sig = mapFactorioSignalToCapytorio(cb.available_logistic_output_signal, isV2);
         if (sig) circBeh.availableLogisticSignal = sig;
       }
       if (cb.total_logistic_output_signal) {
-        const sig = mapFactorioSignalToCapytorio(cb.total_logistic_output_signal);
+        const sig = mapFactorioSignalToCapytorio(cb.total_logistic_output_signal, isV2);
         if (sig) circBeh.totalLogisticSignal = sig;
       }
       if (cb.available_construction_output_signal) {
-        const sig = mapFactorioSignalToCapytorio(cb.available_construction_output_signal);
+        const sig = mapFactorioSignalToCapytorio(cb.available_construction_output_signal, isV2);
         if (sig) circBeh.availableConstructionSignal = sig;
       }
       if (cb.total_construction_output_signal) {
-        const sig = mapFactorioSignalToCapytorio(cb.total_construction_output_signal);
+        const sig = mapFactorioSignalToCapytorio(cb.total_construction_output_signal, isV2);
         if (sig) circBeh.totalConstructionSignal = sig;
       }
       if (cb.read_temperature === true) circBeh.readTemperature = true;
       if (cb.temperature_signal) {
-        const sig = mapFactorioSignalToCapytorio(cb.temperature_signal);
+        const sig = mapFactorioSignalToCapytorio(cb.temperature_signal, isV2);
         if (sig) circBeh.temperatureSignal = sig;
       }
       if (cb.read_fuel === true) circBeh.readFuel = true;
@@ -1929,7 +2045,7 @@ function decodeSingleBlueprintObject(
       }
     } else if (mapped.toolId === 'display_panel' && (ent.icon || ent.text || ent.always_show !== undefined)) {
       entryCore.displayPanelConfig = {
-        ...(ent.icon ? { iconItemId: mapFactorioSignalToCapytorio(ent.icon) } : {}),
+        ...(ent.icon ? { iconItemId: mapFactorioSignalToCapytorio(ent.icon, isV2) } : {}),
         ...(typeof ent.text === 'string' ? { label: ent.text.slice(0, 64) } : {}),
         ...(typeof ent.always_show === 'boolean' ? { showInAltMode: ent.always_show } : {}),
       };
@@ -2035,39 +2151,53 @@ function decodeSingleBlueprintObject(
       pushWire(idxA, connA, idxB, connB);
     }
   } else {
-    // Factorio 1.1 `entity.connections` compatibility
+    // Factorio 1.1 `entity.connections` (red/green) and `entity.neighbours` (copper pole) compatibility
     for (let i = 0; i < rawEntities.length; i++) {
       const ent = rawEntities[i];
-      if (!ent?.connections || typeof ent.connections !== 'object') continue;
+      if (!ent) continue;
+      const hasConn = Boolean(ent.connections && typeof ent.connections === 'object');
+      const hasNeighbours = Array.isArray(ent.neighbours) && ent.neighbours.length > 0;
+      if (!hasConn && !hasNeighbours) continue;
       const entNum =
         typeof ent.entity_number === 'number' && Number.isFinite(ent.entity_number)
           ? Math.round(ent.entity_number)
           : i + 1;
       const idxA = entityNumberToEntryIndex.get(entNum);
       if (idxA === undefined) continue;
-      for (const [circuitKey, side] of Object.entries(ent.connections)) {
-        const isOut = circuitKey === '2';
-        if (Array.isArray(side?.red)) {
-          const connA: FactorioWireConnectorId = isOut ? 3 : 1;
-          for (let r = 0; r < side.red.length; r++) {
-            const target = side.red[r];
-            if (typeof target?.entity_id !== 'number') continue;
-            const idxB = entityNumberToEntryIndex.get(Math.round(target.entity_id));
-            if (idxB === undefined) continue;
-            const connB: FactorioWireConnectorId = target.circuit_id === 2 ? 3 : 1;
-            pushWire(idxA, connA, idxB, connB);
+      if (hasConn && ent.connections) {
+        for (const [circuitKey, side] of Object.entries(ent.connections)) {
+          const isOut = circuitKey === '2';
+          if (Array.isArray(side?.red)) {
+            const connA: FactorioWireConnectorId = isOut ? 3 : 1;
+            for (let r = 0; r < side.red.length; r++) {
+              const target = side.red[r];
+              if (typeof target?.entity_id !== 'number') continue;
+              const idxB = entityNumberToEntryIndex.get(Math.round(target.entity_id));
+              if (idxB === undefined) continue;
+              const connB: FactorioWireConnectorId = target.circuit_id === 2 ? 3 : 1;
+              pushWire(idxA, connA, idxB, connB);
+            }
+          }
+          if (Array.isArray(side?.green)) {
+            const connA: FactorioWireConnectorId = isOut ? 4 : 2;
+            for (let g = 0; g < side.green.length; g++) {
+              const target = side.green[g];
+              if (typeof target?.entity_id !== 'number') continue;
+              const idxB = entityNumberToEntryIndex.get(Math.round(target.entity_id));
+              if (idxB === undefined) continue;
+              const connB: FactorioWireConnectorId = target.circuit_id === 2 ? 4 : 2;
+              pushWire(idxA, connA, idxB, connB);
+            }
           }
         }
-        if (Array.isArray(side?.green)) {
-          const connA: FactorioWireConnectorId = isOut ? 4 : 2;
-          for (let g = 0; g < side.green.length; g++) {
-            const target = side.green[g];
-            if (typeof target?.entity_id !== 'number') continue;
-            const idxB = entityNumberToEntryIndex.get(Math.round(target.entity_id));
-            if (idxB === undefined) continue;
-            const connB: FactorioWireConnectorId = target.circuit_id === 2 ? 4 : 2;
-            pushWire(idxA, connA, idxB, connB);
-          }
+      }
+      if (hasNeighbours && ent.neighbours) {
+        for (let ni = 0; ni < ent.neighbours.length; ni++) {
+          const nEntNum = ent.neighbours[ni];
+          if (typeof nEntNum !== 'number' || !Number.isFinite(nEntNum)) continue;
+          const idxB = entityNumberToEntryIndex.get(Math.round(nEntNum));
+          if (idxB === undefined || idxB === idxA) continue;
+          pushWire(idxA, 5, idxB, 5);
         }
       }
     }
@@ -2109,7 +2239,7 @@ function decodeSingleBlueprintObject(
         const waitConditions: CapytorioTrainWaitCondition[] = [];
         if (Array.isArray(rec.wait_conditions)) {
           for (let wi = 0; wi < rec.wait_conditions.length; wi++) {
-            const wc = decodeWaitCondition(rec.wait_conditions[wi]);
+            const wc = decodeWaitCondition(rec.wait_conditions[wi], isV2);
             if (wc) waitConditions.push(wc);
           }
         }
@@ -2122,7 +2252,7 @@ function decodeSingleBlueprintObject(
 
       const interrupts: CapytorioTrainInterrupt[] = [];
       for (let ii = 0; ii < rawInterrupts.length; ii++) {
-        const dec = decodeInterrupt(rawInterrupts[ii], ii);
+        const dec = decodeInterrupt(rawInterrupts[ii], ii, isV2);
         if (dec) interrupts.push(dec);
       }
 
@@ -2212,7 +2342,8 @@ function collectBookBlueprints(
   outBlueprints: DecodedFactorioBlueprint[],
   skippedMap: Map<string, number>,
   nestedSegments: string[] = [],
-  depth: number = 0
+  depth: number = 0,
+  diagnostics?: DecodeBlueprintDiagnostics
 ): CapytorioBlueprintBookTreeNode {
   if (depth > MAX_BOOK_RECURSION_DEPTH) {
     throw new Error(`Blueprint book nesting exceeds maximum depth of ${MAX_BOOK_RECURSION_DEPTH}.`);
@@ -2237,7 +2368,13 @@ function collectBookBlueprints(
       const fallback = prefixLabel
         ? `${prefixLabel} #${outBlueprints.length + 1}`
         : `Imported Blueprint #${outBlueprints.length + 1}`;
-      const decoded = decodeSingleBlueprintObject(slot.blueprint, fallback, skippedMap, nestedSegments);
+      const decoded = decodeSingleBlueprintObject(
+        slot.blueprint,
+        fallback,
+        skippedMap,
+        nestedSegments,
+        diagnostics
+      );
       if (decoded) {
         const nestedPrefix = nestedSegments.join(' / ');
         if (nestedPrefix && !decoded.label.startsWith(`${nestedPrefix} /`)) {
@@ -2259,7 +2396,8 @@ function collectBookBlueprints(
         outBlueprints,
         skippedMap,
         nextSegments,
-        depth + 1
+        depth + 1,
+        diagnostics
       );
       node.children.push({ index: slotIndex, book: subTree });
     }
@@ -2340,6 +2478,10 @@ export async function decodeFactorioBlueprintString(
   }
 
   const skippedMap = new Map<string, number>();
+  const diagnostics: DecodeBlueprintDiagnostics = {
+    migratedLegacyCount: 0,
+    unmappedRecipeMap: new Map<string, number>(),
+  };
   const blueprints: DecodedFactorioBlueprint[] = [];
   let kind: 'blueprint' | 'blueprint_book' = 'blueprint';
   let bookLabel: string | undefined;
@@ -2348,7 +2490,13 @@ export async function decodeFactorioBlueprintString(
   try {
     if (parsed.blueprint && typeof parsed.blueprint === 'object') {
       kind = 'blueprint';
-      const single = decodeSingleBlueprintObject(parsed.blueprint, 'Imported Blueprint', skippedMap);
+      const single = decodeSingleBlueprintObject(
+        parsed.blueprint,
+        'Imported Blueprint',
+        skippedMap,
+        undefined,
+        diagnostics
+      );
       if (single) blueprints.push(single);
     } else if (parsed.blueprint_book && typeof parsed.blueprint_book === 'object') {
       kind = 'blueprint_book';
@@ -2356,7 +2504,15 @@ export async function decodeFactorioBlueprintString(
         typeof parsed.blueprint_book.label === 'string' && parsed.blueprint_book.label.trim()
           ? parsed.blueprint_book.label.trim().slice(0, 64)
           : 'Imported Blueprint Book';
-      bookTree = collectBookBlueprints(parsed.blueprint_book, bookLabel, blueprints, skippedMap, [], 0);
+      bookTree = collectBookBlueprints(
+        parsed.blueprint_book,
+        bookLabel,
+        blueprints,
+        skippedMap,
+        [],
+        0,
+        diagnostics
+      );
     } else {
       return {
         ok: false,
@@ -2386,6 +2542,10 @@ export async function decodeFactorioBlueprintString(
     .map(([name, count]) => ({ name, count }))
     .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
   const skippedTotalCount = skippedEntities.reduce((acc, s) => acc + s.count, 0);
+  const unmappedRecipes: FactorioSkippedEntity[] = Array.from(diagnostics.unmappedRecipeMap.entries())
+    .map(([name, count]) => ({ name, count }))
+    .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+  const unmappedRecipeTotalCount = unmappedRecipes.reduce((acc, r) => acc + r.count, 0);
   const importedEntityCount = blueprints.reduce((acc, b) => {
     // Avoid double-counting ground straight-rail/ramp/support already kept in `entries[]`
     let extraRails = 0;
@@ -2429,6 +2589,12 @@ export async function decodeFactorioBlueprintString(
     importedEntityCount,
     skippedEntities,
     skippedTotalCount,
+    ...(diagnostics.migratedLegacyCount > 0
+      ? { migratedLegacyCount: diagnostics.migratedLegacyCount }
+      : {}),
+    ...(unmappedRecipeTotalCount > 0
+      ? { unmappedRecipes, unmappedRecipeTotalCount }
+      : {}),
   };
 }
 
@@ -2550,14 +2716,25 @@ function buildFactorioBlueprintPayload(input: FactorioBlueprintEncodeInput): Fac
       },
     };
 
+    const invertExportDir180 =
+      e.baseType === 'inserter' ||
+      variantItemId === 'pipe_to_ground' ||
+      variantItemId === 'chemical_plant';
+    const exportDir: CapytorioDirection = invertExportDir180
+      ? (((e.dir + 2) % 4) as CapytorioDirection)
+      : e.dir;
     const fDir =
       is8WayTurret && e.turretDir8 !== undefined
         ? ((e.turretDir8 & 7) * 2) % 16
-        : encodeFactorioDirectionV2(e.dir);
+        : encodeFactorioDirectionV2(exportDir);
     if (fDir !== 0) {
       ent.direction = fDir;
     }
-    if (e.flipped && canCapytorioToolFlip(e.toolId)) {
+    const exportMirror =
+      variantItemId === 'chemical_plant'
+        ? !e.flipped
+        : Boolean(e.flipped && canCapytorioToolFlip(e.toolId));
+    if (exportMirror) {
       ent.mirror = true;
     }
     if (e.quality && e.quality !== 'normal') {
@@ -2809,7 +2986,10 @@ function buildFactorioBlueprintPayload(input: FactorioBlueprintEncodeInput): Fac
         cb.circuit_recipe_finished_signal = mapCapytorioSignalToFactorio(b.recipeFinishedSignal);
       }
       if (b.readContentsIncludeInCrafting) cb.circuit_include_in_crafting = true;
-      if (b.beeportReadMode === 'bee_stats') {
+      if (b.beeportReadMode === 'both') {
+        cb.read_logistics = true;
+        cb.read_robot_stats = true;
+      } else if (b.beeportReadMode === 'bee_stats') {
         cb.read_robot_stats = true;
       } else if (b.beeportReadMode === 'logistic_contents') {
         cb.read_logistics = true;

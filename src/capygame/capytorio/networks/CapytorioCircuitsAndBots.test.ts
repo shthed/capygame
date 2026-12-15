@@ -1130,6 +1130,28 @@ test('PR 4A-3: Beeport 50-tile Union-Find logistic contents & bee statistics (X/
   assert.equal(engine.circuitNetwork.getSignalValueForMachine(poleA.id, 'signal_Z'), 7);
   assert.equal(engine.circuitNetwork.getSignalValueForMachine(poleA.id, 'signal_T'), 7);
 
+  engine.setMachineCircuitConfigAt(0, 0, {
+    circuitBehavior: {
+      readContents: true,
+      beeportReadMode: 'both',
+      availableLogisticSignal: 'signal_X',
+      totalLogisticSignal: 'signal_Y',
+      availableConstructionSignal: 'signal_Z',
+      totalConstructionSignal: 'signal_T',
+    },
+  });
+  engine.step(0.05);
+  assert.equal(
+    engine.circuitNetwork.getSignalValueForMachine(poleA.id, 'iron_plate'),
+    40,
+    'Beeport read mode "both" must emit logistic chest contents simultaneously'
+  );
+  assert.equal(
+    engine.circuitNetwork.getSignalValueForMachine(poleA.id, 'signal_X'),
+    12,
+    'Beeport read mode "both" must emit bee statistics simultaneously'
+  );
+
   const reactor = engine.placeMachine('nuclear_reactor', 20, 0, 0).machine!;
   reactor.inputBuffer.uranium_fuel_cell = 2;
   const poleR = engine.placeMachine('small_electric_pole', 20, 6, 0).machine!;

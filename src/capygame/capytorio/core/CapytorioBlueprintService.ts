@@ -96,6 +96,8 @@ export interface CapytorioBlueprintHost {
   selectBlueprintFromLibrary(id: string): CapytorioSavedBlueprint | null;
   beginHistoryBatch(label: string): void;
   commitHistoryBatch(overrideLabel?: string): void;
+  beginBlueprintPasteBatch?(): void;
+  endBlueprintPasteBatch?(): void;
   placeMachine(
     toolOrType: string,
     gx: number,
@@ -105,7 +107,8 @@ export interface CapytorioBlueprintHost {
     flipped?: boolean,
     quality?: CapytorioQualityId,
     turretDir8?: 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7,
-    skipAutoCopperWire?: boolean | ReadonlySet<number>
+    skipAutoCopperWire?: boolean | ReadonlySet<number>,
+    keepRecipeUnset?: boolean
   ): { ok: boolean; reason?: string; missingStock?: boolean; machine?: CapytorioMachine };
   setAssemblerRecipeAt(gx: number, gz: number, recipeId: CapytorioRecipeId): boolean;
   applyConfigSnapshotToMachine(
@@ -766,91 +769,170 @@ export function pasteBlueprintAt(
   const placedMachineByEntryIndex = new Map<number, CapytorioMachine>();
 
   host.beginHistoryBatch('Paste blueprint');
-
-  // 1. Place foundation/surface tiles first so buildings placed above them succeed
-  if (clip.tiles && clip.tiles.length > 0 && host.placeBlueprintTile) {
-    for (let ti = 0; ti < clip.tiles.length; ti++) {
-      const t = clip.tiles[ti];
-      if (host.placeBlueprintTile(originGx + t.dx, originGz + t.dz, t.name)) {
-        placedCount++;
-      }
-    }
-  }
-
-  // 2. Commit 16-direction & elevated rail entries into CapytorioRailNetwork ghosts
-  const railManagedKeys = new Set<string>();
-  if (clip.rails && clip.rails.length > 0 && host.placeBlueprintRails) {
-    const addedRails = host.placeBlueprintRails(originGx, originGz, clip.rails);
-    placedCount += addedRails;
-    for (let ri = 0; ri < clip.rails.length; ri++) {
-      const r = clip.rails[ri];
-      const toolId = r.kind === 'rail_ramp' ? 'rail_ramp' : r.kind === 'rail_support' ? 'rail_support' : 'rail';
-      if (!r.elevated) {
-        railManagedKeys.add(`${toolId}:${r.dx},${r.dz}`);
-      }
-    }
-  }
-
-  // 3. Place buildings, apply full configs & modules, and record placed machine references
-  // L-2: When a blueprint carries explicit copper wires (connector 5/6):
-  // - Poles wired to a `power_switch` skip all placement-time auto-wiring so poles separated by
-  //   a breaker never short-circuit each other or an external grid.
-  // - All other poles with explicit blueprint copper wires exclude only other poles placed by THIS
-  //   paste so Step 4 restores exact intra-blueprint copper topology while STILL auto-wiring the
-  //   pasted slice to pre-existing external factory poles!
-  const bpCopperEntryIndices = new Set<number>();
-  const powerSwitchCopperIndices = new Set<number>();
-  if (clip.wires && clip.wires.length > 0) {
-    for (let wi = 0; wi < clip.wires.length; wi++) {
-      const w = clip.wires[wi];
-      if (w.fromConnector === 5 || w.fromConnector === 6 || w.toConnector === 5 || w.toConnector === 6) {
-        bpCopperEntryIndices.add(w.fromIndex);
-        bpCopperEntryIndices.add(w.toIndex);
-        const fromEntry = entries[w.fromIndex];
-        const toEntry = entries[w.toIndex];
-        if (fromEntry?.toolId === 'power_switch' || toEntry?.toolId === 'power_switch') {
-          powerSwitchCopperIndices.add(w.fromIndex);
-          powerSwitchCopperIndices.add(w.toIndex);
+  host.beginBlueprintPasteBatch?.();
+  try {
+    // 1. Place foundation/surface tiles first so buildings placed above them succeed
+    if (clip.tiles && clip.tiles.length > 0 && host.placeBlueprintTile) {
+      for (let ti = 0; ti < clip.tiles.length; ti++) {
+        const t = clip.tiles[ti];
+        if (host.placeBlueprintTile(originGx + t.dx, originGz + t.dz, t.name)) {
+          placedCount++;
         }
       }
     }
-  }
-  const pastedPoleIds = new Set<number>();
-  const ghostCoordByEntryIndex = new Map<number, { gx: number; gz: number }>();
-  for (let i = 0; i < entries.length; i++) {
-    const entry = entries[i];
-    if (
-      railManagedKeys.size > 0 &&
-      (entry.toolId === 'rail' || entry.toolId === 'rail_ramp' || entry.toolId === 'rail_support') &&
-      railManagedKeys.has(`${entry.toolId}:${entry.dx},${entry.dz}`)
-    ) {
-      continue;
+
+    // 2. Commit 16-direction & elevated rail entries into CapytorioRailNetwork ghosts
+    const railManagedKeys = new Set<string>();
+    if (clip.rails && clip.rails.length > 0 && host.placeBlueprintRails) {
+      const addedRails = host.placeBlueprintRails(originGx, originGz, clip.rails);
+      placedCount += addedRails;
+      for (let ri = 0; ri < clip.rails.length; ri++) {
+        const r = clip.rails[ri];
+        const toolId = r.kind === 'rail_ramp' ? 'rail_ramp' : r.kind === 'rail_support' ? 'rail_support' : 'rail';
+        if (!r.elevated) {
+          railManagedKeys.add(`${toolId}:${r.dx},${r.dz}`);
+        }
+      }
     }
 
-    const gx = originGx + entry.dx;
-    const gz = originGz + entry.dz;
-    const key = tileKey(gx, gz);
-    const existing = host.machines.get(key);
-    const canFastReplaceBelt =
-      entry.baseType === 'splitter' && existing !== undefined && existing.type === 'belt';
-    const canFastReplaceChest = Boolean(
-      existing && host.canFastReplaceChestAt?.(gx, gz, entry.toolId)
-    );
-    if (existing && !canFastReplaceBelt && !canFastReplaceChest) {
-      placedMachineByEntryIndex.set(i, existing);
+    // 3. Place buildings, apply full configs & modules, and record placed machine references
+    // L-2: When a blueprint carries explicit copper wires (connector 5/6):
+    // - Poles wired to a `power_switch` skip all placement-time auto-wiring so poles separated by
+    //   a breaker never short-circuit each other or an external grid.
+    // - All other poles with explicit blueprint copper wires exclude only other poles placed by THIS
+    //   paste so Step 4 restores exact intra-blueprint copper topology while STILL auto-wiring the
+    //   pasted slice to pre-existing external factory poles!
+    const bpCopperEntryIndices = new Set<number>();
+    const powerSwitchCopperIndices = new Set<number>();
+    if (clip.wires && clip.wires.length > 0) {
+      for (let wi = 0; wi < clip.wires.length; wi++) {
+        const w = clip.wires[wi];
+        if (w.fromConnector === 5 || w.fromConnector === 6 || w.toConnector === 5 || w.toConnector === 6) {
+          bpCopperEntryIndices.add(w.fromIndex);
+          bpCopperEntryIndices.add(w.toIndex);
+          const fromEntry = entries[w.fromIndex];
+          const toEntry = entries[w.toIndex];
+          if (fromEntry?.toolId === 'power_switch' || toEntry?.toolId === 'power_switch') {
+            powerSwitchCopperIndices.add(w.fromIndex);
+            powerSwitchCopperIndices.add(w.toIndex);
+          }
+        }
+      }
+    }
+    const pastedPoleIds = new Set<number>();
+    const ghostCoordByEntryIndex = new Map<number, { gx: number; gz: number }>();
+    for (let i = 0; i < entries.length; i++) {
+      const entry = entries[i];
       if (
-        !wasCut &&
-        existing.type === 'assembler' &&
-        entry.baseType === 'assembler' &&
-        entry.recipeId &&
-        existing.recipeId !== entry.recipeId
+        railManagedKeys.size > 0 &&
+        (entry.toolId === 'rail' || entry.toolId === 'rail_ramp' || entry.toolId === 'rail_support') &&
+        railManagedKeys.has(`${entry.toolId}:${entry.dx},${entry.dz}`)
       ) {
-        if (host.setAssemblerRecipeAt(gx, gz, entry.recipeId)) {
-          updatedRecipesCount++;
+        continue;
+      }
+
+      const gx = originGx + entry.dx;
+      const gz = originGz + entry.dz;
+      const key = tileKey(gx, gz);
+      const existing = host.machines.get(key);
+      const canFastReplaceBelt =
+        entry.baseType === 'splitter' && existing !== undefined && existing.type === 'belt';
+      const canFastReplaceChest = Boolean(
+        existing && host.canFastReplaceChestAt?.(gx, gz, entry.toolId)
+      );
+      if (existing && !canFastReplaceBelt && !canFastReplaceChest) {
+        placedMachineByEntryIndex.set(i, existing);
+        if (
+          !wasCut &&
+          existing.type === 'assembler' &&
+          entry.baseType === 'assembler' &&
+          entry.recipeId &&
+          existing.recipeId !== entry.recipeId
+        ) {
+          if (host.setAssemblerRecipeAt(gx, gz, entry.recipeId)) {
+            updatedRecipesCount++;
+          } else {
+            skippedCount++;
+          }
         } else {
           skippedCount++;
+          if (wasCut) {
+            remainingEntries.push(entry);
+            if (host.undoCutSnapshot[i]) {
+              remainingCutSnapshots.push(host.undoCutSnapshot[i]);
+            }
+          }
+        }
+        continue;
+      }
+
+      const copperAutoWireOpt: boolean | ReadonlySet<number> = powerSwitchCopperIndices.has(i)
+        ? true
+        : bpCopperEntryIndices.has(i)
+          ? pastedPoleIds
+          : false;
+      const keepRecipeUnset = entry.baseType === 'assembler' && !entry.recipeId;
+      const placed = host.placeMachine(
+        entry.toolId,
+        gx,
+        gz,
+        entry.dir,
+        entry.recipeId,
+        entry.flipped,
+        entry.quality,
+        entry.turretDir8,
+        copperAutoWireOpt,
+        keepRecipeUnset
+      );
+      if (placed.ok && placed.machine) {
+        placedCount++;
+        placedMachineByEntryIndex.set(i, placed.machine);
+        if (isCapytorioElectricPoleVariant(placed.machine.variantItemId)) {
+          pastedPoleIds.add(placed.machine.id);
+        }
+        if (
+          entry.baseType === 'assembler' &&
+          entry.recipeId &&
+          placed.machine.recipeId !== entry.recipeId
+        ) {
+          host.setAssemblerRecipeAt(gx, gz, entry.recipeId);
+        }
+        host.applyConfigSnapshotToMachine(placed.machine, entry);
+        if (entry.modules && entry.modules.length > 0) {
+          host.reinstallModulesFromPocket?.(placed.machine, entry.modules, entry.moduleQualities);
+        }
+        if (
+          entry.toolId === 'train_stop' &&
+          (entry.stationName ||
+            entry.stationLimit !== undefined ||
+            entry.stationPriority !== undefined ||
+            entry.stationColor)
+        ) {
+          host.configureTrainStopAt?.(
+            gx,
+            gz,
+            entry.stationName,
+            entry.stationLimit,
+            entry.stationColor,
+            entry.stationPriority
+          );
         }
       } else {
+        if (!wasCut && placed.missingStock && host.addConstructionGhost) {
+          const ghostQueued = host.addConstructionGhost({
+            gx,
+            gz,
+            toolId: entry.toolId,
+            dir: entry.dir,
+            ...(entry.recipeId ? { recipeId: entry.recipeId } : {}),
+            ...(entry.flipped ? { flipped: true } : {}),
+            ...(entry.quality && entry.quality !== 'normal' ? { quality: entry.quality } : {}),
+            configSnapshot: { ...entry },
+          });
+          if (ghostQueued) {
+            ghostCoordByEntryIndex.set(i, { gx, gz });
+          }
+        }
         skippedCount++;
         if (wasCut) {
           remainingEntries.push(entry);
@@ -859,122 +941,53 @@ export function pasteBlueprintAt(
           }
         }
       }
-      continue;
     }
 
-    const copperAutoWireOpt: boolean | ReadonlySet<number> = powerSwitchCopperIndices.has(i)
-      ? true
-      : bpCopperEntryIndices.has(i)
-        ? pastedPoleIds
-        : false;
-    const placed = host.placeMachine(
-      entry.toolId,
-      gx,
-      gz,
-      entry.dir,
-      entry.recipeId,
-      entry.flipped,
-      entry.quality,
-      entry.turretDir8,
-      copperAutoWireOpt
-    );
-    if (placed.ok && placed.machine) {
-      placedCount++;
-      placedMachineByEntryIndex.set(i, placed.machine);
-      if (isCapytorioElectricPoleVariant(placed.machine.variantItemId)) {
-        pastedPoleIds.add(placed.machine.id);
-      }
-      if (entry.baseType === 'assembler' && entry.recipeId) {
-        host.setAssemblerRecipeAt(gx, gz, entry.recipeId);
-      }
-      host.applyConfigSnapshotToMachine(placed.machine, entry);
-      if (entry.modules && entry.modules.length > 0) {
-        host.reinstallModulesFromPocket?.(placed.machine, entry.modules, entry.moduleQualities);
-      }
-      if (
-        entry.toolId === 'train_stop' &&
-        (entry.stationName ||
-          entry.stationLimit !== undefined ||
-          entry.stationPriority !== undefined ||
-          entry.stationColor)
-      ) {
-        host.configureTrainStopAt?.(
-          gx,
-          gz,
-          entry.stationName,
-          entry.stationLimit,
-          entry.stationColor,
-          entry.stationPriority
-        );
-      }
-    } else {
-      if (!wasCut && placed.missingStock && host.addConstructionGhost) {
-        const ghostQueued = host.addConstructionGhost({
-          gx,
-          gz,
-          toolId: entry.toolId,
-          dir: entry.dir,
-          ...(entry.recipeId ? { recipeId: entry.recipeId } : {}),
-          ...(entry.flipped ? { flipped: true } : {}),
-          ...(entry.quality && entry.quality !== 'normal' ? { quality: entry.quality } : {}),
-          configSnapshot: { ...entry },
-        });
-        if (ghostQueued) {
-          ghostCoordByEntryIndex.set(i, { gx, gz });
-        }
-      }
-      skippedCount++;
-      if (wasCut) {
-        remainingEntries.push(entry);
-        if (host.undoCutSnapshot[i]) {
-          remainingCutSnapshots.push(host.undoCutSnapshot[i]);
+    // 4. Restore red, green, and copper wire topology (`blueprint.wires`), deferring wires on ghosts
+    if (clip.wires && clip.wires.length > 0 && (host.connectBlueprintWire || host.addPendingGhostWire)) {
+      for (let wi = 0; wi < clip.wires.length; wi++) {
+        const w = clip.wires[wi];
+        const mA = placedMachineByEntryIndex.get(w.fromIndex);
+        const mB = placedMachineByEntryIndex.get(w.toIndex);
+        const color = wireColorForConnector(w.fromConnector);
+        if (mA && mB && host.connectBlueprintWire) {
+          host.connectBlueprintWire(mA.id, mB.id, color, w.fromConnector, w.toConnector);
+        } else if ((color === 'red' || color === 'green') && host.addPendingGhostWire) {
+          const gA = mA ? { gx: mA.gx, gz: mA.gz } : ghostCoordByEntryIndex.get(w.fromIndex);
+          const gB = mB ? { gx: mB.gx, gz: mB.gz } : ghostCoordByEntryIndex.get(w.toIndex);
+          if (gA && gB) {
+            host.addPendingGhostWire({
+              fromGx: gA.gx,
+              fromGz: gA.gz,
+              toGx: gB.gx,
+              toGz: gB.gz,
+              color,
+              fromConnector: w.fromConnector,
+              toConnector: w.toConnector,
+            });
+          }
         }
       }
     }
-  }
 
-  // 4. Restore red, green, and copper wire topology (`blueprint.wires`), deferring wires on ghosts
-  if (clip.wires && clip.wires.length > 0 && (host.connectBlueprintWire || host.addPendingGhostWire)) {
-    for (let wi = 0; wi < clip.wires.length; wi++) {
-      const w = clip.wires[wi];
-      const mA = placedMachineByEntryIndex.get(w.fromIndex);
-      const mB = placedMachineByEntryIndex.get(w.toIndex);
-      const color = wireColorForConnector(w.fromConnector);
-      if (mA && mB && host.connectBlueprintWire) {
-        host.connectBlueprintWire(mA.id, mB.id, color, w.fromConnector, w.toConnector);
-      } else if ((color === 'red' || color === 'green') && host.addPendingGhostWire) {
-        const gA = mA ? { gx: mA.gx, gz: mA.gz } : ghostCoordByEntryIndex.get(w.fromIndex);
-        const gB = mB ? { gx: mB.gx, gz: mB.gz } : ghostCoordByEntryIndex.get(w.toIndex);
-        if (gA && gB) {
-          host.addPendingGhostWire({
-            fromGx: gA.gx,
-            fromGz: gA.gz,
-            toGx: gB.gx,
-            toGz: gB.gz,
-            color,
-            fromConnector: w.fromConnector,
-            toConnector: w.toConnector,
-          });
+    // 5. Restore train schedules & groups (`blueprint.schedules`)
+    if (clip.schedules && clip.schedules.length > 0 && host.applyBlueprintTrainSchedule) {
+      for (let si = 0; si < clip.schedules.length; si++) {
+        const sch = clip.schedules[si];
+        for (let li = 0; li < sch.locomotiveIndices.length; li++) {
+          const entry = entries[sch.locomotiveIndices[li]];
+          if (!entry) continue;
+          host.applyBlueprintTrainSchedule(
+            originGx + entry.dx,
+            originGz + entry.dz,
+            sch.schedule,
+            sch.groupName
+          );
         }
       }
     }
-  }
-
-  // 5. Restore train schedules & groups (`blueprint.schedules`)
-  if (clip.schedules && clip.schedules.length > 0 && host.applyBlueprintTrainSchedule) {
-    for (let si = 0; si < clip.schedules.length; si++) {
-      const sch = clip.schedules[si];
-      for (let li = 0; li < sch.locomotiveIndices.length; li++) {
-        const entry = entries[sch.locomotiveIndices[li]];
-        if (!entry) continue;
-        host.applyBlueprintTrainSchedule(
-          originGx + entry.dx,
-          originGz + entry.dz,
-          sch.schedule,
-          sch.groupName
-        );
-      }
-    }
+  } finally {
+    host.endBlueprintPasteBatch?.();
   }
 
   const totalApplied = placedCount + updatedRecipesCount;

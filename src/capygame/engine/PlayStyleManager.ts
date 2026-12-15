@@ -9578,7 +9578,7 @@ export class PlayStyleManager {
 
   public async importCapytorioFactorioBlueprintString(rawInput: string) {
     await this.ensureCapytorioLoaded();
-    return this.capytorioController ? this.capytorioController.importCapytorioFactorioBlueprintString(rawInput) : { ok: false, kind: 'blueprint' as const, blueprints: [], importedEntityCount: 0, skippedTotalCount: 0, skippedEntities: [], addedIds: [], error: 'Factory engine is unavailable.' };
+    return this.capytorioController ? this.capytorioController.importCapytorioFactorioBlueprintString(rawInput) : { ok: false, kind: 'blueprint' as const, blueprints: [], importedEntityCount: 0, skippedTotalCount: 0, skippedEntities: [], migratedLegacyCount: 0, unmappedRecipes: [], unmappedRecipeTotalCount: 0, addedIds: [], error: 'Factory engine is unavailable.' };
   }
 
   public async exportCapytorioBlueprintToFactorioString(id: string) {

@@ -3480,6 +3480,8 @@ export class CapytorioFactoryEngine {
   private generatorStepList: CapytorioMachine[] = [];
   /** Pre-filtered assemblers + fusion machines whose crafting fluid output scale may vary per tick. */
   private fluidScaleCandidateStepList: CapytorioMachine[] = [];
+  private fluidMachineStepList: CapytorioMachine[] = [];
+  private blueprintPasteBatchDepth = 0;
   private hasAnyOverclockedMachine = false;
   private machineListDirty = true;
   /** Bumped only on global reset/hydrate so single-machine edits invalidate only radius-3 wake caches. */
@@ -3814,8 +3816,32 @@ export class CapytorioFactoryEngine {
       selectBlueprintFromLibrary: (id) => this.selectBlueprintFromLibrary(id),
       beginHistoryBatch: (label) => this.beginHistoryBatch(label),
       commitHistoryBatch: (overrideLabel) => this.commitHistoryBatch(overrideLabel),
-      placeMachine: (toolOrType, gx, gz, dir, recipeId, flipped, quality, turretDir8, skipAutoCopperWire) =>
-        this.placeMachine(toolOrType, gx, gz, dir, recipeId, flipped, quality, turretDir8, skipAutoCopperWire),
+      beginBlueprintPasteBatch: () => this.beginBlueprintPasteBatch(),
+      endBlueprintPasteBatch: () => this.endBlueprintPasteBatch(),
+      placeMachine: (
+        toolOrType,
+        gx,
+        gz,
+        dir,
+        recipeId,
+        flipped,
+        quality,
+        turretDir8,
+        skipAutoCopperWire,
+        keepRecipeUnset
+      ) =>
+        this.placeMachine(
+          toolOrType,
+          gx,
+          gz,
+          dir,
+          recipeId,
+          flipped,
+          quality,
+          turretDir8,
+          skipAutoCopperWire,
+          keepRecipeUnset
+        ),
       setAssemblerRecipeAt: (gx, gz, recipeId) => this.setAssemblerRecipeAt(gx, gz, recipeId),
       applyConfigSnapshotToMachine: (m, src) => this.applyConfigSnapshotToMachine(m, src),
       reinstallModulesFromPocket: (m, modules, moduleQualities) =>
@@ -9211,6 +9237,23 @@ export class CapytorioFactoryEngine {
     return null;
   }
 
+  public beginBlueprintPasteBatch(): void {
+    if (this.blueprintPasteBatchDepth === 0) {
+      this.ensureFluidNetworkSynced();
+    }
+    this.blueprintPasteBatchDepth++;
+  }
+
+  public endBlueprintPasteBatch(): void {
+    if (this.blueprintPasteBatchDepth <= 0) return;
+    this.blueprintPasteBatchDepth--;
+    if (this.blueprintPasteBatchDepth === 0) {
+      this.ensureFluidNetworkSynced();
+      this.ensureHeatNetworkSynced();
+      this.recomputePowerMetrics();
+    }
+  }
+
   public placeMachine(
     toolOrType: string,
     gx: number,
@@ -9220,7 +9263,8 @@ export class CapytorioFactoryEngine {
     flipped?: boolean,
     quality?: CapytorioQualityId,
     turretDir8?: CapytorioDir8,
-    skipAutoCopperWire?: boolean | ReadonlySet<number>
+    skipAutoCopperWire?: boolean | ReadonlySet<number>,
+    keepRecipeUnset?: boolean
   ): { ok: boolean; reason?: string; missingStock?: boolean; machine?: CapytorioMachine } {
     // Intercept Space platform foundation tile placement on space_platform_* surfaces
     if (toolOrType === 'space_platform_foundation') {
@@ -9644,7 +9688,8 @@ export class CapytorioFactoryEngine {
     }
 
     // Resolve default recipe for specialized craft buildings honoring craftingCategories & surfaceConditions
-    let resolvedRecipeId = baseType === 'assembler' ? recipeId ?? this.selectedRecipeId : undefined;
+    let resolvedRecipeId =
+      baseType === 'assembler' ? (recipeId ?? (keepRecipeUnset ? undefined : this.selectedRecipeId)) : undefined;
     if (baseType === 'assembler') {
       if (recipeId) {
         const explicitRec = RECIPE_BY_ID.get(recipeId);
@@ -9655,7 +9700,7 @@ export class CapytorioFactoryEngine {
         ) {
           resolvedRecipeId = undefined;
         }
-      } else {
+      } else if (!keepRecipeUnset) {
         const curRec = RECIPE_BY_ID.get(this.selectedRecipeId);
         if (
           curRec &&
@@ -9683,30 +9728,47 @@ export class CapytorioFactoryEngine {
     }
 
     // Factorio 2.0/2.1 Fluid-Mixing Prevention check before committing placement
-    // (Skip O(N) fluid network rebuild for entities guaranteed to have zero fluid boxes.)
-    const mayHaveFluidBoxes = !(
-      baseType === 'belt' ||
-      baseType === 'tunnel' ||
-      baseType === 'splitter' ||
-      baseType === 'inserter' ||
-      baseType === 'furnace' ||
-      baseType === 'lab' ||
-      variantItemId === 'solar_panel' ||
-      variantItemId === 'accumulator' ||
-      variantItemId === 'wooden_chest' ||
-      variantItemId === 'iron_chest' ||
-      variantItemId === 'steel_chest' ||
-      variantItemId === 'small_electric_pole' ||
-      variantItemId === 'medium_electric_pole' ||
-      variantItemId === 'big_electric_pole' ||
-      variantItemId === 'substation' ||
-      variantItemId === 'lightning_rod' ||
-      variantItemId === 'lightning_collector'
-    );
+    // Exact positive allowlist of fluid-box-capable variants so chests, lamps, poles, and solid assemblers
+    // never trigger fluid-network syncs or mixing scans.
+    let mayHaveFluidBoxes =
+      variantItemId === 'pipe' ||
+      variantItemId === 'pipe_to_ground' ||
+      variantItemId === 'pump' ||
+      variantItemId === 'storage_tank' ||
+      variantItemId === 'offshore_pump' ||
+      variantItemId === 'boiler' ||
+      variantItemId === 'heat_exchanger' ||
+      variantItemId === 'steam_engine' ||
+      variantItemId === 'steam_turbine' ||
+      variantItemId === 'pumpjack' ||
+      variantItemId === 'electric_mining_drill' ||
+      variantItemId === 'big_mining_drill' ||
+      variantItemId === 'oil_refinery' ||
+      variantItemId === 'chemical_plant' ||
+      variantItemId === 'foundry' ||
+      variantItemId === 'electromagnetic_plant' ||
+      variantItemId === 'biochamber' ||
+      variantItemId === 'cryogenic_plant' ||
+      variantItemId === 'fusion_reactor' ||
+      variantItemId === 'fusion_generator' ||
+      variantItemId === 'flamethrower_turret' ||
+      variantItemId === 'thruster';
+    if (
+      !mayHaveFluidBoxes &&
+      (variantItemId === 'assembling_machine_2' || variantItemId === 'assembling_machine_3') &&
+      resolvedRecipeId
+    ) {
+      const rec = RECIPE_BY_ID.get(resolvedRecipeId);
+      if (rec && ((rec.fluidIngredients?.length ?? 0) > 0 || (rec.fluidResults?.length ?? 0) > 0)) {
+        mayHaveFluidBoxes = true;
+      }
+    }
     const replacedPipeForMix =
       allowReplacePipes && existingAnchor?.variantItemId === 'pipe' ? existingAnchor : null;
     if (mayHaveFluidBoxes) {
-      this.ensureFluidNetworkSynced();
+      if (this.blueprintPasteBatchDepth === 0) {
+        this.ensureFluidNetworkSynced();
+      }
       const mixCheck = this.fluidNetwork.checkFluidMixingForPlacement(
         baseType,
         variantItemId,
@@ -9936,6 +9998,8 @@ export class CapytorioFactoryEngine {
       !this.isFluidRelevantMachine(machine)
     ) {
       this.lastFluidTopologyRevision = this.topologyRevision;
+    } else if (this.blueprintPasteBatchDepth > 0) {
+      this.fluidNetwork.markDirty();
     } else {
       this.ensureFluidNetworkSynced();
     }
@@ -9955,6 +10019,9 @@ export class CapytorioFactoryEngine {
       machine.powerNetworkId = 0;
       machine.powerSatisfaction01 = 1;
       this.lastPowerTopologyRevision = this.topologyRevision;
+    } else if (this.blueprintPasteBatchDepth > 0) {
+      this.powerDirty = true;
+      this.electricNetwork.markDirty();
     } else {
       this.recomputePowerMetrics();
     }
@@ -10210,7 +10277,9 @@ export class CapytorioFactoryEngine {
       if (!doesRecipeMeetSurfaceConditions(rec, this.surfaceProperties)) return false;
       this.selectedRecipeId = recipeId;
       if (m.recipeId !== recipeId) {
-        this.ensureFluidNetworkSynced();
+        if (this.blueprintPasteBatchDepth === 0) {
+          this.ensureFluidNetworkSynced();
+        }
         const beforeSnap = this.snapshotMachineForUndo(m);
         for (const [k, v] of Object.entries(m.inputBuffer) as Array<[CapytorioItemId, number]>) {
           if (v > 0) this.addPocketItem(k, v);
@@ -10241,7 +10310,9 @@ export class CapytorioFactoryEngine {
           if (ejectedLabels.length > 0) {
             m.modules = kept;
             this.powerDirty = true;
-            this.recomputePowerMetrics();
+            if (this.blueprintPasteBatchDepth === 0) {
+              this.recomputePowerMetrics();
+            }
             const destLabel = spilledToDeck
               ? 'platform deck'
               : this.surfaceId.startsWith('space_platform')
@@ -10252,7 +10323,9 @@ export class CapytorioFactoryEngine {
         }
         this.topologyRevision++;
         this.fluidNetwork.markDirty();
-        this.ensureFluidNetworkSynced();
+        if (this.blueprintPasteBatchDepth === 0) {
+          this.ensureFluidNetworkSynced();
+        }
         this.recordHistoryDelta(
           `Set Recipe: ${rec.name}`,
           m.gx,
@@ -15106,7 +15179,9 @@ export class CapytorioFactoryEngine {
     if (installed > 0) {
       this.powerDirty = true;
       this.topologyRevision++;
-      this.recomputePowerMetrics();
+      if (this.blueprintPasteBatchDepth === 0) {
+        this.recomputePowerMetrics();
+      }
     }
     return installed;
   }
@@ -18299,6 +18374,23 @@ export class CapytorioFactoryEngine {
     ) {
       this.fluidScaleCandidateStepList.push(m);
     }
+    if (
+      m.type === 'assembler' ||
+      m.type === 'drill' ||
+      m.type === 'boiler' ||
+      m.type === 'generator' ||
+      m.variantItemId === 'pipe' ||
+      m.variantItemId === 'pipe_to_ground' ||
+      m.variantItemId === 'pump' ||
+      m.variantItemId === 'storage_tank' ||
+      m.variantItemId === 'offshore_pump' ||
+      m.variantItemId === 'flamethrower_turret' ||
+      m.variantItemId === 'thruster' ||
+      m.variantItemId === 'fusion_reactor' ||
+      m.variantItemId === 'fusion_generator'
+    ) {
+      this.fluidMachineStepList.push(m);
+    }
     if (m.type === 'generator') {
       this.generatorStepList.push(m);
       if (isCapytorioFuelGenerator(m)) {
@@ -18380,6 +18472,7 @@ export class CapytorioFactoryEngine {
     this.boilerAndFuelGenStepList.length = 0;
     this.generatorStepList.length = 0;
     this.fluidScaleCandidateStepList.length = 0;
+    this.fluidMachineStepList.length = 0;
     this.machineByIdMap.clear();
     const sorted = this.machineSortScratch;
     sorted.length = 0;
@@ -18748,7 +18841,7 @@ export class CapytorioFactoryEngine {
     }
     this.lastFluidScaleCheckTick = this.simTickCounter;
     if (scaleChanged || topoDirty) {
-      this.fluidNetwork.rebuild(this.machineStepList);
+      this.fluidNetwork.rebuild(this.fluidMachineStepList);
       this.lastFluidTopologyRevision = this.topologyRevision;
     }
   }

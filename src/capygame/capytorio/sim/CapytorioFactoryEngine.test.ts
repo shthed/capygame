@@ -2341,7 +2341,8 @@ test('Factorio blueprint codec round-trips single 0e... blueprints, settings, mu
   assert.equal(dec20.ok, true);
   assert.equal(dec20.blueprints[0].entries[0].dir, 1);
   assert.equal(dec20.blueprints[0].entries[1].dir, 2);
-  assert.equal(dec20.blueprints[0].entries[2].dir, 3);
+  // Factorio inserter direction=12 (West) means pickup West -> drop East (Capytorio dir=1)
+  assert.equal(dec20.blueprints[0].entries[2].dir, 1);
   assert.deepEqual(dec20.blueprints[0].entries[2].inserterFilters, ['iron_gear_wheel']);
 });
 

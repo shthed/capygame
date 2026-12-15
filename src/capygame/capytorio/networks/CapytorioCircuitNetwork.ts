@@ -105,7 +105,7 @@ export interface SelectorCombinatorConfig {
 }
 
 export type BeltCircuitReadMode = 'pulse' | 'hold' | 'whole_belt';
-export type BeeportCircuitReadMode = 'logistic_contents' | 'bee_stats';
+export type BeeportCircuitReadMode = 'logistic_contents' | 'bee_stats' | 'both';
 export type DrillResourceReadMode = 'this_miner' | 'entire_patch';
 
 export interface EntityCircuitBehavior {
@@ -1215,10 +1215,10 @@ export class CapytorioCircuitNetwork {
         }
       }
 
-      // Beeport 2.0: Read logistic network contents vs Read bee statistics (X/Y/Z/T)
+      // Beeport 2.0: Read logistic network contents, bee statistics (X/Y/Z/T), or both simultaneously
       if (isBeeport && (cb?.readContents || cb?.beeportReadMode)) {
         const mode = cb?.beeportReadMode ?? 'logistic_contents';
-        if (mode === 'bee_stats' && callbacks?.readBeeportStats) {
+        if ((mode === 'bee_stats' || mode === 'both') && callbacks?.readBeeportStats) {
           if (callbacks.readBeeportStats(m.id, this.beeStatsScratch)) {
             const sigAvailLog = cb?.availableLogisticSignal || 'signal_X';
             const sigTotalLog = cb?.totalLogisticSignal || 'signal_Y';
@@ -1237,7 +1237,8 @@ export class CapytorioCircuitNetwork {
               this.emitFromMachine(m.id, sigTotalCon, this.beeStatsScratch.totalConstruction);
             }
           }
-        } else if (callbacks?.forEachBeeportLogisticItem) {
+        }
+        if ((mode === 'logistic_contents' || mode === 'both') && callbacks?.forEachBeeportLogisticItem) {
           callbacks.forEachBeeportLogisticItem(m.id, this.emitScratchCb);
         }
       }

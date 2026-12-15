@@ -2406,18 +2406,30 @@ export const CapyGameView: React.FC = () => {
             importedEntityCount: 0,
             skippedTotalCount: 0,
             skippedEntities: [],
+            migratedLegacyCount: 0,
+            unmappedRecipes: [],
+            unmappedRecipeTotalCount: 0,
             addedIds: [],
             error: 'Factory engine is not ready yet.',
           };
         }
         const res = await mgr.importCapytorioFactorioBlueprintString(raw);
         if (res.ok) {
-          const skipSuffix =
-            res.skippedTotalCount > 0 ? ` (${res.skippedTotalCount} unsupported skipped)` : '';
+          const notes: string[] = [];
+          if ((res.migratedLegacyCount ?? 0) > 0) {
+            notes.push(`${res.migratedLegacyCount} 1.1 migrated`);
+          }
+          if ((res.unmappedRecipeTotalCount ?? 0) > 0) {
+            notes.push(`${res.unmappedRecipeTotalCount} unset recipe${res.unmappedRecipeTotalCount === 1 ? '' : 's'}`);
+          }
+          if (res.skippedTotalCount > 0) {
+            notes.push(`${res.skippedTotalCount} unsupported skipped`);
+          }
+          const noteSuffix = notes.length > 0 ? ` — ${notes.join(', ')}` : '';
           showToast(
             `Imported ${res.blueprints.length} blueprint${
               res.blueprints.length === 1 ? '' : 's'
-            } (${res.importedEntityCount} entities)${skipSuffix}`
+            } (${res.importedEntityCount} entities)${noteSuffix}`
           );
         }
         return res;
