@@ -404,7 +404,6 @@ export class SeamlessUniverseSimulator {
   private readonly spacePlatformArcPtScratch = { x: 0, z: 0 };
   private readonly spacePlatformSunDirScratch = new THREE.Vector3(0.45, 0.72, 0.52).normalize();
   private spacePlatformTransitArcLine: THREE.Line | null = null;
-  private spacePlatformDestRingMesh: THREE.Mesh | null = null;
   private spacePlatformEdgeMarker: THREE.Mesh | null = null;
   private spacePlatformBoopedMarker: THREE.Mesh | null = null;
   private boopedPlanetGroup: THREE.Group | null = null;
@@ -6612,25 +6611,6 @@ export class SeamlessUniverseSimulator {
       this.solarEclipticGroup.add(line);
       this.spacePlatformTransitArcLine = line;
     }
-    if (!this.spacePlatformDestRingMesh) {
-      const ringGeo = new THREE.RingGeometry(0.42, 0.56, 36);
-      ringGeo.rotateX(-Math.PI / 2);
-      const ringMat = new THREE.MeshBasicMaterial({
-        color: 0xf59e0b,
-        transparent: true,
-        opacity: 0.85,
-        side: THREE.DoubleSide,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-      });
-      const ring = new THREE.Mesh(ringGeo, ringMat);
-      ring.name = 'SpacePlatformDestRing';
-      ring.frustumCulled = false;
-      ring.visible = false;
-      ring.renderOrder = -13;
-      this.solarEclipticGroup.add(ring);
-      this.spacePlatformDestRingMesh = ring;
-    }
     if (!this.spacePlatformEdgeMarker) {
       const edgeGeo = new THREE.RingGeometry(0.55, 0.78, 36);
       edgeGeo.rotateX(-Math.PI / 2);
@@ -6798,9 +6778,6 @@ export class SeamlessUniverseSimulator {
     this.spacePlatformModeActive = false;
     if (this.spacePlatformTransitArcLine) {
       this.spacePlatformTransitArcLine.visible = false;
-    }
-    if (this.spacePlatformDestRingMesh) {
-      this.spacePlatformDestRingMesh.visible = false;
     }
     if (this.spacePlatformEdgeMarker) {
       this.spacePlatformEdgeMarker.visible = false;
@@ -7166,19 +7143,6 @@ export class SeamlessUniverseSimulator {
           }
         }
 
-        if (this.spacePlatformDestRingMesh) {
-          if (inTransit && destId) {
-            this.spacePlatformDestRingMesh.visible = true;
-            this.spacePlatformDestRingMesh.position.set(destPos.x, 0.05, destPos.z);
-            const pulseScale = 1.0 + 0.14 * Math.sin(this.elapsed * 3.2);
-            this.spacePlatformDestRingMesh.scale.setScalar(pulseScale);
-            (this.spacePlatformDestRingMesh.material as THREE.MeshBasicMaterial).opacity =
-              0.82 * solarAlpha;
-          } else {
-            this.spacePlatformDestRingMesh.visible = false;
-          }
-        }
-
         const involvesEdge = locationId === 'solar_system_edge' || destId === 'solar_system_edge';
         if (this.spacePlatformEdgeMarker) {
           if (involvesEdge) {
@@ -7239,7 +7203,6 @@ export class SeamlessUniverseSimulator {
     this.planetForestBeacon = null;
     this.spacePlatformInstanced = null;
     this.spacePlatformTransitArcLine = null;
-    this.spacePlatformDestRingMesh = null;
     this.spacePlatformEdgeMarker = null;
     this.spacePlatformBoopedMarker = null;
     this.boopedPlanetGroup = null;

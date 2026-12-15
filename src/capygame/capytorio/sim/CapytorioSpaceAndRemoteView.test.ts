@@ -1334,7 +1334,7 @@ test('Regression: CapytorioSpacePlatformRenderer 1200 m world-origin, foundation
     );
   }
 
-  // 5. PlayStyleManager source guard: applySurfaceDrawDistanceAndCulling must never re-enable blue sky on Space Platforms
+  // 5. PlayStyleManager source guard & SeamlessUniverseSimulator yellow-ring removal guard
   const playStyleSrc = fs.readFileSync(
     path.resolve(process.cwd(), 'src/capygame/engine/PlayStyleManager.ts'),
     'utf8'
@@ -1344,6 +1344,69 @@ test('Regression: CapytorioSpacePlatformRenderer 1200 m world-origin, foundation
       playStyleSrc.includes('this.seamlessUniverse.updateForSpacePlatformView('),
     'PlayStyleManager must guard sky dome on Space Platforms and drive SeamlessUniverseSimulator.updateForSpacePlatformView'
   );
+  const universeSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/capygame/universe/SeamlessUniverseSimulator.ts'),
+    'utf8'
+  );
+  assert.equal(
+    universeSrc.includes('SpacePlatformDestRing'),
+    false,
+    'Yellow destination planet ring (SpacePlatformDestRing) must remain removed'
+  );
+
+  // 6. Verify 4x4 PBR deck textures & topology-aware 3D perimeter hull bulkheads/ribs/trusses/corners
+  const deckMat = foundationMesh.material as THREE.MeshStandardMaterial;
+  assert.ok(deckMat.map && deckMat.normalMap && deckMat.roughnessMap && deckMat.metalnessMap);
+  assert.equal((deckMat.map.image as { width: number }).width, 512);
+  const hullInternals = renderer as unknown as {
+    edgeBulkheadMesh: THREE.InstancedMesh;
+    edgeRibMesh: THREE.InstancedMesh;
+    edgeTrussMesh: THREE.InstancedMesh;
+    edgeCornerMesh: THREE.InstancedMesh;
+  };
+  assert.ok(hullInternals.edgeBulkheadMesh.count >= 40, 'Exposed outer edges must have 3D hull bulkheads');
+  assert.equal(hullInternals.edgeRibMesh.count, hullInternals.edgeBulkheadMesh.count);
+  assert.equal(hullInternals.edgeTrussMesh.count, hullInternals.edgeBulkheadMesh.count);
+  assert.ok(hullInternals.edgeCornerMesh.count >= 4, 'Outer corners must have reinforced armored gussets');
+
+  // Verify every underside perimeter truss braces symmetrically inward toward its owning tile (N/S/W/E)
+  const topPt = new THREE.Vector3();
+  const botPt = new THREE.Vector3();
+  const midPt = new THREE.Vector3();
+  const tilePos = new THREE.Vector3();
+  const tileCentersX = new Float32Array(foundationMesh.count);
+  const tileCentersZ = new Float32Array(foundationMesh.count);
+  for (let t = 0; t < foundationMesh.count; t++) {
+    foundationMesh.getMatrixAt(t, mat);
+    tilePos.setFromMatrixPosition(mat);
+    tileCentersX[t] = tilePos.x;
+    tileCentersZ[t] = tilePos.z;
+  }
+  for (let i = 0; i < hullInternals.edgeTrussMesh.count; i++) {
+    hullInternals.edgeTrussMesh.getMatrixAt(i, mat);
+    midPt.setFromMatrixPosition(mat);
+    topPt.set(0, 0.36, 0).applyMatrix4(mat);
+    botPt.set(0, -0.36, 0).applyMatrix4(mat);
+    let bestIdx = 0;
+    let bestD2 = Infinity;
+    for (let t = 0; t < tileCentersX.length; t++) {
+      const dx = midPt.x - tileCentersX[t];
+      const dz = midPt.z - tileCentersZ[t];
+      const d2 = dx * dx + dz * dz;
+      if (d2 < bestD2) {
+        bestD2 = d2;
+        bestIdx = t;
+      }
+    }
+    const tx = tileCentersX[bestIdx];
+    const tz = tileCentersZ[bestIdx];
+    const topDistSq = (topPt.x - tx) ** 2 + (topPt.z - tz) ** 2;
+    const botDistSq = (botPt.x - tx) ** 2 + (botPt.z - tz) ** 2;
+    assert.ok(
+      topDistSq > botDistSq + 0.25,
+      `Underside truss #${i} must brace inward toward its tile (topDistSq=${topDistSq.toFixed(3)}, botDistSq=${botDistSq.toFixed(3)})`
+    );
+  }
 
   renderer.dispose();
 });
