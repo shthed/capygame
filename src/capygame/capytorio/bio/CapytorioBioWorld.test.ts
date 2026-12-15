@@ -4030,6 +4030,81 @@ test('37. Living Bio-World Wave 4 (PR 2): 17 Space Age/Orbital models, 10 Bio Ra
   }
 });
 
+test('38. Classic Mechanical visualTheme removes Starter Companion Bees and places buildings immediately without queueing bee construction', async () => {
+  const { Capytorio3DRenderer } = await import('../render/CapytorioMeshBuilder');
+  const engine = new CapytorioFactoryEngine();
+  engine.freeBuildMode = true;
+  engine.bioInstantBuildBypass = false;
+  engine.resetToBlankStarterField();
+  engine.applyBioWorldSettings({ visualTheme: 'classic', beeConstruction: true });
+
+  const renderer = new Capytorio3DRenderer();
+  try {
+    renderer.setVisualTheme('classic');
+    assert.equal(
+      renderer.beeConstructionAnimator.root.visible,
+      false,
+      'setVisualTheme(classic) must immediately hide beeConstructionAnimator'
+    );
+
+    const classicRes = engine.enqueuePlayerBioBuild('wooden_chest', 4, 4, 0);
+    assert.equal(classicRes.ok, true, 'Classic Mechanical placement succeeds');
+    assert.notEqual(
+      classicRes.queuedByBees,
+      true,
+      'Classic Mechanical must place immediately instead of queueing a bee construction job'
+    );
+    assert.equal(
+      engine.bioBeeConstructionSystem.jobs.length,
+      0,
+      'Classic Mechanical must not enqueue any bioBeeConstructionSystem jobs'
+    );
+    assert.ok(
+      engine.getMachineAt(4, 4),
+      'Placed building must exist immediately on the tile in Classic Mechanical'
+    );
+
+    renderer.sync(
+      engine,
+      CAPYTORIO_WORLD_ORIGIN_X,
+      CAPYTORIO_WORLD_ORIGIN_Z,
+      0.016,
+      1.0,
+      true,
+      24
+    );
+    assert.equal(
+      renderer.beeConstructionAnimator.root.visible,
+      false,
+      'Starter Companion Bees must stay hidden in Classic Mechanical even when beeConstruction setting is true'
+    );
+
+    // Switching back to Living Bio-World restores Starter Companion Bees and physical bee construction
+    engine.applyBioWorldSettings({ visualTheme: 'bio', beeConstruction: true });
+    renderer.setVisualTheme('bio');
+    const bioRes = engine.enqueuePlayerBioBuild('wooden_chest', 6, 4, 0);
+    assert.equal(bioRes.ok, true);
+    assert.equal(bioRes.queuedByBees, true, 'Living Bio-World resumes physical bee construction');
+    renderer.sync(
+      engine,
+      CAPYTORIO_WORLD_ORIGIN_X,
+      CAPYTORIO_WORLD_ORIGIN_Z,
+      0.016,
+      1.1,
+      true,
+      24
+    );
+    assert.equal(
+      renderer.beeConstructionAnimator.root.visible,
+      true,
+      'Starter Companion Bees must reappear in Living Bio-World'
+    );
+  } finally {
+    renderer.dispose();
+  }
+});
+
+
 
 
 
