@@ -32,6 +32,7 @@ import type {
 } from '../CapytorioTutorialRunnerCore';
 import { CapytorioEndgameTutorialRunner } from './CapytorioEndgameTutorialRunner';
 import { planEndgameFlagshipDeck } from './CapytorioEndgameTutorialPlanner';
+import { configureHeadlessNonBioTestEngine } from '../CapytorioTutorialTestHelpers';
 
 after(() => {
   resetActiveCapytorioMapGenToDefault();
@@ -56,7 +57,7 @@ function createEndgameTestHarness(seed = 421337) {
     });
     eng.surfaceId = surfaceId;
     eng.surfaceProperties = { ...props };
-    eng.sausageDogsEnabled = false;
+    configureHeadlessNonBioTestEngine(eng);
     return eng;
   };
 
@@ -256,8 +257,17 @@ test('Booped Planet Endgame runs full 5-phase 75 MW Fusion Flagship expedition, 
   let maxFusionMw = 0;
 
   for (let i = 0; i < 6000; i++) {
+    for (let b = 0; b < 8; b++) {
+      runner.tick(0.25);
+      const st = runner.getStatus();
+      if (st === 'completed' || st === 'blocked') break;
+      const det = runner.getSnapshot().actionDetail;
+      if (!/^(?:Expanding|Assembling|Installing|Mounting|Building)/i.test(det)) break;
+    }
+    if (runner.getStatus() === 'completed' || runner.getStatus() === 'blocked') {
+      break;
+    }
     h.stepUniverse(0.25);
-    runner.tick(0.25);
     const platSnap = h.spacePlatformEngine.getPlatform('space_platform_3');
     const platEng = h.universe.getSurfaceEngine('space_platform_3');
     if (platSnap && platEng) {

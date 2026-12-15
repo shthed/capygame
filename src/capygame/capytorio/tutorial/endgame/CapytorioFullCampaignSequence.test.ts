@@ -48,8 +48,10 @@ import { CapytorioPenguinTutorialRunner } from '../planets/penguin/CapytorioPeng
 import { CapytorioSpaceShipTutorialRunner } from '../space/CapytorioSpaceShipTutorialRunner';
 import { CapytorioEndgameTutorialRunner } from './CapytorioEndgameTutorialRunner';
 import {
+  configureHeadlessNonBioTestEngine,
   loadSharedPlanetCheckpoint,
   saveSharedPlanetCheckpoint,
+  stepAutopilotSynced,
 } from '../CapytorioTutorialTestHelpers';
 
 const ALL_12_SCIENCE_PACKS: readonly CapytorioItemId[] = [
@@ -139,7 +141,7 @@ describe('Sequential Full-Game Campaign Playthrough (single persistent multi-sur
     );
     eng.surfaceId = surfaceId;
     eng.surfaceProperties = { ...props };
-    eng.sausageDogsEnabled = false;
+    configureHeadlessNonBioTestEngine(eng);
     eng.peacefulSausageDogs = true;
     eng.freeBuildMode = false;
     return eng;
@@ -159,6 +161,7 @@ describe('Sequential Full-Game Campaign Playthrough (single persistent multi-sur
     });
     pEng.surfaceId = planetId;
     pEng.surfaceProperties = { ...pProps };
+    configureHeadlessNonBioTestEngine(pEng);
     pEng.peacefulSausageDogs = true;
     pEng.freeBuildMode = false;
     pEng.ufoDockedOnLandingPad = false;
@@ -181,6 +184,7 @@ describe('Sequential Full-Game Campaign Playthrough (single persistent multi-sur
       pEng.hydrate(JSON.parse(cachedCp.saveJson));
       pEng.surfaceId = planetId;
       pEng.surfaceProperties = { ...pProps };
+      configureHeadlessNonBioTestEngine(pEng);
       pEng.peacefulSausageDogs = true;
       pEng.freeBuildMode = false;
       pEng.step(0.1);
@@ -205,20 +209,32 @@ describe('Sequential Full-Game Campaign Playthrough (single persistent multi-sur
       ...(frozenGetter ? { getFrozenMachineCount: frozenGetter } : {}),
     };
 
+    const planetHero = { x: 0, z: 0 };
+    const planetStarterHost: StarterTutorialHost = {
+      getHeroLocalPos(out) {
+        out.x = planetHero.x;
+        out.z = planetHero.z;
+      },
+    };
     const runner =
       planetId === 'lava_world'
-        ? new CapytorioLavaTutorialRunner(pEng, starterHost, pHost)
+        ? new CapytorioLavaTutorialRunner(pEng, planetStarterHost, pHost)
         : planetId === 'zappy_world'
-          ? new CapytorioZappyTutorialRunner(pEng, starterHost, pHost)
+          ? new CapytorioZappyTutorialRunner(pEng, planetStarterHost, pHost)
           : planetId === 'swamp_world'
-            ? new CapytorioSwampTutorialRunner(pEng, starterHost, pHost)
-            : new CapytorioPenguinTutorialRunner(pEng, starterHost, pHost);
+            ? new CapytorioSwampTutorialRunner(pEng, planetStarterHost, pHost)
+            : new CapytorioPenguinTutorialRunner(pEng, planetStarterHost, pHost);
 
     runner.setSpeed(4);
     runner.start();
     for (let i = 0; i < 4500; i++) {
-      pEng.step(0.25);
-      runner.tick(0.25);
+      stepAutopilotSynced(pEng, runner, planetHero, 0.25, {
+        buildPhaseEngineStepStride: 4,
+        tickIndex: i,
+        instantHeroTravel: true,
+        maxBuildTicksPerEngineStep: 12,
+        fastBuildMode: true,
+      });
       if (runner.getStatus() === 'completed' || runner.getStatus() === 'blocked') break;
     }
     assert.equal(

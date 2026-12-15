@@ -644,6 +644,7 @@ export default defineConfig(({ command }) => {
               norm.includes('/src/capygame/capytorio/tutorial/CapytorioTutorialPowerRouter') ||
               norm.includes('/src/capygame/capytorio/tutorial/CapytorioTutorialStampEngine') ||
               norm.includes('/src/capygame/capytorio/tutorial/CapytorioTutorialRunnerCore') ||
+              norm.includes('/src/capygame/capytorio/tutorial/CapytorioTutorialTestHelpers') ||
               norm.includes('/src/capygame/capytorio/tutorial/CapytorioRecipeDagSolver') ||
               norm.includes('/src/capygame/capytorio/tutorial/planets/CapytorioPlanetTutorialBase') ||
               norm.includes('/src/capygame/capytorio/tutorial/planets/CapytorioPlanetBuildHelpers')

@@ -57,7 +57,34 @@ import {
   planSpaceScienceSurfaceStageForEngine,
 } from './CapytorioTutorialSpaceSciencePlanner';
 import { CapytorioTutorialScienceRunner } from './CapytorioTutorialScienceRunner';
-import type { ScienceTutorialOrbitalHost, StarterTutorialHost } from './CapytorioTutorialRunnerCore';
+import {
+  withTutorialTestFastBuildMode,
+  type ScienceTutorialOrbitalHost,
+  type StarterTutorialHost,
+} from './CapytorioTutorialRunnerCore';
+import { configureHeadlessNonBioTestEngine } from './CapytorioTutorialTestHelpers';
+
+function stepSpaceScienceUniverseSynced(
+  univ: CapytorioUniverseManager,
+  runner: CapytorioTutorialScienceRunner,
+  heroPos: { x: number; z: number },
+  dt: number
+): void {
+  withTutorialTestFastBuildMode(() => {
+    for (let b = 0; b < 12; b++) {
+      const wt = runner.getWalkTarget();
+      if (wt) {
+        heroPos.x = wt.localX;
+        heroPos.z = wt.localZ;
+      }
+      runner.tick(dt);
+      if (runner.getStatus() !== 'running' || runner.isAwaitingLiveSimulation()) {
+        break;
+      }
+    }
+  });
+  univ.step(dt);
+}
 
 function createSurfaceEngine(
   seed: number,
@@ -68,6 +95,7 @@ function createSurfaceEngine(
     orbitalLogistics ? { orbitalLogistics } : undefined
   );
   engine.applyMapGenConfig(createCapytorioMapPreset('default', seed), true);
+  configureHeadlessNonBioTestEngine(engine);
   assert.equal(
     engine.getMapGenConfig().seed,
     seed,
@@ -550,19 +578,7 @@ test('Stage 6 (Space / White Science): end-to-end Rocket Silo launch -> space_pl
     let platformSeeded = false;
     let verifySteps = 0;
     for (let step = 0; step < 3000; step++) {
-      const wt = runner.getWalkTarget();
-      if (wt) {
-        const dx = wt.localX - heroPos.x;
-        const dz = wt.localZ - heroPos.z;
-        const dist = Math.hypot(dx, dz);
-        if (dist > 0.1) {
-          const move = Math.min(dist, 2.5);
-          heroPos.x += (dx / dist) * move;
-          heroPos.z += (dz / dist) * move;
-        }
-      }
-      universe.step(0.2);
-      runner.tick(0.2);
+      stepSpaceScienceUniverseSynced(universe, runner, heroPos, 0.2);
 
       if (runner.getSnapshot().actionDetail.startsWith('Watching Space')) {
         verifySteps++;
@@ -969,23 +985,11 @@ test('Stage 6 substation policy avoids 2x2 pole overlap and async lazy orbitalLo
     let platformVerified = false;
     let verifySteps = 0;
     for (let step = 0; step < 3200; step++) {
-      const wt = runner.getWalkTarget();
-      if (wt) {
-        const dx = wt.localX - heroPos.x;
-        const dz = wt.localZ - heroPos.z;
-        const dist = Math.hypot(dx, dz);
-        if (dist > 0.1) {
-          const move = Math.min(dist, 2.5);
-          heroPos.x += (dx / dist) * move;
-          heroPos.z += (dz / dist) * move;
-        }
-      }
       // Flush microtasks so async launchStarterPlatformRocket resolves cleanly between ticks
       if (step % 4 === 0) {
         await Promise.resolve();
       }
-      universe.step(0.2);
-      runner.tick(0.2);
+      stepSpaceScienceUniverseSynced(universe, runner, heroPos, 0.2);
 
       if (runner.getSnapshot().actionDetail.startsWith('Watching Space')) {
         verifySteps++;
@@ -1239,19 +1243,7 @@ test('Multi-seed real-seed Lab delivery (421337, 42, 101): Stage 4->5 dual-lane 
 
       let verifySteps = 0;
       for (let step = 0; step < 3000; step++) {
-        const wt = runner.getWalkTarget();
-        if (wt) {
-          const dx = wt.localX - heroPos.x;
-          const dz = wt.localZ - heroPos.z;
-          const dist = Math.hypot(dx, dz);
-          if (dist > 0.1) {
-            const move = Math.min(dist, 2.5);
-            heroPos.x += (dx / dist) * move;
-            heroPos.z += (dz / dist) * move;
-          }
-        }
-        univ.step(0.2);
-        runner.tick(0.2);
+        stepSpaceScienceUniverseSynced(univ, runner, heroPos, 0.2);
         if (runner.getSnapshot().actionDetail.startsWith('Watching Space')) {
           verifySteps++;
         }
@@ -1991,19 +1983,7 @@ test('Stage 6 pure ambient asteroid drift at 4x speed (dt=0.25) on default seed 
 
     let verifySteps = 0;
     for (let step = 0; step < 3000; step++) {
-      const wt = runner.getWalkTarget();
-      if (wt) {
-        const dx = wt.localX - heroPos.x;
-        const dz = wt.localZ - heroPos.z;
-        const dist = Math.hypot(dx, dz);
-        if (dist > 0.1) {
-          const move = Math.min(dist, 2.5);
-          heroPos.x += (dx / dist) * move;
-          heroPos.z += (dz / dist) * move;
-        }
-      }
-      univ.step(0.25);
-      runner.tick(0.25);
+      stepSpaceScienceUniverseSynced(univ, runner, heroPos, 0.25);
       if (runner.getSnapshot().actionDetail.startsWith('Watching Space')) {
         verifySteps++;
       }
@@ -2277,19 +2257,7 @@ test('Stage 6 regression: seed 777 with 16 solar panels @ 4x speed (dt=0.25, amb
 
     let verifySteps = 0;
     for (let step = 0; step < 3000; step++) {
-      const wt = runner.getWalkTarget();
-      if (wt) {
-        const dx = wt.localX - heroPos.x;
-        const dz = wt.localZ - heroPos.z;
-        const dist = Math.hypot(dx, dz);
-        if (dist > 0.1) {
-          const move = Math.min(dist, 2.5);
-          heroPos.x += (dx / dist) * move;
-          heroPos.z += (dz / dist) * move;
-        }
-      }
-      univ.step(0.25);
-      runner.tick(0.25);
+      stepSpaceScienceUniverseSynced(univ, runner, heroPos, 0.25);
       if (runner.getSnapshot().actionDetail.startsWith('Watching Space')) {
         verifySteps++;
       }

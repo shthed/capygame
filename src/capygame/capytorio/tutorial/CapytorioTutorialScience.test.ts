@@ -1,7 +1,5 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import path from 'node:path';
 import {
   CapytorioFactoryEngine,
   capytorioGridToWorldX,
@@ -105,10 +103,16 @@ function createEngineForSeed(seed: number): CapytorioFactoryEngine {
   const engine = new CapytorioFactoryEngine();
   const cfg = createCapytorioMapPreset('default', seed);
   engine.applyMapGenConfig(cfg, true);
+  configureHeadlessNonBioTestEngine(engine);
   return engine;
 }
 
-import { stepAutopilotSynced } from './CapytorioTutorialTestHelpers';
+import {
+  configureHeadlessNonBioTestEngine,
+  loadDiskTutorialCheckpoint as loadSharedDiskTutorialCheckpoint,
+  saveDiskTutorialCheckpoint as saveSharedDiskTutorialCheckpoint,
+  stepAutopilotSynced,
+} from './CapytorioTutorialTestHelpers';
 
 let autopilotTickCounter = 0;
 
@@ -117,6 +121,8 @@ function stepAutopilot(
   runner: {
     getWalkTarget(): { localX: number; localZ: number } | null;
     getSpeed(): number;
+    getStatus?(): string;
+    isAwaitingLiveSimulation?(): boolean;
     tick(dt: number): unknown;
     getSnapshot?(): { actionDetail?: string; phaseTitle?: string };
   },
@@ -124,9 +130,13 @@ function stepAutopilot(
   dt: number = 0.05,
   buildPhaseEngineStepStride: number = 4
 ): void {
+  const fastBuild = buildPhaseEngineStepStride > 1;
   stepAutopilotSynced(engine, runner, hero, dt, {
     buildPhaseEngineStepStride,
     tickIndex: autopilotTickCounter++,
+    instantHeroTravel: fastBuild,
+    maxBuildTicksPerEngineStep: fastBuild ? 12 : 1,
+    fastBuildMode: fastBuild,
   });
 }
 
@@ -171,39 +181,24 @@ let cachedSeed424242StarterCoalAndScienceStage2: SerializedTutorialCheckpoint | 
 let cachedSeed424242StarterCoalAndScienceStage3B: SerializedTutorialCheckpoint | null = null;
 
 function loadDiskTutorialCheckpoint(name: string): SerializedTutorialCheckpoint | null {
-  const dir = process.env.CAPY_TUTORIAL_CHECKPOINT_DIR?.trim();
-  if (!dir) return null;
-  try {
-    const raw = fs.readFileSync(path.join(dir, `${name}.json`), 'utf8');
-    const parsed = JSON.parse(raw) as Partial<SerializedTutorialCheckpoint>;
-    if (
-      parsed &&
-      parsed.schemaVersion === TUTORIAL_CHECKPOINT_SCHEMA_VERSION &&
-      typeof parsed.saveJson === 'string' &&
-      parsed.hero &&
-      typeof parsed.hero.x === 'number' &&
-      typeof parsed.hero.z === 'number'
-    ) {
-      return parsed as SerializedTutorialCheckpoint;
-    }
-  } catch {
-    // Cache miss, stale schemaVersion, or concurrent shard hasn't finished writing yet
+  const parsed = loadSharedDiskTutorialCheckpoint<SerializedTutorialCheckpoint>(
+    name,
+    TUTORIAL_CHECKPOINT_SCHEMA_VERSION
+  );
+  if (
+    parsed &&
+    typeof parsed.saveJson === 'string' &&
+    parsed.hero &&
+    typeof parsed.hero.x === 'number' &&
+    typeof parsed.hero.z === 'number'
+  ) {
+    return parsed;
   }
   return null;
 }
 
 function saveDiskTutorialCheckpoint(name: string, cp: SerializedTutorialCheckpoint): void {
-  const dir = process.env.CAPY_TUTORIAL_CHECKPOINT_DIR?.trim();
-  if (!dir) return;
-  try {
-    fs.mkdirSync(dir, { recursive: true });
-    const tmpPath = path.join(dir, `${name}.${process.pid}.${Date.now()}.tmp`);
-    const finalPath = path.join(dir, `${name}.json`);
-    fs.writeFileSync(tmpPath, JSON.stringify(cp), 'utf8');
-    fs.renameSync(tmpPath, finalPath);
-  } catch {
-    // Non-fatal: concurrent shard race or read-only tmpdir
-  }
+  saveSharedDiskTutorialCheckpoint(name, TUTORIAL_CHECKPOINT_SCHEMA_VERSION, cp);
 }
 
 function cloneSeed424242FreeBuildStarter(): {
@@ -1057,6 +1052,7 @@ test('Science runner queueMilitaryPrereqs adopts active prereq and disarms when 
 test('Science & Labs tutorial completes in Free Build Mode with 0 UFO/pocket items and supports pause, tutorialSausageDogPause sync, and Undo + Resume', () => {
   try {
     const { engine, hero } = cloneSeed424242FreeBuildStarter();
+    engine.sausageDogsEnabled = true;
     engine.freeBuildMode = true;
     engine.takeLandingPadItemsToPocket();
     const pocket = (engine as unknown as { pocketItems: Record<string, number> }).pocketItems;
@@ -1811,10 +1807,35 @@ let cachedSeed190201735Starter:
     }
   | null = null;
 
+interface SerializedSeed190201735Checkpoint {
+  saveJson: string;
+  hero: { x: number; z: number };
+  starterMachineKeys: string[];
+}
+
 function getSeed190201735StarterCheckpoint(): NonNullable<typeof cachedSeed190201735Starter> {
   if (cachedSeed190201735Starter) return cachedSeed190201735Starter;
+  const disk = loadSharedDiskTutorialCheckpoint<SerializedSeed190201735Checkpoint>(
+    'seed190201735-freebuild-starter-coal',
+    TUTORIAL_CHECKPOINT_SCHEMA_VERSION
+  );
+  if (
+    disk &&
+    typeof disk.saveJson === 'string' &&
+    disk.hero &&
+    Array.isArray(disk.starterMachineKeys)
+  ) {
+    cachedSeed190201735Starter = {
+      save: JSON.parse(disk.saveJson),
+      hero: { x: disk.hero.x, z: disk.hero.z },
+      starterMachineKeys: new Set(disk.starterMachineKeys),
+    };
+    return cachedSeed190201735Starter;
+  }
+
   const seed = 190201735;
   const baseEngine = createEngineForSeed(seed);
+  configureHeadlessNonBioTestEngine(baseEngine);
   baseEngine.freeBuildMode = true;
   const baseHero = { x: 0, z: 0 };
   const baseHost = {
@@ -1846,8 +1867,18 @@ function getSeed190201735StarterCheckpoint(): NonNullable<typeof cachedSeed19020
   for (const m of baseEngine.machines.values()) {
     starterMachineKeys.add(`${m.gx},${m.gz}`);
   }
+  const serializedSave = baseEngine.serialize();
+  saveSharedDiskTutorialCheckpoint<SerializedSeed190201735Checkpoint>(
+    'seed190201735-freebuild-starter-coal',
+    TUTORIAL_CHECKPOINT_SCHEMA_VERSION,
+    {
+      saveJson: JSON.stringify(serializedSave),
+      hero: { x: baseHero.x, z: baseHero.z },
+      starterMachineKeys: Array.from(starterMachineKeys),
+    }
+  );
   cachedSeed190201735Starter = {
-    save: baseEngine.serialize(),
+    save: serializedSave,
     hero: { x: baseHero.x, z: baseHero.z },
     starterMachineKeys,
   };
@@ -1909,6 +1940,7 @@ function runSeed190201735ScienceMode(mode: 'full' | 'sequential') {
 
   const engine = createEngineForSeed(seed);
   engine.hydrate(starterSave);
+  configureHeadlessNonBioTestEngine(engine);
   engine.freeBuildMode = true;
   const hero = { x: baseHero.x, z: baseHero.z };
   const host = {
@@ -2111,6 +2143,7 @@ test('Main Bus head apron protection: buildBeltDragAction(..., allowReleaseInlin
     // 2. Live multi-stage regression on Seed 2497431678 (Starter -> Red + Green Science Spine):
     // Iron and Copper Main Bus trunks (t=1 & t=2) must never contaminate each other!
     const engine = createEngineForSeed(2497431678);
+    configureHeadlessNonBioTestEngine(engine);
     engine.freeBuildMode = true;
     const hero = { x: 0, z: 4.35 };
     const host = {
@@ -2122,9 +2155,9 @@ test('Main Bus head apron protection: buildBeltDragAction(..., allowReleaseInlin
     };
 
     const starter = new CapytorioStarterTutorialRunner(engine, host);
-    starter.setSpeed(1);
+    starter.setSpeed(4);
     starter.start();
-    for (let i = 0; i < 12000; i++) {
+    for (let i = 0; i < 6000; i++) {
       stepAutopilot(engine, starter, hero, 0.05);
       if (starter.getStatus() === 'completed' || starter.getStatus() === 'blocked') break;
     }

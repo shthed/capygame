@@ -36,8 +36,13 @@ interface SerializedWave2Checkpoint {
   saveJson: string;
 }
 
-function createHeadlessStarterHost(): StarterTutorialHost {
-  return { getHeroLocalPos: () => ({ x: 0, z: 0 }) };
+function createHeadlessStarterHost(hero: { x: number; z: number }): StarterTutorialHost {
+  return {
+    getHeroLocalPos(out) {
+      out.x = hero.x;
+      out.z = hero.z;
+    },
+  };
 }
 
 function createSwampEngine(seed: number, peacefulDogs = true): {
@@ -231,13 +236,26 @@ function runSwampToCompletion(seed: number, peacefulDogs = true): {
   runner: CapytorioSwampTutorialRunner;
 } {
   const { engine, kernel, planetHost } = createSwampEngine(seed, peacefulDogs);
-  const runner = new CapytorioSwampTutorialRunner(engine, createHeadlessStarterHost(), planetHost);
+  if (peacefulDogs) {
+    configureHeadlessNonBioTestEngine(engine);
+  }
+  const hero = { x: 0, z: 0 };
+  const runner = new CapytorioSwampTutorialRunner(
+    engine,
+    createHeadlessStarterHost(hero),
+    planetHost
+  );
   runner.setSpeed(4);
   runner.start();
   let steps = 0;
   while (steps < 2800 && runner.getStatus() === 'running') {
-    engine.step(0.1);
-    runner.tick(0.1);
+    stepAutopilotSynced(engine, runner, hero, 0.1, {
+      buildPhaseEngineStepStride: 4,
+      tickIndex: steps,
+      instantHeroTravel: true,
+      maxBuildTicksPerEngineStep: 12,
+      fastBuildMode: true,
+    });
     steps++;
   }
   const snap = runner.getSnapshot();
@@ -255,13 +273,24 @@ function runPenguinToCompletion(seed: number): {
   runner: CapytorioPenguinTutorialRunner;
 } {
   const { engine, kernel, planetHost } = createPenguinEngine(seed);
-  const runner = new CapytorioPenguinTutorialRunner(engine, createHeadlessStarterHost(), planetHost);
+  configureHeadlessNonBioTestEngine(engine);
+  const hero = { x: 0, z: 0 };
+  const runner = new CapytorioPenguinTutorialRunner(
+    engine,
+    createHeadlessStarterHost(hero),
+    planetHost
+  );
   runner.setSpeed(4);
   runner.start();
   let steps = 0;
   while (steps < 3600 && runner.getStatus() === 'running') {
-    engine.step(0.1);
-    runner.tick(0.1);
+    stepAutopilotSynced(engine, runner, hero, 0.1, {
+      buildPhaseEngineStepStride: 4,
+      tickIndex: steps,
+      instantHeroTravel: true,
+      maxBuildTicksPerEngineStep: 12,
+      fastBuildMode: true,
+    });
     steps++;
   }
   const snap = runner.getSnapshot();
@@ -274,8 +303,10 @@ function runPenguinToCompletion(seed: number): {
 }
 
 import {
+  configureHeadlessNonBioTestEngine,
   loadSharedPlanetCheckpoint,
   saveSharedPlanetCheckpoint,
+  stepAutopilotSynced,
 } from '../CapytorioTutorialTestHelpers';
 
 let inMemSwampCp: SerializedWave2Checkpoint | null = null;

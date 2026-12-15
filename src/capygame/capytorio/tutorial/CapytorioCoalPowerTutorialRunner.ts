@@ -363,6 +363,18 @@ export class CapytorioCoalPowerTutorialRunner implements CapytorioAutopilotRunne
     return this.speed;
   }
 
+  public isAwaitingLiveSimulation(): boolean {
+    if (this.status !== 'running' || !this.plan) return true;
+    const act = this.currentAction();
+    if (!act) return false;
+    return (
+      act.kind === 'verify_cold_start' ||
+      act.kind === 'verify_coal_power_grid' ||
+      act.kind === 'hand_mine' ||
+      act.kind === 'collect_ufo'
+    );
+  }
+
   public getTargetBeacon(): StarterTutorialTargetBeacon | null {
     return this.targetBeacon;
   }

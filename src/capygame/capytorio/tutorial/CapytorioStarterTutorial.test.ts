@@ -61,10 +61,14 @@ function createEngineForSeed(
   const engine = new CapytorioFactoryEngine();
   const cfg = createCapytorioMapPreset(preset, seed);
   engine.applyMapGenConfig(cfg, true);
+  configureHeadlessNonBioTestEngine(engine);
   return engine;
 }
 
-import { stepAutopilotSynced } from './CapytorioTutorialTestHelpers';
+import {
+  configureHeadlessNonBioTestEngine,
+  stepAutopilotSynced,
+} from './CapytorioTutorialTestHelpers';
 
 let starterSimTickCounter = 0;
 
@@ -76,9 +80,13 @@ function stepRunnerSim(
   buildPhaseEngineStepStride?: number
 ): void {
   const stride = buildPhaseEngineStepStride ?? (runner.getSpeed() >= 4 ? 4 : 1);
+  const fastBuild = stride > 1;
   stepAutopilotSynced(engine, runner, hero, dt, {
     buildPhaseEngineStepStride: stride,
     tickIndex: starterSimTickCounter++,
+    instantHeroTravel: fastBuild,
+    maxBuildTicksPerEngineStep: fastBuild ? 12 : 1,
+    fastBuildMode: fastBuild,
     nearWalkMps: 22,
     cruiseWalkMps: 22,
   });
