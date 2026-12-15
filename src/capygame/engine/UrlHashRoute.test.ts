@@ -870,6 +870,8 @@ describe('WindowUiState (Exact Game Window & Menu Persistence)', () => {
       isSettingsOpen: true,
       isPediaOpen: true,
       isMenuOpen: true,
+      isPerfLogOpen: true,
+      isCapytorioMapSearchOpen: true,
       isCapytorioGraphsOpen: true,
       isCapytorioRemoteViewOpen: true,
       capytorioDrawerTab: 'inventory' as const,
@@ -880,6 +882,8 @@ describe('WindowUiState (Exact Game Window & Menu Persistence)', () => {
     assert.equal(overridden!.isSettingsOpen, false);
     assert.equal(overridden!.isPediaOpen, false);
     assert.equal(overridden!.isMenuOpen, false);
+    assert.equal(overridden!.isPerfLogOpen, false);
+    assert.equal(overridden!.isCapytorioMapSearchOpen, false);
     assert.equal(overridden!.isCapytorioGraphsOpen, false);
     assert.equal(overridden!.isCapytorioRemoteViewOpen, false);
 
@@ -909,6 +913,7 @@ describe('WindowUiState (Exact Game Window & Menu Persistence)', () => {
     );
     assert.match(viewSrc, /applyStartupHashRouteToWindowState\(/);
     assert.match(viewSrc, /if \(parsed\.openBlueprintLibrary\)/);
+    assert.match(viewSrc, /setCapytorioMapSearchOpen\(false\)/);
     assert.match(viewSrc, /setCapytorioDrawerTab\('blueprints'\)/);
     assert.match(viewSrc, /capytorioVisualTheme:\s*parsed\.visualTheme/);
     assert.match(managerSrc, /if \(route\.visualTheme && this\.settings\.capytorioVisualTheme !== route\.visualTheme\)/);

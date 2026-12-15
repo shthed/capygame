@@ -4979,6 +4979,7 @@ export const CapyGameView: React.FC = () => {
             setIsJsonEditorOpen(false);
             setIsDebugReportOpen(false);
             setIsFirstRunSetupOpen(false);
+            setCapytorioMapSearchOpen(false);
             setCapytorioGraphsOpen(false);
             mgr.exitCapytorioRemoteView();
             setIsCapytorioRemoteViewOpen(false);

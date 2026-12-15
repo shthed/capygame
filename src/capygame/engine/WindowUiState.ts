@@ -515,6 +515,8 @@ export function applyStartupHashRouteToWindowState(
   base.isStickerBookOpen = false;
   base.isOpticsOpen = false;
   base.isInfographicExpanded = false;
+  base.isPerfLogOpen = false;
+  base.isCapytorioMapSearchOpen = false;
   base.isCapytorioGraphsOpen = false;
   base.isCapytorioRemoteViewOpen = false;
   return base;
