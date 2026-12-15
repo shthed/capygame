@@ -9,7 +9,10 @@ import {
   CAPYTORIO_FIXED_STEP_SEC,
 } from './CapytorioUpsScheduler';
 import { CapytorioUniverseManager } from './CapytorioUniverseManager';
-import { CapytorioBackgroundSimBridge } from './CapytorioBackgroundSimBridge';
+import {
+  CapytorioBackgroundSimBridge,
+  type CapytorioBgWorkerLike,
+} from './CapytorioBackgroundSimBridge';
 import { CapytorioFactoryEngine } from './CapytorioFactoryEngine';
 import { computeCapytorioHeroPath } from './CapytorioHeroPathfinder';
 import { CapytorioSpoilageSystem } from './CapytorioSpoilageSystem';
@@ -32,6 +35,7 @@ import type { CapytorioDogStepContext } from '../dogs/CapytorioDogContracts';
 import { createCirclePushScratch } from '../../engine/SurfaceCollisionMath';
 import {
   createBackgroundSimWorkerRuntime,
+  type CapytorioBgSimInboundMessage,
   type CapytorioBgSimOutboundMessage,
 } from '../workers/capytorioBackgroundSim.worker';
 import { CapytorioRailNetwork } from '../rail/CapytorioRailNetwork';
@@ -938,6 +942,67 @@ test('PR 2.1: Memoized quality & spoilage slot keys (S-9) and sub-quadratic hero
     tileChecks < 25000,
     `Sub-quadratic gallop+binary LoS smoothing must keep tile checks bounded (got ${tileChecks})`
   );
+});
+
+test('BackgroundSimBridge syncs hydrated Lua catalog before register_surface and preserves assembler recipeIds across offload/extract', async () => {
+  const capys = new CapytorioFactoryEngine();
+  capys.resetToBlankStarterField();
+  capys.freeBuildMode = true;
+  const asmRed = capys.placeMachine('assembling_machine_1', 6, 6, 1, 'automation_science_pack');
+  const asmGreen = capys.placeMachine('assembling_machine_1', 10, 6, 1, 'logistic_science_pack');
+  assert.equal(asmRed.ok, true);
+  assert.equal(asmGreen.ok, true);
+  assert.equal(asmRed.machine?.recipeId, 'automation_science_pack');
+  assert.equal(asmGreen.machine?.recipeId, 'logistic_science_pack');
+
+  const initialState = capys.serializeSurface('capys_world');
+  const sentTypes: string[] = [];
+  let runtime: ReturnType<typeof createBackgroundSimWorkerRuntime> | null = null;
+  const bridge = new CapytorioBackgroundSimBridge(() => {
+    const workerStub: CapytorioBgWorkerLike = {
+      onmessage: null,
+      onerror: null,
+      postMessage(msg: CapytorioBgSimInboundMessage): void {
+        sentTypes.push(msg.type);
+        void runtime?.enqueueMessage(msg);
+      },
+      terminate(): void {
+        runtime?.disposeAll();
+      },
+    };
+    runtime = createBackgroundSimWorkerRuntime((out) => {
+      workerStub.onmessage?.({ data: out } as MessageEvent<CapytorioBgSimOutboundMessage>);
+    });
+    return workerStub;
+  });
+
+  try {
+    assert.equal(bridge.registerBackgroundSurface('capys_world', initialState, 1.0, 0), true);
+    assert.equal(
+      sentTypes[0],
+      'hydrate_catalog',
+      'Bridge must send hydrate_catalog before register_surface so worker realms never strip assembler recipeIds'
+    );
+    assert.equal(sentTypes[1], 'register_surface');
+
+    const extracted = await bridge.extractSurfaceAsync('capys_world');
+    assert.ok(extracted, 'extractSurfaceAsync must return hydrated surface snapshot');
+    const extractedRed = extracted!.machines.find((m) => m.gx === 6 && m.gz === 6);
+    const extractedGreen = extracted!.machines.find((m) => m.gx === 10 && m.gz === 6);
+    assert.equal(
+      extractedRed?.recipeId,
+      'automation_science_pack',
+      'Background worker must preserve automation_science_pack recipeId across offload/extract'
+    );
+    assert.equal(
+      extractedGreen?.recipeId,
+      'logistic_science_pack',
+      'Background worker must preserve logistic_science_pack recipeId across offload/extract'
+    );
+  } finally {
+    bridge.dispose();
+    resetActiveCapytorioMapGenToDefault();
+  }
 });
 
 

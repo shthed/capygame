@@ -3583,6 +3583,8 @@ function notifyLuaListeners(): void {
   }
 }
 
+let _cachedHydratedCatalogSnapshot: ParsedCapytorioLuaCatalog | null = null;
+
 function commitParsedCatalog(
   parsed: ParsedCapytorioLuaCatalog,
   mode: CapytorioLuaSourceMode,
@@ -3705,8 +3707,31 @@ function commitParsedCatalog(
 
   catalogHydrated = CAPYTORIO_RECIPES.length > 0 || CAPYTORIO_ALL_RECIPES.length > 0;
   catalogVersion += 1;
+  _cachedHydratedCatalogSnapshot = catalogHydrated
+    ? {
+        recipes: [...CAPYTORIO_RECIPES],
+        allRecipes: [...CAPYTORIO_ALL_RECIPES],
+        synthesizedRecipes: [...CAPYTORIO_SYNTHESIZED_RECIPES],
+        techs: [...CAPYTORIO_TECHS],
+        allTechs: [...CAPYTORIO_ALL_TECHS],
+        items: { ...CAPYTORIO_ITEM_CATALOG },
+        fluids: { ...CAPYTORIO_FLUID_SPECS },
+        entities: { ...CAPYTORIO_ENTITY_CATALOG },
+        planets: [...CAPYTORIO_PLANET_CATALOG],
+        qualities: [...CAPYTORIO_QUALITY_CATALOG],
+        sausageDogs: [...CAPYTORIO_SAUSAGE_DOG_CATALOG],
+      }
+    : null;
   notifyLuaListeners();
   return getCapytorioLuaCatalogInfo();
+}
+
+/**
+ * Returns the currently committed parsed Lua catalog snapshot for zero-fetch transfer
+ * into off-thread simulation Web Workers (where `window`/`localStorage` are unavailable).
+ */
+export function getHydratedCapytorioCatalogSnapshot(): ParsedCapytorioLuaCatalog | null {
+  return catalogHydrated ? _cachedHydratedCatalogSnapshot : null;
 }
 
 export function applyCapytorioLuaPackBundle(

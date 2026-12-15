@@ -12,6 +12,7 @@ import {
   getCapytorioAccumulatorCapacityMj,
   getCapytorioChestSlotCount,
   getCapytorioFootprint,
+  isCapytorioCatalogHydrated,
   isCapytorioFluidId,
   isCapytorioFunctionalInserter,
   isCapytorioResearchLab,
@@ -20,6 +21,7 @@ import {
   type CapytorioFluidId,
   type CapytorioItemId,
   type CapytorioMachineType,
+  type CapytorioRecipeId,
   type CapytorioTechId,
 } from './CapytorioData';
 import {
@@ -1259,7 +1261,10 @@ export function hydrateCapytorioSharedPlayerState(
           tunnelType: e.tunnelType === 'input' || e.tunnelType === 'output' ? e.tunnelType : undefined,
           recipeId:
             typeof e.recipeId === 'string' &&
-            (RECIPE_BY_ID.has(e.recipeId) || e.recipeId.startsWith('parameter_'))
+            e.recipeId.length > 0 &&
+            (!isCapytorioCatalogHydrated() ||
+              RECIPE_BY_ID.has(e.recipeId) ||
+              e.recipeId.startsWith('parameter_'))
               ? e.recipeId
               : undefined,
           recipeQuality: isCapytorioQualityId(e.recipeQuality) ? e.recipeQuality : undefined,
@@ -1547,7 +1552,12 @@ export function hydrateCapytorioSurfaceSnapshot(
       const cleanRecipeId =
         candidateRecipe && canMachineCraftRecipe(cleanVariant, candidateRecipe)
           ? candidateRecipe.id
-          : undefined;
+          : !isCapytorioCatalogHydrated() &&
+              resolvedType === 'assembler' &&
+              typeof sm.recipeId === 'string' &&
+              sm.recipeId.length > 0
+            ? (sm.recipeId as CapytorioRecipeId)
+            : undefined;
       const maxBeltCap =
         resolvedType === 'splitter'
           ? CAPYTORIO_BELT_MAX_ITEMS_PER_TILE * 2

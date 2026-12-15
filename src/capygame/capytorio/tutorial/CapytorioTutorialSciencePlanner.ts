@@ -2283,7 +2283,8 @@ export function buildBeltDragAction(
   label: string,
   thought: string,
   allowGoalOccupied: boolean = true,
-  softAvoidRunways?: ReadonlySet<string>
+  softAvoidRunways?: ReadonlySet<string>,
+  allowReleaseInlineApproach: boolean = true
 ): PlannedBeltDrag | null {
   // Approach candidates: prefer inline preGoal (`goal - dir`), then orthogonal side-loading neighbors of `goal`
   const approachCandidates: GridCoord[] = [];
@@ -2314,12 +2315,13 @@ export function buildBeltDragAction(
     const cand = approachCandidates[c];
     if (!engine.canFootprintFit(cand.gx, cand.gz, 1, 1, undefined, false, false)) continue;
     const candKey = tileKey(cand.gx, cand.gz);
-    // Side-loading approach tiles (c > 0) MUST NOT overwrite any already-reserved stamp tile or parallel port!
-    if (c > 0 && reserved.has(candKey)) continue;
-    // Temporarily release only `start` and the port's own inline apron (`c === 0`) from the blocked set
+    // Side-loading approach tiles (c > 0) — and inline tiles when `allowReleaseInlineApproach === false` —
+    // MUST NOT overwrite any already-reserved stamp tile, sibling Main Bus head, or parallel belt!
+    if ((c > 0 || !allowReleaseInlineApproach) && reserved.has(candKey)) continue;
+    // Temporarily release only `start` and (when permitted) the port's own inline apron (`c === 0`) from the blocked set
     const blocked = new Set(reserved);
     blocked.delete(startKey);
-    if (c === 0) {
+    if (c === 0 && allowReleaseInlineApproach) {
       blocked.delete(candKey);
     }
     const spanDist = manhattan(start, cand);
@@ -2400,7 +2402,8 @@ export function buildTapAndBeltActions(
   powerNodes: PlannedPowerNode[],
   tappedSources?: Set<string>,
   softAvoidRunways?: ReadonlySet<string>,
-  poleBudget?: TutorialPoleBudget
+  poleBudget?: TutorialPoleBudget,
+  allowReleaseInlineApproach: boolean = true
 ): { actions: ScienceTutorialAction[]; ok: boolean } {
   const tapCands = findTapCandidatesOnExistingProducer(
     engine,
@@ -2438,7 +2441,8 @@ export function buildTapAndBeltActions(
       `Route ${itemDisplayName} Belt`,
       `Belting ${itemDisplayName} straight into the Science wing with automatic underground tunnels around obstacles.`,
       true,
-      softAvoidRunways
+      softAvoidRunways,
+      allowReleaseInlineApproach
     );
     if (!drag) continue;
 
@@ -2490,7 +2494,8 @@ export function buildPlateSplitterTapAndBeltActions(
   tappedSources?: Set<string>,
   softAvoidRunways?: ReadonlySet<string>,
   poleBudget?: TutorialPoleBudget,
-  preferredBeltTiles?: readonly GridCoord[]
+  preferredBeltTiles?: readonly GridCoord[],
+  allowReleaseInlineApproach: boolean = true
 ): { actions: ScienceTutorialAction[]; ok: boolean } {
   interface SplitterTapCand {
     splitterGx: number;
@@ -2619,7 +2624,8 @@ export function buildPlateSplitterTapAndBeltActions(
       `Route ${itemDisplayName} Bus to Science`,
       `Splitting ${itemDisplayName} directly off the smelting bus delivers full belt throughput to our dedicated Science line without touching the Starter Mall.`,
       true,
-      softAvoidRunways
+      softAvoidRunways,
+      allowReleaseInlineApproach
     );
     if (!drag) continue;
 
@@ -2681,7 +2687,8 @@ export function buildPlateSplitterTapAndBeltActions(
       `Route ${itemDisplayName} Belt`,
       `Belting ${itemDisplayName} into our dedicated Science production line.`,
       true,
-      softAvoidRunways
+      softAvoidRunways,
+      allowReleaseInlineApproach
     );
     if (!drag) continue;
     reserved.clear();
@@ -4601,7 +4608,8 @@ function tryPlanSpineMilitaryScienceWingForEngine(
         'Feed Surplus Steel onto Main Bus (t=5)',
         'Route surplus Steel Plates from the twin furnace onto Main Bus lane t=5 so Blue Engines, Purple, and Yellow Science share one clean Steel trunk.',
         true,
-        corridorAvoidTiles
+        corridorAvoidTiles,
+        false
       );
       if (steelFeed) {
         reserved.clear();

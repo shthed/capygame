@@ -49,6 +49,7 @@ import type {
 } from './CapytorioTutorialStampEngine';
 import {
   DEFAULT_SPINE_CORRIDOR_WIDTH,
+  getMainBusLaneTForItem,
   planDualSidedSpineLayout,
   reserveCorridorFluidChase,
   spineLocalToWorld,
@@ -958,7 +959,8 @@ export function planSpineStage1ScienceForEngine(
     targetPowerNodes: typeof powerNodes,
     targetTappedSources: Set<string>,
     targetPoleBudget: typeof poleBudget,
-    preferredTapTiles?: readonly GridCoord[]
+    preferredTapTiles?: readonly GridCoord[],
+    allowReleaseInlineApproach: boolean = true
   ): ReturnType<typeof buildPlateSplitterTapAndBeltActions> => {
     if (fluidChaseBlocked.size > 0) {
       const destKey = tileKey(destPort.gx, destPort.gz);
@@ -979,7 +981,8 @@ export function planSpineStage1ScienceForEngine(
         tryTap,
         corridorAvoidTiles,
         tryBud,
-        preferredTapTiles
+        preferredTapTiles,
+        allowReleaseInlineApproach
       );
       if (strictRes.ok) {
         for (const k of tryRes) {
@@ -1005,7 +1008,8 @@ export function planSpineStage1ScienceForEngine(
       targetTappedSources,
       corridorAvoidTiles,
       targetPoleBudget,
-      preferredTapTiles
+      preferredTapTiles,
+      allowReleaseInlineApproach
     );
   };
 
@@ -1077,7 +1081,9 @@ export function planSpineStage1ScienceForEngine(
       tryRes,
       tryPower,
       tryTapped,
-      tryBudget
+      tryBudget,
+      undefined,
+      false
     );
     if (!feedRes.ok) {
       return { ok: false, minS: desiredMinS, maxS: desiredMaxS };
@@ -1096,12 +1102,47 @@ export function planSpineStage1ScienceForEngine(
     return { ok: true, minS: desiredMinS, maxS: desiredMaxS };
   };
 
-  if (gearPlaced || circuitPlaced || feederPlaced) {
+  // Pre-reserve BOTH sibling Main Bus trunks AND their 1-tile inline head entry aprons (`busMinS - 1`)
+  // before routing any feeder so Iron's feeder cannot walk across Copper's head tile (forcing a clean
+  // underground belt hop instead of belt overwrite / plate contamination!).
+  const needIronBus = Boolean(gearPlaced || circuitPlaced || feederPlaced);
+  const needCopperBus = Boolean(redPlaced || circuitPlaced);
+  const preReservedMainBusByItem = new Map<'iron_plate' | 'copper_plate', string[]>();
+  if (useMainBus) {
+    const preItems: Array<'iron_plate' | 'copper_plate'> = [];
+    if (needIronBus && !liveBusLanes.has('iron_plate')) preItems.push('iron_plate');
+    if (needCopperBus && !liveBusLanes.has('copper_plate')) preItems.push('copper_plate');
+    for (let i = 0; i < preItems.length; i++) {
+      const itemId = preItems[i];
+      const laneT = getMainBusLaneTForItem(rootSegment, itemId);
+      if (laneT === null) continue;
+      const added: string[] = [];
+      for (let s = busMinS - 1; s <= busMaxS; s++) {
+        const w = spineLocalToWorld(rootSegment, s, laneT);
+        const k = tileKey(w.gx, w.gz);
+        if (!reserved.has(k)) {
+          reserved.add(k);
+          added.push(k);
+        }
+      }
+      preReservedMainBusByItem.set(itemId, added);
+    }
+  }
+  const releasePreReservedMainBus = (itemId: 'iron_plate' | 'copper_plate'): void => {
+    const keys = preReservedMainBusByItem.get(itemId);
+    if (!keys) return;
+    for (let i = 0; i < keys.length; i++) reserved.delete(keys[i]);
+    preReservedMainBusByItem.delete(itemId);
+  };
+
+  if (needIronBus) {
+    releasePreReservedMainBus('iron_plate');
     const ironInit = ensureMainBusLane('iron_plate', 'Iron plate');
     ironBusReady = ironInit.ok;
     ironBusRange = { minS: ironInit.minS, maxS: ironInit.maxS };
   }
-  if (redPlaced || circuitPlaced) {
+  if (needCopperBus) {
+    releasePreReservedMainBus('copper_plate');
     const copperInit = ensureMainBusLane('copper_plate', 'Copper plate');
     copperBusReady = copperInit.ok;
     copperBusRange = { minS: copperInit.minS, maxS: copperInit.maxS };

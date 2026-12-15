@@ -1184,10 +1184,36 @@ function tryPlanSpineChemicalScienceWingForEngine(
   }
 
   // Extend existing Main Bus trunks (t=1 Iron, t=2 Copper, t=5 Steel) and initialize/extend t=6 Circuits!
+  // Pre-reserve non-live Steel/Circuit trunk + head aprons so an earlier feeder never walks across a sibling head tile.
   const mainBusActions: ScienceTutorialAction[] = [];
   const activeBusRanges = new Map<CapytorioItemId, { minS: number; maxS: number }>();
+  const stage3BaseFromS = Math.max(0, Math.min(redPlaced.startS, engPlaced.startS) - 2);
+  const stage3PreReservedByItem = new Map<CapytorioItemId, string[]>();
+  if (rootSegment.corridorWidth >= 12) {
+    for (const itemId of ['steel_plate', 'electronic_circuit'] as const) {
+      if (liveSpine.activeBusLanes.has(itemId)) continue;
+      const laneT = itemId === 'steel_plate' ? 5 : 6;
+      const added: string[] = [];
+      for (let s = Math.max(-1, stage3BaseFromS - 1); s <= busMaxS; s++) {
+        const w = spineLocalToWorld(rootSegment, s, laneT);
+        const k = tileKey(w.gx, w.gz);
+        if (!reserved.has(k)) {
+          reserved.add(k);
+          added.push(k);
+        }
+      }
+      stage3PreReservedByItem.set(itemId, added);
+    }
+  }
+  const releaseStage3PreReserved = (itemId: CapytorioItemId): void => {
+    const keys = stage3PreReservedByItem.get(itemId);
+    if (!keys) return;
+    for (let i = 0; i < keys.length; i++) reserved.delete(keys[i]);
+    stage3PreReservedByItem.delete(itemId);
+  };
 
   for (const itemId of ['iron_plate', 'copper_plate', 'steel_plate', 'electronic_circuit'] as const) {
+    releaseStage3PreReserved(itemId);
     const live = liveSpine.activeBusLanes.get(itemId);
     if (live) {
       let curMaxS = live.maxS;
@@ -1215,7 +1241,7 @@ function tryPlanSpineChemicalScienceWingForEngine(
       activeBusRanges.set(itemId, { minS: live.minS, maxS: curMaxS });
     } else if (itemId === 'electronic_circuit' || itemId === 'steel_plate') {
       // Feed-once initialization of Main Bus t=6 (Electronic Circuits) or t=5 (Steel) from live producer belts
-      const baseFromS = Math.max(0, Math.min(redPlaced.startS, engPlaced.startS) - 2);
+      const baseFromS = stage3BaseFromS;
       for (const sOff of [0, 1, -1, 2, -2, 3, -3]) {
         const busFromS = Math.max(0, baseFromS + sOff);
         if (busMaxS - busFromS < 5) continue;
@@ -1253,7 +1279,8 @@ function tryPlanSpineChemicalScienceWingForEngine(
           tryPow,
           tryTapped,
           corridorAvoidTiles,
-          tryBudget
+          tryBudget,
+          false
         );
         if (feed.ok) {
           reserved.clear();

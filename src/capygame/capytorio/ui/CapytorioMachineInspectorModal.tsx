@@ -27,6 +27,7 @@ import {
   CAPYTORIO_MODULE_IDS,
   CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE,
   CAPYTORIO_RECIPES,
+  RECIPE_BY_ID,
   buildChestStorageSlots,
   canMachineCraftRecipe,
   computeEffectiveFuelInventoryCapacity,
@@ -544,9 +545,14 @@ const CapytorioMachineInspectorModalBody: React.FC<CapytorioMachineInspectorModa
         })
       : assemblerRecipes.filter((r) => r.group === effectiveAssemblerGroup);
     const activeAssemblerRecipe =
-      assemblerRecipes.find((r) => r.id === activeAssemblerRecipeId) ??
-      filteredAssemblerRecipes[0] ??
-      assemblerRecipes[0];
+      inspected?.type === 'assembler'
+        ? activeAssemblerRecipeId
+          ? assemblerRecipes.find((r) => r.id === activeAssemblerRecipeId) ??
+            RECIPE_BY_ID.get(activeAssemblerRecipeId)
+          : undefined
+        : assemblerRecipes.find((r) => r.id === activeAssemblerRecipeId) ??
+          filteredAssemblerRecipes[0] ??
+          assemblerRecipes[0];
 
     return (
             <div

@@ -7108,6 +7108,8 @@ export class CapytorioFactoryEngine {
     }
 
     this.unlockedTechs.clear();
+    this.visitedPlanets.clear();
+    this.visitedPlanets.add(isCapytorioPlanetId(this.surfaceId) ? this.surfaceId : 'capys_world');
     this.labProvidedSciencePacks.clear();
     this.completedMilestones.clear();
     this.activeTechId = getDefaultTechId();
