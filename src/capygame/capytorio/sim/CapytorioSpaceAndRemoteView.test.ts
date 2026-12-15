@@ -1334,7 +1334,7 @@ test('Regression: CapytorioSpacePlatformRenderer 1200 m world-origin, foundation
     );
   }
 
-  // 5. PlayStyleManager source guard: applySurfaceDrawDistanceAndCulling must never re-enable blue sky on Space Platforms
+  // 5. PlayStyleManager source guard & SeamlessUniverseSimulator yellow-ring removal guard
   const playStyleSrc = fs.readFileSync(
     path.resolve(process.cwd(), 'src/capygame/engine/PlayStyleManager.ts'),
     'utf8'
@@ -1344,6 +1344,30 @@ test('Regression: CapytorioSpacePlatformRenderer 1200 m world-origin, foundation
       playStyleSrc.includes('this.seamlessUniverse.updateForSpacePlatformView('),
     'PlayStyleManager must guard sky dome on Space Platforms and drive SeamlessUniverseSimulator.updateForSpacePlatformView'
   );
+  const universeSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/capygame/universe/SeamlessUniverseSimulator.ts'),
+    'utf8'
+  );
+  assert.equal(
+    universeSrc.includes('SpacePlatformDestRing'),
+    false,
+    'Yellow destination planet ring (SpacePlatformDestRing) must remain removed'
+  );
+
+  // 6. Verify 4x4 PBR deck textures & topology-aware 3D perimeter hull bulkheads/ribs/trusses/corners
+  const deckMat = foundationMesh.material as THREE.MeshStandardMaterial;
+  assert.ok(deckMat.map && deckMat.normalMap && deckMat.roughnessMap && deckMat.metalnessMap);
+  assert.equal((deckMat.map.image as { width: number }).width, 512);
+  const hullInternals = renderer as unknown as {
+    edgeBulkheadMesh: THREE.InstancedMesh;
+    edgeRibMesh: THREE.InstancedMesh;
+    edgeTrussMesh: THREE.InstancedMesh;
+    edgeCornerMesh: THREE.InstancedMesh;
+  };
+  assert.ok(hullInternals.edgeBulkheadMesh.count >= 40, 'Exposed outer edges must have 3D hull bulkheads');
+  assert.equal(hullInternals.edgeRibMesh.count, hullInternals.edgeBulkheadMesh.count);
+  assert.equal(hullInternals.edgeTrussMesh.count, hullInternals.edgeBulkheadMesh.count);
+  assert.ok(hullInternals.edgeCornerMesh.count >= 4, 'Outer corners must have reinforced armored gussets');
 
   renderer.dispose();
 });

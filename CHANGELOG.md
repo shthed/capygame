@@ -1,5 +1,10 @@
 # Changelog
 
+## [1.136.1] - 2026-12-15 ([#237](https://github.com/shthed/capygame/pull/237))
+
+- **High-Detail Industrial Space Platform Foundation & 3D Hull Perimeter:** Overhauled Space Platform Foundation decking from uniform flat grey squares into weathered dark titanium aerospace plating featuring coherent `2x2` bolted hull modules, perforated floor grating revealing recessed sub-deck trusses and copper/steel conduits, bolted maintenance hatches, cross-braced structural truss frames, cable trays, and ribbed armor plates. Exposed platform edges now automatically frame themselves with 3D armored outer bulkheads, raised structural ribs, corner gussets, and angled underside space-frame trusses so your starship reads like a weighty engineered orbital vessel (see the [Capytorio Reference](./CAPYTORIO.md)). *(Est. ~1.5d by hand / ~25m AI)*
+- **Cleaner Interplanetary Transit Destination View:** Removed the large yellow target ring around destination planets in the live 3D **CapySol** solar system transit view so the glowing transfer trajectory arc leads directly into the destination planet cleanly without obscuring its globe. *(Est. ~30m by hand / ~5m AI)*
+
 ## [1.136.0] - 2026-12-15 ([#236](https://github.com/shthed/capygame/pull/236))
 
 - **Collapsible Remote View Menu & Compact Mobile Status Pill:** Added a one-tap hide button to the **Remote View** planet and platform switcher so you can inspect distant planets and Space Platforms without the menu blocking the viewport or tutorial cards. Collapsing the menu shrinks it into a compact top-left pill showing your active world, live transit progress percentage, an expand toggle, and a quick **Return [M]** button; on phone screens, selecting any planet or platform automatically tucks the drawer away, and Space Platform routes now show friendly planet names instead of internal IDs (see the [Capytorio Reference](./CAPYTORIO.md)). *(Est. ~4h by hand / ~15m AI)*
