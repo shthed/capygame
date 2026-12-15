@@ -344,7 +344,9 @@ const MAX_DYNAMIC_CLIFF_CAPACITY = 16384;
 const MAX_CLIFF_SCREE_INSTANCES = 2048;
 const MAX_DYNAMIC_CLIFF_SCREE_CAPACITY = 8192;
 const CLIFF_SCAN_HYSTERESIS_TILES = 20;
-const MAX_BLUEPRINT_GHOST_TILES = 256;
+const INITIAL_BLUEPRINT_GHOST_TILES = 256;
+const MAX_DYNAMIC_BLUEPRINT_GHOST_TILES = 8192;
+const MAX_DETAILED_BLUEPRINT_GHOST_GROUPS = 512;
 const MAX_ALT_MODE_SPRITES = 2048;
 const MAX_INSERTER_DROP_ARROWS = 512;
 
@@ -2583,7 +2585,7 @@ export class Capytorio3DRenderer {
     this.blueprintTileInstanced = new THREE.InstancedMesh(
       bpTileGeo,
       bpTileMat,
-      MAX_BLUEPRINT_GHOST_TILES
+      INITIAL_BLUEPRINT_GHOST_TILES
     );
     this.blueprintTileInstanced.frustumCulled = false;
     this.blueprintTileInstanced.count = 0;
@@ -7701,63 +7703,82 @@ export class Capytorio3DRenderer {
       const entries = engine.clipboard.entries;
       const anchorGx = engine.pasteAnchor ? engine.pasteAnchor.gx : engine.hoveredGx;
       const anchorGz = engine.pasteAnchor ? engine.pasteAnchor.gz : engine.hoveredGz;
+      const maxPadCount = Math.min(MAX_DYNAMIC_BLUEPRINT_GHOST_TILES, entries.length);
+      if (maxPadCount > this.blueprintTileInstanced.instanceMatrix.count) {
+        this.blueprintTileInstanced = this.growInstancedPool(
+          this.blueprintTileInstanced,
+          maxPadCount,
+          0,
+          MAX_DYNAMIC_BLUEPRINT_GHOST_TILES,
+          true,
+          true
+        );
+      }
+      const isLargeBlueprint = entries.length > MAX_DETAILED_BLUEPRINT_GHOST_GROUPS;
+      const detailStride = isLargeBlueprint
+        ? Math.ceil(entries.length / MAX_DETAILED_BLUEPRINT_GHOST_GROUPS)
+        : 1;
 
       // First pass: index belt-compatible blueprint entries (including all tiles of 2x1 splitters)
       // and detect whether any blueprint entry is a regular `pipe` needing neighbor-mask arms
+      // (skip full neighbor pre-pass on 512+ megabase blueprints to keep positioning at 60 FPS).
       let hasPipeGhost = false;
-      for (let i = 0; i < entries.length && i < MAX_BLUEPRINT_GHOST_TILES; i++) {
-        const entry = entries[i];
-        const eVariant = resolveCapytorioPlaceableSpec(entry.toolId)?.id ?? entry.toolId;
-        if (eVariant === 'pipe') {
-          hasPipeGhost = true;
-        }
-        if (
-          entry.baseType === 'belt' ||
-          entry.baseType === 'splitter' ||
-          entry.baseType === 'tunnel'
-        ) {
-          const efp = getCapytorioToolFootprint(entry.toolId, entry.dir);
-          for (let ox = 0; ox < efp.width; ox++) {
-            for (let oz = 0; oz < efp.height; oz++) {
-              _ghostBeltLookup.set(tileKey(anchorGx + entry.dx + ox, anchorGz + entry.dz + oz), entry);
+      if (!isLargeBlueprint) {
+        for (let i = 0; i < entries.length; i++) {
+          const entry = entries[i];
+          const eVariant = resolveCapytorioPlaceableSpec(entry.toolId)?.id ?? entry.toolId;
+          if (eVariant === 'pipe') {
+            hasPipeGhost = true;
+          }
+          if (
+            entry.baseType === 'belt' ||
+            entry.baseType === 'splitter' ||
+            entry.baseType === 'tunnel'
+          ) {
+            const efp = getCapytorioToolFootprint(entry.toolId, entry.dir);
+            for (let ox = 0; ox < efp.width; ox++) {
+              for (let oz = 0; oz < efp.height; oz++) {
+                _ghostBeltLookup.set(tileKey(anchorGx + entry.dx + ox, anchorGz + entry.dz + oz), entry);
+              }
             }
           }
         }
-      }
-      if (hasPipeGhost) {
-        engine.ensureFluidNetworkSynced();
-        for (let i = 0; i < entries.length && i < MAX_BLUEPRINT_GHOST_TILES; i++) {
-          const entry = entries[i];
-          const eVariant = resolveCapytorioPlaceableSpec(entry.toolId)?.id ?? entry.toolId;
-          const fluidTpls = getMachineFluidBoxTemplates(
-            entry.baseType,
-            eVariant,
-            anchorGx + entry.dx,
-            anchorGz + entry.dz,
-            entry.dir,
-            entry.recipeId,
-            engine.surfaceId,
-            eVariant === 'electric_mining_drill' || eVariant === 'big_mining_drill'
-              ? engine.doesMiningDrillRequireFluid(
-                  anchorGx + entry.dx,
-                  anchorGz + entry.dz,
-                  eVariant
-                )
-              : true,
-            Boolean(entry.flipped),
-            eVariant === 'flamethrower_turret' ? entry.turretDir8 : undefined
-          );
-          for (let ti = 0; ti < fluidTpls.length; ti++) {
-            const ports = fluidTpls[ti].ports;
-            for (let pi = 0; pi < ports.length; pi++) {
-              const p = ports[pi];
-              _ghostFluidPortLookup.add(portEdgeKey(p.gx, p.gz, p.outDir));
+        if (hasPipeGhost) {
+          engine.ensureFluidNetworkSynced();
+          for (let i = 0; i < entries.length; i++) {
+            const entry = entries[i];
+            const eVariant = resolveCapytorioPlaceableSpec(entry.toolId)?.id ?? entry.toolId;
+            const fluidTpls = getMachineFluidBoxTemplates(
+              entry.baseType,
+              eVariant,
+              anchorGx + entry.dx,
+              anchorGz + entry.dz,
+              entry.dir,
+              entry.recipeId,
+              engine.surfaceId,
+              eVariant === 'electric_mining_drill' || eVariant === 'big_mining_drill'
+                ? engine.doesMiningDrillRequireFluid(
+                    anchorGx + entry.dx,
+                    anchorGz + entry.dz,
+                    eVariant
+                  )
+                : true,
+              Boolean(entry.flipped),
+              eVariant === 'flamethrower_turret' ? entry.turretDir8 : undefined
+            );
+            for (let ti = 0; ti < fluidTpls.length; ti++) {
+              const ports = fluidTpls[ti].ports;
+              for (let pi = 0; pi < ports.length; pi++) {
+                const p = ports[pi];
+                _ghostFluidPortLookup.add(portEdgeKey(p.gx, p.gz, p.outDir));
+              }
             }
           }
         }
       }
 
-      for (let i = 0; i < entries.length && bpTileCount < MAX_BLUEPRINT_GHOST_TILES; i++) {
+      let detailedGhostCount = 0;
+      for (let i = 0; i < entries.length && bpTileCount < MAX_DYNAMIC_BLUEPRINT_GHOST_TILES; i++) {
         const entry = entries[i];
         const gx = anchorGx + entry.dx;
         const gz = anchorGz + entry.dz;
@@ -7859,60 +7880,84 @@ export class Capytorio3DRenderer {
         this.blueprintTileInstanced.setColorAt(bpTileCount, _color);
         bpTileCount++;
 
-        const ghostGroup = this.acquireGhostGroup(entry.baseType, entry.toolId);
-        resolveMachineVisualScale(
-          entry.baseType,
-          entry.toolId,
-          efp.width,
-          efp.height,
-          _scaleScratch
-        );
-        ghostGroup.position.set(wx, bpGroundY, wz);
-        const pipeGhostArms = ghostGroup.userData.pipeGhostArms as THREE.Mesh[] | undefined;
-        if (pipeGhostArms) {
-          // Regular pipe arms are indexed in world cardinal directions (N=0, E=1, S=2, W=3)
-          ghostGroup.rotation.set(0, 0, 0);
-          const mask = engine.fluidNetwork.computePipePreviewNeighborMask(
-            gx,
-            gz,
-            _ghostFluidPortLookup
+        if (
+          detailedGhostCount < MAX_DETAILED_BLUEPRINT_GHOST_GROUPS &&
+          (!isLargeBlueprint || i % detailStride === 0)
+        ) {
+          detailedGhostCount++;
+          const ghostGroup = this.acquireGhostGroup(entry.baseType, entry.toolId);
+          resolveMachineVisualScale(
+            entry.baseType,
+            entry.toolId,
+            efp.width,
+            efp.height,
+            _scaleScratch
           );
-          for (let d = 0; d < 4; d++) {
-            pipeGhostArms[d].visible = (mask & (1 << d)) !== 0;
+          ghostGroup.position.set(wx, bpGroundY, wz);
+          const pipeGhostArms = ghostGroup.userData.pipeGhostArms as THREE.Mesh[] | undefined;
+          if (pipeGhostArms) {
+            // Regular pipe arms are indexed in world cardinal directions (N=0, E=1, S=2, W=3)
+            ghostGroup.rotation.set(0, 0, 0);
+            const mask = isLargeBlueprint
+              ? 0
+              : engine.fluidNetwork.computePipePreviewNeighborMask(
+                  gx,
+                  gz,
+                  _ghostFluidPortLookup
+                );
+            for (let d = 0; d < 4; d++) {
+              pipeGhostArms[d].visible = (mask & (1 << d)) !== 0;
+            }
+          } else {
+            const ghostRotY =
+              entry.toolId === 'flamethrower_turret' && typeof entry.turretDir8 === 'number'
+                ? -(entry.turretDir8 * (Math.PI * 0.25))
+                : dirToRotY(entry.dir);
+            ghostGroup.rotation.set(0, ghostRotY, 0);
           }
-        } else {
-          const ghostRotY =
-            entry.toolId === 'flamethrower_turret' && typeof entry.turretDir8 === 'number'
-              ? -(entry.turretDir8 * (Math.PI * 0.25))
-              : dirToRotY(entry.dir);
-          ghostGroup.rotation.set(0, ghostRotY, 0);
-        }
-        const ghostMirrorX = entry.flipped && shouldMirrorFluidBuildingX(entry.toolId) ? -1 : 1;
-        ghostGroup.scale.set(
-          ghostMirrorX * _scaleScratch[0] * subPixelShrink,
-          _scaleScratch[1] * subPixelShrink,
-          _scaleScratch[2] * subPixelShrink
-        );
-        syncAsymmetricBuildingFlip(ghostGroup, Boolean(entry.flipped));
-        if (entry.baseType === 'belt') {
-          const shape = this.getGhostBeltCurveShape(gx, gz, entry.dir, engine);
-          const variants = ghostGroup.userData.beltVariants as
-            | { straight: THREE.Group; curveLeft: THREE.Group; curveRight: THREE.Group }
-            | undefined;
-          if (variants) {
-            variants.straight.visible = shape === 'straight';
-            variants.curveLeft.visible = shape === 'curveLeft';
-            variants.curveRight.visible = shape === 'curveRight';
+          const ghostMirrorX = entry.flipped && shouldMirrorFluidBuildingX(entry.toolId) ? -1 : 1;
+          ghostGroup.scale.set(
+            ghostMirrorX * _scaleScratch[0] * subPixelShrink,
+            _scaleScratch[1] * subPixelShrink,
+            _scaleScratch[2] * subPixelShrink
+          );
+          syncAsymmetricBuildingFlip(ghostGroup, Boolean(entry.flipped));
+          if (entry.baseType === 'belt') {
+            const shape = isLargeBlueprint
+              ? 'straight'
+              : this.getGhostBeltCurveShape(gx, gz, entry.dir, engine);
+            const variants = ghostGroup.userData.beltVariants as
+              | { straight: THREE.Group; curveLeft: THREE.Group; curveRight: THREE.Group }
+              | undefined;
+            if (variants) {
+              variants.straight.visible = shape === 'straight';
+              variants.curveLeft.visible = shape === 'curveLeft';
+              variants.curveRight.visible = shape === 'curveRight';
+            }
           }
+          this.applyGhostMaterialState(ghostGroup, valid);
+          ghostGroup.visible = true;
         }
-        this.applyGhostMaterialState(ghostGroup, valid);
-        ghostGroup.visible = true;
       }
     } else if (
       showCursorAndRing &&
       isSelectMode &&
       (engine.previewSelectedKeys.size > 0 || engine.previewSelectedExtraTiles.size > 0)
     ) {
+      const neededSelTiles = Math.min(
+        MAX_DYNAMIC_BLUEPRINT_GHOST_TILES,
+        engine.previewSelectedKeys.size + engine.previewSelectedExtraTiles.size
+      );
+      if (neededSelTiles > this.blueprintTileInstanced.instanceMatrix.count) {
+        this.blueprintTileInstanced = this.growInstancedPool(
+          this.blueprintTileInstanced,
+          neededSelTiles,
+          0,
+          MAX_DYNAMIC_BLUEPRINT_GHOST_TILES,
+          true,
+          true
+        );
+      }
       this.bpTileMat.opacity = 0.46;
       const selColor =
         engine.clipboardToolState === 'select_deconstruct'
@@ -7921,7 +7966,7 @@ export class Capytorio3DRenderer {
             ? 0xf97316
             : 0x38bdf8;
       for (const key of engine.previewSelectedKeys) {
-        if (bpTileCount >= MAX_BLUEPRINT_GHOST_TILES) break;
+        if (bpTileCount >= MAX_DYNAMIC_BLUEPRINT_GHOST_TILES) break;
         const m = engine.machines.get(key);
         if (!m) continue;
         const mfp = engine.getMachineFootprint(m);
@@ -7938,7 +7983,7 @@ export class Capytorio3DRenderer {
         bpTileCount++;
       }
       for (const key of engine.previewSelectedExtraTiles) {
-        if (bpTileCount >= MAX_BLUEPRINT_GHOST_TILES) break;
+        if (bpTileCount >= MAX_DYNAMIC_BLUEPRINT_GHOST_TILES) break;
         const comma = key.indexOf(',');
         if (comma <= 0) continue;
         const gx = Number(key.slice(0, comma));

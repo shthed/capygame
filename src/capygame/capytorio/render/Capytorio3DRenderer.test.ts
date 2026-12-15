@@ -200,6 +200,41 @@ test('Capytorio3DRenderer renders transparent 3D ghost models (and hides arrows)
     0,
     'Pooled 3D ghosts hide cleanly when leaving paste mode'
   );
+
+  // Large blueprint (> 512 entries): ground pad pool grows dynamically beyond 256 while detailed 3D ghosts stay capped <= 512
+  const largeEntries = [];
+  for (let i = 0; i < 600; i++) {
+    largeEntries.push({
+      dx: i % 30,
+      dz: Math.floor(i / 30),
+      toolId: 'transport_belt',
+      baseType: 'belt' as const,
+      dir: 1 as const,
+    });
+  }
+  engine.clipboard = {
+    mode: 'copy',
+    label: 'Large 600 Ghost Test',
+    canUndoCut: false,
+    entries: largeEntries,
+  };
+  engine.clipboardToolState = 'paste';
+  engine.pasteAnchor = { gx: -15, gz: -10 };
+  renderer.sync(engine, 0, 0, 0.016, 1.2, true, 48);
+  const bpTileInstanced = (
+    renderer as unknown as { blueprintTileInstanced: THREE.InstancedMesh }
+  ).blueprintTileInstanced;
+  assert.equal(
+    bpTileInstanced.count,
+    600,
+    'Dynamic blueprint pad pool must render all 600 footprint tiles beyond the legacy 256 cap'
+  );
+  const largeVisibleGhosts = ghostRoot.children.filter((c) => c.visible).length;
+  assert.ok(
+    largeVisibleGhosts > 0 && largeVisibleGhosts <= 512,
+    `Detailed 3D ghosts must remain capped <= 512 for large blueprints (got ${largeVisibleGhosts})`
+  );
+  engine.clearClipboard();
   renderer.dispose();
 });
 
