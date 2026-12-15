@@ -1,6 +1,6 @@
 # Changelog
 
-## [1.137.1] - 2026-12-15
+## [1.137.1] - 2026-12-15 ([#239](https://github.com/shthed/capygame/pull/239))
 
 - **No Starter Companion Bees in Classic Mechanical Mode:** Removed the 4 orbiting Starter Companion Bees and physical bee construction animations whenever the **Classic Mechanical** visual theme is active (including `#factory` and `#blueprint` deep links), so placed buildings snap into place immediately in classic style without bees flying around your Capybara. Switching back to **Living Bio-World** (`#capytorio`) restores your companion bees right away (see the [Capytorio Reference](./CAPYTORIO.md)). *(Est. ~1.5h by hand / ~8m AI)*
 
