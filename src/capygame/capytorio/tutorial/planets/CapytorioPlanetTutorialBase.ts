@@ -1242,6 +1242,10 @@ export abstract class CapytorioPlanetTutorialBase implements CapytorioAutopilotR
     return this.speed;
   }
 
+  public isAwaitingLiveSimulation(): boolean {
+    return this.status !== 'running' || this.actionIndex >= this.actions.length;
+  }
+
   public getTargetBeacon(): StarterTutorialTargetBeacon | null {
     return this.targetBeacon;
   }

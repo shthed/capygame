@@ -148,6 +148,32 @@ export {
   type TutorialTravelZoomResult,
 } from '../../engine/UfoFlightSequence';
 
+let tutorialTestFastBuildMode = false;
+
+/**
+ * Opt-in test-only accelerator that zeroes artificial visual pacing cooldowns
+ * (`actionCooldown`, reading holds, and belt-drag step delays) so non-pacing unit
+ * tests do not burn hundreds of ticks waiting on UI animation timers.
+ * Always restore via `withTutorialTestFastBuildMode(...)` or `finally`.
+ */
+export function setTutorialTestFastBuildMode(enabled: boolean): void {
+  tutorialTestFastBuildMode = Boolean(enabled);
+}
+
+export function isTutorialTestFastBuildMode(): boolean {
+  return tutorialTestFastBuildMode;
+}
+
+export function withTutorialTestFastBuildMode<T>(fn: () => T): T {
+  const prev = tutorialTestFastBuildMode;
+  tutorialTestFastBuildMode = true;
+  try {
+    return fn();
+  } finally {
+    tutorialTestFastBuildMode = prev;
+  }
+}
+
 /**
  * Computes effective cooldown delta-time so `1x` places buildings slowly and carefully at a
  * child-friendly learning pace (~5x gentler than rapid bursts), `0.5x` and `0.1x` provide
@@ -157,6 +183,7 @@ export function computeTutorialActionCooldownDt(
   dtSec: number,
   speed: StarterTutorialSpeed
 ): number {
+  if (tutorialTestFastBuildMode) return 10.0;
   const safeDt = Math.max(0.001, Math.min(0.25, dtSec));
   if (speed >= 4) return safeDt * speed;
   if (speed >= 2) return (safeDt * speed) / 2.2;
@@ -172,7 +199,7 @@ export function computeTutorialReadingHoldSec(
   kind: 'new_phase' | 'complex_step',
   speed: StarterTutorialSpeed
 ): number {
-  if (speed >= 4) return 0;
+  if (tutorialTestFastBuildMode || speed >= 4) return 0;
   const baseHold = kind === 'new_phase' ? 3.2 : 1.5;
   return speed >= 2 ? baseHold * 0.56 : baseHold;
 }
@@ -249,6 +276,7 @@ export function computeTutorialBeltStepCooldownSec(
   isStraightRun: boolean,
   speed: StarterTutorialSpeed
 ): number {
+  if (tutorialTestFastBuildMode) return 0;
   if (isStraightRun) {
     return speed >= 4 ? 0.004 : 0.008;
   }

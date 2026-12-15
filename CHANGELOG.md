@@ -1,5 +1,9 @@
 # Changelog
 
+## [1.135.1] - 2026-12-15 ([#235](https://github.com/shthed/capygame/pull/235))
+
+- **Faster, More Reliable Autopilot Tutorial Verification:** Accelerated the automated verification suites for **Capytorio** tutorials (covering Starter, Coal Power, Red through Blue Science, Space Science, outer planets, and the full multi-planet campaign) with instant build-phase traversal, shared disk checkpoints, and balanced parallel sharding—eliminating long-run timeouts while keeping every live factory production check and real player pacing behavior untouched (see the [Testing Guide](./TESTING.md)). *(Est. ~1d by hand / ~35m AI)*
+
 ## [1.135.0] - 2026-12-15 ([#234](https://github.com/shthed/capygame/pull/234))
 
 - **Compressed Multi-Planet Factory Storage (~85%–93% Smaller Saves):** Capytorio factories reaching `64 KB` now automatically compress off the main thread using native gzip and store each planet and orbital platform independently in your browser's IndexedDB storage—freeing nearly all `localStorage` space, eliminating autosave frame hitches, and skipping redundant re-saves for untouched planets. Switching browser tabs or backgrounding the app on mobile now flushes your latest factory changes reliably without blocking gameplay (see the [Capytorio Reference](./CAPYTORIO.md)). *(Est. ~3d by hand / ~45m AI)*

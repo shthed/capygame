@@ -520,6 +520,17 @@ export class CapytorioStarterTutorialRunner {
     return action?.kind === 'verify_output';
   }
 
+  public isAwaitingLiveSimulation(): boolean {
+    if (this.status !== 'running' || !this.plan) return true;
+    const action = this.getCurrentAction();
+    if (!action) return false;
+    return (
+      action.kind === 'verify_output' ||
+      action.kind === 'hand_mine' ||
+      action.kind === 'collect_ufo'
+    );
+  }
+
   public getPlan(): StarterTutorialPlan | null {
     return this.plan;
   }

@@ -72,10 +72,14 @@ function createEngineForSeed(
   const engine = new CapytorioFactoryEngine();
   const cfg = createCapytorioMapPreset(preset, seed);
   engine.applyMapGenConfig(cfg, true);
+  configureHeadlessNonBioTestEngine(engine);
   return engine;
 }
 
-import { stepAutopilotSynced } from './CapytorioTutorialTestHelpers';
+import {
+  configureHeadlessNonBioTestEngine,
+  stepAutopilotSynced,
+} from './CapytorioTutorialTestHelpers';
 
 let coalSimTickCounter = 0;
 
@@ -84,6 +88,8 @@ function stepAutopilot(
   runner: {
     getWalkTarget(): { localX: number; localZ: number } | null;
     getSpeed(): number;
+    getStatus?(): string;
+    isAwaitingLiveSimulation?(): boolean;
     tick(dt: number): unknown;
     getSnapshot?(): { actionDetail?: string; phaseTitle?: string };
   },
@@ -92,9 +98,13 @@ function stepAutopilot(
   buildPhaseEngineStepStride?: number
 ): void {
   const stride = buildPhaseEngineStepStride ?? (runner.getSpeed() >= 4 ? 4 : 1);
+  const fastBuild = stride > 1;
   stepAutopilotSynced(engine, runner, hero, dt, {
     buildPhaseEngineStepStride: stride,
     tickIndex: coalSimTickCounter++,
+    instantHeroTravel: fastBuild,
+    maxBuildTicksPerEngineStep: fastBuild ? 12 : 1,
+    fastBuildMode: fastBuild,
     nearWalkMps: 24,
     cruiseWalkMps: 24,
   });
@@ -800,7 +810,7 @@ test('CapytorioStarterTutorialRunner: supports 0.1x/0.5x speeds, reading hold at
     // Advance until at least 2 machines have been placed.
     runner.setSpeed(4);
     for (let i = 0; i < 1200 && engine.machines.size < initialMachines + 2; i++) {
-      stepAutopilot(engine, runner, hero, 0.05);
+      stepAutopilot(engine, runner, hero, 0.05, 1);
     }
     const countBeforeUndo = engine.machines.size;
     assert.ok(countBeforeUndo >= initialMachines + 2, `Expected >=2 machines placed, got ${countBeforeUndo}`);
@@ -830,7 +840,7 @@ test('CapytorioStarterTutorialRunner: supports 0.1x/0.5x speeds, reading hold at
     runner.resume();
     assert.equal(runner.getStatus(), 'running');
     for (let i = 0; i < 600 && engine.machines.size < countBeforeUndo; i++) {
-      stepAutopilot(engine, runner, hero, 0.05);
+      stepAutopilot(engine, runner, hero, 0.05, 1);
     }
     assert.ok(
       engine.machines.size >= countBeforeUndo,
@@ -872,7 +882,7 @@ test('CapytorioCoalPowerTutorialRunner: supports 0.1x/0.5x speeds, reading hold 
     // Initial 1x reading hold before first placement.
     const initialMachines = engine.machines.size;
     for (let i = 0; i < 12; i++) {
-      stepAutopilot(engine, runner, hero, 0.05);
+      stepAutopilot(engine, runner, hero, 0.05, 1);
     }
     assert.equal(
       engine.machines.size,
@@ -883,7 +893,7 @@ test('CapytorioCoalPowerTutorialRunner: supports 0.1x/0.5x speeds, reading hold 
     // Advance until at least 2 machines are placed, then undo one step.
     runner.setSpeed(4);
     for (let i = 0; i < 1400 && engine.machines.size < initialMachines + 2; i++) {
-      stepAutopilot(engine, runner, hero, 0.05);
+      stepAutopilot(engine, runner, hero, 0.05, 1);
     }
     const countBeforeUndo = engine.machines.size;
     assert.ok(countBeforeUndo >= initialMachines + 2, `Expected >=2 coal power machines placed, got ${countBeforeUndo}`);
@@ -905,7 +915,7 @@ test('CapytorioCoalPowerTutorialRunner: supports 0.1x/0.5x speeds, reading hold 
     // Resume and verify it replays and reaches completion cleanly.
     runner.resume();
     for (let i = 0; i < 4200 && runner.getStatus() === 'running'; i++) {
-      stepAutopilot(engine, runner, hero, 0.05);
+      stepAutopilot(engine, runner, hero, 0.05, 1);
     }
     assert.equal(runner.getStatus(), 'completed', 'Coal Power tutorial should still complete cleanly after Undo + Resume');
   } finally {

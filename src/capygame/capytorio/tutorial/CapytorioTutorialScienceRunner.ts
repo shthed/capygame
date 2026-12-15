@@ -1181,6 +1181,28 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
     return this.speed;
   }
 
+  public isAwaitingLiveSimulation(): boolean {
+    if (this.status !== 'running') return true;
+    const sub = this.getActiveSubRunner();
+    if (sub && 'isAwaitingLiveSimulation' in sub && typeof sub.isAwaitingLiveSimulation === 'function') {
+      return sub.isAwaitingLiveSimulation();
+    }
+    const act = this.currentAction();
+    if (!act) return false;
+    return (
+      act.kind === 'verify_science_labs' ||
+      act.kind === 'verify_oil_trigger' ||
+      act.kind === 'verify_output' ||
+      act.kind === 'await_military_tech' ||
+      act.kind === 'await_oil_gathering_tech' ||
+      act.kind === 'await_blue_science_tech' ||
+      act.kind === 'await_purple_science_tech' ||
+      act.kind === 'await_yellow_science_tech' ||
+      act.kind === 'await_space_science_tech' ||
+      act.kind === 'adopt_existing'
+    );
+  }
+
   public getTargetBeacon(): StarterTutorialTargetBeacon | null {
     const sub = this.getActiveSubRunner();
     if (sub) return sub.getTargetBeacon();
