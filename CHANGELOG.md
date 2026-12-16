@@ -1,6 +1,6 @@
 # Changelog
 
-## [1.139.0] - 2026-12-16
+## [1.139.0] - 2026-12-16 ([#241](https://github.com/shthed/capygame/pull/241))
 
 - **Cleaner Middle-Edge Mining Layouts:** Capytorio autopilot tutorials now place mining exits on the middle edge of each ore patch and build the longest continuous inward row of drills first—filling up to a full yellow belt before starting a second row or patchy edge strips, with zero wasted row gaps (see the [Capytorio Reference](./CAPYTORIO.md)). *(Est. ~1.5d by hand / ~30m AI)*
 - **Smarter Belt Routing, Module-First Building & Factory-Adjacent Oil Refineries:** Tutorials now build each factory module before connecting its belts and pipes, keep perpendicular crossings over empty open space on the surface instead of placing unnecessary underground belts over grass, eliminate pointless belt detours, and place the Oil Refinery, Sulfur, and Plastic plants close to your main factory and nearby water—pumping Crude Oil longer distances via underground pipes instead of dragging long Coal, Sulfur, and Plastic belts across the map. *(Est. ~2d by hand / ~45m AI)*
