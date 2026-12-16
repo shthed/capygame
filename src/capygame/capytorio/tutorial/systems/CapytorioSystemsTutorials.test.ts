@@ -24,6 +24,7 @@ import {
   type StarterTutorialHost,
   type StarterTutorialSnapshot,
 } from '../CapytorioTutorialRunnerCore';
+import { simulateEngineUntil } from '../CapytorioTutorialTestHelpers';
 import { isCapytorioPlanetaryFluidVent } from '../CapytorioTutorialZonePlanner';
 import {
   LOGISTICS_BEEPORT_LOGISTIC_RADIUS,
@@ -190,6 +191,11 @@ test('F5-T1-02 & F5-T1-04: Beeport Logistics builds powered Beeport + 5 chest va
     const bp = beeports[0];
     const req = requesters[0];
     assert.ok((req.logisticConfig?.requests?.length ?? 0) >= 1, 'Requester chest must have configured requests');
+    simulateEngineUntil(
+      engine,
+      () => (req.outputBuffer[LOGISTICS_TUTORIAL_REQUEST_ITEM] ?? 0) > 0,
+      30
+    );
     assert.ok(
       (req.outputBuffer[LOGISTICS_TUTORIAL_REQUEST_ITEM] ?? 0) > 0,
       'Forager Bees must physically deliver requested iron_plate into Requester chest'
@@ -450,7 +456,30 @@ test('F6-T1-02, F6-T1-04 & F6-T1-05: Trains & Rail builds 16-dir loop, multi-blo
       blockIds.add(seg.blockId);
     }
     assert.ok(blockIds.size >= 2, `Expected >= 2 distinct signal blocks, got ${blockIds.size}`);
-    assert.ok((snap.systems?.unloadedOre ?? 0) > 0, 'Must physically unload iron_ore at Ore Unload');
+    const countUnloadedOre = (): number => {
+      let total = 0;
+      for (const m of engine.getMachineListReadonly()) {
+        if (m.type === 'chest') total += m.outputBuffer[RAIL_TUTORIAL_ORE_ITEM] ?? 0;
+      }
+      return total;
+    };
+    const initialOreChests = countUnloadedOre();
+    const unloadStop = stops.find((s) => s.name === RAIL_TUTORIAL_UNLOAD_STOP_NAME)!;
+    const unloadChests = Array.from(engine.getMachineListReadonly()).filter(
+      (m) => m.type === 'chest' && Math.hypot(m.gx - unloadStop.gx, m.gz - unloadStop.gz) <= 12
+    );
+    simulateEngineUntil(
+      engine,
+      () =>
+        unloadChests.reduce((sum, c) => sum + (c.outputBuffer[RAIL_TUTORIAL_ORE_ITEM] ?? 0), 0) > 0,
+      90
+    );
+    const unloadedOre = unloadChests.reduce(
+      (sum, c) => sum + (c.outputBuffer[RAIL_TUTORIAL_ORE_ITEM] ?? 0),
+      0
+    );
+    void initialOreChests;
+    assert.ok(unloadedOre > 0, 'Must physically unload iron_ore at Ore Unload');
 
     // F6-T1-04: Step 300 extra ticks verifying multi-cycle non-deadlock & finite kinematics
     const visitedStops = new Set<number>();
@@ -490,7 +519,20 @@ test('F6-T1-03: Trains & Rail adapts cleanly across seeds 13371337 and 9001 with
       assert.ok(rn);
       const { snap } = runSystemToCompletion('rail', engine, 1200, 0.1);
       assert.equal(snap.status, 'completed', `Seed ${seed} rail failed: ${snap.blockedReason ?? snap.actionDetail}`);
-      assert.ok((snap.systems?.unloadedOre ?? 0) > 0, `Seed ${seed} must unload ore`);
+      const unloadStop = rn.getAllTrainStops().find((s) => s.name === RAIL_TUTORIAL_UNLOAD_STOP_NAME)!;
+      const unloadChests = Array.from(engine.getMachineListReadonly()).filter(
+        (m) => m.type === 'chest' && Math.hypot(m.gx - unloadStop.gx, m.gz - unloadStop.gz) <= 12
+      );
+      simulateEngineUntil(
+        engine,
+        () =>
+          unloadChests.reduce((sum, c) => sum + (c.outputBuffer[RAIL_TUTORIAL_ORE_ITEM] ?? 0), 0) > 0,
+        90
+      );
+      assert.ok(
+        unloadChests.reduce((sum, c) => sum + (c.outputBuffer[RAIL_TUTORIAL_ORE_ITEM] ?? 0), 0) > 0,
+        `Seed ${seed} must unload ore`
+      );
 
       for (const seg of rn.getAllSegments()) {
         if (!seg.elevated) {
@@ -656,8 +698,15 @@ test('F7-T1-02, F7-T1-04 & F7-T1-05: Nuclear Power aligns flush twin 5x5 reactor
       );
     }
 
-    // F7-T1-04: Step 400 sustained ticks under electric load and verify >= 500C, > 5 MW, fuelTimer === 0, zero fluid mixing
-    for (let i = 0; i < 400; i++) {
+    // F7-T1-04: Warm reactors to >= 500C and verify sustained heat, > 5 MW steam, fuelTimer === 0, zero fluid mixing
+    simulateEngineUntil(
+      engine,
+      () =>
+        exchangers.every((ex) => engine.heatNetwork.getMachineTemperatureC(ex.id) >= 500) &&
+        turbines.reduce((sum, t) => sum + (t.hasSteamConnection ? (t.steamSupplyMw ?? 0) : 0), 0) > 5.0,
+      180
+    );
+    for (let i = 0; i < 120; i++) {
       engine.step(0.1);
     }
     for (const ex of exchangers) {
@@ -720,6 +769,12 @@ test('F7-T1-03: Nuclear Power adapts shoreline water and clear-ground plant layo
       assertNoSolidOreOverlap(engine, `F7-${seed}`);
 
       const turbines = Array.from(engine.getMachineListReadonly()).filter((m) => m.variantItemId === 'steam_turbine');
+      simulateEngineUntil(
+        engine,
+        () =>
+          turbines.reduce((sum, t) => sum + (t.hasSteamConnection ? (t.steamSupplyMw ?? 0) : 0), 0) > 5.0,
+        180
+      );
       const totalMw = turbines.reduce((sum, t) => sum + (t.hasSteamConnection ? (t.steamSupplyMw ?? 0) : 0), 0);
       assert.ok(totalMw > 5.0, `Seed ${seed} turbines must supply > 5 MW (got ${totalMw.toFixed(2)})`);
       assert.ok((snap.systems?.maxNeighborBonus ?? 0) >= 1, `Seed ${seed} must achieve >= +100% neighbor bonus`);
@@ -864,7 +919,15 @@ test('F7-T2-04 & F7-T2-05: Nuclear Power pause/undo removes ghost heat nodes imm
     const doneSnap = stepRunnerAndEngine(runner, engine, heroPos, 1800, 0.1);
     assert.equal(doneSnap.status, 'completed', 'Nuclear runner must complete cleanly after undo + resume');
 
-    // F7-T2-05: Serialize warmed >= 500C plant -> hydrate fresh engine -> verify immediate heat sync + 100 ticks
+    // F7-T2-05: Warm plant to >= 500C, serialize -> hydrate fresh engine -> verify immediate heat sync + 100 ticks
+    const liveReactors = Array.from(engine.getMachineListReadonly()).filter(
+      (m) => m.variantItemId === 'nuclear_reactor'
+    );
+    simulateEngineUntil(
+      engine,
+      () => liveReactors.every((r) => engine.heatNetwork.getMachineTemperatureC(r.id) >= 500),
+      180
+    );
     const saved = engine.serialize();
     const restored = new CapytorioFactoryEngine(saved);
     const restoredReactors = Array.from(restored.getMachineListReadonly()).filter(

@@ -680,15 +680,19 @@ export class CapytorioSystemsTutorialRunner implements CapytorioAutopilotRunner 
       return this.getSnapshot();
     }
 
-    // 3. Final live verification phase
+    // 3. Final wrap-up step (no waiting for items to arrive; brief reading hold only at <4x speed)
     this.verifyElapsedSec += safeDt;
+    this.engine.ensureFluidNetworkSynced();
+    this.engine.getElectricNetworkSnapshot(1);
     const verified = this.checkVerificationComplete();
-    if (verified.complete) {
+    this.actionDetail = verified.detail;
+    this.actionThought = verified.thought;
+
+    const holdSec = computeTutorialReadingHoldSec('complex_step', this.speed);
+    if (this.verifyElapsedSec >= holdSec) {
       this.status = 'completed';
       this.targetBeacon = null;
       this.navigator.reset();
-      this.actionDetail = verified.detail;
-      this.actionThought = verified.thought;
       syncTutorialAutopilotEngineState(this.engine, false);
       const snap = this.getSnapshot();
       this.host.onSnapshotChanged?.(snap);
@@ -696,8 +700,6 @@ export class CapytorioSystemsTutorialRunner implements CapytorioAutopilotRunner 
       return snap;
     }
 
-    this.actionDetail = verified.detail;
-    this.actionThought = verified.thought;
     this.emitSnapshot();
     return this.getSnapshot();
   }

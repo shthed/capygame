@@ -414,17 +414,64 @@ function findNearestOreTiles(
   engine: CapytorioFactoryEngine,
   scanRadius: number
 ): Record<StarterResourceType, GridCoord[]> {
+  const MAX_PATCH_TILES = 1400;
+  const MIN_MAIN_PATCH_TILES = 12;
+  const maxFloodRadius = scanRadius + 48;
+  const maxFloodRadiusSq = maxFloodRadius * maxFloodRadius;
+
+  const isValidOreTile = (gx: number, gz: number, resType: StarterResourceType): boolean => {
+    if (gx * gx + gz * gz > maxFloodRadiusSq) return false;
+    if (isLandingPadApron(gx, gz)) return false;
+    if (!isDryTile(gx, gz)) return false;
+    const base = sampleCapytorioBaseResource(gx, gz);
+    if (!base || base.resource !== resType) return false;
+    const live = engine.getResourceAt(gx, gz);
+    return Boolean(live && live.richness >= 20);
+  };
+
+  const floodFillPatch = (
+    seedGx: number,
+    seedGz: number,
+    resType: StarterResourceType,
+    globalVisited: Set<string>
+  ): Array<{ gx: number; gz: number; distSq: number }> => {
+    const startKey = tileKey(seedGx, seedGz);
+    if (globalVisited.has(startKey)) return [];
+    const patch: Array<{ gx: number; gz: number; distSq: number }> = [];
+    const queue: GridCoord[] = [{ gx: seedGx, gz: seedGz }];
+    globalVisited.add(startKey);
+    let head = 0;
+
+    while (head < queue.length && patch.length < MAX_PATCH_TILES) {
+      const cur = queue[head++];
+      patch.push({ gx: cur.gx, gz: cur.gz, distSq: cur.gx * cur.gx + cur.gz * cur.gz });
+      for (let dz = -1; dz <= 1; dz++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          if (dx === 0 && dz === 0) continue;
+          const nx = cur.gx + dx;
+          const nz = cur.gz + dz;
+          const nk = tileKey(nx, nz);
+          if (globalVisited.has(nk)) continue;
+          if (!isValidOreTile(nx, nz, resType)) continue;
+          globalVisited.add(nk);
+          queue.push({ gx: nx, gz: nz });
+        }
+      }
+    }
+    return patch;
+  };
+
   const buckets: Record<StarterResourceType, Array<{ gx: number; gz: number; distSq: number }>> = {
     iron_ore: [],
     copper_ore: [],
     coal: [],
     stone: [],
   };
-  const firstFoundRing: Record<StarterResourceType, number> = {
-    iron_ore: -1,
-    copper_ore: -1,
-    coal: -1,
-    stone: -1,
+  const visitedByRes: Record<StarterResourceType, Set<string>> = {
+    iron_ore: new Set<string>(),
+    copper_ore: new Set<string>(),
+    coal: new Set<string>(),
+    stone: new Set<string>(),
   };
   const done: Record<StarterResourceType, boolean> = {
     iron_ore: false,
@@ -432,10 +479,8 @@ function findNearestOreTiles(
     coal: false,
     stone: false,
   };
-  const PATCH_MARGIN_RINGS = 14;
-  const MIN_TILES_PER_PATCH = 64;
 
-  const visitTile = (gx: number, gz: number, ring: number): void => {
+  const visitTile = (gx: number, gz: number): void => {
     const distSq = gx * gx + gz * gz;
     if (distSq > scanRadius * scanRadius) return;
     if (isLandingPadApron(gx, gz)) return;
@@ -452,40 +497,29 @@ function findNearestOreTiles(
       return;
     }
     if (done[resType]) return;
+    if (visitedByRes[resType].has(tileKey(gx, gz))) return;
     const live = engine.getResourceAt(gx, gz);
     if (!live || live.richness < 20) return;
-    if (firstFoundRing[resType] < 0) {
-      firstFoundRing[resType] = ring;
+
+    const patch = floodFillPatch(gx, gz, resType, visitedByRes[resType]);
+    if (patch.length > buckets[resType].length) {
+      buckets[resType] = patch;
     }
-    buckets[resType].push({ gx, gz, distSq });
+    if (buckets[resType].length >= MIN_MAIN_PATCH_TILES) {
+      done[resType] = true;
+    }
   };
 
   for (let r = 1; r <= scanRadius; r++) {
     for (let gx = -r; gx <= r; gx++) {
-      visitTile(gx, -r, r);
-      visitTile(gx, r, r);
+      visitTile(gx, -r);
+      visitTile(gx, r);
     }
     for (let gz = -r + 1; gz <= r - 1; gz++) {
-      visitTile(-r, gz, r);
-      visitTile(r, gz, r);
+      visitTile(-r, gz);
+      visitTile(r, gz);
     }
-
-    let allDone = true;
-    for (let i = 0; i < STARTER_RESOURCE_TYPES.length; i++) {
-      const res = STARTER_RESOURCE_TYPES[i];
-      if (!done[res]) {
-        const firstR = firstFoundRing[res];
-        if (
-          firstR >= 0 &&
-          (buckets[res].length >= MIN_TILES_PER_PATCH || r >= firstR + PATCH_MARGIN_RINGS)
-        ) {
-          done[res] = true;
-        } else {
-          allDone = false;
-        }
-      }
-    }
-    if (allDone) break;
+    if (done.iron_ore && done.copper_ore && done.coal && done.stone) break;
   }
 
   const out: Record<StarterResourceType, GridCoord[]> = {
@@ -1089,6 +1123,133 @@ function planMiningLineExpansion(
   const localRes = new Set(reserved);
   const newDrills: IronMiningDrillPlan[] = [];
 
+  const tryParallelExpansion = (): MiningLineExpansionPlan => {
+    const isVert = existing.axis === 'vertical';
+    const fwd: 1 | -1 = existing.beltDir === 2 || existing.beltDir === 1 ? 1 : -1;
+    const primaryCross = existing.spineCoord;
+    const toWorld = (along: number, cross: number): GridCoord =>
+      isVert ? { gx: cross, gz: along } : { gx: along, gz: cross };
+    const rowPhase = ((existing.minAnchor % 3) + 3) % 3;
+
+    // Scan parallel columns (+-8, +-16, +-24) and prefer the longest full contiguous line first
+    let bestPlan: { plan: MiningLineExpansionPlan; score: number } | null = null;
+    const offsets = [8, -8, 16, -16, 24, -24];
+    for (let oi = 0; oi < offsets.length; oi++) {
+      const colOffset = offsets[oi];
+      const auxCross = primaryCross + colOffset;
+      const run = extractBestContiguousMiningColumn(
+        engine,
+        existing.resource,
+        reserved,
+        isVert,
+        fwd,
+        auxCross,
+        rowPhase,
+        existing.minAnchor - 18,
+        existing.maxAnchor + 18,
+        2
+      );
+      if (!run || run.drills.length === 0) continue;
+
+      const colRes = new Set<string>(reserved);
+      for (let i = 0; i < run.drills.length; i++) {
+        reserveRect(colRes, run.drills[i].gx, run.drills[i].gz, 3, 3);
+      }
+
+      const crossStep = colOffset > 0 ? -1 : 1;
+      const turnDir: CapytorioDirection = isVert
+        ? crossStep < 0
+          ? 3
+          : 1
+        : crossStep < 0
+          ? 0
+          : 2;
+
+      const existingExitAlong = fwd > 0 ? existing.beltMaxCoord : existing.beltMinCoord;
+      const minMergeAlong =
+        fwd > 0
+          ? Math.max(run.frontRowEdge + 1, existing.beltMinCoord)
+          : Math.min(run.frontRowEdge - 1, existing.beltMaxCoord);
+
+      // Walk along existing spine belt to find a clean side-load junction ahead of the new drill pair
+      for (
+        let mergeAlong = minMergeAlong;
+        fwd > 0 ? mergeAlong <= existingExitAlong : mergeAlong >= existingExitAlong;
+        mergeAlong += fwd
+      ) {
+        const targetBeltPt = toWorld(mergeAlong, primaryCross);
+        const targetM = engine.getMachineAt(targetBeltPt.gx, targetBeltPt.gz);
+        if (!targetM || targetM.type !== 'belt' || targetM.dir !== existing.beltDir) continue;
+
+        const auxPath: GridCoord[] = [];
+        let ok = true;
+        for (let a = run.backEjectAlong; fwd > 0 ? a <= mergeAlong : a >= mergeAlong; a += fwd) {
+          const pt = toWorld(a, auxCross);
+          const m = engine.getMachineAt(pt.gx, pt.gz);
+          if (m && m.type !== 'belt') {
+            ok = false;
+            break;
+          }
+          if (!m && !isTileAvailable(engine, colRes, pt.gx, pt.gz)) {
+            ok = false;
+            break;
+          }
+          auxPath.push(pt);
+        }
+        if (!ok) continue;
+
+        for (let c = auxCross + crossStep; c !== primaryCross; c += crossStep) {
+          const pt = toWorld(mergeAlong, c);
+          if (!isTileAvailable(engine, colRes, pt.gx, pt.gz)) {
+            ok = false;
+            break;
+          }
+          auxPath.push(pt);
+        }
+        if (!ok || auxPath.length < 2) continue;
+
+        const score =
+          run.potentialPairedRows * 140 +
+          run.potentialDrills * 90 +
+          run.drills.length * 60 -
+          Math.abs(colOffset) * 2 -
+          auxPath.length * 1.5;
+
+        if (!bestPlan || score > bestPlan.score) {
+          let dMinX = Infinity;
+          let dMaxX = -Infinity;
+          let dMinZ = Infinity;
+          let dMaxZ = -Infinity;
+          for (let i = 0; i < run.drills.length; i++) {
+            const d = run.drills[i];
+            if (d.gx < dMinX) dMinX = d.gx;
+            if (d.gx + 2 > dMaxX) dMaxX = d.gx + 2;
+            if (d.gz < dMinZ) dMinZ = d.gz;
+            if (d.gz + 2 > dMaxZ) dMaxZ = d.gz + 2;
+          }
+          bestPlan = {
+            score,
+            plan: {
+              newDrills: run.drills,
+              extensionBelt: auxPath,
+              beltDir: turnDir,
+              expansionClearanceTiles: computeMiningTailClearance(
+                dMinX,
+                dMaxX,
+                dMinZ,
+                dMaxZ,
+                existing.beltDir
+              ),
+            },
+          };
+        }
+        break;
+      }
+    }
+
+    return bestPlan ? bestPlan.plan : empty;
+  };
+
   if (existing.axis === 'vertical') {
     const beltX = existing.spineCoord;
     const candZ = existing.beltDir === 2 ? existing.minAnchor - 3 : existing.maxAnchor + 3;
@@ -1121,7 +1282,7 @@ function planMiningLineExpansion(
         side: 'right',
       });
     }
-    if (newDrills.length === 0) return empty;
+    if (newDrills.length === 0) return tryParallelExpansion();
 
     // Build center belt extension from ejectZ -> existing spine end in beltDir
     const extBelt: GridCoord[] = [];
@@ -1129,8 +1290,8 @@ function planMiningLineExpansion(
     const spliceZ = existing.beltDir === 2 ? existing.beltMinCoord : existing.beltMaxCoord;
     for (let z = ejectZ; stepZ > 0 ? z <= spliceZ : z >= spliceZ; z += stepZ) {
       const m = engine.getMachineAt(beltX, z);
-      if (m && m.type !== 'belt') return empty;
-      if (!m && !isTileAvailable(engine, localRes, beltX, z)) return empty;
+      if (m && m.type !== 'belt') return tryParallelExpansion();
+      if (!m && !isTileAvailable(engine, localRes, beltX, z)) return tryParallelExpansion();
       extBelt.push({ gx: beltX, gz: z });
     }
 
@@ -1181,15 +1342,15 @@ function planMiningLineExpansion(
       side: 'right',
     });
   }
-  if (newDrills.length === 0) return empty;
+  if (newDrills.length === 0) return tryParallelExpansion();
 
   const extBelt: GridCoord[] = [];
   const stepX = existing.beltDir === 1 ? 1 : -1;
   const spliceX = existing.beltDir === 1 ? existing.beltMinCoord : existing.beltMaxCoord;
   for (let x = ejectX; stepX > 0 ? x <= spliceX : x >= spliceX; x += stepX) {
     const m = engine.getMachineAt(x, beltZ);
-    if (m && m.type !== 'belt') return empty;
-    if (!m && !isTileAvailable(engine, localRes, x, beltZ)) return empty;
+    if (m && m.type !== 'belt') return tryParallelExpansion();
+    if (!m && !isTileAvailable(engine, localRes, x, beltZ)) return tryParallelExpansion();
     extBelt.push({ gx: x, gz: beltZ });
   }
 
@@ -2443,670 +2604,343 @@ function findScalableMiningArrayCandidates(
   let maxX = -Infinity;
   let minZ = Infinity;
   let maxZ = -Infinity;
-  const sampleLim = Math.min(oreTiles.length, 200);
-  for (let i = 0; i < sampleLim; i++) {
+  let sumX = 0;
+  let sumZ = 0;
+  for (let i = 0; i < oreTiles.length; i++) {
     const t = oreTiles[i];
     if (t.gx < minX) minX = t.gx;
     if (t.gx > maxX) maxX = t.gx;
     if (t.gz < minZ) minZ = t.gz;
     if (t.gz > maxZ) maxZ = t.gz;
+    sumX += t.gx;
+    sumZ += t.gz;
+  }
+  const centerX = sumX / oreTiles.length;
+  const centerZ = sumZ / oreTiles.length;
+
+  const diversePrimary: ScalableIronMiningArrayCandidate[] = [];
+  const quotaPerDir = Math.max(4, Math.floor(maxCandidates / 4));
+
+  for (let dirIdx = 0; dirIdx < 4; dirIdx++) {
+    const beltDir = dirIdx as CapytorioDirection;
+    const isVert = beltDir === 0 || beltDir === 2;
+    const fwd: 1 | -1 = beltDir === 2 || beltDir === 1 ? 1 : -1;
+    const crossCenter = isVert ? centerX : centerZ;
+    const patchMinCross = isVert ? minX : minZ;
+    const patchMaxCross = isVert ? maxX : maxZ;
+    const patchMinAlong = isVert ? minZ : minX;
+    const patchMaxAlong = isVert ? maxZ : maxX;
+
+    const dirCandidates: Array<{ cand: ScalableIronMiningArrayCandidate; colCross: number }> = [];
+
+    for (let colCross = patchMinCross - 1; colCross <= patchMaxCross + 1; colCross++) {
+      let bestColCand: ScalableIronMiningArrayCandidate | null = null;
+      for (let phase = 0; phase < 3; phase++) {
+        const run = extractBestContiguousMiningColumn(
+          engine,
+          targetResource,
+          reserved,
+          isVert,
+          fwd,
+          colCross,
+          phase,
+          patchMinAlong,
+          patchMaxAlong,
+          targetDrills
+        );
+        if (!run || run.drills.length < minDrills) continue;
+
+        const exitOffOre =
+          sampleCapytorioBaseResource(run.exitTile.gx, run.exitTile.gz)?.resource !== targetResource
+            ? 28
+            : 0;
+        const crossDistFromMid = Math.abs(colCross - crossCenter);
+        const symmetric = run.leftCount > 0 && run.rightCount > 0;
+        const balancedPairs = Math.min(run.leftCount, run.rightCount);
+
+        // Prioritize:
+        // 1. Longest unbroken single inward line (up to full belt limit `targetDrills`)
+        // 2. Exit positioned right on the middle edge of the ore patch (minimal `crossDistFromMid`)
+        // 3. Full opposing drill pairs & clean exit right at the outer patch edge
+        const score =
+          run.drills.length * 185 +
+          run.pairedRows * 55 +
+          balancedPairs * 22 +
+          (symmetric ? 120 : 0) +
+          exitOffOre +
+          run.totalMatchTiles * 1.8 -
+          crossDistFromMid * 42 -
+          run.exitEdgeDistance * 12;
+
+        if (!bestColCand || score > bestColCand.score) {
+          let dMinX = Infinity;
+          let dMaxX = -Infinity;
+          let dMinZ = Infinity;
+          let dMaxZ = -Infinity;
+          for (let i = 0; i < run.drills.length; i++) {
+            const d = run.drills[i];
+            if (d.gx < dMinX) dMinX = d.gx;
+            if (d.gx + 2 > dMaxX) dMaxX = d.gx + 2;
+            if (d.gz < dMinZ) dMinZ = d.gz;
+            if (d.gz + 2 > dMaxZ) dMaxZ = d.gz + 2;
+          }
+          bestColCand = {
+            drills: run.drills,
+            oreBelt: run.oreBelt,
+            exitTile: run.exitTile,
+            beltDir,
+            symmetric,
+            score,
+            expansionClearanceTiles: computeMiningTailClearance(
+              dMinX,
+              dMaxX,
+              dMinZ,
+              dMaxZ,
+              beltDir
+            ),
+          };
+        }
+      }
+      if (bestColCand) {
+        dirCandidates.push({ cand: bestColCand, colCross });
+      }
+    }
+
+    dirCandidates.sort((a, b) => b.cand.score - a.cand.score);
+    const pickedCross: number[] = [];
+    for (let i = 0; i < dirCandidates.length && pickedCross.length < quotaPerDir; i++) {
+      const item = dirCandidates[i];
+      if (pickedCross.length > 0 && pickedCross.some((c) => Math.abs(c - item.colCross) < 2)) {
+        continue;
+      }
+      pickedCross.push(item.colCross);
+      diversePrimary.push(item.cand);
+    }
+    if (pickedCross.length < quotaPerDir) {
+      for (let i = 0; i < dirCandidates.length && pickedCross.length < quotaPerDir; i++) {
+        const item = dirCandidates[i];
+        if (pickedCross.includes(item.colCross)) continue;
+        pickedCross.push(item.colCross);
+        diversePrimary.push(item.cand);
+      }
+    }
   }
 
-  const results: ScalableIronMiningArrayCandidate[] = [];
-  const seenKeys = new Set<string>();
+  if (diversePrimary.length === 0) {
+    return [];
+  }
 
-  const validateDrill = (
-    gx: number,
-    gz: number,
-    dir: CapytorioDirection,
-    side: 'left' | 'right',
-    localReserved: ReadonlySet<string>
+  // Only expand into parallel columns when the primary single line reached the other side of the patch
+  // and still has belt capacity left (`drills.length < targetDrills`).
+  const expanded =
+    targetDrills > 4
+      ? diversePrimary.map((cand) =>
+          expandMiningArrayToFullBelt(engine, cand, oreTiles, targetResource, reserved, targetDrills)
+        )
+      : diversePrimary;
+
+  expanded.sort((a, b) => {
+    if (b.drills.length !== a.drills.length) return b.drills.length - a.drills.length;
+    const auxA = a.auxBelts?.length ?? 0;
+    const auxB = b.auxBelts?.length ?? 0;
+    if (auxA !== auxB) return auxA - auxB;
+    return b.score - a.score;
+  });
+  return expanded.slice(0, maxCandidates);
+}
+
+interface ContiguousMiningColumnRun {
+  drills: IronMiningDrillPlan[];
+  oreBelt: GridCoord[];
+  exitTile: GridCoord;
+  frontRowEdge: number;
+  backEjectAlong: number;
+  rowPhase: number;
+  potentialDrills: number;
+  potentialPairedRows: number;
+  pairedRows: number;
+  leftCount: number;
+  rightCount: number;
+  totalMatchTiles: number;
+  exitEdgeDistance: number;
+}
+
+function extractBestContiguousMiningColumn(
+  engine: CapytorioFactoryEngine,
+  targetResource: 'iron_ore' | 'copper_ore',
+  reserved: ReadonlySet<string>,
+  isVert: boolean,
+  fwd: 1 | -1,
+  colCross: number,
+  phase: number,
+  patchMinAlong: number,
+  patchMaxAlong: number,
+  maxDrills: number
+): ContiguousMiningColumnRun | null {
+  if (maxDrills <= 0) return null;
+  const toWorld = (along: number, cross: number): GridCoord =>
+    isVert ? { gx: cross, gz: along } : { gx: along, gz: cross };
+  const leftDir: CapytorioDirection = isVert ? 1 : 2;
+  const rightDir: CapytorioDirection = isVert ? 3 : 0;
+
+  const tryDrill = (
+    rowAlong: number,
+    side: 'left' | 'right'
   ): { drill: IronMiningDrillPlan; matchTiles: number } | null => {
-    if (!isRectAvailable(engine, localReserved, gx, gz, 3, 3)) return null;
-    const match = evaluateDrillOreMatch(engine, gx, gz, targetResource);
+    const origin = toWorld(rowAlong, side === 'left' ? colCross - 3 : colCross + 1);
+    if (!isRectAvailable(engine, reserved, origin.gx, origin.gz, 3, 3)) return null;
+    const match = evaluateDrillOreMatch(engine, origin.gx, origin.gz, targetResource);
     if (!match.valid) return null;
-    const eject = computeMachineFrontEjectTile(gx, gz, 3, 3, dir);
     return {
       drill: {
-        gx,
-        gz,
-        dir,
-        ejectTile: { gx: eject.targetGx, gz: eject.targetGz },
+        gx: origin.gx,
+        gz: origin.gz,
+        dir: side === 'left' ? leftDir : rightDir,
+        ejectTile: toWorld(rowAlong + 1, colCross),
         side,
       },
       matchTiles: match.matchingTiles,
     };
   };
 
-  // --- Tier 1a: Symmetric 2x2 opposing drills facing a shared 1-tile ore spine belt (4 drills) ---
-  if (targetDrills >= 4) {
-    // Vertical center ore belt at x = beltX, drills at [beltX-3..beltX-1] (East) and [beltX+1..beltX+3] (West)
-    for (let beltX = minX - 1; beltX <= maxX + 1; beltX++) {
-      for (let z0 = minZ - 2; z0 <= maxZ - 1; z0++) {
-        const localRes = new Set(reserved);
-        const l1 = validateDrill(beltX - 3, z0, 1, 'left', localRes);
-        if (!l1) continue;
-        reserveRect(localRes, l1.drill.gx, l1.drill.gz, 3, 3);
+  interface RowSlot {
+    r: number;
+    left: { drill: IronMiningDrillPlan; matchTiles: number } | null;
+    right: { drill: IronMiningDrillPlan; matchTiles: number } | null;
+  }
 
-        const r1 = validateDrill(beltX + 1, z0, 3, 'right', localRes);
-        if (!r1) continue;
-        reserveRect(localRes, r1.drill.gx, r1.drill.gz, 3, 3);
+  // Walk from the EXIT EDGE inwards (-fwd * 3) across the entire ore patch with ZERO empty-row gaps
+  const segments: RowSlot[][] = [];
+  let currentSeg: RowSlot[] = [];
 
-        const l2 = validateDrill(beltX - 3, z0 + 3, 1, 'left', localRes);
-        if (!l2) continue;
-        reserveRect(localRes, l2.drill.gx, l2.drill.gz, 3, 3);
+  const startRow = (() => {
+    if (fwd > 0) {
+      let r = patchMaxAlong;
+      while (((r % 3) + 3) % 3 !== phase) r--;
+      return r;
+    }
+    let r = patchMinAlong - 2;
+    while (((r % 3) + 3) % 3 !== phase) r++;
+    return r;
+  })();
 
-        const r2 = validateDrill(beltX + 1, z0 + 3, 3, 'right', localRes);
-        if (!r2) continue;
-        reserveRect(localRes, r2.drill.gx, r2.drill.gz, 3, 3);
+  for (
+    let r = startRow;
+    fwd > 0 ? r >= patchMinAlong - 2 : r <= patchMaxAlong;
+    r -= fwd * 3
+  ) {
+    const ejectPt = toWorld(r + 1, colCross);
+    const spineOk = isTileAvailable(engine, reserved, ejectPt.gx, ejectPt.gz);
+    const left = spineOk ? tryDrill(r, 'left') : null;
+    const right = spineOk ? tryDrill(r, 'right') : null;
+    if (left || right) {
+      currentSeg.push({ r, left, right });
+    } else if (currentSeg.length > 0) {
+      segments.push(currentSeg);
+      currentSeg = [];
+    }
+  }
+  if (currentSeg.length > 0) segments.push(currentSeg);
+  if (segments.length === 0) return null;
 
-        let spineOk = true;
-        for (let z = z0 + 1; z <= z0 + 4; z++) {
-          if (!isTileAvailable(engine, localRes, beltX, z)) {
-            spineOk = false;
-            break;
-          }
-        }
-        if (!spineOk) continue;
+  let bestRun: ContiguousMiningColumnRun | null = null;
+  let bestScore = -Infinity;
 
-        const matchSum = l1.matchTiles + r1.matchTiles + l2.matchTiles + r2.matchTiles;
-        const centerDist = Math.hypot(beltX, z0 + 2.5);
-
-        // Exit South (dir = 2): belt runs z0+1 .. z0+6 (tail open North at z0-1 for easy patch extension!)
-        if (
-          isTileAvailable(engine, localRes, beltX, z0 + 5) &&
-          isTileAvailable(engine, localRes, beltX, z0 + 6)
-        ) {
-          const belt: GridCoord[] = [
-            { gx: beltX, gz: z0 + 1 },
-            { gx: beltX, gz: z0 + 2 },
-            { gx: beltX, gz: z0 + 3 },
-            { gx: beltX, gz: z0 + 4 },
-            { gx: beltX, gz: z0 + 5 },
-            { gx: beltX, gz: z0 + 6 },
-          ];
-          const exitOffOre =
-            sampleCapytorioBaseResource(beltX, z0 + 6)?.resource !== targetResource ? 18 : 0;
-          const tailHasOre =
-            sampleCapytorioBaseResource(beltX - 2, z0 - 2)?.resource === targetResource ||
-            sampleCapytorioBaseResource(beltX + 2, z0 - 2)?.resource === targetResource
-              ? 14
-              : 0;
-          const k = `MV4-S:${beltX},${z0}`;
-          if (!seenKeys.has(k)) {
-            seenKeys.add(k);
-            results.push({
-              drills: [l1.drill, r1.drill, l2.drill, r2.drill],
-              oreBelt: belt,
-              exitTile: belt[belt.length - 1],
-              beltDir: 2,
-              symmetric: true,
-              score: 760 + matchSum * 10 + exitOffOre + tailHasOre - centerDist * 1.1,
-              expansionClearanceTiles: computeMiningTailClearance(
-                beltX - 3,
-                beltX + 3,
-                z0,
-                z0 + 5,
-                2
-              ),
-            });
-          }
-        }
-
-        // Exit North (dir = 0): belt runs z0+4 .. z0-1 (tail open South at z0+6 for easy patch extension!)
-        if (
-          isTileAvailable(engine, localRes, beltX, z0) &&
-          isTileAvailable(engine, localRes, beltX, z0 - 1)
-        ) {
-          const belt: GridCoord[] = [
-            { gx: beltX, gz: z0 + 4 },
-            { gx: beltX, gz: z0 + 3 },
-            { gx: beltX, gz: z0 + 2 },
-            { gx: beltX, gz: z0 + 1 },
-            { gx: beltX, gz: z0 },
-            { gx: beltX, gz: z0 - 1 },
-          ];
-          const exitOffOre =
-            sampleCapytorioBaseResource(beltX, z0 - 1)?.resource !== targetResource ? 18 : 0;
-          const tailHasOre =
-            sampleCapytorioBaseResource(beltX - 2, z0 + 7)?.resource === targetResource ||
-            sampleCapytorioBaseResource(beltX + 2, z0 + 7)?.resource === targetResource
-              ? 14
-              : 0;
-          const k = `MV4-N:${beltX},${z0}`;
-          if (!seenKeys.has(k)) {
-            seenKeys.add(k);
-            results.push({
-              drills: [l2.drill, r2.drill, l1.drill, r1.drill],
-              oreBelt: belt,
-              exitTile: belt[belt.length - 1],
-              beltDir: 0,
-              symmetric: true,
-              score: 760 + matchSum * 10 + exitOffOre + tailHasOre - centerDist * 1.1,
-              expansionClearanceTiles: computeMiningTailClearance(
-                beltX - 3,
-                beltX + 3,
-                z0,
-                z0 + 5,
-                0
-              ),
-            });
-          }
-        }
-      }
+  for (let si = 0; si < segments.length; si++) {
+    const seg = segments[si];
+    let potentialDrills = 0;
+    let potentialPairedRows = 0;
+    for (let i = 0; i < seg.length; i++) {
+      const hasL = Boolean(seg[i].left);
+      const hasR = Boolean(seg[i].right);
+      potentialDrills += (hasL ? 1 : 0) + (hasR ? 1 : 0);
+      if (hasL && hasR) potentialPairedRows++;
     }
 
-    // Horizontal center ore belt at z = beltZ, drills at [beltZ-3..beltZ-1] (South) and [beltZ+1..beltZ+3] (North)
-    for (let beltZ = minZ - 1; beltZ <= maxZ + 1; beltZ++) {
-      for (let x0 = minX - 2; x0 <= maxX - 1; x0++) {
-        const localRes = new Set(reserved);
-        const t1 = validateDrill(x0, beltZ - 3, 2, 'left', localRes);
-        if (!t1) continue;
-        reserveRect(localRes, t1.drill.gx, t1.drill.gz, 3, 3);
+    const drills: IronMiningDrillPlan[] = [];
+    let leftCount = 0;
+    let rightCount = 0;
+    let pairedRows = 0;
+    let totalMatchTiles = 0;
+    let usedRows = 0;
 
-        const b1 = validateDrill(x0, beltZ + 1, 0, 'right', localRes);
-        if (!b1) continue;
-        reserveRect(localRes, b1.drill.gx, b1.drill.gz, 3, 3);
-
-        const t2 = validateDrill(x0 + 3, beltZ - 3, 2, 'left', localRes);
-        if (!t2) continue;
-        reserveRect(localRes, t2.drill.gx, t2.drill.gz, 3, 3);
-
-        const b2 = validateDrill(x0 + 3, beltZ + 1, 0, 'right', localRes);
-        if (!b2) continue;
-        reserveRect(localRes, b2.drill.gx, b2.drill.gz, 3, 3);
-
-        let spineOk = true;
-        for (let x = x0 + 1; x <= x0 + 4; x++) {
-          if (!isTileAvailable(engine, localRes, x, beltZ)) {
-            spineOk = false;
-            break;
-          }
-        }
-        if (!spineOk) continue;
-
-        const matchSum = t1.matchTiles + b1.matchTiles + t2.matchTiles + b2.matchTiles;
-        const centerDist = Math.hypot(x0 + 2.5, beltZ);
-
-        // Exit East (dir = 1)
-        if (
-          isTileAvailable(engine, localRes, x0 + 5, beltZ) &&
-          isTileAvailable(engine, localRes, x0 + 6, beltZ)
-        ) {
-          const belt: GridCoord[] = [
-            { gx: x0 + 1, gz: beltZ },
-            { gx: x0 + 2, gz: beltZ },
-            { gx: x0 + 3, gz: beltZ },
-            { gx: x0 + 4, gz: beltZ },
-            { gx: x0 + 5, gz: beltZ },
-            { gx: x0 + 6, gz: beltZ },
-          ];
-          const exitOffOre =
-            sampleCapytorioBaseResource(x0 + 6, beltZ)?.resource !== targetResource ? 18 : 0;
-          const tailHasOre =
-            sampleCapytorioBaseResource(x0 - 2, beltZ - 2)?.resource === targetResource ||
-            sampleCapytorioBaseResource(x0 - 2, beltZ + 2)?.resource === targetResource
-              ? 14
-              : 0;
-          const k = `MH4-E:${x0},${beltZ}`;
-          if (!seenKeys.has(k)) {
-            seenKeys.add(k);
-            results.push({
-              drills: [t1.drill, b1.drill, t2.drill, b2.drill],
-              oreBelt: belt,
-              exitTile: belt[belt.length - 1],
-              beltDir: 1,
-              symmetric: true,
-              score: 760 + matchSum * 10 + exitOffOre + tailHasOre - centerDist * 1.1,
-              expansionClearanceTiles: computeMiningTailClearance(
-                x0,
-                x0 + 5,
-                beltZ - 3,
-                beltZ + 3,
-                1
-              ),
-            });
-          }
-        }
-
-        // Exit West (dir = 3)
-        if (
-          isTileAvailable(engine, localRes, x0, beltZ) &&
-          isTileAvailable(engine, localRes, x0 - 1, beltZ)
-        ) {
-          const belt: GridCoord[] = [
-            { gx: x0 + 4, gz: beltZ },
-            { gx: x0 + 3, gz: beltZ },
-            { gx: x0 + 2, gz: beltZ },
-            { gx: x0 + 1, gz: beltZ },
-            { gx: x0, gz: beltZ },
-            { gx: x0 - 1, gz: beltZ },
-          ];
-          const exitOffOre =
-            sampleCapytorioBaseResource(x0 - 1, beltZ)?.resource !== targetResource ? 18 : 0;
-          const tailHasOre =
-            sampleCapytorioBaseResource(x0 + 7, beltZ - 2)?.resource === targetResource ||
-            sampleCapytorioBaseResource(x0 + 7, beltZ + 2)?.resource === targetResource
-              ? 14
-              : 0;
-          const k = `MH4-W:${x0},${beltZ}`;
-          if (!seenKeys.has(k)) {
-            seenKeys.add(k);
-            results.push({
-              drills: [t2.drill, b2.drill, t1.drill, b1.drill],
-              oreBelt: belt,
-              exitTile: belt[belt.length - 1],
-              beltDir: 3,
-              symmetric: true,
-              score: 760 + matchSum * 10 + exitOffOre + tailHasOre - centerDist * 1.1,
-              expansionClearanceTiles: computeMiningTailClearance(
-                x0,
-                x0 + 5,
-                beltZ - 3,
-                beltZ + 3,
-                3
-              ),
-            });
-          }
-        }
+    for (let i = 0; i < seg.length && drills.length < maxDrills; i++) {
+      const row = seg[i];
+      const rem = maxDrills - drills.length;
+      if (rem >= 2 && row.left && row.right) {
+        drills.push(row.left.drill, row.right.drill);
+        leftCount++;
+        rightCount++;
+        pairedRows++;
+        totalMatchTiles += row.left.matchTiles + row.right.matchTiles;
+        usedRows = i + 1;
+      } else if (row.left && (!row.right || leftCount <= rightCount)) {
+        drills.push(row.left.drill);
+        leftCount++;
+        totalMatchTiles += row.left.matchTiles;
+        usedRows = i + 1;
+      } else if (row.right) {
+        drills.push(row.right.drill);
+        rightCount++;
+        totalMatchTiles += row.right.matchTiles;
+        usedRows = i + 1;
       }
+    }
+    if (drills.length === 0 || usedRows === 0) continue;
+
+    const frontRow = seg[0].r;
+    const backRow = seg[usedRows - 1].r;
+    const frontRowEdge = fwd > 0 ? frontRow + 2 : frontRow;
+    const backEjectAlong = backRow + 1;
+    const exitAlong = frontRowEdge + fwd;
+
+    const oreBelt: GridCoord[] = [];
+    let beltOk = true;
+    for (let a = backEjectAlong; fwd > 0 ? a <= exitAlong : a >= exitAlong; a += fwd) {
+      const pt = toWorld(a, colCross);
+      if (!isTileAvailable(engine, reserved, pt.gx, pt.gz)) {
+        beltOk = false;
+        break;
+      }
+      oreBelt.push(pt);
+    }
+    if (!beltOk || oreBelt.length < 2) continue;
+
+    const exitTile = oreBelt[oreBelt.length - 1];
+    const exitEdgeDistance =
+      fwd > 0
+        ? Math.max(0, patchMaxAlong - frontRowEdge)
+        : Math.max(0, frontRowEdge - patchMinAlong);
+
+    const runScore =
+      drills.length * 140 +
+      potentialDrills * 50 +
+      pairedRows * 45 +
+      potentialPairedRows * 25 +
+      totalMatchTiles * 2 -
+      exitEdgeDistance * 8;
+
+    if (runScore > bestScore) {
+      bestScore = runScore;
+      bestRun = {
+        drills,
+        oreBelt,
+        exitTile,
+        frontRowEdge,
+        backEjectAlong,
+        rowPhase: phase,
+        potentialDrills,
+        potentialPairedRows,
+        pairedRows,
+        leftCount,
+        rightCount,
+        totalMatchTiles,
+        exitEdgeDistance,
+      };
     }
   }
 
-  // --- Tier 1b: Symmetric 1x2 opposing drills facing a shared 1-tile ore spine belt (2 drills) ---
-  if (targetDrills === 2 || (targetDrills >= 4 && results.length < 6)) {
-    const tierScore = targetDrills === 2 ? 720 : 540;
-    for (let beltX = minX - 1; beltX <= maxX + 1; beltX++) {
-      for (let z0 = minZ - 2; z0 <= maxZ + 1; z0++) {
-        const localRes = new Set(reserved);
-        const l1 = validateDrill(beltX - 3, z0, 1, 'left', localRes);
-        if (!l1) continue;
-        reserveRect(localRes, l1.drill.gx, l1.drill.gz, 3, 3);
-
-        const r1 = validateDrill(beltX + 1, z0, 3, 'right', localRes);
-        if (!r1) continue;
-        reserveRect(localRes, r1.drill.gx, r1.drill.gz, 3, 3);
-
-        if (!isTileAvailable(engine, localRes, beltX, z0 + 1)) continue;
-
-        const matchSum = l1.matchTiles + r1.matchTiles;
-        const centerDist = Math.hypot(beltX, z0 + 1);
-
-        // Exit South (dir = 2): belt runs z0+1 .. z0+3 (tail open North at z0-1)
-        if (
-          isTileAvailable(engine, localRes, beltX, z0 + 2) &&
-          isTileAvailable(engine, localRes, beltX, z0 + 3)
-        ) {
-          const belt: GridCoord[] = [
-            { gx: beltX, gz: z0 + 1 },
-            { gx: beltX, gz: z0 + 2 },
-            { gx: beltX, gz: z0 + 3 },
-          ];
-          const exitOffOre =
-            sampleCapytorioBaseResource(beltX, z0 + 3)?.resource !== targetResource ? 18 : 0;
-          const tailHasOre =
-            sampleCapytorioBaseResource(beltX - 2, z0 - 2)?.resource === targetResource ||
-            sampleCapytorioBaseResource(beltX + 2, z0 - 2)?.resource === targetResource
-              ? 14
-              : 0;
-          const k = `MV2-S:${beltX},${z0}`;
-          if (!seenKeys.has(k)) {
-            seenKeys.add(k);
-            results.push({
-              drills: [l1.drill, r1.drill],
-              oreBelt: belt,
-              exitTile: belt[belt.length - 1],
-              beltDir: 2,
-              symmetric: true,
-              score: tierScore + matchSum * 10 + exitOffOre + tailHasOre - centerDist * 1.1,
-              expansionClearanceTiles: computeMiningTailClearance(
-                beltX - 3,
-                beltX + 3,
-                z0,
-                z0 + 2,
-                2
-              ),
-            });
-          }
-        }
-
-        // Exit North (dir = 0): belt runs z0+1 .. z0-1 (tail open South at z0+3)
-        if (
-          isTileAvailable(engine, localRes, beltX, z0) &&
-          isTileAvailable(engine, localRes, beltX, z0 - 1)
-        ) {
-          const belt: GridCoord[] = [
-            { gx: beltX, gz: z0 + 1 },
-            { gx: beltX, gz: z0 },
-            { gx: beltX, gz: z0 - 1 },
-          ];
-          const exitOffOre =
-            sampleCapytorioBaseResource(beltX, z0 - 1)?.resource !== targetResource ? 18 : 0;
-          const tailHasOre =
-            sampleCapytorioBaseResource(beltX - 2, z0 + 4)?.resource === targetResource ||
-            sampleCapytorioBaseResource(beltX + 2, z0 + 4)?.resource === targetResource
-              ? 14
-              : 0;
-          const k = `MV2-N:${beltX},${z0}`;
-          if (!seenKeys.has(k)) {
-            seenKeys.add(k);
-            results.push({
-              drills: [l1.drill, r1.drill],
-              oreBelt: belt,
-              exitTile: belt[belt.length - 1],
-              beltDir: 0,
-              symmetric: true,
-              score: tierScore + matchSum * 10 + exitOffOre + tailHasOre - centerDist * 1.1,
-              expansionClearanceTiles: computeMiningTailClearance(
-                beltX - 3,
-                beltX + 3,
-                z0,
-                z0 + 2,
-                0
-              ),
-            });
-          }
-        }
-      }
-    }
-
-    for (let beltZ = minZ - 1; beltZ <= maxZ + 1; beltZ++) {
-      for (let x0 = minX - 2; x0 <= maxX + 1; x0++) {
-        const localRes = new Set(reserved);
-        const t1 = validateDrill(x0, beltZ - 3, 2, 'left', localRes);
-        if (!t1) continue;
-        reserveRect(localRes, t1.drill.gx, t1.drill.gz, 3, 3);
-
-        const b1 = validateDrill(x0, beltZ + 1, 0, 'right', localRes);
-        if (!b1) continue;
-        reserveRect(localRes, b1.drill.gx, b1.drill.gz, 3, 3);
-
-        if (!isTileAvailable(engine, localRes, x0 + 1, beltZ)) continue;
-
-        const matchSum = t1.matchTiles + b1.matchTiles;
-        const centerDist = Math.hypot(x0 + 1, beltZ);
-
-        // Exit East (dir = 1)
-        if (
-          isTileAvailable(engine, localRes, x0 + 2, beltZ) &&
-          isTileAvailable(engine, localRes, x0 + 3, beltZ)
-        ) {
-          const belt: GridCoord[] = [
-            { gx: x0 + 1, gz: beltZ },
-            { gx: x0 + 2, gz: beltZ },
-            { gx: x0 + 3, gz: beltZ },
-          ];
-          const exitOffOre =
-            sampleCapytorioBaseResource(x0 + 3, beltZ)?.resource !== targetResource ? 18 : 0;
-          const tailHasOre =
-            sampleCapytorioBaseResource(x0 - 2, beltZ - 2)?.resource === targetResource ||
-            sampleCapytorioBaseResource(x0 - 2, beltZ + 2)?.resource === targetResource
-              ? 14
-              : 0;
-          const k = `MH2-E:${x0},${beltZ}`;
-          if (!seenKeys.has(k)) {
-            seenKeys.add(k);
-            results.push({
-              drills: [t1.drill, b1.drill],
-              oreBelt: belt,
-              exitTile: belt[belt.length - 1],
-              beltDir: 1,
-              symmetric: true,
-              score: tierScore + matchSum * 10 + exitOffOre + tailHasOre - centerDist * 1.1,
-              expansionClearanceTiles: computeMiningTailClearance(
-                x0,
-                x0 + 2,
-                beltZ - 3,
-                beltZ + 3,
-                1
-              ),
-            });
-          }
-        }
-
-        // Exit West (dir = 3)
-        if (
-          isTileAvailable(engine, localRes, x0, beltZ) &&
-          isTileAvailable(engine, localRes, x0 - 1, beltZ)
-        ) {
-          const belt: GridCoord[] = [
-            { gx: x0 + 1, gz: beltZ },
-            { gx: x0, gz: beltZ },
-            { gx: x0 - 1, gz: beltZ },
-          ];
-          const exitOffOre =
-            sampleCapytorioBaseResource(x0 - 1, beltZ)?.resource !== targetResource ? 18 : 0;
-          const tailHasOre =
-            sampleCapytorioBaseResource(x0 + 4, beltZ - 2)?.resource === targetResource ||
-            sampleCapytorioBaseResource(x0 + 4, beltZ + 2)?.resource === targetResource
-              ? 14
-              : 0;
-          const k = `MH2-W:${x0},${beltZ}`;
-          if (!seenKeys.has(k)) {
-            seenKeys.add(k);
-            results.push({
-              drills: [t1.drill, b1.drill],
-              oreBelt: belt,
-              exitTile: belt[belt.length - 1],
-              beltDir: 3,
-              symmetric: true,
-              score: tierScore + matchSum * 10 + exitOffOre + tailHasOre - centerDist * 1.1,
-              expansionClearanceTiles: computeMiningTailClearance(
-                x0,
-                x0 + 2,
-                beltZ - 3,
-                beltZ + 3,
-                3
-              ),
-            });
-          }
-        }
-      }
-    }
-  }
-
-  // --- Tier 2: Adaptive line-packed drills along straight N/E/S/W ore belts (fallback for small/narrow patches) ---
-  if (results.length < 8) {
-    for (let beltX = minX - 2; beltX <= maxX + 2; beltX++) {
-      const localRes = new Set(reserved);
-      const picked: Array<{ drill: IronMiningDrillPlan; z: number; matchTiles: number }> = [];
-      let lastLeftZ = -999999;
-      let lastRightZ = -999999;
-
-      for (let z = minZ - 1; z <= maxZ + 1 && picked.length < targetDrills; z++) {
-        if (!isTileAvailable(engine, localRes, beltX, z)) continue;
-        if (z - lastLeftZ >= 3 && picked.length < targetDrills) {
-          const left = validateDrill(beltX - 3, z - 1, 1, 'left', localRes);
-          if (left) {
-            reserveRect(localRes, left.drill.gx, left.drill.gz, 3, 3);
-            picked.push({ drill: left.drill, z, matchTiles: left.matchTiles });
-            lastLeftZ = z;
-          }
-        }
-        if (z - lastRightZ >= 3 && picked.length < targetDrills) {
-          const right = validateDrill(beltX + 1, z - 1, 3, 'right', localRes);
-          if (right) {
-            reserveRect(localRes, right.drill.gx, right.drill.gz, 3, 3);
-            picked.push({ drill: right.drill, z, matchTiles: right.matchTiles });
-            lastRightZ = z;
-          }
-        }
-      }
-
-      if (picked.length >= minDrills) {
-        const zStart = picked[0].z;
-        const zEnd = picked[picked.length - 1].z;
-        let spanOk = true;
-        for (let z = zStart; z <= zEnd; z++) {
-          if (!isTileAvailable(engine, localRes, beltX, z)) {
-            spanOk = false;
-            break;
-          }
-        }
-        if (spanOk) {
-          const matchSum = picked.reduce((s, p) => s + p.matchTiles, 0);
-          const centerDist = Math.hypot(beltX, (zStart + zEnd) * 0.5);
-          const baseScore = picked.length * 130 + matchSum * 8 - (zEnd - zStart) * 3 - centerDist;
-
-          if (isTileAvailable(engine, localRes, beltX, zEnd + 1)) {
-            const belt: GridCoord[] = [];
-            for (let z = zStart; z <= zEnd + 1; z++) belt.push({ gx: beltX, gz: z });
-            results.push({
-              drills: picked.map((p) => p.drill),
-              oreBelt: belt,
-              exitTile: belt[belt.length - 1],
-              beltDir: 2,
-              symmetric: false,
-              score: baseScore,
-              expansionClearanceTiles: computeMiningTailClearance(
-                beltX - 3,
-                beltX + 3,
-                zStart - 1,
-                zEnd + 1,
-                2
-              ),
-            });
-          }
-          if (isTileAvailable(engine, localRes, beltX, zStart - 1)) {
-            const belt: GridCoord[] = [];
-            for (let z = zEnd; z >= zStart - 1; z--) belt.push({ gx: beltX, gz: z });
-            results.push({
-              drills: [...picked].reverse().map((p) => p.drill),
-              oreBelt: belt,
-              exitTile: belt[belt.length - 1],
-              beltDir: 0,
-              symmetric: false,
-              score: baseScore,
-              expansionClearanceTiles: computeMiningTailClearance(
-                beltX - 3,
-                beltX + 3,
-                zStart - 1,
-                zEnd + 1,
-                0
-              ),
-            });
-          }
-        }
-      }
-    }
-
-    for (let beltZ = minZ - 2; beltZ <= maxZ + 2; beltZ++) {
-      const localRes = new Set(reserved);
-      const picked: Array<{ drill: IronMiningDrillPlan; x: number; matchTiles: number }> = [];
-      let lastTopX = -999999;
-      let lastBotX = -999999;
-
-      for (let x = minX - 1; x <= maxX + 1 && picked.length < targetDrills; x++) {
-        if (!isTileAvailable(engine, localRes, x, beltZ)) continue;
-        if (x - lastTopX >= 3 && picked.length < targetDrills) {
-          const top = validateDrill(x - 1, beltZ - 3, 2, 'left', localRes);
-          if (top) {
-            reserveRect(localRes, top.drill.gx, top.drill.gz, 3, 3);
-            picked.push({ drill: top.drill, x, matchTiles: top.matchTiles });
-            lastTopX = x;
-          }
-        }
-        if (x - lastBotX >= 3 && picked.length < targetDrills) {
-          const bot = validateDrill(x - 1, beltZ + 1, 0, 'right', localRes);
-          if (bot) {
-            reserveRect(localRes, bot.drill.gx, bot.drill.gz, 3, 3);
-            picked.push({ drill: bot.drill, x, matchTiles: bot.matchTiles });
-            lastBotX = x;
-          }
-        }
-      }
-
-      if (picked.length >= minDrills) {
-        const xStart = picked[0].x;
-        const xEnd = picked[picked.length - 1].x;
-        let spanOk = true;
-        for (let x = xStart; x <= xEnd; x++) {
-          if (!isTileAvailable(engine, localRes, x, beltZ)) {
-            spanOk = false;
-            break;
-          }
-        }
-        if (spanOk) {
-          const matchSum = picked.reduce((s, p) => s + p.matchTiles, 0);
-          const centerDist = Math.hypot((xStart + xEnd) * 0.5, beltZ);
-          const baseScore = picked.length * 130 + matchSum * 8 - (xEnd - xStart) * 3 - centerDist;
-
-          if (isTileAvailable(engine, localRes, xEnd + 1, beltZ)) {
-            const belt: GridCoord[] = [];
-            for (let x = xStart; x <= xEnd + 1; x++) belt.push({ gx: x, gz: beltZ });
-            results.push({
-              drills: picked.map((p) => p.drill),
-              oreBelt: belt,
-              exitTile: belt[belt.length - 1],
-              beltDir: 1,
-              symmetric: false,
-              score: baseScore,
-              expansionClearanceTiles: computeMiningTailClearance(
-                xStart - 1,
-                xEnd + 1,
-                beltZ - 3,
-                beltZ + 3,
-                1
-              ),
-            });
-          }
-          if (isTileAvailable(engine, localRes, xStart - 1, beltZ)) {
-            const belt: GridCoord[] = [];
-            for (let x = xEnd; x >= xStart - 1; x--) belt.push({ gx: x, gz: beltZ });
-            results.push({
-              drills: [...picked].reverse().map((p) => p.drill),
-              oreBelt: belt,
-              exitTile: belt[belt.length - 1],
-              beltDir: 3,
-              symmetric: false,
-              score: baseScore,
-              expansionClearanceTiles: computeMiningTailClearance(
-                xStart - 1,
-                xEnd + 1,
-                beltZ - 3,
-                beltZ + 3,
-                3
-              ),
-            });
-          }
-        }
-      }
-    }
-  }
-
-  results.sort((a, b) => b.score - a.score);
-
-  const diverse: ScalableIronMiningArrayCandidate[] = [];
-  const dirCounts = [0, 0, 0, 0];
-  const quota = Math.max(3, Math.floor(maxCandidates / 4));
-  const used = new Set<number>();
-
-  for (let i = 0; i < results.length && diverse.length < maxCandidates; i++) {
-    const r = results[i];
-    if (dirCounts[r.beltDir] >= quota) continue;
-    dirCounts[r.beltDir]++;
-    used.add(i);
-    diverse.push(r);
-  }
-  for (let i = 0; i < results.length && diverse.length < maxCandidates; i++) {
-    if (used.has(i)) continue;
-    diverse.push(results[i]);
-  }
-  if (targetDrills <= 4 || diverse.length === 0) {
-    return diverse;
-  }
-
-  // Expand each diverse mining seed across the primary opposing column AND parallel adjacent
-  // opposing columns (8-tile lateral spacing: 3-tile drill + 1-tile belt + 3-tile drill + 1-tile pole/walk strip)
-  // until we reach `targetDrills` (24 drills = full yellow belt) or saturate the ore patch.
-  const expanded = diverse.map((cand) =>
-    expandMiningArrayToFullBelt(engine, cand, oreTiles, targetResource, reserved, targetDrills)
-  );
-  expanded.sort((a, b) => {
-    if (b.drills.length !== a.drills.length) return b.drills.length - a.drills.length;
-    return b.score - a.score;
-  });
-  return expanded;
+  return bestRun;
 }
 
 function expandMiningArrayToFullBelt(
@@ -3126,10 +2960,8 @@ function expandMiningArrayToFullBelt(
   const primaryCross = isVert ? base.exitTile.gx : base.exitTile.gz;
   const toWorld = (along: number, cross: number): GridCoord =>
     isVert ? { gx: cross, gz: along } : { gx: along, gz: cross };
-  const leftDir: CapytorioDirection = isVert ? 1 : 2;
-  const rightDir: CapytorioDirection = isVert ? 3 : 0;
 
-  // Full patch bounds across all ore tiles (no 200-tile cap) so large starter patches pack completely
+  // Full patch bounds across all ore tiles
   let patchMinAlong = Infinity;
   let patchMaxAlong = -Infinity;
   let patchMinCross = Infinity;
@@ -3164,232 +2996,193 @@ function expandMiningArrayToFullBelt(
     if (a > maxDrillAlong) maxDrillAlong = a;
   }
   const rowPhase = ((minDrillAlong % 3) + 3) % 3;
-
-  let beltStartAlong = isVert ? oreBelt[0].gz : oreBelt[0].gx;
   let beltEndAlong = isVert ? oreBelt[oreBelt.length - 1].gz : oreBelt[oreBelt.length - 1].gx;
-
-  const tryDrillAt = (
-    rowAlong: number,
-    colCross: number,
-    side: 'left' | 'right',
-    resSet: ReadonlySet<string>
-  ): IronMiningDrillPlan | null => {
-    const origin = toWorld(rowAlong, side === 'left' ? colCross - 3 : colCross + 1);
-    if (!isRectAvailable(engine, resSet, origin.gx, origin.gz, 3, 3)) return null;
-    if (!evaluateDrillOreMatch(engine, origin.gx, origin.gz, targetResource).valid) return null;
-    return {
-      gx: origin.gx,
-      gz: origin.gz,
-      dir: side === 'left' ? leftDir : rightDir,
-      ejectTile: toWorld(rowAlong + 1, colCross),
-      side,
-    };
-  };
-
-  // Step 1: Extend primary opposing column backward along -fwd (step = 3)
-  let backRow = fwd > 0 ? minDrillAlong - 3 : maxDrillAlong + 3;
-  for (let stepIdx = 0; stepIdx < 14 && drills.length < targetDrills; stepIdx++) {
-    if (backRow < patchMinAlong - 2 || backRow > patchMaxAlong) break;
-    const candLeft = tryDrillAt(backRow, primaryCross, 'left', localRes);
-    const candRight = tryDrillAt(backRow, primaryCross, 'right', localRes);
-    if (candLeft || candRight) {
-      const ejectAlong = backRow + 1;
-      const prepend: GridCoord[] = [];
-      let beltOk = true;
-      for (let a = ejectAlong; a !== beltStartAlong; a += fwd) {
-        const pt = toWorld(a, primaryCross);
-        if (!isTileAvailable(engine, localRes, pt.gx, pt.gz)) {
-          beltOk = false;
-          break;
-        }
-        prepend.push(pt);
-      }
-      if (beltOk) {
-        if (candLeft && drills.length < targetDrills) {
-          drills.push(candLeft);
-          reserveRect(localRes, candLeft.gx, candLeft.gz, 3, 3);
-        }
-        if (candRight && drills.length < targetDrills) {
-          drills.push(candRight);
-          reserveRect(localRes, candRight.gx, candRight.gz, 3, 3);
-        }
-        if (prepend.length > 0) {
-          for (let i = 0; i < prepend.length; i++) {
-            localRes.add(tileKey(prepend[i].gx, prepend[i].gz));
-          }
-          oreBelt.unshift(...prepend);
-          beltStartAlong = ejectAlong;
-        }
-        if (backRow < minDrillAlong) minDrillAlong = backRow;
-        if (backRow > maxDrillAlong) maxDrillAlong = backRow;
-      }
-    }
-    backRow -= fwd * 3;
-  }
-
-  // Step 2: Extend primary opposing column forward along +fwd (step = 3)
-  let fwdRow = fwd > 0 ? maxDrillAlong + 3 : minDrillAlong - 3;
-  for (let stepIdx = 0; stepIdx < 14 && drills.length < targetDrills; stepIdx++) {
-    if (fwdRow < patchMinAlong - 2 || fwdRow > patchMaxAlong) break;
-    const candLeft = tryDrillAt(fwdRow, primaryCross, 'left', localRes);
-    const candRight = tryDrillAt(fwdRow, primaryCross, 'right', localRes);
-    if (candLeft || candRight) {
-      const needFront = fwd > 0 ? Math.max(beltEndAlong, fwdRow + 3) : Math.min(beltEndAlong, fwdRow - 1);
-      const append: GridCoord[] = [];
-      let beltOk = true;
-      for (let a = beltEndAlong + fwd; fwd > 0 ? a <= needFront : a >= needFront; a += fwd) {
-        const pt = toWorld(a, primaryCross);
-        if (!isTileAvailable(engine, localRes, pt.gx, pt.gz)) {
-          beltOk = false;
-          break;
-        }
-        append.push(pt);
-      }
-      if (beltOk) {
-        if (candLeft && drills.length < targetDrills) {
-          drills.push(candLeft);
-          reserveRect(localRes, candLeft.gx, candLeft.gz, 3, 3);
-        }
-        if (candRight && drills.length < targetDrills) {
-          drills.push(candRight);
-          reserveRect(localRes, candRight.gx, candRight.gz, 3, 3);
-        }
-        if (append.length > 0) {
-          for (let i = 0; i < append.length; i++) {
-            localRes.add(tileKey(append[i].gx, append[i].gz));
-          }
-          oreBelt.push(...append);
-          beltEndAlong = needFront;
-        }
-        if (fwdRow < minDrillAlong) minDrillAlong = fwdRow;
-        if (fwdRow > maxDrillAlong) maxDrillAlong = fwdRow;
-      }
-    }
-    fwdRow += fwd * 3;
-  }
-
-  // Track frontmost occupied drill edge along +fwd so auxiliary lateral merge belts never collide with drills
   let frontMostDrillEdge = fwd > 0 ? maxDrillAlong + 2 : minDrillAlong;
 
-  // Step 3: Pack parallel adjacent opposing columns (+/-8, +/-16, +/-24 tiles laterally)
-  // and side-load their center belts cleanly into the primary ore belt just ahead of the drills.
-  const colOffsets = [8, -8, 16, -16, 24, -24];
-  const alignStart = (() => {
-    const raw = patchMinAlong - 2;
-    const rem = ((raw % 3) + 3) % 3;
-    const delta = (rowPhase - rem + 3) % 3;
-    return raw + delta;
-  })();
+  // Build additional parallel lines ONLY when the primary single line has already reached the far
+  // side of the patch with belt capacity remaining. Rank candidate parallel columns by their
+  // longest full contiguous line FIRST before resorting to shorter/patchy edge lines!
+  const allColOffsets = [8, -8, 16, -16, 24, -24, 32, -32];
+  const usedOffsets = new Set<number>();
 
-  for (let oi = 0; oi < colOffsets.length && drills.length < targetDrills; oi++) {
-    const colOffset = colOffsets[oi];
-    const auxCross = primaryCross + colOffset;
-    if (auxCross + 3 < patchMinCross || auxCross - 3 > patchMaxCross) continue;
+  interface ParallelColumnCandidate {
+    colOffset: number;
+    run: ContiguousMiningColumnRun;
+    primaryExt: GridCoord[];
+    auxPath: GridCoord[];
+    turnDir: CapytorioDirection;
+    needPrimaryFront: number;
+    combinedFrontEdge: number;
+    rankScore: number;
+  }
 
-    const colRes = new Set<string>(localRes);
-    const colDrills: IronMiningDrillPlan[] = [];
+  while (drills.length < targetDrills) {
     const remainingBudget = targetDrills - drills.length;
+    let bestParallel: ParallelColumnCandidate | null = null;
 
-    for (let r = alignStart; r <= patchMaxAlong && colDrills.length < remainingBudget; r += 3) {
-      const l = tryDrillAt(r, auxCross, 'left', colRes);
-      if (l && colDrills.length < remainingBudget) {
-        colDrills.push(l);
-        reserveRect(colRes, l.gx, l.gz, 3, 3);
+    for (let oi = 0; oi < allColOffsets.length; oi++) {
+      const colOffset = allColOffsets[oi];
+      if (usedOffsets.has(colOffset)) continue;
+      const auxCross = primaryCross + colOffset;
+      if (auxCross + 3 < patchMinCross || auxCross - 3 > patchMaxCross) continue;
+
+      let run = extractBestContiguousMiningColumn(
+        engine,
+        targetResource,
+        localRes,
+        isVert,
+        fwd,
+        auxCross,
+        rowPhase,
+        patchMinAlong,
+        patchMaxAlong,
+        remainingBudget
+      );
+      if (!run) {
+        for (let altPhase = 0; altPhase < 3; altPhase++) {
+          if (altPhase === rowPhase) continue;
+          const altRun = extractBestContiguousMiningColumn(
+            engine,
+            targetResource,
+            localRes,
+            isVert,
+            fwd,
+            auxCross,
+            altPhase,
+            patchMinAlong,
+            patchMaxAlong,
+            remainingBudget
+          );
+          if (altRun && (!run || altRun.potentialDrills > run.potentialDrills)) {
+            run = altRun;
+          }
+        }
       }
-      const rt = tryDrillAt(r, auxCross, 'right', colRes);
-      if (rt && colDrills.length < remainingBudget) {
-        colDrills.push(rt);
-        reserveRect(colRes, rt.gx, rt.gz, 3, 3);
+      if (!run || run.drills.length === 0) continue;
+
+      const colRes = new Set<string>(localRes);
+      for (let i = 0; i < run.drills.length; i++) {
+        reserveRect(colRes, run.drills[i].gx, run.drills[i].gz, 3, 3);
       }
-    }
-    if (colDrills.length === 0) continue;
 
-    let auxBackEject = fwd > 0 ? Infinity : -Infinity;
-    let auxFrontEdge = fwd > 0 ? -Infinity : Infinity;
-    for (let i = 0; i < colDrills.length; i++) {
-      const a = isVert ? colDrills[i].gz : colDrills[i].gx;
-      const ejectA = a + 1;
-      const edgeA = fwd > 0 ? a + 2 : a;
-      if (fwd > 0) {
-        if (ejectA < auxBackEject) auxBackEject = ejectA;
-        if (edgeA > auxFrontEdge) auxFrontEdge = edgeA;
-      } else {
-        if (ejectA > auxBackEject) auxBackEject = ejectA;
-        if (edgeA < auxFrontEdge) auxFrontEdge = edgeA;
-      }
-    }
-
-    const combinedFrontEdge =
-      fwd > 0
-        ? Math.max(frontMostDrillEdge, auxFrontEdge)
-        : Math.min(frontMostDrillEdge, auxFrontEdge);
-    const crossStep = colOffset > 0 ? -1 : 1;
-    const turnDir: CapytorioDirection = isVert
-      ? crossStep < 0
-        ? 3
-        : 1
-      : crossStep < 0
-        ? 0
-        : 2;
-
-    let merged = false;
-    for (let ahead = 1; ahead <= 5 && !merged; ahead++) {
-      const mergeAlong = combinedFrontEdge + fwd * ahead;
-      const needPrimaryFront =
+      const combinedFrontEdge =
         fwd > 0
-          ? Math.max(beltEndAlong, mergeAlong + fwd)
-          : Math.min(beltEndAlong, mergeAlong + fwd);
+          ? Math.max(frontMostDrillEdge, run.frontRowEdge)
+          : Math.min(frontMostDrillEdge, run.frontRowEdge);
+      const crossStep = colOffset > 0 ? -1 : 1;
+      const turnDir: CapytorioDirection = isVert
+        ? crossStep < 0
+          ? 3
+          : 1
+        : crossStep < 0
+          ? 0
+          : 2;
 
-      const primaryExt: GridCoord[] = [];
-      let ok = true;
-      for (let a = beltEndAlong + fwd; fwd > 0 ? a <= needPrimaryFront : a >= needPrimaryFront; a += fwd) {
-        const pt = toWorld(a, primaryCross);
-        if (!isTileAvailable(engine, colRes, pt.gx, pt.gz)) {
-          ok = false;
-          break;
+      let chosenMerge: {
+        primaryExt: GridCoord[];
+        auxPath: GridCoord[];
+        needPrimaryFront: number;
+      } | null = null;
+
+      for (let ahead = 1; ahead <= 5 && !chosenMerge; ahead++) {
+        const mergeAlong = combinedFrontEdge + fwd * ahead;
+        const needPrimaryFront =
+          fwd > 0
+            ? Math.max(beltEndAlong, mergeAlong + fwd)
+            : Math.min(beltEndAlong, mergeAlong + fwd);
+
+        const primaryExt: GridCoord[] = [];
+        let ok = true;
+        for (
+          let a = beltEndAlong + fwd;
+          fwd > 0 ? a <= needPrimaryFront : a >= needPrimaryFront;
+          a += fwd
+        ) {
+          const pt = toWorld(a, primaryCross);
+          if (!isTileAvailable(engine, colRes, pt.gx, pt.gz)) {
+            ok = false;
+            break;
+          }
+          primaryExt.push(pt);
         }
-        primaryExt.push(pt);
-      }
-      if (!ok) continue;
+        if (!ok) continue;
 
-      const auxPath: GridCoord[] = [];
-      for (let a = auxBackEject; fwd > 0 ? a <= mergeAlong : a >= mergeAlong; a += fwd) {
-        const pt = toWorld(a, auxCross);
-        if (!isTileAvailable(engine, colRes, pt.gx, pt.gz)) {
-          ok = false;
-          break;
+        const auxPath: GridCoord[] = [];
+        for (let a = run.backEjectAlong; fwd > 0 ? a <= mergeAlong : a >= mergeAlong; a += fwd) {
+          const pt = toWorld(a, auxCross);
+          if (!isTileAvailable(engine, colRes, pt.gx, pt.gz)) {
+            ok = false;
+            break;
+          }
+          auxPath.push(pt);
         }
-        auxPath.push(pt);
-      }
-      if (!ok) continue;
+        if (!ok) continue;
 
-      for (let c = auxCross + crossStep; c !== primaryCross; c += crossStep) {
-        const pt = toWorld(mergeAlong, c);
-        if (!isTileAvailable(engine, colRes, pt.gx, pt.gz)) {
-          ok = false;
-          break;
+        for (let c = auxCross + crossStep; c !== primaryCross; c += crossStep) {
+          const pt = toWorld(mergeAlong, c);
+          if (!isTileAvailable(engine, colRes, pt.gx, pt.gz)) {
+            ok = false;
+            break;
+          }
+          auxPath.push(pt);
         }
-        auxPath.push(pt);
-      }
-      if (!ok || auxPath.length < 2) continue;
+        if (!ok || auxPath.length < 2) continue;
 
-      // Commit auxiliary column drills + primary belt extension + side-loading merge belt
-      for (let i = 0; i < colDrills.length; i++) {
-        drills.push(colDrills[i]);
-        reserveRect(localRes, colDrills[i].gx, colDrills[i].gz, 3, 3);
+        chosenMerge = { primaryExt, auxPath, needPrimaryFront };
       }
-      for (let i = 0; i < primaryExt.length; i++) {
-        oreBelt.push(primaryExt[i]);
-        localRes.add(tileKey(primaryExt[i].gx, primaryExt[i].gz));
+
+      if (!chosenMerge) continue;
+
+      // Strongly prefer full long paired lines over short/patchy single-sided edge lines
+      const isSingleSidedOnly = run.pairedRows === 0;
+      const isShortPatchy = run.potentialDrills <= 2;
+      const rankScore =
+        run.potentialPairedRows * 160 +
+        run.potentialDrills * 100 +
+        run.drills.length * 45 +
+        run.totalMatchTiles * 1.5 -
+        (isSingleSidedOnly ? 320 : 0) -
+        (isShortPatchy ? 200 : 0) -
+        Math.abs(colOffset) * 2.5 -
+        run.exitEdgeDistance * 4;
+
+      if (!bestParallel || rankScore > bestParallel.rankScore) {
+        bestParallel = {
+          colOffset,
+          run,
+          primaryExt: chosenMerge.primaryExt,
+          auxPath: chosenMerge.auxPath,
+          turnDir,
+          needPrimaryFront: chosenMerge.needPrimaryFront,
+          combinedFrontEdge,
+          rankScore,
+        };
       }
-      for (let i = 0; i < auxPath.length; i++) {
-        localRes.add(tileKey(auxPath[i].gx, auxPath[i].gz));
-      }
-      auxBelts.push({ path: auxPath, finalDir: turnDir });
-      beltEndAlong = needPrimaryFront;
-      frontMostDrillEdge = combinedFrontEdge;
-      merged = true;
     }
+
+    if (!bestParallel) break;
+    usedOffsets.add(bestParallel.colOffset);
+
+    for (let i = 0; i < bestParallel.run.drills.length; i++) {
+      drills.push(bestParallel.run.drills[i]);
+      reserveRect(
+        localRes,
+        bestParallel.run.drills[i].gx,
+        bestParallel.run.drills[i].gz,
+        3,
+        3
+      );
+    }
+    for (let i = 0; i < bestParallel.primaryExt.length; i++) {
+      oreBelt.push(bestParallel.primaryExt[i]);
+      localRes.add(tileKey(bestParallel.primaryExt[i].gx, bestParallel.primaryExt[i].gz));
+    }
+    for (let i = 0; i < bestParallel.auxPath.length; i++) {
+      localRes.add(tileKey(bestParallel.auxPath[i].gx, bestParallel.auxPath[i].gz));
+    }
+    auxBelts.push({ path: bestParallel.auxPath, finalDir: bestParallel.turnDir });
+    beltEndAlong = bestParallel.needPrimaryFront;
+    frontMostDrillEdge = bestParallel.combinedFrontEdge;
   }
 
   let minX = Infinity;
@@ -3411,7 +3204,7 @@ function expandMiningArrayToFullBelt(
     exitTile: oreBelt[oreBelt.length - 1],
     beltDir: base.beltDir,
     symmetric: base.symmetric,
-    score: base.score + (drills.length - base.drills.length) * 140,
+    score: base.score + (drills.length - base.drills.length) * 140 - auxBelts.length * 40,
     expansionClearanceTiles: computeMiningTailClearance(minX, maxX, minZ, maxZ, base.beltDir),
   };
 }
@@ -6662,7 +6455,11 @@ function planStarterFactoryForEngineWithCaps(
         smelt.alignedExitKey === tileKey(m.exitTile.gx, m.exitTile.gz) && smelt.oreOverlap === 0
           ? -32
           : 0;
-      const drillBonus = -m.drills.length * 4 - (m.symmetric ? 12 : 0);
+      const drillBonus =
+        -m.drills.length * 4 -
+        (m.symmetric ? 12 : 0) +
+        (m.auxBelts?.length ?? 0) * 24 -
+        Math.min(4000, Math.max(0, m.score)) * 0.03;
       return furnaceMismatchPenalty + oreDist + wrongWayPenalty + alignedBonus + drillBonus;
     };
 
@@ -8447,6 +8244,95 @@ function planStarterFactoryForEngineWithCaps(
         dir: d.dir,
       });
     }
+    // 2b. Build off-patch Electric smelting module FIRST before connecting the ore delivery belt
+    const ironCp = chosenIronSmelterArr.copyPasteBuild;
+    if (ironCp && ironSmelterInsBuild && ironSmelterChestBuild && smelterSpineBelt.length > 0) {
+      for (let fi = 0; fi < Math.min(4, chosenIronSmelterArr.furnaces.length); fi++) {
+        phase2Actions.push(
+          chosenIronSmelterArr.furnaces[fi],
+          chosenIronSmelterArr.inputInserters[fi],
+          chosenIronSmelterArr.outputInserters[fi]
+        );
+      }
+      for (let pi = 0; pi < ironCp.firstModulePoles.length; pi++) {
+        phase2Actions.push(ironCp.firstModulePoles[pi]);
+      }
+      if (chosenIronSmelterArr.splitter) {
+        phase2Actions.push(chosenIronSmelterArr.splitter);
+      }
+      for (let bi = 0; bi < ironCp.firstModuleOreBelts.length; bi++) {
+        const ob = ironCp.firstModuleOreBelts[bi];
+        phase2Actions.push({
+          kind: 'drag_belt_line',
+          label: ob.label,
+          thought: ob.thought,
+          path: ob.path,
+          finalDirOverride: ob.finalDir,
+        });
+      }
+      phase2Actions.push(
+        {
+          kind: 'drag_belt_line',
+          label: 'Laying counter-flow Iron plate output belt (starter 4-furnace block)',
+          thought:
+            'Running the shared center Iron plate belt BACK toward the top and jumping under the outer ore belt with an Underground belt completes our repeatable 4-furnace module—leaving the bottom end 100% open to Copy & Paste!',
+          path: ironCp.firstModulePlateBelt,
+          tunnels: smelterSpineTunnels.length > 0 ? smelterSpineTunnels : undefined,
+          finalDirOverride: smelterSpineFinalDir,
+        },
+        ironSmelterInsBuild,
+        ironSmelterChestBuild,
+        ironCp.copyPasteAction
+      );
+      for (let ti = 0; ti < ironCp.trailingFurnaceIndices.length; ti++) {
+        const fi = ironCp.trailingFurnaceIndices[ti];
+        phase2Actions.push(
+          chosenIronSmelterArr.furnaces[fi],
+          chosenIronSmelterArr.inputInserters[fi],
+          chosenIronSmelterArr.outputInserters[fi]
+        );
+      }
+      for (let bi = 0; bi < ironCp.trailingOreBelts.length; bi++) {
+        const ob = ironCp.trailingOreBelts[bi];
+        phase2Actions.push({
+          kind: 'drag_belt_line',
+          label: ob.label,
+          thought: ob.thought,
+          path: ob.path,
+          finalDirOverride: ob.finalDir,
+        });
+      }
+      if (ironCp.trailingPlateBelt.length > 0) {
+        phase2Actions.push({
+          kind: 'drag_belt_line',
+          label: 'Extending center Iron plate belt for final furnace pair',
+          thought: 'Connecting the final matched Iron furnace pair into the center counter-flow plate belt.',
+          path: ironCp.trailingPlateBelt,
+          finalDirOverride: ((chosenIronSmelterArr.flowDir + 2) & 3) as CapytorioDirection,
+        });
+      }
+    } else {
+      for (let fi = 0; fi < chosenIronSmelterArr.furnaces.length; fi++) {
+        phase2Actions.push(
+          chosenIronSmelterArr.furnaces[fi],
+          chosenIronSmelterArr.inputInserters[fi],
+          chosenIronSmelterArr.outputInserters[fi]
+        );
+      }
+      if (chosenIronSmelterArr.splitter) {
+        phase2Actions.push(chosenIronSmelterArr.splitter);
+      }
+      for (let bi = 0; bi < chosenIronSmelterArr.oreBelts.length; bi++) {
+        const ob = chosenIronSmelterArr.oreBelts[bi];
+        phase2Actions.push({
+          kind: 'drag_belt_line',
+          label: ob.label,
+          thought: ob.thought,
+          path: ob.path,
+          finalDirOverride: ob.finalDir,
+        });
+      }
+    }
     if (chosenIronMiningArr.auxBelts) {
       for (let abi = 0; abi < chosenIronMiningArr.auxBelts.length; abi++) {
         const ab = chosenIronMiningArr.auxBelts[abi];
@@ -8469,93 +8355,6 @@ function planStarterFactoryForEngineWithCaps(
       tunnels: ironOreBeltTunnels.length > 0 ? ironOreBeltTunnels : undefined,
       finalDirOverride: chosenIronSmelterArr.intakeDir,
     });
-
-    // 2b. Separate off-patch expandable counter-flow Electric smelting column
-    if (chosenIronSmelterArr.splitter) {
-      phase2Actions.push(chosenIronSmelterArr.splitter);
-    }
-    const ironCp = chosenIronSmelterArr.copyPasteBuild;
-    if (ironCp && ironSmelterInsBuild && ironSmelterChestBuild && smelterSpineBelt.length > 0) {
-      for (let bi = 0; bi < ironCp.firstModuleOreBelts.length; bi++) {
-        const ob = ironCp.firstModuleOreBelts[bi];
-        phase2Actions.push({
-          kind: 'drag_belt_line',
-          label: ob.label,
-          thought: ob.thought,
-          path: ob.path,
-          finalDirOverride: ob.finalDir,
-        });
-      }
-      for (let fi = 0; fi < Math.min(4, chosenIronSmelterArr.furnaces.length); fi++) {
-        phase2Actions.push(
-          chosenIronSmelterArr.inputInserters[fi],
-          chosenIronSmelterArr.furnaces[fi],
-          chosenIronSmelterArr.outputInserters[fi]
-        );
-      }
-      for (let pi = 0; pi < ironCp.firstModulePoles.length; pi++) {
-        phase2Actions.push(ironCp.firstModulePoles[pi]);
-      }
-      phase2Actions.push(
-        {
-          kind: 'drag_belt_line',
-          label: 'Laying counter-flow Iron plate output belt (starter 4-furnace block)',
-          thought:
-            'Running the shared center Iron plate belt BACK toward the top and jumping under the outer ore belt with an Underground belt completes our repeatable 4-furnace module—leaving the bottom end 100% open to Copy & Paste!',
-          path: ironCp.firstModulePlateBelt,
-          tunnels: smelterSpineTunnels.length > 0 ? smelterSpineTunnels : undefined,
-          finalDirOverride: smelterSpineFinalDir,
-        },
-        ironSmelterInsBuild,
-        ironSmelterChestBuild,
-        ironCp.copyPasteAction
-      );
-      for (let bi = 0; bi < ironCp.trailingOreBelts.length; bi++) {
-        const ob = ironCp.trailingOreBelts[bi];
-        phase2Actions.push({
-          kind: 'drag_belt_line',
-          label: ob.label,
-          thought: ob.thought,
-          path: ob.path,
-          finalDirOverride: ob.finalDir,
-        });
-      }
-      for (let ti = 0; ti < ironCp.trailingFurnaceIndices.length; ti++) {
-        const fi = ironCp.trailingFurnaceIndices[ti];
-        phase2Actions.push(
-          chosenIronSmelterArr.inputInserters[fi],
-          chosenIronSmelterArr.furnaces[fi],
-          chosenIronSmelterArr.outputInserters[fi]
-        );
-      }
-      if (ironCp.trailingPlateBelt.length > 0) {
-        phase2Actions.push({
-          kind: 'drag_belt_line',
-          label: 'Extending center Iron plate belt for final furnace pair',
-          thought: 'Connecting the final matched Iron furnace pair into the center counter-flow plate belt.',
-          path: ironCp.trailingPlateBelt,
-          finalDirOverride: ((chosenIronSmelterArr.flowDir + 2) & 3) as CapytorioDirection,
-        });
-      }
-    } else {
-      for (let bi = 0; bi < chosenIronSmelterArr.oreBelts.length; bi++) {
-        const ob = chosenIronSmelterArr.oreBelts[bi];
-        phase2Actions.push({
-          kind: 'drag_belt_line',
-          label: ob.label,
-          thought: ob.thought,
-          path: ob.path,
-          finalDirOverride: ob.finalDir,
-        });
-      }
-      for (let fi = 0; fi < chosenIronSmelterArr.furnaces.length; fi++) {
-        phase2Actions.push(
-          chosenIronSmelterArr.inputInserters[fi],
-          chosenIronSmelterArr.furnaces[fi],
-          chosenIronSmelterArr.outputInserters[fi]
-        );
-      }
-    }
   }
   const ironUsedCopyPaste = Boolean(
     chosenIronSmelterArr?.copyPasteBuild &&
@@ -8678,6 +8477,113 @@ function planStarterFactoryForEngineWithCaps(
         dir: d.dir,
       });
     }
+    const copperCp = chosenCopperSmelterArr.copyPasteBuild;
+    if (copperCp) {
+      for (let fi = 0; fi < Math.min(4, chosenCopperSmelterArr.furnaces.length); fi++) {
+        phase3Actions.push(
+          chosenCopperSmelterArr.furnaces[fi],
+          chosenCopperSmelterArr.inputInserters[fi],
+          chosenCopperSmelterArr.outputInserters[fi]
+        );
+      }
+      for (let pi = 0; pi < copperCp.firstModulePoles.length; pi++) {
+        phase3Actions.push(copperCp.firstModulePoles[pi]);
+      }
+      if (chosenCopperSmelterArr.splitter) {
+        phase3Actions.push(chosenCopperSmelterArr.splitter);
+      }
+      for (let bi = 0; bi < copperCp.firstModuleOreBelts.length; bi++) {
+        const ob = copperCp.firstModuleOreBelts[bi];
+        phase3Actions.push({
+          kind: 'drag_belt_line',
+          label: ob.label,
+          thought: ob.thought,
+          path: ob.path,
+          finalDirOverride: ob.finalDir,
+        });
+      }
+      phase3Actions.push({
+        kind: 'drag_belt_line',
+        label: 'Laying counter-flow Copper plate output belt (starter 4-furnace block)',
+        thought:
+          'Completing the counter-flow Copper plate output belt on our first 4-furnace block so Copy (Ctrl+C) & Paste (Ctrl+V) can stamp the rest of the column in seconds!',
+        path: copperCp.firstModulePlateBelt,
+        tunnels: copperSmelterSpineTunnels.length > 0 ? copperSmelterSpineTunnels : undefined,
+        finalDirOverride: copperSmelterSpineFinalDir,
+      });
+      if (chosenCopperSmelterArr.bufferInserter && chosenCopperSmelterArr.bufferChest) {
+        phase3Actions.push(
+          chosenCopperSmelterArr.bufferInserter,
+          chosenCopperSmelterArr.bufferChest
+        );
+      }
+      phase3Actions.push(copperCp.copyPasteAction);
+      for (let ti = 0; ti < copperCp.trailingFurnaceIndices.length; ti++) {
+        const fi = copperCp.trailingFurnaceIndices[ti];
+        phase3Actions.push(
+          chosenCopperSmelterArr.furnaces[fi],
+          chosenCopperSmelterArr.inputInserters[fi],
+          chosenCopperSmelterArr.outputInserters[fi]
+        );
+      }
+      for (let bi = 0; bi < copperCp.trailingOreBelts.length; bi++) {
+        const ob = copperCp.trailingOreBelts[bi];
+        phase3Actions.push({
+          kind: 'drag_belt_line',
+          label: ob.label,
+          thought: ob.thought,
+          path: ob.path,
+          finalDirOverride: ob.finalDir,
+        });
+      }
+      if (copperCp.trailingPlateBelt.length > 0) {
+        phase3Actions.push({
+          kind: 'drag_belt_line',
+          label: 'Extending center Copper plate belt for final furnace pair',
+          thought: 'Connecting the final matched Copper furnace pair into the center counter-flow plate belt.',
+          path: copperCp.trailingPlateBelt,
+          finalDirOverride: ((chosenCopperSmelterArr.flowDir + 2) & 3) as CapytorioDirection,
+        });
+      }
+    } else {
+      for (let fi = 0; fi < chosenCopperSmelterArr.furnaces.length; fi++) {
+        phase3Actions.push(
+          chosenCopperSmelterArr.furnaces[fi],
+          chosenCopperSmelterArr.inputInserters[fi],
+          chosenCopperSmelterArr.outputInserters[fi]
+        );
+      }
+      if (chosenCopperSmelterArr.splitter) {
+        phase3Actions.push(chosenCopperSmelterArr.splitter);
+      }
+      for (let bi = 0; bi < chosenCopperSmelterArr.oreBelts.length; bi++) {
+        const ob = chosenCopperSmelterArr.oreBelts[bi];
+        phase3Actions.push({
+          kind: 'drag_belt_line',
+          label: ob.label,
+          thought: ob.thought,
+          path: ob.path,
+          finalDirOverride: ob.finalDir,
+        });
+      }
+      phase3Actions.push({
+        kind: 'drag_belt_line',
+        label: 'Laying counter-flow Copper plate output belt',
+        thought:
+          chosenCopperSmelterArr.layout === 'double_row'
+            ? 'Using the same counter-flow layout on Copper sends plates back out the top via an Underground belt—so you can stamp extra Copper furnace rows downward anytime!'
+            : 'Sending Copper plates back out the top of our smelting row leaves the bottom end wide open for expansion.',
+        path: copperSmelterPlateSpine,
+        tunnels: copperSmelterSpineTunnels.length > 0 ? copperSmelterSpineTunnels : undefined,
+        finalDirOverride: copperSmelterSpineFinalDir,
+      });
+      if (chosenCopperSmelterArr.bufferInserter && chosenCopperSmelterArr.bufferChest) {
+        phase3Actions.push(
+          chosenCopperSmelterArr.bufferInserter,
+          chosenCopperSmelterArr.bufferChest
+        );
+      }
+    }
     if (chosenCopperMiningArr.auxBelts) {
       for (let abi = 0; abi < chosenCopperMiningArr.auxBelts.length; abi++) {
         const ab = chosenCopperMiningArr.auxBelts[abi];
@@ -8700,110 +8606,6 @@ function planStarterFactoryForEngineWithCaps(
       tunnels: copperOreBeltTunnels.length > 0 ? copperOreBeltTunnels : undefined,
       finalDirOverride: chosenCopperSmelterArr.intakeDir,
     });
-    if (chosenCopperSmelterArr.splitter) {
-      phase3Actions.push(chosenCopperSmelterArr.splitter);
-    }
-    const copperCp = chosenCopperSmelterArr.copyPasteBuild;
-    if (copperCp) {
-      for (let bi = 0; bi < copperCp.firstModuleOreBelts.length; bi++) {
-        const ob = copperCp.firstModuleOreBelts[bi];
-        phase3Actions.push({
-          kind: 'drag_belt_line',
-          label: ob.label,
-          thought: ob.thought,
-          path: ob.path,
-          finalDirOverride: ob.finalDir,
-        });
-      }
-      for (let fi = 0; fi < Math.min(4, chosenCopperSmelterArr.furnaces.length); fi++) {
-        phase3Actions.push(
-          chosenCopperSmelterArr.inputInserters[fi],
-          chosenCopperSmelterArr.furnaces[fi],
-          chosenCopperSmelterArr.outputInserters[fi]
-        );
-      }
-      for (let pi = 0; pi < copperCp.firstModulePoles.length; pi++) {
-        phase3Actions.push(copperCp.firstModulePoles[pi]);
-      }
-      phase3Actions.push({
-        kind: 'drag_belt_line',
-        label: 'Laying counter-flow Copper plate output belt (starter 4-furnace block)',
-        thought:
-          'Completing the counter-flow Copper plate output belt on our first 4-furnace block so Copy (Ctrl+C) & Paste (Ctrl+V) can stamp the rest of the column in seconds!',
-        path: copperCp.firstModulePlateBelt,
-        tunnels: copperSmelterSpineTunnels.length > 0 ? copperSmelterSpineTunnels : undefined,
-        finalDirOverride: copperSmelterSpineFinalDir,
-      });
-      if (chosenCopperSmelterArr.bufferInserter && chosenCopperSmelterArr.bufferChest) {
-        phase3Actions.push(
-          chosenCopperSmelterArr.bufferInserter,
-          chosenCopperSmelterArr.bufferChest
-        );
-      }
-      phase3Actions.push(copperCp.copyPasteAction);
-      for (let bi = 0; bi < copperCp.trailingOreBelts.length; bi++) {
-        const ob = copperCp.trailingOreBelts[bi];
-        phase3Actions.push({
-          kind: 'drag_belt_line',
-          label: ob.label,
-          thought: ob.thought,
-          path: ob.path,
-          finalDirOverride: ob.finalDir,
-        });
-      }
-      for (let ti = 0; ti < copperCp.trailingFurnaceIndices.length; ti++) {
-        const fi = copperCp.trailingFurnaceIndices[ti];
-        phase3Actions.push(
-          chosenCopperSmelterArr.inputInserters[fi],
-          chosenCopperSmelterArr.furnaces[fi],
-          chosenCopperSmelterArr.outputInserters[fi]
-        );
-      }
-      if (copperCp.trailingPlateBelt.length > 0) {
-        phase3Actions.push({
-          kind: 'drag_belt_line',
-          label: 'Extending center Copper plate belt for final furnace pair',
-          thought: 'Connecting the final matched Copper furnace pair into the center counter-flow plate belt.',
-          path: copperCp.trailingPlateBelt,
-          finalDirOverride: ((chosenCopperSmelterArr.flowDir + 2) & 3) as CapytorioDirection,
-        });
-      }
-    } else {
-      for (let bi = 0; bi < chosenCopperSmelterArr.oreBelts.length; bi++) {
-        const ob = chosenCopperSmelterArr.oreBelts[bi];
-        phase3Actions.push({
-          kind: 'drag_belt_line',
-          label: ob.label,
-          thought: ob.thought,
-          path: ob.path,
-          finalDirOverride: ob.finalDir,
-        });
-      }
-      for (let fi = 0; fi < chosenCopperSmelterArr.furnaces.length; fi++) {
-        phase3Actions.push(
-          chosenCopperSmelterArr.inputInserters[fi],
-          chosenCopperSmelterArr.furnaces[fi],
-          chosenCopperSmelterArr.outputInserters[fi]
-        );
-      }
-      phase3Actions.push({
-        kind: 'drag_belt_line',
-        label: 'Laying counter-flow Copper plate output belt',
-        thought:
-          chosenCopperSmelterArr.layout === 'double_row'
-            ? 'Using the same counter-flow layout on Copper sends plates back out the top via an Underground belt—so you can stamp extra Copper furnace rows downward anytime!'
-            : 'Sending Copper plates back out the top of our smelting row leaves the bottom end wide open for expansion.',
-        path: copperSmelterPlateSpine,
-        tunnels: copperSmelterSpineTunnels.length > 0 ? copperSmelterSpineTunnels : undefined,
-        finalDirOverride: copperSmelterSpineFinalDir,
-      });
-      if (chosenCopperSmelterArr.bufferInserter && chosenCopperSmelterArr.bufferChest) {
-        phase3Actions.push(
-          chosenCopperSmelterArr.bufferInserter,
-          chosenCopperSmelterArr.bufferChest
-        );
-      }
-    }
     phase3Actions.push({
       kind: 'drag_belt_line',
       label: 'Dragging Copper plate belt to Starter Hub',
@@ -8818,8 +8620,18 @@ function planStarterFactoryForEngineWithCaps(
     }
   }
 
-  // --- Phase 4: Extendable 3-Assembler Iron gear wheel production line (spatial column sweep!) ---
+  // --- Phase 4: Extendable 3-Assembler Iron gear wheel production line (build module FIRST, then connect belts) ---
   const phase4Actions: StarterTutorialAction[] = [
+    // Build the 3 Gear assemblers and their inserters first
+    gearCol1Asm,
+    gearCol1In,
+    gearCol1Out,
+    gearCol2Asm,
+    gearCol2In,
+    gearCol2Out,
+    gearCol3Asm,
+    gearCol3In,
+    gearCol3Out,
     {
       kind: 'drag_belt_line',
       label: 'Dragging extendable Iron gear wheel input belt',
@@ -8828,18 +8640,6 @@ function planStarterFactoryForEngineWithCaps(
       path: gearInputBelt,
       finalDirOverride: gearInputFinalDir,
     },
-    // Column 1 sweep (Input Inserter -> Gear Assembler -> Output Inserter)
-    gearCol1In,
-    gearCol1Asm,
-    gearCol1Out,
-    // Column 2 sweep
-    gearCol2In,
-    gearCol2Asm,
-    gearCol2Out,
-    // Column 3 sweep
-    gearCol3In,
-    gearCol3Asm,
-    gearCol3Out,
     {
       kind: 'drag_belt_line',
       label: 'Dragging extendable Iron gear wheel output belt',
@@ -8867,8 +8667,13 @@ function planStarterFactoryForEngineWithCaps(
       : [gearBeltBranchBuild, gearBeltBranchExtBuild]),
   ];
 
-  // --- Phase 5: Main Iron Plate Bus & Automate Transport belts ---
+  // --- Phase 5: Automate Transport belts & connect Main Iron Plate Bus ---
   const phase5Actions: StarterTutorialAction[] = [
+    beltAsmBuild,
+    gearToBeltArm,
+    ironToBeltArm,
+    beltOutInsBuild,
+    beltChestBuild,
     {
       kind: 'drag_belt_line',
       label: 'Dragging Main Iron plate bus to Starter Mall',
@@ -8878,27 +8683,39 @@ function planStarterFactoryForEngineWithCaps(
       tunnels: mainIronBusTunnels.length > 0 ? mainIronBusTunnels : undefined,
       finalDirOverride: mainIronBusFinalDir,
     },
-    beltAsmBuild,
-    gearToBeltArm,
-    ironToBeltArm,
-    beltOutInsBuild,
-    beltChestBuild,
   ];
 
   // --- Phase 6: Automate Electronic circuits, Inserters, Assembling machine 1s & Electric mining drills ---
   const phase6Actions: StarterTutorialAction[] = [
-    // Station 1: Copper cable (3 parallel direct inserters matching the 3:1 Cable-to-Circuit ratio)
-    copperCableInsBuild,
+    // Build all Mall assemblers, inserters & output chests FIRST before connecting the Mall bus
     cableAsmBuild,
+    copperCableInsBuild,
     cableToCircuitInsTop,
     cableToCircuitIns,
     ...(!isSplitHub || copperUsesInlineSmelterChest ? [cableToCircuitInsBot] : []),
-    // Station 2: Electronic circuits
-    ironToCircuitIns,
     circuitAsmBuild,
-    // Station 3: Expansion Mall Gear + Circuit 2-lane bus (Unified Hub: Inserter sits FIRST at (8,15)!)
+    ironToCircuitIns,
+    inserterAsmBuild,
+    circuitToInsArm,
+    gearToInsArm,
+    ironToInsArm,
+    inserterOutInsBuild,
+    inserterChestBuild,
     ...(!isSplitHub
       ? [
+          mallGearAsm,
+          ironToMallGearIns,
+          mallGearOutIns,
+          asm1MallAsm,
+          ironToAsm1Ins,
+          gearCircuitToAsm1Ins,
+          asm1OutIns,
+          asm1ChestBuild,
+          drillMallAsm,
+          ironToDrillIns,
+          gearCircuitToDrillIns,
+          drillOutIns,
+          drillChestBuild,
           {
             kind: 'drag_belt_line' as const,
             label: 'Dragging Expansion Mall Gear & Circuit bus',
@@ -8908,33 +8725,6 @@ function planStarterFactoryForEngineWithCaps(
             finalDirOverride: mallGearCircuitBusFinalDir,
           },
           circuitToMallBusIns,
-        ]
-      : []),
-    // Station 4: Inserters + output Inserter + Iron chest (first consumer on Row 15!)
-    circuitToInsArm,
-    gearToInsArm,
-    ironToInsArm,
-    inserterAsmBuild,
-    inserterOutInsBuild,
-    inserterChestBuild,
-    ...(!isSplitHub
-      ? [
-          // Station 5: Dedicated Expansion Mall Gear assembler
-          ironToMallGearIns,
-          mallGearAsm,
-          mallGearOutIns,
-          // Station 6: Assembling machine 1
-          ironToAsm1Ins,
-          gearCircuitToAsm1Ins,
-          asm1MallAsm,
-          asm1OutIns,
-          asm1ChestBuild,
-          // Station 7: Electric mining drill
-          ironToDrillIns,
-          gearCircuitToDrillIns,
-          drillMallAsm,
-          drillOutIns,
-          drillChestBuild,
         ]
       : []),
   ];

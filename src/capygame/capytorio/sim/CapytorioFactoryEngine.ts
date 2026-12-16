@@ -3322,6 +3322,12 @@ export class CapytorioFactoryEngine {
     );
   }
   public sausageDogsEnabled = true;
+  /**
+   * Opt-in clean headless test mode for pure factory/logistics/tutorial tests:
+   * skips Sausage Dogs, pollution grid diffusion, rolling felled trees, and spilled oranges
+   * without affecting live gameplay or Bio-World/Dog/Pollution tests.
+   */
+  public headlessLogisticsTestMode = false;
   public get heroLocalX(): number {
     return this.heroLx;
   }
@@ -7313,7 +7319,9 @@ export class CapytorioFactoryEngine {
     if (!this.hasTreeAt(gx, gz)) return false;
     const sample = sampleCapytorioTreeDetail(gx, gz, this.treeSampleScratch);
     this.harvestedTrees.add(tileKey(gx, gz));
-    this.pollutionGrid.invalidateAbsorptionAtTile(gx, gz);
+    if (!this.headlessLogisticsTestMode) {
+      this.pollutionGrid.invalidateAbsorptionAtTile(gx, gz);
+    }
     this.invalidateTileMemo();
     this.topologyRevision++;
     this.addPocketItem('wood', 3);
@@ -7325,17 +7333,19 @@ export class CapytorioFactoryEngine {
       this.addPocketItem('spoilage', 4);
     }
     this.score += 6;
-    spawnFallenTreeFromHarvest(
-      this.fallenTrees,
-      this.nextFallenTreeUid++,
-      gx,
-      gz,
-      sample,
-      this.spawnFallenOrangeFn,
-      pushFromLocalX,
-      pushFromLocalZ
-    );
-    this.fallenTreeSpatialGridDirty = true;
+    if (!this.headlessLogisticsTestMode) {
+      spawnFallenTreeFromHarvest(
+        this.fallenTrees,
+        this.nextFallenTreeUid++,
+        gx,
+        gz,
+        sample,
+        this.spawnFallenOrangeFn,
+        pushFromLocalX,
+        pushFromLocalZ
+      );
+      this.fallenTreeSpatialGridDirty = true;
+    }
     return true;
   }
 
@@ -19336,11 +19346,17 @@ export class CapytorioFactoryEngine {
     frameEmissionUnits += nonBeltRes.emissionUnits;
 
     // Update Factorio-authentic 32x32-tile chunk Pollution Grid (grass/tree absorption + 2%/s diffusion)
-    const instantRatePerMin = clampedDt > 1e-5 ? (frameEmissionUnits / clampedDt) * 60 : 0;
-    this.pollutionRatePerMin = this.pollutionRatePerMin * 0.9 + instantRatePerMin * 0.1;
-    this.pollutionGrid.step(clampedDt, this.pollutionTerrainSampler);
-    this.pollutionUnits = this.pollutionGrid.getTotalPollutionUnits();
-    this.pollutionRadiusTiles = this.pollutionGrid.getEffectiveRadiusTiles();
+    if (!this.headlessLogisticsTestMode) {
+      const instantRatePerMin = clampedDt > 1e-5 ? (frameEmissionUnits / clampedDt) * 60 : 0;
+      this.pollutionRatePerMin = this.pollutionRatePerMin * 0.9 + instantRatePerMin * 0.1;
+      this.pollutionGrid.step(clampedDt, this.pollutionTerrainSampler);
+      this.pollutionUnits = this.pollutionGrid.getTotalPollutionUnits();
+      this.pollutionRadiusTiles = this.pollutionGrid.getEffectiveRadiusTiles();
+    } else {
+      this.pollutionRatePerMin = 0;
+      this.pollutionUnits = 0;
+      this.pollutionRadiusTiles = 0;
+    }
 
     this.lastAwakeMachineCount = beltStats.awakeBeltTiles + awakeNonBeltCount;
     this.lastSleepingMachineCount = Math.max(
@@ -19359,7 +19375,7 @@ export class CapytorioFactoryEngine {
     this.invalidateTileMemo();
     this.tileMemoActive = true;
     try {
-      if (this.fallenTrees.length > 0) {
+      if (!this.headlessLogisticsTestMode && this.fallenTrees.length > 0) {
         profSubStart('capy_world_trees');
         this.fallenTreeStepCallbacks.onTreeGroundImpact = callbacks?.onTreeGroundImpact;
         if (
@@ -19399,7 +19415,11 @@ export class CapytorioFactoryEngine {
         profSubEnd('capy_world_vehicles');
       }
       if (this.sausageDogSystem) {
-        if (!this.sausageDogsEnabled || this.surfaceId === 'zappy_world') {
+        if (
+          this.headlessLogisticsTestMode ||
+          !this.sausageDogsEnabled ||
+          this.surfaceId === 'zappy_world'
+        ) {
           if (
             this.sausageDogSystem.getActiveDogs().length > 0 ||
             this.sausageDogSystem.getKennels().length > 0
@@ -19439,7 +19459,9 @@ export class CapytorioFactoryEngine {
           else this.localArtilleryWagonCooldowns.set(id, next);
         }
       }
-      const combatPool = this.sausageDogSystem?.getCombatPool?.();
+      const combatPool = this.headlessLogisticsTestMode
+        ? null
+        : this.sausageDogSystem?.getCombatPool?.();
       if (combatPool) {
         this.combatPoolStepCtx.heroLx = this.heroLx;
         this.combatPoolStepCtx.heroLz = this.heroLz;
@@ -19500,9 +19522,11 @@ export class CapytorioFactoryEngine {
       );
       profSubEnd('capy_world_spoilage');
       this.orbitalLogistics?.stepSiloTimers(this, clampedDt);
-      profSubStart('capy_world_spills');
-      this.stepSpilledItems(clampedDt);
-      profSubEnd('capy_world_spills');
+      if (!this.headlessLogisticsTestMode && this.spilledItems.length > 0) {
+        profSubStart('capy_world_spills');
+        this.stepSpilledItems(clampedDt);
+        profSubEnd('capy_world_spills');
+      }
     } finally {
       this.tileMemoActive = false;
     }

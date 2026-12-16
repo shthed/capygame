@@ -6,13 +6,20 @@ import {
   CAPYTORIO_LANDING_PAD_GX,
   CAPYTORIO_LANDING_PAD_GZ,
   CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE,
+  RECIPE_BY_ID,
   getCapytorioFootprint,
+  getCapytorioSmeltSpec,
   type CapytorioDirection,
   type CapytorioItemId,
   type CapytorioMachineType,
   type CapytorioRecipeId,
 } from '../core/CapytorioData';
+import { CAPYTORIO_DIR_DX, CAPYTORIO_DIR_DZ } from '../core/CapytorioLogisticsMath';
 import type { CapytorioFactoryEngine, CapytorioMachine } from '../sim/CapytorioFactoryEngine';
+import {
+  scanCollinearTunnelParity,
+  type TunnelParityScanResult,
+} from '../sim/CapytorioBeltTopologyManager';
 import {
   isCapytorioWaterTerrain,
   sampleCapytorioBaseResource,
@@ -733,3 +740,404 @@ export function transformFrameTile(
   }
   return { gx: originGx + lz, gz: originGz + (frameW - 1 - lx) };
 }
+
+export interface StaticBeltItemTopology {
+  /** All items statically expected (or live) on each belt/tunnel/splitter tile key (`gx,gz`). */
+  beltItemsByTile: Map<string, Set<CapytorioItemId>>;
+  /** Inferred smelted output item per furnace origin key (`gx,gz`). */
+  furnaceOutputByKey: Map<string, CapytorioItemId>;
+}
+
+const staticBeltTopologyCache = new WeakMap<
+  CapytorioFactoryEngine,
+  { topoRev: number; result: StaticBeltItemTopology }
+>();
+
+/**
+ * Infers expected item types across every connected belt/tunnel/splitter and furnace in `engine`
+ * strictly from machine topology (drills -> ore belts -> furnaces -> plate/steel belts -> assemblers)
+ * combined with any live `beltItems`. Cached per `engine.topologyRevision` so chaining tutorials
+ * works immediately at t=0 without waiting for items to physically travel down belts.
+ */
+export function inferStaticBeltItemTopology(
+  engine: CapytorioFactoryEngine
+): StaticBeltItemTopology {
+  const cached = staticBeltTopologyCache.get(engine);
+  if (cached && cached.topoRev === engine.topologyRevision) {
+    return cached.result;
+  }
+
+  const beltItemsByTile = new Map<string, Set<CapytorioItemId>>();
+  const furnaceOutputByKey = new Map<string, CapytorioItemId>();
+
+  const addBeltItem = (key: string, itemId: CapytorioItemId): boolean => {
+    let set = beltItemsByTile.get(key);
+    if (!set) {
+      set = new Set<CapytorioItemId>();
+      beltItemsByTile.set(key, set);
+    }
+    if (set.has(itemId)) return false;
+    set.add(itemId);
+    return true;
+  };
+
+  const machines = Array.from(engine.machines.values());
+  const furnaces: CapytorioMachine[] = [];
+  const assemblers: CapytorioMachine[] = [];
+  const inserters: CapytorioMachine[] = [];
+  const storageChests: CapytorioMachine[] = [];
+
+  for (let i = 0; i < machines.length; i++) {
+    const m = machines[i];
+    if (m.type === 'furnace') {
+      furnaces.push(m);
+    } else if (m.type === 'assembler') {
+      assemblers.push(m);
+    } else if (m.type === 'inserter') {
+      inserters.push(m);
+    } else if (m.type === 'chest') {
+      const v = getMachineVariant(m);
+      if (
+        v === 'wooden_chest' ||
+        v === 'iron_chest' ||
+        v === 'steel_chest' ||
+        v === 'passive_provider_chest' ||
+        v === 'active_provider_chest' ||
+        v === 'storage_chest' ||
+        v === 'buffer_chest' ||
+        v === 'requester_chest'
+      ) {
+        storageChests.push(m);
+      }
+    }
+  }
+
+  // Index inserters by source machine, target machine, and belt-to-belt tap links for O(1) lookups
+  const insertersPickingFrom = new Map<number, CapytorioMachine[]>();
+  const insertersDroppingInto = new Map<number, CapytorioMachine[]>();
+  const beltToBeltInserters = new Map<string, Array<{ gx: number; gz: number }>>();
+  for (let i = 0; i < inserters.length; i++) {
+    const ins = inserters[i];
+    const reach = getMachineVariant(ins) === 'long_handed_inserter' ? 2 : 1;
+    const dx = CAPYTORIO_DIR_DX[ins.dir] * reach;
+    const dz = CAPYTORIO_DIR_DZ[ins.dir] * reach;
+    const srcGx = ins.gx - dx;
+    const srcGz = ins.gz - dz;
+    const dstGx = ins.gx + dx;
+    const dstGz = ins.gz + dz;
+    const srcM = engine.getMachineAt(srcGx, srcGz);
+    const dstM = engine.getMachineAt(dstGx, dstGz);
+    if (srcM) {
+      let arr = insertersPickingFrom.get(srcM.id);
+      if (!arr) {
+        arr = [];
+        insertersPickingFrom.set(srcM.id, arr);
+      }
+      arr.push(ins);
+    }
+    if (dstM) {
+      let arr = insertersDroppingInto.get(dstM.id);
+      if (!arr) {
+        arr = [];
+        insertersDroppingInto.set(dstM.id, arr);
+      }
+      arr.push(ins);
+    }
+    if (
+      srcM &&
+      dstM &&
+      (srcM.type === 'belt' || srcM.type === 'tunnel' || srcM.type === 'splitter') &&
+      (dstM.type === 'belt' || dstM.type === 'tunnel' || dstM.type === 'splitter')
+    ) {
+      const sk = tileKey(srcGx, srcGz);
+      let drops = beltToBeltInserters.get(sk);
+      if (!drops) {
+        drops = [];
+        beltToBeltInserters.set(sk, drops);
+      }
+      drops.push({ gx: dstGx, gz: dstGz });
+    }
+  }
+
+  const getMachineAt = (gx: number, gz: number): CapytorioMachine | undefined =>
+    engine.getMachineAt(gx, gz);
+  const parityScratch: TunnelParityScanResult = { role: 'input', partner: null };
+
+  const propagateFrom = (startGx: number, startGz: number, itemId: CapytorioItemId): void => {
+    const startM = engine.getMachineAt(startGx, startGz);
+    if (
+      !startM ||
+      (startM.type !== 'belt' && startM.type !== 'tunnel' && startM.type !== 'splitter')
+    ) {
+      return;
+    }
+    const startKey = tileKey(startGx, startGz);
+    if (!addBeltItem(startKey, itemId)) return;
+
+    const queue: Array<{ gx: number; gz: number }> = [{ gx: startGx, gz: startGz }];
+    for (let head = 0; head < queue.length && head < 4096; head++) {
+      const cur = queue[head];
+      const m = engine.getMachineAt(cur.gx, cur.gz);
+      if (!m) continue;
+      const dx = CAPYTORIO_DIR_DX[m.dir];
+      const dz = CAPYTORIO_DIR_DZ[m.dir];
+
+      const enqueueTile = (
+        nx: number,
+        nz: number,
+        fromDir?: CapytorioDirection
+      ): void => {
+        const nm = engine.getMachineAt(nx, nz);
+        if (!nm || (nm.type !== 'belt' && nm.type !== 'tunnel' && nm.type !== 'splitter')) return;
+        // A belt facing inline into the hooded back of a paired output tunnel cannot enter it
+        if (fromDir !== undefined && nm.type === 'tunnel' && nm.dir === fromDir) {
+          const scan = scanCollinearTunnelParity(
+            getMachineAt,
+            nm.gx,
+            nm.gz,
+            nm.dir,
+            getMachineVariant(nm) as CapytorioItemId,
+            parityScratch
+          );
+          if (scan.role === 'output' && scan.partner) {
+            return;
+          }
+        }
+        const nk = tileKey(nx, nz);
+        if (addBeltItem(nk, itemId)) {
+          queue.push({ gx: nx, gz: nz });
+        }
+      };
+
+      const curKey = tileKey(cur.gx, cur.gz);
+      const tapDrops = beltToBeltInserters.get(curKey);
+      if (tapDrops) {
+        for (let t = 0; t < tapDrops.length; t++) {
+          enqueueTile(tapDrops[t].gx, tapDrops[t].gz);
+        }
+      }
+
+      if (m.type === 'belt') {
+        enqueueTile(cur.gx + dx, cur.gz + dz, m.dir);
+      } else if (m.type === 'splitter') {
+        // Propagate from both lanes of the 2x1 splitter
+        const isVert = m.dir === 0 || m.dir === 2;
+        const lane2Gx = isVert ? m.gx + 1 : m.gx;
+        const lane2Gz = isVert ? m.gz : m.gz + 1;
+        const k1 = tileKey(m.gx, m.gz);
+        const k2 = tileKey(lane2Gx, lane2Gz);
+        addBeltItem(k1, itemId);
+        addBeltItem(k2, itemId);
+        const drops1 = beltToBeltInserters.get(k1);
+        if (drops1) {
+          for (let t = 0; t < drops1.length; t++) enqueueTile(drops1[t].gx, drops1[t].gz);
+        }
+        const drops2 = beltToBeltInserters.get(k2);
+        if (drops2) {
+          for (let t = 0; t < drops2.length; t++) enqueueTile(drops2[t].gx, drops2[t].gz);
+        }
+        enqueueTile(m.gx + dx, m.gz + dz, m.dir);
+        enqueueTile(lane2Gx + dx, lane2Gz + dz, m.dir);
+      } else if (m.type === 'tunnel') {
+        const scan = scanCollinearTunnelParity(
+          getMachineAt,
+          m.gx,
+          m.gz,
+          m.dir,
+          getMachineVariant(m) as CapytorioItemId,
+          parityScratch
+        );
+        if (scan.role === 'input' && scan.partner) {
+          const ek = tileKey(scan.partner.gx, scan.partner.gz);
+          if (addBeltItem(ek, itemId)) {
+            queue.push({ gx: scan.partner.gx, gz: scan.partner.gz });
+          }
+        } else {
+          // Paired output tunnel (or unpaired tunnel) ejects onto the tile directly ahead
+          enqueueTile(m.gx + dx, m.gz + dz, m.dir);
+        }
+      }
+    }
+  };
+
+  // Pass 0: Live belt items + Drills -> Ore/Coal/Stone belts
+  for (let i = 0; i < machines.length; i++) {
+    const m = machines[i];
+    if (m.type === 'belt' || m.type === 'tunnel' || m.type === 'splitter') {
+      for (let bi = 0; bi < m.beltItems.length; bi++) {
+        propagateFrom(m.gx, m.gz, m.beltItems[bi].item);
+      }
+    } else if (m.type === 'drill' && getMachineVariant(m) !== 'pumpjack') {
+      const fp = computeMachineSizeForDir('drill', m.dir, getMachineVariant(m));
+      let minedItem: CapytorioItemId | null = null;
+      outerRes: for (let ox = 0; ox < fp.w; ox++) {
+        for (let oz = 0; oz < fp.h; oz++) {
+          const r = sampleCapytorioBaseResource(m.gx + ox, m.gz + oz);
+          if (r) {
+            minedItem = r.resource;
+            break outerRes;
+          }
+        }
+      }
+      if (!minedItem) continue;
+      // Check all tiles along the drill's output face
+      if (m.dir === 0) {
+        for (let ox = 0; ox < fp.w; ox++) propagateFrom(m.gx + ox, m.gz - 1, minedItem);
+      } else if (m.dir === 2) {
+        for (let ox = 0; ox < fp.w; ox++) propagateFrom(m.gx + ox, m.gz + fp.h, minedItem);
+      } else if (m.dir === 1) {
+        for (let oz = 0; oz < fp.h; oz++) propagateFrom(m.gx + fp.w, m.gz + oz, minedItem);
+      } else {
+        for (let oz = 0; oz < fp.h; oz++) propagateFrom(m.gx - 1, m.gz + oz, minedItem);
+      }
+    }
+  }
+
+  const propagateMachineOutput = (m: CapytorioMachine, outItem: CapytorioItemId): void => {
+    if (m.type === 'furnace') {
+      const fp = computeMachineSizeForDir('furnace', m.dir, getMachineVariant(m));
+      if (m.dir === 0) {
+        for (let ox = 0; ox < fp.w; ox++) propagateFrom(m.gx + ox, m.gz - 1, outItem);
+      } else if (m.dir === 2) {
+        for (let ox = 0; ox < fp.w; ox++) propagateFrom(m.gx + ox, m.gz + fp.h, outItem);
+      } else if (m.dir === 1) {
+        for (let oz = 0; oz < fp.h; oz++) propagateFrom(m.gx + fp.w, m.gz + oz, outItem);
+      } else {
+        for (let oz = 0; oz < fp.h; oz++) propagateFrom(m.gx - 1, m.gz + oz, outItem);
+      }
+    }
+    const outs = insertersPickingFrom.get(m.id);
+    if (!outs) return;
+    for (let j = 0; j < outs.length; j++) {
+      const ins = outs[j];
+      const reach = getMachineVariant(ins) === 'long_handed_inserter' ? 2 : 1;
+      const dropGx = ins.gx + CAPYTORIO_DIR_DX[ins.dir] * reach;
+      const dropGz = ins.gz + CAPYTORIO_DIR_DZ[ins.dir] * reach;
+      propagateFrom(dropGx, dropGz, outItem);
+    }
+  };
+
+  // Pass 1: Assemblers -> output belts
+  for (let i = 0; i < assemblers.length; i++) {
+    const asm = assemblers[i];
+    if (!asm.recipeId) continue;
+    const spec = RECIPE_BY_ID.get(asm.recipeId);
+    const outItem = spec?.result ?? (asm.recipeId as CapytorioItemId);
+    propagateMachineOutput(asm, outItem);
+  }
+
+  // Pass 2+: Fixed-point over Furnaces and pure single-item buffer chests so multi-hop chains
+  // (e.g. Ore -> Iron Furnace -> Iron Chest -> Belt -> Steel Furnace -> Steel Main Bus) resolve at t=0
+  const resolvedChests = new Set<number>();
+  for (let pass = 0; pass < 4; pass++) {
+    let progressed = false;
+
+    for (let i = 0; i < furnaces.length; i++) {
+      const f = furnaces[i];
+      const fKey = tileKey(f.gx, f.gz);
+      if (furnaceOutputByKey.has(fKey)) continue;
+
+      let outItem: CapytorioItemId | null = null;
+      for (const k in f.outputBuffer) {
+        if ((f.outputBuffer[k as CapytorioItemId] ?? 0) > 0) {
+          outItem = k as CapytorioItemId;
+          break;
+        }
+      }
+      if (!outItem) {
+        for (const k in f.inputBuffer) {
+          if ((f.inputBuffer[k as CapytorioItemId] ?? 0) <= 0) continue;
+          const sp = getCapytorioSmeltSpec(k as CapytorioItemId);
+          if (sp) {
+            outItem = sp.result;
+            break;
+          }
+        }
+      }
+      if (!outItem) {
+        const insList = insertersDroppingInto.get(f.id);
+        if (insList) {
+          for (let j = 0; j < insList.length && !outItem; j++) {
+            const ins = insList[j];
+            const reach = getMachineVariant(ins) === 'long_handed_inserter' ? 2 : 1;
+            const srcGx = ins.gx - CAPYTORIO_DIR_DX[ins.dir] * reach;
+            const srcGz = ins.gz - CAPYTORIO_DIR_DZ[ins.dir] * reach;
+            const srcM = engine.getMachineAt(srcGx, srcGz);
+            if (!srcM) continue;
+            if (srcM.type === 'belt' || srcM.type === 'tunnel' || srcM.type === 'splitter') {
+              const itemsHere = beltItemsByTile.get(tileKey(srcGx, srcGz));
+              if (itemsHere) {
+                for (const it of itemsHere) {
+                  const sp = getCapytorioSmeltSpec(it);
+                  if (sp) {
+                    outItem = sp.result;
+                    break;
+                  }
+                }
+              }
+            } else if (srcM.type === 'furnace') {
+              const prevOut = furnaceOutputByKey.get(tileKey(srcM.gx, srcM.gz));
+              if (prevOut) {
+                const sp = getCapytorioSmeltSpec(prevOut);
+                if (sp) outItem = sp.result;
+              }
+            }
+          }
+        }
+      }
+
+      if (outItem) {
+        furnaceOutputByKey.set(fKey, outItem);
+        propagateMachineOutput(f, outItem);
+        progressed = true;
+      }
+    }
+
+    for (let i = 0; i < storageChests.length; i++) {
+      const m = storageChests[i];
+      if (resolvedChests.has(m.id)) continue;
+      const chestItems = new Set<CapytorioItemId>();
+      for (const k in m.outputBuffer) {
+        if ((m.outputBuffer[k as CapytorioItemId] ?? 0) > 0) {
+          chestItems.add(k as CapytorioItemId);
+        }
+      }
+      const insIn = insertersDroppingInto.get(m.id);
+      if (insIn) {
+        for (let j = 0; j < insIn.length; j++) {
+          const ins = insIn[j];
+          const reach = getMachineVariant(ins) === 'long_handed_inserter' ? 2 : 1;
+          const srcGx = ins.gx - CAPYTORIO_DIR_DX[ins.dir] * reach;
+          const srcGz = ins.gz - CAPYTORIO_DIR_DZ[ins.dir] * reach;
+          const srcM = engine.getMachineAt(srcGx, srcGz);
+          if (!srcM) continue;
+          if (srcM.type === 'belt' || srcM.type === 'tunnel' || srcM.type === 'splitter') {
+            const itemsHere = beltItemsByTile.get(tileKey(srcGx, srcGz));
+            if (itemsHere) {
+              for (const it of itemsHere) chestItems.add(it);
+            }
+          } else if (srcM.type === 'furnace') {
+            const fOut = furnaceOutputByKey.get(tileKey(srcM.gx, srcM.gz));
+            if (fOut) chestItems.add(fOut);
+          } else if (srcM.type === 'assembler' && srcM.recipeId) {
+            const sp = RECIPE_BY_ID.get(srcM.recipeId);
+            chestItems.add(sp?.result ?? (srcM.recipeId as CapytorioItemId));
+          }
+        }
+      }
+      if (chestItems.size === 1) {
+        const onlyItem = chestItems.values().next().value!;
+        resolvedChests.add(m.id);
+        propagateMachineOutput(m, onlyItem);
+        progressed = true;
+      }
+    }
+
+    if (!progressed) break;
+  }
+
+  const result: StaticBeltItemTopology = { beltItemsByTile, furnaceOutputByKey };
+  staticBeltTopologyCache.set(engine, { topoRev: engine.topologyRevision, result });
+  return result;
+}
+

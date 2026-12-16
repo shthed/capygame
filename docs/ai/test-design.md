@@ -2,7 +2,7 @@
 
 Private engineering guide for writing fast, deterministic, high-signal unit and simulation tests on `shthed/capygame`. Excluded wholesale from public `capyboop/capygame` clean-room exports via [`scripts/rebrand-persona.mjs`](../../scripts/rebrand-persona.mjs).
 
-**Related Guides**: [`AGENTS.md`](../../AGENTS.md) | [`TESTING.md`](../../TESTING.md) | [`docs/ai/pr-readiness.md`](./pr-readiness.md)
+**Related Guides**: [`AGENTS.md`](../../AGENTS.md) | [`TESTING.md`](../../TESTING.md) | [`docs/ai/pr-readiness.md`](./pr-readiness.md) | [`docs/ai/capytorio-factory-planning.md`](./capytorio-factory-planning.md)
 
 ---
 
@@ -12,11 +12,12 @@ Every test file in `src/**/*.test.ts` belongs to one of three execution tiers ma
 
 | Tier | Default Review / Timeout | What Belongs Here |
 | :--- | :--- | :--- |
-| Fast suites (`--group=fast`) | `10s` review / `45s` hard timeout | Contracts, math, schema, planners, stamp geometry, single-subsystem engine checks, UI markup. |
+| Fast suites (`--group=fast`) | `10s` review / `45s` hard timeout | Contracts, math, schema, planners, isolated stamp functional tests, single-subsystem engine checks, UI markup. |
 | Heavy tutorial suites (`--group=tutorials`) | `30s` review / `120s` hard timeout | Multi-stage live autopilot runs (`CapytorioStarterTutorial.test.ts`, `CapytorioCoalPowerTutorial.test.ts`, `CapytorioTutorialScience.test.ts`). |
 | Statistical soaks (`scripts/soak-capytorio-tutorials.mjs`) | Opt-in (`100`--`1000` seeds) | Broad multi-seed pass-rate confidence sweeps (`npm run test:unit:tutorial:soak:fast`). |
 
 - **Never put live multi-stage autopilot runs inside fast suites.** Keeping `CapytorioTutorialSpineLayout.test.ts` purely on geometry/planning/catalog contracts dropped it from `44s` to `4s`, while moving the live Red -> Green autopilot test into `CapytorioTutorialScience.test.ts` let it reuse the shared Starter checkpoint.
+- **Unit-test every factory module stamp in isolation first (`< 1s`).** Use `setupIsolatedStampModuleForTest` (`CapytorioTutorialTestHelpers.ts`) on `engine.resetToBlankStarterField()` to stamp individual modules (`SPINE_MILITARY_STEEL_AMMO_STAMP`, `MILITARY_STEEL_AMMO_STAMP`, `SPINE_BLUE_ENGINE_UNIT_STAMP`, `SCIENCE_LOGISTICS_FEEDER_STAMP`, `RED_SCIENCE_WING_STAMP`, `GREEN_SCIENCE_WING_STAMP`), prefill input chests, and assert both full-rate outputs and trickle-flow even-splitter balance. This catches rotated corner belts, misplaced inserters, and serial starvation in milliseconds instead of waiting for a 60-second campaign run.
 - **Treat slow-test review warnings as bug detectors.** The runner flags tests exceeding `DEFAULT_FAST_SLOW_REVIEW_MS` (`10s`) or `DEFAULT_HEAVY_SLOW_REVIEW_MS` (`30s`). In practice, nearly every slow test has uncovered either duplicated setup or a real gameplay defect (such as a belt gap forcing a 180s verify timeout or a fallen-orange detour ping-pong loop). Use `--fail-on-slow` when auditing a targeted suite.
 
 ---
@@ -24,14 +25,16 @@ Every test file in `src/**/*.test.ts` belongs to one of three execution tiers ma
 ## 2. Core Assertion & Simulation Invariants
 
 1. **Assert physical outcomes, never only `status === 'completed'`.**
-   - Autopilot verification phases include safety timeouts so real players never soft-lock. A test that only checks `runner.getStatus() === 'completed'` can pass even when a broken belt delivers zero items after burning a 180s timeout.
-   - Always assert concrete simulation state: e.g., `countLabScienceInventory(engine)` (`red > 0`, `green > 0`, `military > 0`, `blue > 0`, `poweredLabs`), powered machine counts, chest output inventories, or unlocked tech IDs.
+   - Tutorials no longer pause waiting for items, packs, steam, or heat to arrive; runners finish as soon as construction completes (`t ≈ 0.5--2s` under `fastBuildMode`).
+   - Always assert concrete simulation state after stepping with `simulateEngineUntil`: e.g., `countLabScienceInventory(engine)` (`red > 0`, `green > 0`, `military > 0`, `blue > 0`, `poweredLabs`), powered machine counts, chest output inventories, or unlocked tech IDs.
+   - When observing transient stage transitions (`red_green_labs`, `expand_in_place`) under `fastBuildMode` (`256`-tick bursts), record them inside `host.onSnapshotChanged` rather than polling only after `stepAutopilot` returns.
 2. **Keep `runner.tick(dt)` clocks synchronized with `CapytorioFactoryEngine.step()`'s `0.1s` clamp.**
    - `CapytorioFactoryEngine.step(dt)` clamps `clampedDt = Math.min(0.1, dt)`.
-   - Calling `runner.tick(0.1)` at `speed = 4` advances runner timers (including `verify_science_labs` timeouts) by `0.4s` per iteration while the engine only advances `0.1s`, causing a 4:1 clock skew and false timeouts before items travel down belts. Use `stepAutopilotSynced` / `stepEngineSynced` from [`CapytorioTutorialTestHelpers.ts`](../../src/capygame/capytorio/tutorial/CapytorioTutorialTestHelpers.ts) to substep `engine.step()` in `<= 0.1s` slices during live-sim/verify phases (detected explicitly via `runner.isAwaitingLiveSimulation()` on Starter, Coal Power, Science, and Planet runners rather than fragile string matching).
-3. **Use opt-in fast-build acceleration for layout/flow tests while keeping pacing tests at real speed.**
-   - Non-pacing layout, spine, multi-seed, and Lab-delivery tests should pass `instantHeroTravel: true`, `maxBuildTicksPerEngineStep: 12`, `buildPhaseEngineStepStride: 4`, and `fastBuildMode: true` to `stepAutopilotSynced` (which scopes `withTutorialTestFastBuildMode` from [`CapytorioTutorialRunnerCore.ts`](../../src/capygame/capytorio/tutorial/CapytorioTutorialRunnerCore.ts) in a leak-proof `try/finally` so zero-cooldown build drain never affects other tests or runtime gameplay), and call `configureHeadlessNonBioTestEngine(engine)` when not testing Living Bio-World or Sausage Dogs (`~16%` less `engine.step()` CPU).
-   - **Strict exclusion boundary**: Keep `instantHeroTravel: false`, `maxBuildTicksPerEngineStep: 1`, `buildPhaseEngineStepStride: 1`, `fastBuildMode: false`, and full engine features on tests covering `1x` pacing, reading holds, settle-beat treadmills, mid-run player obstacles, pause/`tutorialSausageDogPause`/Undo + Resume replay, walk-distance optimization, or Bio-World/Sausage Dog coexistence.
+   - Calling `runner.tick(0.1)` at `speed = 4` advances runner timers by `0.4s` per iteration while the engine only advances `0.1s`, causing a 4:1 clock skew. Use `stepAutopilotSynced` / `stepEngineSynced` / `runTutorialToCompletionAtMaxSpeed` from [`CapytorioTutorialTestHelpers.ts`](../../src/capygame/capytorio/tutorial/CapytorioTutorialTestHelpers.ts) to substep `engine.step()` in `<= 0.1s` slices during live-sim phases (`runner.isAwaitingLiveSimulation()`).
+3. **Run logistics tests in a clean, max-speed environment (`headlessLogisticsTestMode` + topology-preserving belt priming).**
+   - Non-pacing layout, spine, multi-seed, and Lab-delivery tests should run at true uncapped CPU speed (`instantHeroTravel: true`, `maxBuildTicksPerEngineStep: 256`, `buildPhaseEngineStepStride: 8`, `fastBuildMode: true` via `withTutorialTestFastBuildMode`) and call `configureHeadlessNonBioTestEngine(engine)`, which sets `engine.headlessLogisticsTestMode = true` and disables Sausage Dogs, pollution grid diffusion, rolling felled trees, and spilled oranges so pure logistics tests never suffer mid-air orange jams or waste CPU on unrelated ecological systems.
+   - For large multi-stage factories built in `0.5s` with empty `t=0` belts, call `primeConnectedSupplyBeltsForTest(engine)` before `simulateEngineUntil` to seed ONLY raw/primary supply items (`iron_ore`, `copper_ore`, `coal`, `stone`, `iron_plate`, `copper_plate`, `stone_brick`) onto empty belt tiles proven **physically connected** to live producers via `inferStaticBeltItemTopology(engine)`. Because priming never jumps gaps, reversed belts, or unpaired tunnels — and never primes science packs or downstream intermediates — every assembler, furnace, splitter, oil refinery, chemical plant, and Lab belt still undergoes 100% real simulation while skipping 300+ seconds of empty yellow-belt travel wait.
+   - **Strict exclusion boundary**: Keep `instantHeroTravel: false`, `maxBuildTicksPerEngineStep: 1`, `buildPhaseEngineStepStride: 1`, `fastBuildMode: false`, and `headlessLogisticsTestMode = false` on tests covering `1x` pacing, reading holds, settle-beat treadmills, mid-run player obstacles, pause/`tutorialSausageDogPause`/Undo + Resume replay, walk-distance optimization, or Bio-World/Sausage Dog/Fallen Tree/Pollution mechanics.
 4. **Preserve player-mode invariants & always restore mapgen globals.**
    - Scoped tutorial runs must verify `engine.freeBuildMode === false` is preserved when not testing explicit Free Build Mode.
    - Any test calling `applyMapGenConfig`, `setActiveCapytorioPlanet`, or `setActiveCapytorioMapGen` MUST call `resetActiveCapytorioMapGenToDefault()` in a `finally` block so shared worker processes (`isolation: 'none'`) never leak planet/seed state into the next suite.
@@ -87,11 +90,26 @@ Heavy tutorial tests often need a pre-built Starter, Starter+Coal, Science Stage
 
 ---
 
-## 7. Quick Pre-PR Checklist for Test Changes
+## 7. Failure-Prevention Guardrails (Learned Regressions)
+
+Whenever modifying tutorial planners, stamps, routers, or test runners, check these proven regression traps up front:
+
+1. **Test every edited stamp in isolation first (`< 1s`)**: Adding splitters or rearranging belts inside a stamp can easily flip a corner belt direction or miss a pole reach. Run the isolated stamp functional test in `CapytorioTutorialPlannerCore.test.ts` (both full-supply and trickle-Iron modes) before running heavy multi-stage suites.
+2. **Keep logistics tests clean via `configureHeadlessNonBioTestEngine`**: Under zero-wait `fastBuildMode`, builders can finish placing 1,000+ entities while felled trees are still mid-air, causing oranges to spill onto fresh belts and jam furnaces once `TutorialBeltOrangeCleaner` stops. Always enable `headlessLogisticsTestMode` on pure logistics/layout tests (while leaving Bio-World, Sausage Dog, Fallen Tree, and Pollution suites untouched).
+3. **Never rely on live items during planning (`t=0` static topology)**: Because tutorials do not pause for item arrival, downstream planners inspect empty belts. Any new machine/chest/tunnel pattern must resolve cleanly inside `inferStaticBeltItemTopology` (`CapytorioTutorialSpatialCore.ts`) using `scanCollinearTunnelParity`, `beltToBeltInserters`, and fixed-point furnace/chest propagation.
+4. **Never place different factories behind one another on a single serial belt**: Feed distinct consumer modules through even 50/50 splitters so trickle flow reaches every downstream branch without relying on splitter priority hacks.
+5. **Respect port-guard ownership & planning-to-emission order**: Reserve adjacent port corridors deep enough to clear return tracks (`depth = 3..4` for `red_plastic`), release each guard strictly right before its own stream routes (never releasing `red_plastic` before `sulfurBelt`), validate both `start` and `goal` tiles on tap legs, and emit belt drag actions in the exact order they were planned.
+6. **Capture fast-burst stage transitions via `onSnapshotChanged`**: Under `fastBuildMode` (`256`-tick bursts), an entire sub-stage (`red_green_labs`, `expand_in_place`) can start and complete inside a single `stepAutopilot` call; record stage entry inside `host.onSnapshotChanged` rather than polling after the call returns.
+
+---
+
+## 8. Quick Pre-PR Checklist for Test Changes
 
 | Check | Requirement |
 | :--- | :--- |
 | Coverage & assertions | Zero weakened assertions; live physical outcomes verified (not only `status === 'completed'`). |
+| Isolated stamp checks | Any edited blueprint stamp passes isolated functional & trickle-splitter tests in `CapytorioTutorialPlannerCore.test.ts`. |
+| Clean logistics mode | Pure logistics/layout tests use `configureHeadlessNonBioTestEngine` (`headlessLogisticsTestMode = true`) and, where helpful, topology-preserving `primeConnectedSupplyBeltsForTest`. |
 | Time budget | Zero new slow-test review warnings (`<= 10s` fast / `<= 30s` heavy) without documented justification. |
 | Standalone & versioned checkpoints | Any checkpoint-using test passes solo via `--test-name-pattern` with an empty `CAPY_TUTORIAL_CHECKPOINT_DIR`, and checkpoints carry a `schemaVersion` fingerprint + live-state assertions. |
 | Cleanup & globals | `resetActiveCapytorioMapGenToDefault()` and mocked timers/channels cleaned in `finally`. |

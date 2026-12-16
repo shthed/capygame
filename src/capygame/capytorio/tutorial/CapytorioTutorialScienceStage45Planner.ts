@@ -162,11 +162,14 @@ function convertStampToBuildActions(
   stamp: InstantiatedTutorialStamp,
   reserved: Set<string>
 ): PlannedMachineBuild[] {
-  const actions: PlannedMachineBuild[] = [];
+  const buildings: PlannedMachineBuild[] = [];
+  const logistics: PlannedMachineBuild[] = [];
+  const inserters: PlannedMachineBuild[] = [];
+  const poles: PlannedMachineBuild[] = [];
   for (let i = 0; i < stamp.machines.length; i++) {
     const m = stamp.machines[i];
     const toolId = m.toolId ?? CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE[m.machineType];
-    actions.push({
+    const act: PlannedMachineBuild = {
       kind: 'place_machine',
       machineType: m.machineType,
       toolId,
@@ -175,10 +178,25 @@ function convertStampToBuildActions(
       dir: m.dir,
       recipeId: m.recipeId,
       label: m.label,
-    });
+    };
+    if (isTutorialElectricPoleTool(toolId)) {
+      poles.push(act);
+    } else if (m.machineType === 'inserter') {
+      inserters.push(act);
+    } else if (
+      m.machineType === 'belt' ||
+      m.machineType === 'splitter' ||
+      m.machineType === 'tunnel' ||
+      toolId === 'pipe' ||
+      toolId === 'pipe_to_ground'
+    ) {
+      logistics.push(act);
+    } else {
+      buildings.push(act);
+    }
   }
   reserveInstantiatedStamp(reserved, stamp);
-  return actions;
+  return [...buildings, ...logistics, ...inserters, ...poles];
 }
 
 function isTutorialElectricPoleTool(toolId: string | undefined): toolId is TutorialElectricPoleId {
@@ -525,6 +543,7 @@ interface StageMainBusContext {
   segment: SpineSegment;
   activeBusRanges: Map<CapytorioItemId, { minS: number; maxS: number }>;
   fluidChaseBlocked: ReadonlySet<string>;
+  fluidChaseSoftAvoid: ReadonlySet<string>;
   usedBusSplitterKeys: Set<string>;
 }
 
@@ -536,8 +555,11 @@ function extendLiveMainBusForStage(
 ): { context: StageMainBusContext; busActions: ScienceTutorialAction[] } | null {
   if (!rootSegment || rootSegment.corridorWidth < 12) return null;
   const inferred = inferLiveSpineFromEngine(engine);
+  // Keep empty Fluid Chase tiles out of hard belt blocks so perpendicular belts cross on surface
+  // without gratuitous underground belts over empty grass (real pipes remain reserved in `reserved`).
   const fluidChaseBlocked = new Set<string>();
-  reserveCorridorFluidChase(rootSegment, -16, maxS + 48, fluidChaseBlocked);
+  const fluidChaseSoftAvoid = new Set<string>();
+  reserveCorridorFluidChase(rootSegment, -16, maxS + 48, fluidChaseSoftAvoid);
   const activeBusRanges = new Map<CapytorioItemId, { minS: number; maxS: number }>();
   const busActions: ScienceTutorialAction[] = [];
 
@@ -573,6 +595,7 @@ function extendLiveMainBusForStage(
       segment: rootSegment,
       activeBusRanges,
       fluidChaseBlocked,
+      fluidChaseSoftAvoid,
       usedBusSplitterKeys: new Set<string>(),
     },
     busActions,
@@ -633,7 +656,7 @@ function tryRouteFluidViaChase(
     maxS,
     allSs,
     tryRes,
-    `Fluid Chase ${fluidId === 'sulfuric_acid' ? 'Sulfuric Acid' : 'Lubricant'} Trunk`
+    `${fluidId === 'sulfuric_acid' ? 'Sulfuric Acid' : 'Lubricant'} Main Pipe`
   );
   if (!chase.ok || !chase.pipeDrag) return null;
   recordPlannedPipeDragFluids(tryFluids, chase.pipeDrag, fluidId);
@@ -643,7 +666,7 @@ function tryRouteFluidViaChase(
     engine,
     { gx: src.gx, gz: src.gz },
     srcTee,
-    `Connect ${fluidId === 'sulfuric_acid' ? 'Sulfuric Acid' : 'Lubricant'} Output to Fluid Chase`,
+    `Connect ${fluidId === 'sulfuric_acid' ? 'Sulfuric Acid' : 'Lubricant'} Output Pipe`,
     tryRes,
     softAvoid,
     fluidId,
@@ -785,7 +808,7 @@ function planHalfBeltExternalTapsIfLive(
     for (let k = 0; k < inset; k++) {
       shiftedMachines.push({
         kind: 'place_machine',
-        label: `${itemA}+${itemB} Half-Belt Bridge`,
+        label: `${itemA}+${itemB} Belt Bridge`,
         machineType: 'belt',
         toolId: beltTool,
         gx: merge.mergeWorld.gx - mdx * k,
@@ -1343,20 +1366,20 @@ export function planProductionScienceStageForEngine(
     const stage4BusContext = stage4Bus?.context ?? null;
     const stage4SoftAvoid = new Set<string>(zoneMap.runwayLogisticsAvoid);
     if (stage4BusContext) {
-      for (const ck of stage4BusContext.fluidChaseBlocked) stage4SoftAvoid.add(ck);
+      for (const ck of stage4BusContext.fluidChaseSoftAvoid) stage4SoftAvoid.add(ck);
     }
 
-    // Phase 1: Rail (1:1 DI) + Electric Furnace + Productivity Module bays
+    // Phase 1: Build Rail (1:1 DI) + Electric Furnace + Productivity Module bays FIRST, then connect Main Bus
     const intermActions: ScienceTutorialAction[] = [];
-    if (stage4Bus && stage4Bus.busActions.length > 0) {
-      intermActions.push(...stage4Bus.busActions);
-    }
     for (const pb of [railPlaced, furnacePlaced, prodModPlaced]) {
       if (!pb) continue;
       intermActions.push(...convertStampToBuildActions(pb.instance, reserved));
       intermActions.push(
         ...connectBayPowerToGrid(engine, pb.instance, powerNodes, reserved, poleBudget)
       );
+    }
+    if (stage4Bus && stage4Bus.busActions.length > 0) {
+      intermActions.push(...stage4Bus.busActions);
     }
 
     // Reserve & wire corridor half-belt T-merger FIRST so single-port A* belt drags never cut across its margin!
@@ -1994,14 +2017,11 @@ export function planUtilityScienceStageForEngine(
     const stage5BusContext = stage5Bus?.context ?? null;
     const stage5SoftAvoid = new Set<string>(zoneMap.runwayLogisticsAvoid);
     if (stage5BusContext) {
-      for (const ck of stage5BusContext.fluidChaseBlocked) stage5SoftAvoid.add(ck);
+      for (const ck of stage5BusContext.fluidChaseSoftAvoid) stage5SoftAvoid.add(ck);
     }
 
-    // Phase 1: Non-mixing Lubricant + Sulfuric Acid + Battery + Electric Engine chemistry
+    // Phase 1: Build Non-mixing Lubricant + Sulfuric Acid + Battery + Electric Engine bays FIRST, then connect Main Bus
     const chemActions: ScienceTutorialAction[] = [];
-    if (stage5Bus && stage5Bus.busActions.length > 0) {
-      chemActions.push(...stage5Bus.busActions);
-    }
     for (const rid of ['lubricant', 'sulfuric_acid', 'battery', 'electric_engine_unit'] as CapytorioRecipeId[]) {
       const pb = byRecipe.get(rid);
       if (!pb) continue;
@@ -2009,6 +2029,9 @@ export function planUtilityScienceStageForEngine(
       chemActions.push(
         ...connectBayPowerToGrid(engine, pb.instance, powerNodes, reserved, poleBudget)
       );
+    }
+    if (stage5Bus && stage5Bus.busActions.length > 0) {
+      chemActions.push(...stage5Bus.busActions);
     }
 
     const lubePb = byRecipe.get('lubricant');

@@ -26,6 +26,7 @@ import {
   collectProtectedShorelineWaterTiles,
   computeMachineSizeForDir,
   getMachineVariant,
+  inferStaticBeltItemTopology,
   isLandingPadApron,
   isSolidOreTile,
   isWaterTile,
@@ -1031,8 +1032,8 @@ function tryPlaceBayOnSegmentSide(
       if (!bestCandidate || cost < bestCandidate.cost) {
         bestCandidate = { instance: inst, startS: s, skewOutwardTiles: skew, cost };
       }
-      // Early exit when we found a flush, zero-skip, clean-runway ideal slot
-      if (skew === 0 && s === minStartS && runwayBlocked === 0) {
+      // Early exit only when flush, clean-runway, and already aligned near targetIdealS
+      if (skew === 0 && proximityDelta <= 1 && runwayBlocked === 0) {
         return bestCandidate;
       }
     }
@@ -1432,6 +1433,8 @@ export function inferLiveSpineFromEngine(engine: CapytorioFactoryEngine): Inferr
   const prodMachines: CapytorioMachine[] = [];
   let liveLabCount = 0;
 
+  const staticTopo = inferStaticBeltItemTopology(engine);
+
   for (const m of engine.machines.values()) {
     if (m.type === 'lab') {
       liveLabCount++;
@@ -1439,9 +1442,17 @@ export function inferLiveSpineFromEngine(engine: CapytorioFactoryEngine): Inferr
     } else if (m.type === 'assembler' && m.recipeId) {
       adoptedMachineCounts.set(m.recipeId, (adoptedMachineCounts.get(m.recipeId) ?? 0) + 1);
       prodMachines.push(m);
-    } else if (m.type === 'belt' && m.beltItems.length > 0) {
+    } else if (m.type === 'belt') {
+      const staticItems = staticTopo.beltItemsByTile.get(tileKey(m.gx, m.gz));
+      const candidateItems: CapytorioItemId[] = [];
       for (let i = 0; i < m.beltItems.length; i++) {
-        const it = m.beltItems[i].item;
+        candidateItems.push(m.beltItems[i].item);
+      }
+      if (candidateItems.length === 0 && staticItems && staticItems.size === 1) {
+        candidateItems.push(staticItems.values().next().value!);
+      }
+      for (let i = 0; i < candidateItems.length; i++) {
+        const it = candidateItems[i];
         if (
           it === 'iron_gear_wheel' ||
           it === 'electronic_circuit' ||
@@ -2007,12 +2018,23 @@ export function inferLiveSpineFromEngine(engine: CapytorioFactoryEngine): Inferr
         }
         let hasForeignItem = false;
         let matchedOnTile = 0;
-        for (let k = 0; k < m.beltItems.length; k++) {
-          if (m.beltItems[k].item !== itemId) {
-            hasForeignItem = true;
-            break;
+        if (m.beltItems.length > 0) {
+          for (let k = 0; k < m.beltItems.length; k++) {
+            if (m.beltItems[k].item !== itemId) {
+              hasForeignItem = true;
+              break;
+            }
+            matchedOnTile++;
           }
-          matchedOnTile++;
+        } else {
+          const inf = staticTopo.beltItemsByTile.get(tileKey(w.gx, w.gz));
+          if (inf && inf.size > 0) {
+            if (inf.has(itemId) && inf.size === 1) {
+              matchedOnTile++;
+            } else if (!inf.has(itemId)) {
+              hasForeignItem = true;
+            }
+          }
         }
         if (hasForeignItem) {
           flushRun();

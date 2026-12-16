@@ -264,6 +264,13 @@ function runSwampToCompletion(seed: number, peacefulDogs = true): {
     'completed',
     `Swamp World seed ${seed} did not complete: status=${snap.status} detail=${snap.actionDetail} blocked=${snap.blockedReason ?? 'none'}`
   );
+  simulateEngineUntil(
+    engine,
+    () =>
+      countOutputItem(engine, 'agricultural_science_pack') > 0 &&
+      engine.powerEfficiency >= 0.99,
+    300
+  );
   return { engine, kernel, runner };
 }
 
@@ -299,6 +306,18 @@ function runPenguinToCompletion(seed: number): {
     'completed',
     `Penguin World seed ${seed} did not complete: status=${snap.status} detail=${snap.actionDetail} blocked=${snap.blockedReason ?? 'none'}`
   );
+  simulateEngineUntil(
+    engine,
+    () => {
+      const tel = kernel.getTelemetry();
+      return (
+        tel.frozenMachineCount === 0 &&
+        tel.fusionOutputMw >= 50 &&
+        countOutputItem(engine, 'cryogenic_science_pack') > 0
+      );
+    },
+    300
+  );
   return { engine, kernel, runner };
 }
 
@@ -306,6 +325,7 @@ import {
   configureHeadlessNonBioTestEngine,
   loadSharedPlanetCheckpoint,
   saveSharedPlanetCheckpoint,
+  simulateEngineUntil,
   stepAutopilotSynced,
 } from '../CapytorioTutorialTestHelpers';
 

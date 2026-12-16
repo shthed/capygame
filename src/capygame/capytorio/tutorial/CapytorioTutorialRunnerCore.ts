@@ -941,10 +941,21 @@ export function clearTreesForFootprint(
   width: number,
   height: number
 ): void {
+  const fastBuild = isTutorialTestFastBuildMode();
   for (let dx = 0; dx < width; dx++) {
     for (let dz = 0; dz < height; dz++) {
       if (engine.hasTreeAt(gx + dx, gz + dz)) {
+        const prevFallen = fastBuild ? engine.fallenTrees.length : 0;
+        const prevSpilled = fastBuild ? engine.spilledItems.length : 0;
         engine.harvestTreeAt(gx + dx, gz + dz);
+        if (fastBuild) {
+          if (engine.fallenTrees.length > prevFallen) {
+            engine.fallenTrees.length = prevFallen;
+          }
+          if (engine.spilledItems.length > prevSpilled) {
+            engine.spilledItems.length = prevSpilled;
+          }
+        }
       }
     }
   }

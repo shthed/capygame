@@ -51,6 +51,7 @@ import {
   configureHeadlessNonBioTestEngine,
   loadSharedPlanetCheckpoint,
   saveSharedPlanetCheckpoint,
+  simulateEngineUntil,
   stepAutopilotSynced,
 } from '../CapytorioTutorialTestHelpers';
 
@@ -242,6 +243,7 @@ describe('Sequential Full-Game Campaign Playthrough (single persistent multi-sur
       'completed',
       `${planetId} tutorial must complete on campaign save (detail=${runner.getSnapshot().actionDetail}, blocked=${runner.getSnapshot().blockedReason})`
     );
+    simulateEngineUntil(pEng, () => countItemAcrossSurface(pEng, scienceItem) > 0, 520, 0.1);
     const sciCount = countItemAcrossSurface(pEng, scienceItem);
     assert.ok(sciCount > 0, `${planetId} must produce live ${scienceItem}`);
     assertZeroMachineOverlaps(pEng, planetId);
