@@ -430,15 +430,14 @@ test('F13-T1-02/05 & F13-T2-01/02: Lava World seed 1337 placement, big_mining_dr
       engine.step(0.1);
     }
     const snap = runner.getSnapshot();
-    assert.equal(
-      snap.status,
-      'running',
+    assert.ok(
+      snap.status === 'completed' || snap.status === 'running',
       `Lava World seed 1337 placement phase failed: status=${snap.status} phase=${snap.phaseTitle} detail=${snap.actionDetail} blocked=${snap.blockedReason}`
     );
     assert.equal(
       snap.phaseIndex,
       snap.phaseCount - 1,
-      `Expected Lava World placement to reach final verification phase (${snap.phaseCount - 1}), got ${snap.phaseIndex}`
+      `Expected Lava World placement to reach final phase (${snap.phaseCount - 1}), got ${snap.phaseIndex}`
     );
 
     const machines = engine.getMachineListReadonly();
@@ -670,15 +669,14 @@ test('F14-T1-02/05 & F14-T2-02/03/04: Zappy World seed 1337 placement, 100% ligh
       engine.step(0.1);
     }
     const snap = runner.getSnapshot();
-    assert.equal(
-      snap.status,
-      'running',
+    assert.ok(
+      snap.status === 'completed' || snap.status === 'running',
       `Zappy World seed 1337 placement phase failed: status=${snap.status} phase=${snap.phaseTitle} detail=${snap.actionDetail} blocked=${snap.blockedReason}`
     );
     assert.equal(
       snap.phaseIndex,
       snap.phaseCount - 1,
-      `Expected Zappy World placement to reach final verification phase (${snap.phaseCount - 1}), got ${snap.phaseIndex}`
+      `Expected Zappy World placement to reach final phase (${snap.phaseCount - 1}), got ${snap.phaseIndex}`
     );
 
     const machines = engine.getMachineListReadonly();

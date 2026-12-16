@@ -208,7 +208,8 @@ export function routeBeltWithTunnels(
   softAvoidPenalty: number = 14,
   allowedOreTiles?: ReadonlySet<string>,
   landfillOptions?: TutorialLandfillOptions,
-  goalTunnelExitDir?: CapytorioDirection
+  goalTunnelExitDir?: CapytorioDirection,
+  longitudinalAvoidDir?: CapytorioDirection
 ): BeltRouteWithTunnelsResult | null {
   if (start.gx === goal.gx && start.gz === goal.gz) {
     return { path: [{ gx: start.gx, gz: start.gz }], tunnels: [] };
@@ -499,8 +500,8 @@ export function routeBeltWithTunnels(
   };
 
   // Exact O(1) reachability guard: every valid path must step orthogonally out of `start`
-  // (tunnels require cur.parent !== null) AND enter `goal` from an orthogonal clear/start tile
-  // (tunnels forbid exit === goal, so even a tunnel landing on goal requires a clear exit adjacent to goal).
+  // (tunnels require cur.parent !== null) AND enter `goal` either from an orthogonal clear/start tile
+  // or via a direct-goal underground belt exit along `goalTunnelExitDir`.
   let startHasExit = false;
   let goalHasEntry = false;
   for (let d = 0; d < 4; d++) {
@@ -524,6 +525,21 @@ export function routeBeltWithTunnels(
       if (gIdx === startIdx || isClearCached(gx, gz, gIdx) || canFillWaterCached(gx, gz, gIdx)) {
         goalHasEntry = true;
         break;
+      }
+    }
+  }
+  if (!goalHasEntry && allowTunnels && goalTunnelExitDir !== undefined) {
+    const edx = CAPYTORIO_DIR_DX[goalTunnelExitDir];
+    const edz = CAPYTORIO_DIR_DZ[goalTunnelExitDir];
+    for (let gap = 1; gap <= maxTunnelGap; gap++) {
+      const ex = goal.gx - edx * (gap + 1);
+      const ez = goal.gz - edz * (gap + 1);
+      if (ex >= minGx && ex <= maxGx && ez >= minGz && ez <= maxGz) {
+        const eIdx = (ez - minGz) * spanX + (ex - minGx);
+        if (isClearCached(ex, ez, eIdx)) {
+          goalHasEntry = true;
+          break;
+        }
       }
     }
   }
@@ -614,8 +630,20 @@ export function routeBeltWithTunnels(
 
       if (canSurfaceDry || canSurfaceLandfill) {
         const turnCost = cur.dir !== -1 && cur.dir !== d ? 0.35 : 0;
-        const avoidCost =
-          hasSoftAvoid && nIdx !== goalIdx && avoidStamp[nIdx] === stamp ? softAvoidPenalty : 0;
+        const isLongitudinalStep =
+          longitudinalAvoidDir !== undefined &&
+          (d === longitudinalAvoidDir || d === ((longitudinalAvoidDir + 2) & 3));
+        const touchesSoftAvoid =
+          hasSoftAvoid &&
+          ((nIdx !== goalIdx && avoidStamp[nIdx] === stamp) ||
+            (isLongitudinalStep && avoidStamp[curIdx] === stamp));
+        const avoidCost = touchesSoftAvoid
+          ? longitudinalAvoidDir !== undefined
+            ? isLongitudinalStep
+              ? Math.max(28, softAvoidPenalty)
+              : 0.25
+            : softAvoidPenalty
+          : 0;
         const fillCost = canSurfaceLandfill ? landfillTileCost : 0;
         const ng = cur.g + 1 + turnCost + avoidCost + fillCost;
         const nState = nIdx * 5 + (d + 1);

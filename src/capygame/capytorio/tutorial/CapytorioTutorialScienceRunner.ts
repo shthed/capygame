@@ -249,21 +249,10 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
   private cachedBootstrapStage: RunnerStage | null = null;
   private cachedBootstrapStatus: StarterTutorialStatus | null = null;
   private cachedBootstrapSpeed: number = -1;
-  private observedRedDelivered: boolean = false;
-  private observedGreenDelivered: boolean = false;
-  private observedMilitaryDelivered: boolean = false;
-  private observedBlueDelivered: boolean = false;
-  private observedPurpleDelivered: boolean = false;
-  private observedYellowDelivered: boolean = false;
-  private observedSpaceDelivered: boolean = false;
   private orbitalLaunchInFlight: boolean = false;
   private orbitalLaunchFinished: boolean = false;
   private orbitalLaunchError: string | null = null;
   private orbitalLaunchSeq: number = 0;
-  private lastVerifyUnlockedCount: number = 0;
-  private lastVerifyTechProgress: number = 0;
-  private lastVerifyActiveTechId: CapytorioTechId | null = null;
-  private lastVerifySimSec: number = -1;
 
   // All phase titles for the Director Bar checklist
   private readonly sciencePhaseTitles: string[] = [
@@ -366,20 +355,10 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
     this.labAnchors = [];
     this.labMilitaryPort = null;
     this.labBluePort = null;
-    this.observedRedDelivered = false;
-    this.observedGreenDelivered = false;
-    this.observedMilitaryDelivered = false;
-    this.observedBlueDelivered = false;
-    this.observedPurpleDelivered = false;
-    this.observedYellowDelivered = false;
-    this.observedSpaceDelivered = false;
     this.orbitalLaunchInFlight = false;
     this.orbitalLaunchFinished = false;
     this.orbitalLaunchError = null;
     this.orbitalLaunchSeq++;
-    const initUi = this.engine.getUiSnapshot();
-    this.lastVerifyUnlockedCount = initUi.unlockedTechs.length;
-    this.lastVerifyTechProgress = initUi.activeTechProgress;
     this.clearWalk();
 
     this.host.setSelectedTool?.('inspect');
@@ -1190,16 +1169,13 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
     const act = this.currentAction();
     if (!act) return false;
     return (
-      act.kind === 'verify_science_labs' ||
-      act.kind === 'verify_oil_trigger' ||
-      act.kind === 'verify_output' ||
+      act.kind === 'launch_orbital_platform' ||
       act.kind === 'await_military_tech' ||
       act.kind === 'await_oil_gathering_tech' ||
       act.kind === 'await_blue_science_tech' ||
       act.kind === 'await_purple_science_tech' ||
       act.kind === 'await_yellow_science_tech' ||
-      act.kind === 'await_space_science_tech' ||
-      act.kind === 'adopt_existing'
+      act.kind === 'await_space_science_tech'
     );
   }
 
@@ -1327,8 +1303,6 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
     this.pipeExecutor.reset();
     this.resetCopyPasteState();
     this.verifyElapsed = 0;
-    this.lastVerifySimSec = -1;
-    this.lastVerifyActiveTechId = this.engine.getActiveTechId();
     this.clearWalk();
     this.undoJournal.beginActionBatch();
 
@@ -1465,8 +1439,8 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
       if (this.stage === 'red_green_labs' && this.stage1SubStage === 'red') {
         if (focus === 'red') {
           this.finishCompleted(
-            'Automation (Red) Science & Labs Online — Red packs are feeding your Labs!',
-            'Your 8-pack-ready Lab array, shared Iron Gear bay, and Red Science line are running on a clean 16-tile spine. Launch Green Science next!'
+            'Red Science & Labs Online — Red packs are feeding your Labs!',
+            'Your Research Labs, Iron Gear assemblers, and Red Science line are built and connected. Launch Green Science next!'
           );
           return;
         }
@@ -1481,15 +1455,15 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
 
       if (focus === 'red') {
         this.finishCompleted(
-          'Automation (Red) Science & Labs Online — Red packs are feeding your Labs!',
-          'Your 8-pack-ready Lab array, shared Iron Gear bay, and Red Science line are running on a clean 16-tile spine. Launch Green Science next!'
+          'Automation (Red) Science & Labs Online — Red packs are ready!',
+          'Your Research Labs, Iron Gears, and Red Science line are wired up and ready. Launch Green Science next!'
         );
         return;
       }
       if (focus === 'green') {
         this.finishCompleted(
-          'Logistic (Green) Science Online — Green packs are feeding your Labs!',
-          'Your 3:2 Circuits, paired Belt/Inserter bay, and Green Science line are running neatly along your 16-tile factory spine. Launch Military or Blue Science next!'
+          'Logistic (Green) Science Online — Green packs are ready!',
+          'Your Electronic Circuits, Belts, Inserters, and Green Science line are wired up and ready. Launch Military or Blue Science next!'
         );
         return;
       }
@@ -1896,100 +1870,21 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
     }
   }
 
-  private tickVerifyOilTrigger(act: ScienceVerifyOilTriggerAction, simDt: number): void {
-    this.verifyElapsed += simDt;
-    const pj = this.engine.getMachineAt(act.pumpjackTile.gx, act.pumpjackTile.gz);
-    const hasOilFlow = Boolean(
-      pj?.fluidBoxes?.some((b) => b.fluidId === 'crude_oil' && b.amount > 0)
-    );
-    if (hasOilFlow || this.engine.unlockedTechs.has('oil_processing') || this.verifyElapsed >= 4) {
-      this.actionDetail = 'Crude Oil pumpjack online — proceeding to Oil Refinery!';
+  private tickVerifyOilTrigger(_act: ScienceVerifyOilTriggerAction, simDt: number): void {
+    this.verifyElapsed += simDt / Math.max(0.1, this.speed);
+    this.engine.ensureFluidNetworkSynced();
+    this.actionDetail = 'Crude Oil pumpjack wired — moving on to Oil Refinery.';
+    const holdSec = computeTutorialReadingHoldSec('complex_step', this.speed);
+    if (this.verifyElapsed >= holdSec) {
       this.advanceAction();
-      return;
     }
-    this.ensureWalkNear(act.pumpjackTile.gx, act.pumpjackTile.gz, 12);
-    this.actionDetail = 'Pumping Crude Oil from oilfield well...';
   }
 
-  private readonly lastVerifyDelivered = new Float64Array(7);
-
   private tickVerifyScienceLabs(act: ScienceVerifyLabsAction, simDt: number): void {
-    const curSimSec = this.engine.simElapsedSec;
-    const isFirstTick = this.lastVerifySimSec < 0;
-    if (!isFirstTick && curSimSec >= this.lastVerifySimSec) {
-      this.verifyElapsed += curSimSec - this.lastVerifySimSec;
-    } else {
-      this.verifyElapsed += simDt;
-    }
-    this.lastVerifySimSec = curSimSec;
+    this.verifyElapsed += simDt / Math.max(0.1, this.speed);
+    this.engine.ensureFluidNetworkSynced();
+    this.engine.getElectricNetworkSnapshot(1);
     const tel = this.computeLabInventoryFast();
-
-    // Active research consumes Science packs immediately upon arrival in powered Labs:
-    // detect both buffered packs AND exact per-pack active research consumption via O(1) engine getters.
-    const unlockedCount = this.engine.unlockedTechs.size;
-    const techProg = this.engine.getActiveTechProgress();
-    const activeTechId = this.engine.getActiveTechId();
-    const techCompleted = unlockedCount > this.lastVerifyUnlockedCount;
-    const prevTechId = this.lastVerifyActiveTechId;
-    const dRed = this.engine.getActiveTechDeliveredCount('automation_science_pack');
-    const dGreen = this.engine.getActiveTechDeliveredCount('logistic_science_pack');
-    const dMil = this.engine.getActiveTechDeliveredCount('military_science_pack');
-    const dBlue = this.engine.getActiveTechDeliveredCount('chemical_science_pack');
-    const dPurple = this.engine.getActiveTechDeliveredCount('production_science_pack');
-    const dYellow = this.engine.getActiveTechDeliveredCount('utility_science_pack');
-    const dSpace = this.engine.getActiveTechDeliveredCount('space_science_pack');
-
-    if (tel.redInLabs > 0) this.observedRedDelivered = true;
-    if (tel.greenInLabs > 0) this.observedGreenDelivered = true;
-    if (tel.militaryInLabs > 0) this.observedMilitaryDelivered = true;
-    if (tel.blueInLabs > 0) this.observedBlueDelivered = true;
-    if (tel.purpleInLabs > 0) this.observedPurpleDelivered = true;
-    if (tel.yellowInLabs > 0) this.observedYellowDelivered = true;
-    if (tel.spaceInLabs > 0) this.observedSpaceDelivered = true;
-
-    if (!isFirstTick && tel.poweredLabs > 0) {
-      if (activeTechId === prevTechId) {
-        if (dRed > this.lastVerifyDelivered[0] + 1e-4) this.observedRedDelivered = true;
-        if (dGreen > this.lastVerifyDelivered[1] + 1e-4) this.observedGreenDelivered = true;
-        if (dMil > this.lastVerifyDelivered[2] + 1e-4) this.observedMilitaryDelivered = true;
-        if (dBlue > this.lastVerifyDelivered[3] + 1e-4) this.observedBlueDelivered = true;
-        if (dPurple > this.lastVerifyDelivered[4] + 1e-4) this.observedPurpleDelivered = true;
-        if (dYellow > this.lastVerifyDelivered[5] + 1e-4) this.observedYellowDelivered = true;
-        if (dSpace > this.lastVerifyDelivered[6] + 1e-4) this.observedSpaceDelivered = true;
-      }
-      if (techCompleted) {
-        const completedId = prevTechId ?? activeTechId;
-        const spec = completedId ? TECH_BY_ID.get(completedId) : undefined;
-        if (spec?.cost) {
-          if ((spec.cost.automation_science_pack ?? 0) > 0) this.observedRedDelivered = true;
-          if ((spec.cost.logistic_science_pack ?? 0) > 0) this.observedGreenDelivered = true;
-          if ((spec.cost.military_science_pack ?? 0) > 0) this.observedMilitaryDelivered = true;
-          if ((spec.cost.chemical_science_pack ?? 0) > 0) this.observedBlueDelivered = true;
-          if ((spec.cost.production_science_pack ?? 0) > 0) this.observedPurpleDelivered = true;
-          if ((spec.cost.utility_science_pack ?? 0) > 0) this.observedYellowDelivered = true;
-          if ((spec.cost.space_science_pack ?? 0) > 0) this.observedSpaceDelivered = true;
-        }
-      }
-    }
-
-    this.lastVerifyUnlockedCount = unlockedCount;
-    this.lastVerifyTechProgress = techProg;
-    this.lastVerifyActiveTechId = activeTechId;
-    this.lastVerifyDelivered[0] = dRed;
-    this.lastVerifyDelivered[1] = dGreen;
-    this.lastVerifyDelivered[2] = dMil;
-    this.lastVerifyDelivered[3] = dBlue;
-    this.lastVerifyDelivered[4] = dPurple;
-    this.lastVerifyDelivered[5] = dYellow;
-    this.lastVerifyDelivered[6] = dSpace;
-
-    const redOk = tel.redInLabs > 0 || this.observedRedDelivered;
-    const greenOk = tel.greenInLabs > 0 || this.observedGreenDelivered;
-    const milOk = tel.militaryInLabs > 0 || this.observedMilitaryDelivered;
-    const blueOk = tel.blueInLabs > 0 || this.observedBlueDelivered;
-    const purpleOk = tel.purpleInLabs > 0 || this.observedPurpleDelivered;
-    const yellowOk = tel.yellowInLabs > 0 || this.observedYellowDelivered;
-    const spaceOk = tel.spaceInLabs > 0 || this.observedSpaceDelivered;
 
     const reqPacks = act.requiredPacks;
     const isRedOnly =
@@ -2001,80 +1896,26 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
       reqPacks.length === 1 &&
       reqPacks[0] === 'logistic_science_pack';
 
-    const allReady =
-      reqPacks.length > 0
-        ? reqPacks.every((pack) => {
-            if (pack === 'automation_science_pack') return redOk;
-            if (pack === 'logistic_science_pack') return greenOk;
-            if (pack === 'military_science_pack') return milOk;
-            if (pack === 'chemical_science_pack') return blueOk;
-            if (pack === 'production_science_pack') return purpleOk;
-            if (pack === 'utility_science_pack') return yellowOk;
-            if (pack === 'space_science_pack') return spaceOk;
-            return true;
-          })
-        : act.stage === 'red_green'
-          ? redOk && greenOk
-          : act.stage === 'all_three'
-            ? redOk && greenOk && milOk
-            : act.stage === 'purple'
-              ? purpleOk
-              : act.stage === 'yellow'
-                ? yellowOk
-                : act.stage === 'space'
-                  ? spaceOk
-                  : redOk && greenOk && milOk && blueOk;
-
-    if (allReady) {
-      this.actionDetail = isRedOnly
-        ? `Red Science flowing into ${tel.poweredLabs} powered Labs!`
-        : isGreenOnly
-          ? `Green Science flowing into ${tel.poweredLabs} powered Labs!`
-          : act.stage === 'red_green'
-            ? `Red & Green Science flowing into ${tel.poweredLabs} powered Labs!`
-            : act.stage === 'all_three'
-              ? `Red, Green & Military Science online in ${tel.poweredLabs} powered Labs!`
-              : act.stage === 'purple'
-                ? `Production (Purple) Science flowing into ${tel.poweredLabs} powered Labs!`
-                : act.stage === 'yellow'
-                  ? `Utility (Yellow) Science flowing into ${tel.poweredLabs} powered Labs!`
-                  : act.stage === 'space'
-                    ? `Space (White) Science drop-poding cleanly into ${tel.poweredLabs} powered Labs!`
-                    : `All 4 Science Packs online in ${tel.poweredLabs} powered Labs (Red · Green · Mil · Blue)!`;
-      this.advanceAction();
-      return;
-    }
-
-    // Generous sim-time safety timeout independent of tick size or tutorial speed (1x/2x/4x)
-    // so long multi-stage chains and ambient orbital asteroid drift complete genuinely before timeout
-    const verifyTimeoutSec =
-      act.stage === 'all_four'
-        ? 600
-        : act.stage === 'purple' || act.stage === 'yellow'
-          ? 540
-          : act.stage === 'space'
-            ? 480
-            : 450;
-    if (this.verifyElapsed >= verifyTimeoutSec) {
-      this.advanceAction();
-      return;
-    }
-
     this.actionDetail = isRedOnly
-      ? `Watching Red (${tel.redInLabs}) packs reach Labs...`
+      ? `Red Science built and wired into ${tel.poweredLabs} Labs.`
       : isGreenOnly
-        ? `Watching Green (${tel.greenInLabs}) packs reach Labs...`
+        ? `Green Science built and wired into ${tel.poweredLabs} Labs.`
         : act.stage === 'red_green'
-          ? `Watching Red (${tel.redInLabs}) & Green (${tel.greenInLabs}) packs reach Labs...`
+          ? `Red & Green Science built and wired into ${tel.poweredLabs} Labs.`
           : act.stage === 'all_three'
-            ? `Watching Red (${tel.redInLabs}), Green (${tel.greenInLabs}) & Military (${tel.militaryInLabs}) packs reach Labs...`
+            ? `Military Science built and wired into ${tel.poweredLabs} Labs.`
             : act.stage === 'purple'
-              ? `Watching Production (Purple: ${tel.purpleInLabs}) packs reach Labs...`
+              ? `Production (Purple) Science built and wired into ${tel.poweredLabs} Labs.`
               : act.stage === 'yellow'
-                ? `Watching Utility (Yellow: ${tel.yellowInLabs}) packs reach Labs...`
+                ? `Utility (Yellow) Science built and wired into ${tel.poweredLabs} Labs.`
                 : act.stage === 'space'
-                  ? `Watching Space (White: ${tel.spaceInLabs}) drop-pod packs reach Labs...`
-                  : `Watching Red (${tel.redInLabs}), Green (${tel.greenInLabs}), Mil (${tel.militaryInLabs}) & Blue (${tel.blueInLabs}) packs reach Labs...`;
+                  ? `Space (White) Science built and wired into ${tel.poweredLabs} Labs.`
+                  : `Chemical (Blue) Science built and wired into ${tel.poweredLabs} Labs.`;
+
+    const holdSec = computeTutorialReadingHoldSec('complex_step', this.speed);
+    if (this.verifyElapsed >= holdSec) {
+      this.advanceAction();
+    }
   }
 
   private tickConfigureLandingPad(act: ScienceConfigureLandingPadAction): void {
@@ -2338,8 +2179,9 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
     switch (act.kind) {
       case 'adopt_existing': {
         this.verifyElapsed += effDt;
-        this.ensureWalkNear(act.targetTile.gx, act.targetTile.gz, 18);
-        if (this.verifyElapsed >= 0.35 && this.actionCooldown <= 0) {
+        const noteDelay = computeTutorialReadingHoldSec('complex_step', this.speed) > 0 ? 0.35 : 0;
+        if (noteDelay > 0) this.ensureWalkNear(act.targetTile.gx, act.targetTile.gz, 18);
+        if (this.verifyElapsed >= noteDelay && this.actionCooldown <= 0) {
           this.advanceAction();
         }
         break;

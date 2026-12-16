@@ -251,10 +251,13 @@ export function planSpaceScienceSurfaceStageForEngine(
     );
     if (layout.bays.length > 0) {
       const pb = layout.bays[0];
-      const rfActions: ScienceTutorialAction[] = [];
+      const rfBuildings: ScienceTutorialAction[] = [];
+      const rfLogistics: ScienceTutorialAction[] = [];
+      const rfInserters: ScienceTutorialAction[] = [];
+      const rfPoles: ScienceTutorialAction[] = [];
       for (let i = 0; i < pb.instance.machines.length; i++) {
         const m = pb.instance.machines[i];
-        rfActions.push({
+        const act: ScienceTutorialAction = {
           kind: 'place_machine',
           machineType: m.machineType,
           toolId: m.toolId,
@@ -263,8 +266,29 @@ export function planSpaceScienceSurfaceStageForEngine(
           dir: m.dir,
           recipeId: m.recipeId,
           label: m.label,
-        });
+        };
+        if (isTutorialElectricPoleTool(m.toolId)) {
+          rfPoles.push(act);
+        } else if (m.machineType === 'inserter') {
+          rfInserters.push(act);
+        } else if (
+          m.machineType === 'belt' ||
+          m.machineType === 'splitter' ||
+          m.machineType === 'tunnel' ||
+          m.toolId === 'pipe' ||
+          m.toolId === 'pipe_to_ground'
+        ) {
+          rfLogistics.push(act);
+        } else {
+          rfBuildings.push(act);
+        }
       }
+      const rfActions: ScienceTutorialAction[] = [
+        ...rfBuildings,
+        ...rfLogistics,
+        ...rfInserters,
+        ...rfPoles,
+      ];
       reserveInstantiatedStamp(reserved, pb.instance);
       const powerPort = pb.instance.ports.find((p) => p.id === 'power_in');
       if (powerPort) {
@@ -616,15 +640,7 @@ export function planSpaceScienceSurfaceStageForEngine(
     const chaseAdded: string[] = [];
     if (rootSegment && rootSegment.corridorWidth >= 12) {
       const chaseMaxS = Math.max(rootSegment.nextSA, rootSegment.nextSB) + 48;
-      const chaseBlocked = new Set<string>();
-      reserveCorridorFluidChase(rootSegment, -16, chaseMaxS, chaseBlocked);
-      for (const ck of chaseBlocked) {
-        spaceSoftAvoid.add(ck);
-        if (!reserved.has(ck)) {
-          reserved.add(ck);
-          chaseAdded.push(ck);
-        }
-      }
+      reserveCorridorFluidChase(rootSegment, -16, chaseMaxS, spaceSoftAvoid);
     }
     let labRouted = routeBeltToLabHead(
       engine,
@@ -705,7 +721,7 @@ export function planSpaceScienceSurfaceStageForEngine(
         requiredPacks: ['space_science_pack'],
         labAnchors,
         thought:
-          'Orbital drop-pods land in the Cargo Landing Pad, unload through the attached Unloading Bay, and ride Lane 1 of the South Outer Lab belt alongside Chemical (Blue) Science!',
+          'Orbital drop-pods land in the Cargo Landing Pad, unload onto a belt, and feed Space Science directly into your Labs.',
       },
     ],
   });

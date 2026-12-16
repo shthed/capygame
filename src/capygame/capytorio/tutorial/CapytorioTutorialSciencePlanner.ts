@@ -40,6 +40,7 @@ import {
 import {
   canUseTutorialLandfill,
   computeMachineSizeForDir,
+  inferStaticBeltItemTopology,
   isRectAvailable,
   isTileAvailable,
   manhattan,
@@ -357,10 +358,10 @@ export const SCIENCE_LAB_ARRAY_STAMP: TutorialStampSpec = {
   allowMirror: true,
   entries: [
     // Built-in Red (Lane 0) + Green (Lane 1) half-belt T-junction merger onto 1 combined Lab belt
-    { machineType: 'belt', toolId: 'transport_belt', lx: 1, lz: 0, dir: 2, label: 'Red Half-Belt Merge Entry' },
+    { machineType: 'belt', toolId: 'transport_belt', lx: 1, lz: 0, dir: 2, label: 'Red Science Merge Entry' },
     ...buildBeltRowEntries(1, 13, 1, 1, 'Combined Red+Green Science Lab Belt'),
-    { machineType: 'belt', toolId: 'transport_belt', lx: 0, lz: 2, dir: 1, label: 'Green Half-Belt Merge Stub' },
-    { machineType: 'belt', toolId: 'transport_belt', lx: 1, lz: 2, dir: 0, label: 'Green Half-Belt Merge Entry' },
+    { machineType: 'belt', toolId: 'transport_belt', lx: 0, lz: 2, dir: 1, label: 'Green Science Merge Stub' },
+    { machineType: 'belt', toolId: 'transport_belt', lx: 1, lz: 2, dir: 0, label: 'Green Science Merge Entry' },
     {
       machineType: 'lab',
       toolId: 'lab',
@@ -369,7 +370,7 @@ export const SCIENCE_LAB_ARRAY_STAMP: TutorialStampSpec = {
       dir: 0,
       label: 'Research Lab #1',
       thought:
-        'Red Science rides one half-belt and Green Science rides the other half-belt, combining into 1 shared belt feeding all 4 Labs cleanly.',
+        'Red and Green Science merge onto opposite sides of one shared belt so all 4 Labs can grab both packs.',
     },
     { machineType: 'lab', toolId: 'lab', lx: 5, lz: 3, dir: 0, label: 'Research Lab #2' },
     { machineType: 'lab', toolId: 'lab', lx: 8, lz: 3, dir: 0, label: 'Research Lab #3' },
@@ -595,7 +596,7 @@ export const RED_SCIENCE_WING_STAMP: TutorialStampSpec = {
         ...(idx === 0
           ? {
               thought:
-                'Ten opposing Automation Science assemblers share one mixed Copper+Gear center belt and one Red Science output spine—extendable East all the way to a full half-belt!',
+                'Red Science assemblers share one Copper and Gear belt down the middle and can be extended to the side whenever you need more research speed.',
             }
           : {}),
       },
@@ -908,29 +909,40 @@ export const GREEN_SCIENCE_WING_EXTENSION_STAMP: TutorialStampSpec = {
 };
 
 /**
- * 10x9 Direct-Insertion Steel + Firearm -> Piercing Rounds Cell:
- * - Row 0 (lx 0..9, dir=3 West): Iron Plate Belt enters East (9,0) -> feeds slow Steel Furnace (8,3) FIRST,
- *   then flows West to Firearm Assembler (0,3) so Firearm Magazine can never starve Steel smelting!
- * - Row 1 (lx 0..9, dir=1 East): Coal Belt enters West (0,1) on the opposite end -> fuels Steel Furnace (8,3)
- * - Steel Furnace (8,3) -> direct inserter (7,3) -> Piercing Assembler (4,3)
- * - Firearm Assembler (0,3) -> direct inserter (3,3) -> Piercing Assembler (4,3)
- * - Row 8 (lx 0..6, dir=1 East): Copper Plate Belt -> long-handed inserter (4,6) -> Piercing Assembler (4,3)
- * - Row 7 (lx 5..9, dir=1 East): Piercing Rounds Output Belt (exits East at (9,7))
+ * 10x11 Splitter-Balanced Steel & Piercing Rounds Cell:
+ * - Row 0..2: Iron Plate enters East at (9,0) West into an even 50/50 splitter at (8,0..1) so
+ *   Firearm Magazine (top branch -> (1,2)) and Steel Furnace (bottom branch -> (9,2)) NEVER sit
+ *   behind one another on a single serial belt — both receive supply immediately even under trickle flow!
+ * - Row 3 (lx 0..8, dir=1 East): Coal Belt enters West (0,3) -> fuels Steel Furnace (8,5)
+ * - Steel Furnace (8,5) -> direct inserter (7,5) -> Piercing Assembler (4,5)
+ * - Firearm Assembler (0,5) -> direct inserter (3,5) -> Piercing Assembler (4,5)
+ * - Row 10 (lx 0..6, dir=1 East): Copper Plate Belt -> long-handed inserter (4,8) -> Piercing Assembler (4,5)
+ * - Row 9 (lx 5..9, dir=1 East): Piercing Rounds Output Belt (exits East at (9,9))
  */
 export const MILITARY_STEEL_AMMO_STAMP: TutorialStampSpec = {
   id: 'science_military_steel_ammo',
   name: 'Steel & Piercing Rounds Cell',
   width: 10,
-  height: 9,
+  height: 11,
   allowMirror: true,
   entries: [
-    ...buildBeltRowEntries(0, 9, 0, 3, 'Ammo Iron Plate Belt'),
-    ...buildBeltRowEntries(0, 9, 1, 1, 'Steel Furnace Coal Belt'),
+    { machineType: 'belt', toolId: 'transport_belt', lx: 9, lz: 0, dir: 3, label: 'Ammo Iron Intake Belt' },
+    { machineType: 'splitter', toolId: 'splitter', lx: 8, lz: 0, dir: 3, label: 'Ammo Iron 50/50 Splitter' },
+    // Top 50% branch -> Firearm Magazine
+    ...buildBeltRowEntries(2, 7, 0, 3, 'Firearm Iron Branch Belt'),
+    { machineType: 'belt', toolId: 'transport_belt', lx: 1, lz: 0, dir: 2, label: 'Firearm Iron Corner' },
+    { machineType: 'belt', toolId: 'transport_belt', lx: 1, lz: 1, dir: 2, label: 'Firearm Iron Turn' },
+    { machineType: 'belt', toolId: 'transport_belt', lx: 1, lz: 2, dir: 2, label: 'Firearm Iron Feed' },
+    // Bottom 50% branch -> Steel Furnace
+    { machineType: 'belt', toolId: 'transport_belt', lx: 7, lz: 1, dir: 2, label: 'Steel Iron Branch Turn' },
+    ...buildBeltRowEntries(7, 9, 2, 1, 'Steel Iron Feed Belt'),
+    // Coal input belt
+    ...buildBeltRowEntries(0, 8, 3, 1, 'Steel Furnace Coal Belt'),
     {
       machineType: 'assembler',
       toolId: 'assembling_machine_1',
       lx: 0,
-      lz: 3,
+      lz: 5,
       dir: 0,
       label: 'Firearm Magazine Assembler',
       recipeId: 'firearm_magazine',
@@ -939,7 +951,7 @@ export const MILITARY_STEEL_AMMO_STAMP: TutorialStampSpec = {
       machineType: 'assembler',
       toolId: 'assembling_machine_1',
       lx: 4,
-      lz: 3,
+      lz: 5,
       dir: 0,
       label: 'Piercing Rounds Assembler',
       recipeId: 'piercing_rounds_magazine',
@@ -948,30 +960,30 @@ export const MILITARY_STEEL_AMMO_STAMP: TutorialStampSpec = {
       machineType: 'furnace',
       toolId: 'stone_furnace',
       lx: 8,
-      lz: 3,
+      lz: 5,
       dir: 0,
       label: 'Steel Smelting Furnace',
-      thought: 'Smelting Iron Plates a second time produces Steel Plates — direct-inserting them straight into Piercing Rounds saves belt clutter.',
+      thought: 'Smelting Iron Plates a second time produces Steel Plates — splitting Iron evenly keeps both Steel and Firearm Magazines running together.',
     },
-    { machineType: 'inserter', toolId: 'long_handed_inserter', lx: 1, lz: 2, dir: 2, label: 'Firearm Iron Inserter' },
-    { machineType: 'chest', toolId: 'small_electric_pole', lx: 2, lz: 2, dir: 0, label: 'Ammo Cell Pole W' },
-    { machineType: 'chest', toolId: 'small_electric_pole', lx: 7, lz: 2, dir: 0, label: 'Ammo Cell Pole E' },
-    { machineType: 'inserter', toolId: 'inserter', lx: 8, lz: 2, dir: 2, label: 'Steel Furnace Coal Inserter' },
-    { machineType: 'inserter', toolId: 'long_handed_inserter', lx: 9, lz: 2, dir: 2, label: 'Steel Furnace Iron Inserter' },
-    { machineType: 'inserter', toolId: 'inserter', lx: 3, lz: 3, dir: 1, label: 'Firearm -> Piercing Direct Inserter' },
-    { machineType: 'inserter', toolId: 'inserter', lx: 7, lz: 3, dir: 3, label: 'Steel -> Piercing Direct Inserter' },
-    { machineType: 'inserter', toolId: 'long_handed_inserter', lx: 4, lz: 6, dir: 0, label: 'Piercing Copper Inserter' },
-    { machineType: 'inserter', toolId: 'inserter', lx: 5, lz: 6, dir: 2, label: 'Piercing Output Inserter' },
-    { machineType: 'chest', toolId: 'small_electric_pole', lx: 6, lz: 6, dir: 0, label: 'Ammo Cell Pole S' },
-    ...buildBeltRowEntries(5, 9, 7, 1, 'Piercing Rounds Output Belt'),
-    ...buildBeltRowEntries(0, 6, 8, 1, 'Piercing Copper Input Belt'),
+    { machineType: 'inserter', toolId: 'long_handed_inserter', lx: 1, lz: 4, dir: 2, label: 'Firearm Iron Inserter' },
+    { machineType: 'chest', toolId: 'small_electric_pole', lx: 2, lz: 4, dir: 0, label: 'Ammo Cell Pole W' },
+    { machineType: 'chest', toolId: 'small_electric_pole', lx: 7, lz: 4, dir: 0, label: 'Ammo Cell Pole E' },
+    { machineType: 'inserter', toolId: 'inserter', lx: 8, lz: 4, dir: 2, label: 'Steel Furnace Coal Inserter' },
+    { machineType: 'inserter', toolId: 'long_handed_inserter', lx: 9, lz: 4, dir: 2, label: 'Steel Furnace Iron Inserter' },
+    { machineType: 'inserter', toolId: 'inserter', lx: 3, lz: 5, dir: 1, label: 'Firearm -> Piercing Direct Inserter' },
+    { machineType: 'inserter', toolId: 'inserter', lx: 7, lz: 5, dir: 3, label: 'Steel -> Piercing Direct Inserter' },
+    { machineType: 'inserter', toolId: 'long_handed_inserter', lx: 4, lz: 8, dir: 0, label: 'Piercing Copper Inserter' },
+    { machineType: 'inserter', toolId: 'inserter', lx: 5, lz: 8, dir: 2, label: 'Piercing Output Inserter' },
+    { machineType: 'chest', toolId: 'small_electric_pole', lx: 6, lz: 8, dir: 0, label: 'Ammo Cell Pole S' },
+    ...buildBeltRowEntries(5, 9, 9, 1, 'Piercing Rounds Output Belt'),
+    ...buildBeltRowEntries(0, 6, 10, 1, 'Piercing Copper Input Belt'),
   ],
   ports: [
     { id: 'iron_in', kind: 'belt', flow: 'input', lx: 9, lz: 0, dir: 3, resourceTag: 'iron_plate' },
-    { id: 'coal_in', kind: 'belt', flow: 'input', lx: 0, lz: 1, dir: 1, resourceTag: 'coal' },
-    { id: 'copper_in', kind: 'belt', flow: 'input', lx: 0, lz: 8, dir: 1, resourceTag: 'copper_plate' },
-    { id: 'piercing_out', kind: 'belt', flow: 'output', lx: 9, lz: 7, dir: 1, resourceTag: 'piercing_rounds_magazine' },
-    { id: 'power_in', kind: 'power', flow: 'bidirectional', lx: 2, lz: 2, dir: 0 },
+    { id: 'coal_in', kind: 'belt', flow: 'input', lx: 0, lz: 3, dir: 1, resourceTag: 'coal' },
+    { id: 'copper_in', kind: 'belt', flow: 'input', lx: 0, lz: 10, dir: 1, resourceTag: 'copper_plate' },
+    { id: 'piercing_out', kind: 'belt', flow: 'output', lx: 9, lz: 9, dir: 1, resourceTag: 'piercing_rounds_magazine' },
+    { id: 'power_in', kind: 'power', flow: 'bidirectional', lx: 2, lz: 4, dir: 0 },
   ],
 };
 
@@ -1103,43 +1115,60 @@ export const MILITARY_SCIENCE_PACK_EXTENSION_STAMP: TutorialStampSpec = {
 };
 
 /**
- * 13x9 Corridor-Head (`lx = 0`) Spine-Native Steel & Piercing Rounds Bay:
+ * 13x11 Corridor-Head (`lx = 0`) Splitter-Balanced Spine-Native Steel & Piercing Rounds Bay:
  * - All 5 belt ports live flush on `lx = 0` so the outward `+lx` runway stays 100% open.
- * - Places both Steel Furnaces UPSTREAM (`lx = 0..1` Main Bus `t = 5`, `lx = 3..4` Piercing Direct)
- *   before Firearm Magazine (`lx = 10..12`) so ammo output buffering can never starve Steel production!
+ * - Splits Iron Plates via two even splitters (`50%` Main Bus Steel Furnace, `25%` Piercing Direct
+ *   Steel Furnace, `25%` Firearm Magazine Assembler) so no module sits behind another on a serial
+ *   belt and all three receive Iron simultaneously even under trickle flow!
  */
 export const SPINE_MILITARY_STEEL_AMMO_STAMP: TutorialStampSpec = {
   id: 'science_spine_military_steel_ammo',
   name: 'Spine Steel & Piercing Rounds Bay',
   width: 13,
-  height: 9,
+  height: 11,
   allowMirror: true,
   entries: [
-    ...buildBeltRowEntries(0, 12, 0, 1, 'Spine Ammo Iron Plate Belt'),
-    ...buildBeltRowEntries(0, 4, 1, 1, 'Spine Steel Furnace Coal Belt'),
+    { machineType: 'belt', toolId: 'transport_belt', lx: 0, lz: 0, dir: 1, label: 'Spine Ammo Iron Intake' },
+    { machineType: 'splitter', toolId: 'splitter', lx: 1, lz: 0, dir: 1, label: 'Spine Ammo Iron 50/50 Splitter' },
+    // Bottom 50% branch of Splitter #1 -> Main Bus Steel Furnace (#2)
+    { machineType: 'belt', toolId: 'transport_belt', lx: 2, lz: 1, dir: 2, label: 'Steel Bus Iron Branch Turn' },
+    ...buildBeltRowEntries(1, 2, 2, 3, 'Steel Bus Iron Feed Belt'),
+    // Top 50% branch of Splitter #1 -> Splitter #2 (25% Piercing Steel / 25% Firearm Magazine)
+    ...buildBeltRowEntries(2, 4, 0, 1, 'Piercing Iron Trunk Belt'),
+    { machineType: 'splitter', toolId: 'splitter', lx: 5, lz: 0, dir: 1, label: 'Piercing Iron 25/25 Splitter' },
+    // Bottom 25% branch of Splitter #2 -> Piercing Direct Steel Furnace (#1)
+    { machineType: 'belt', toolId: 'transport_belt', lx: 6, lz: 1, dir: 2, label: 'Piercing Steel Iron Turn' },
+    ...buildBeltRowEntries(4, 6, 2, 3, 'Piercing Steel Iron Feed Belt'),
+    // Top 25% branch of Splitter #2 -> Firearm Magazine Assembler
+    ...buildBeltRowEntries(6, 10, 0, 1, 'Firearm Iron Branch Belt'),
+    { machineType: 'belt', toolId: 'transport_belt', lx: 11, lz: 0, dir: 2, label: 'Firearm Iron Corner' },
+    { machineType: 'belt', toolId: 'transport_belt', lx: 11, lz: 1, dir: 2, label: 'Firearm Iron Turn' },
+    { machineType: 'belt', toolId: 'transport_belt', lx: 11, lz: 2, dir: 2, label: 'Firearm Iron Feed' },
+    // Dedicated Coal Belt for both Stone Furnaces
+    ...buildBeltRowEntries(0, 4, 3, 1, 'Spine Steel Furnace Coal Belt'),
     {
       machineType: 'furnace',
       toolId: 'stone_furnace',
       lx: 0,
-      lz: 3,
+      lz: 5,
       dir: 0,
-      label: 'Steel Furnace (Main Bus t=5)',
-      thought: 'Smelting surplus Steel at the front of the iron belt so Main Bus lane t=5 stays continuously stocked for Blue Engines, Purple, and Yellow Science.',
+      label: 'Steel Furnace',
+      thought: 'Smelt extra Steel here so Engines and later science packs stay stocked.',
     },
     {
       machineType: 'furnace',
       toolId: 'stone_furnace',
       lx: 3,
-      lz: 3,
+      lz: 5,
       dir: 0,
       label: 'Steel Furnace (Piercing Direct)',
-      thought: 'Direct-inserting Steel straight into Piercing Rounds alongside the Main Bus Steel furnace.',
+      thought: 'Splitting Iron evenly keeps both Steel furnaces and Firearm Magazines running together.',
     },
     {
       machineType: 'assembler',
       toolId: 'assembling_machine_1',
       lx: 6,
-      lz: 3,
+      lz: 5,
       dir: 0,
       label: 'Piercing Rounds Assembler',
       recipeId: 'piercing_rounds_magazine',
@@ -1148,39 +1177,39 @@ export const SPINE_MILITARY_STEEL_AMMO_STAMP: TutorialStampSpec = {
       machineType: 'assembler',
       toolId: 'assembling_machine_1',
       lx: 10,
-      lz: 3,
+      lz: 5,
       dir: 0,
       label: 'Firearm Magazine Assembler',
       recipeId: 'firearm_magazine',
     },
-    { machineType: 'inserter', toolId: 'inserter', lx: 0, lz: 2, dir: 2, label: 'Steel #2 Coal Inserter' },
-    { machineType: 'inserter', toolId: 'long_handed_inserter', lx: 1, lz: 2, dir: 2, label: 'Steel #2 Iron Inserter' },
-    { machineType: 'chest', toolId: 'small_electric_pole', lx: 2, lz: 2, dir: 0, label: 'Spine Ammo Pole NW' },
-    { machineType: 'inserter', toolId: 'inserter', lx: 3, lz: 2, dir: 2, label: 'Steel #1 Coal Inserter' },
-    { machineType: 'inserter', toolId: 'long_handed_inserter', lx: 4, lz: 2, dir: 2, label: 'Steel #1 Iron Inserter' },
-    { machineType: 'chest', toolId: 'small_electric_pole', lx: 7, lz: 2, dir: 0, label: 'Spine Ammo Pole NC' },
-    { machineType: 'inserter', toolId: 'long_handed_inserter', lx: 11, lz: 2, dir: 2, label: 'Firearm Iron Inserter' },
-    { machineType: 'chest', toolId: 'small_electric_pole', lx: 12, lz: 2, dir: 0, label: 'Spine Ammo Pole NE' },
-    { machineType: 'inserter', toolId: 'inserter', lx: 5, lz: 3, dir: 1, label: 'Steel -> Piercing Direct Inserter' },
-    { machineType: 'inserter', toolId: 'inserter', lx: 9, lz: 3, dir: 3, label: 'Firearm -> Piercing Direct Inserter' },
-    { machineType: 'inserter', toolId: 'inserter', lx: 1, lz: 5, dir: 2, label: 'Steel Bus Output Inserter' },
-    ...buildBeltRowEntries(0, 1, 6, 3, 'Spine Surplus Steel Output Belt'),
-    { machineType: 'chest', toolId: 'small_electric_pole', lx: 2, lz: 6, dir: 0, label: 'Spine Ammo Pole SW' },
-    { machineType: 'inserter', toolId: 'long_handed_inserter', lx: 6, lz: 6, dir: 0, label: 'Piercing Copper Inserter' },
-    { machineType: 'inserter', toolId: 'inserter', lx: 7, lz: 6, dir: 2, label: 'Piercing Output Inserter' },
-    { machineType: 'chest', toolId: 'small_electric_pole', lx: 8, lz: 6, dir: 0, label: 'Spine Ammo Pole SE' },
-    ...buildBeltRowEntries(0, 7, 7, 3, 'Spine Piercing Output Belt'),
-    ...buildBeltRowEntries(0, 6, 8, 1, 'Spine Piercing Copper Belt'),
+    { machineType: 'inserter', toolId: 'inserter', lx: 0, lz: 4, dir: 2, label: 'Steel #2 Coal Inserter' },
+    { machineType: 'inserter', toolId: 'long_handed_inserter', lx: 1, lz: 4, dir: 2, label: 'Steel #2 Iron Inserter' },
+    { machineType: 'chest', toolId: 'small_electric_pole', lx: 2, lz: 4, dir: 0, label: 'Spine Ammo Pole NW' },
+    { machineType: 'inserter', toolId: 'inserter', lx: 3, lz: 4, dir: 2, label: 'Steel #1 Coal Inserter' },
+    { machineType: 'inserter', toolId: 'long_handed_inserter', lx: 4, lz: 4, dir: 2, label: 'Steel #1 Iron Inserter' },
+    { machineType: 'chest', toolId: 'small_electric_pole', lx: 7, lz: 4, dir: 0, label: 'Spine Ammo Pole NC' },
+    { machineType: 'inserter', toolId: 'long_handed_inserter', lx: 11, lz: 4, dir: 2, label: 'Firearm Iron Inserter' },
+    { machineType: 'chest', toolId: 'small_electric_pole', lx: 12, lz: 4, dir: 0, label: 'Spine Ammo Pole NE' },
+    { machineType: 'inserter', toolId: 'inserter', lx: 5, lz: 5, dir: 1, label: 'Steel -> Piercing Direct Inserter' },
+    { machineType: 'inserter', toolId: 'inserter', lx: 9, lz: 5, dir: 3, label: 'Firearm -> Piercing Direct Inserter' },
+    { machineType: 'inserter', toolId: 'inserter', lx: 1, lz: 7, dir: 2, label: 'Steel Bus Output Inserter' },
+    ...buildBeltRowEntries(0, 1, 8, 3, 'Spine Surplus Steel Output Belt'),
+    { machineType: 'chest', toolId: 'small_electric_pole', lx: 2, lz: 8, dir: 0, label: 'Spine Ammo Pole SW' },
+    { machineType: 'inserter', toolId: 'long_handed_inserter', lx: 6, lz: 8, dir: 0, label: 'Piercing Copper Inserter' },
+    { machineType: 'inserter', toolId: 'inserter', lx: 7, lz: 8, dir: 2, label: 'Piercing Output Inserter' },
+    { machineType: 'chest', toolId: 'small_electric_pole', lx: 8, lz: 8, dir: 0, label: 'Spine Ammo Pole SE' },
+    ...buildBeltRowEntries(0, 7, 9, 3, 'Spine Piercing Output Belt'),
+    ...buildBeltRowEntries(0, 6, 10, 1, 'Spine Piercing Copper Belt'),
   ],
   ports: [
     { id: 'iron_in', kind: 'belt', flow: 'input', lx: 0, lz: 0, dir: 1, resourceTag: 'iron_plate' },
-    { id: 'coal_in', kind: 'belt', flow: 'input', lx: 0, lz: 1, dir: 1, resourceTag: 'coal' },
-    { id: 'steel_out', kind: 'belt', flow: 'output', lx: 0, lz: 6, dir: 3, resourceTag: 'steel_plate' },
-    { id: 'piercing_out', kind: 'belt', flow: 'output', lx: 0, lz: 7, dir: 3, resourceTag: 'piercing_rounds_magazine' },
-    { id: 'copper_in', kind: 'belt', flow: 'input', lx: 0, lz: 8, dir: 1, resourceTag: 'copper_plate' },
-    { id: 'power_in', kind: 'power', flow: 'bidirectional', lx: 2, lz: 2, dir: 0 },
+    { id: 'coal_in', kind: 'belt', flow: 'input', lx: 0, lz: 3, dir: 1, resourceTag: 'coal' },
+    { id: 'steel_out', kind: 'belt', flow: 'output', lx: 0, lz: 8, dir: 3, resourceTag: 'steel_plate' },
+    { id: 'piercing_out', kind: 'belt', flow: 'output', lx: 0, lz: 9, dir: 3, resourceTag: 'piercing_rounds_magazine' },
+    { id: 'copper_in', kind: 'belt', flow: 'input', lx: 0, lz: 10, dir: 1, resourceTag: 'copper_plate' },
+    { id: 'power_in', kind: 'power', flow: 'bidirectional', lx: 2, lz: 4, dir: 0 },
   ],
-  expansionRunway: { lx: 13, lz: 0, width: 8, height: 9, required: false },
+  expansionRunway: { lx: 13, lz: 0, width: 8, height: 11, required: false },
 };
 
 /**
@@ -1278,6 +1307,8 @@ function doesMachineProduceItem(engine: CapytorioFactoryEngine, m: CapytorioMach
   }
   if (m.type === 'furnace') {
     if ((m.outputBuffer[itemId] ?? 0) > 0) return true;
+    const staticOut = inferStaticBeltItemTopology(engine).furnaceOutputByKey.get(tileKey(m.gx, m.gz));
+    if (staticOut) return staticOut === itemId;
     // If the furnace already outputs a different item, it is definitively smelting that item, not itemId
     for (const k in m.outputBuffer) {
       if (k !== itemId && (m.outputBuffer[k as CapytorioItemId] ?? 0) > 0) return false;
@@ -1320,6 +1351,7 @@ function doesMachineProduceItem(engine: CapytorioFactoryEngine, m: CapytorioMach
   }
   if (isCapytorioStorageChest(m)) {
     if ((m.outputBuffer[itemId] ?? 0) > 0) return true;
+    const staticTopo = inferStaticBeltItemTopology(engine);
     // Check if an adjacent inserter deposits from a producer of itemId into this chest
     for (let dir = 0; dir < 4; dir++) {
       const ix = m.gx - CAPYTORIO_DIR_DX[dir];
@@ -1333,6 +1365,7 @@ function doesMachineProduceItem(engine: CapytorioFactoryEngine, m: CapytorioMach
       if (srcM.type === 'assembler' && srcM.recipeId === itemId) return true;
       if (srcM.type === 'furnace') {
         if ((srcM.outputBuffer[itemId] ?? 0) > 0) return true;
+        if (staticTopo.furnaceOutputByKey.get(tileKey(srcM.gx, srcM.gz)) === itemId) return true;
         for (const k in srcM.inputBuffer) {
           if ((srcM.inputBuffer[k as CapytorioItemId] ?? 0) <= 0) continue;
           const spec = getCapytorioSmeltSpec(k as CapytorioItemId);
@@ -1343,6 +1376,8 @@ function doesMachineProduceItem(engine: CapytorioFactoryEngine, m: CapytorioMach
         for (let bi = 0; bi < srcM.beltItems.length; bi++) {
           if (srcM.beltItems[bi].item === itemId) return true;
         }
+        const inf = staticTopo.beltItemsByTile.get(tileKey(sx, sz));
+        if (inf && inf.size === 1 && inf.has(itemId)) return true;
       }
     }
   }
@@ -1579,7 +1614,25 @@ function findTapCandidatesOnExistingProducer(
   tappedSources?: ReadonlySet<string>
 ): ProducerTapCandidate[] {
   const machines = Array.from(engine.machines.values());
+  const staticTopo = inferStaticBeltItemTopology(engine);
   const candidates: ProducerTapCandidate[] = [];
+
+  let hasLiveBeltForItem = false;
+  for (let i = 0; i < machines.length; i++) {
+    const bm = machines[i];
+    if (bm.type !== 'belt' || bm.beltItems.length === 0) continue;
+    let allMatch = true;
+    for (let bi = 0; bi < bm.beltItems.length; bi++) {
+      if (bm.beltItems[bi].item !== itemId) {
+        allMatch = false;
+        break;
+      }
+    }
+    if (allMatch) {
+      hasLiveBeltForItem = true;
+      break;
+    }
+  }
 
   for (let i = 0; i < machines.length; i++) {
     const m = machines[i];
@@ -1590,29 +1643,38 @@ function findTapCandidatesOnExistingProducer(
     if (!isProducer) continue;
     if (isBelt) {
       if (isSolidOreTile(m.gx, m.gz)) continue;
-      if (m.beltItems.length === 0) continue;
-      let allMatch = true;
-      for (let bi = 0; bi < m.beltItems.length; bi++) {
-        if (m.beltItems[bi].item !== itemId) {
-          allMatch = false;
-          break;
-        }
-      }
-      if (!allMatch) continue;
-      // Also check immediate upstream belt tile so we never tap a sushi/mixed belt that momentarily holds one itemId
-      const prevM = engine.getMachineAt(
-        m.gx - CAPYTORIO_DIR_DX[m.dir],
-        m.gz - CAPYTORIO_DIR_DZ[m.dir]
-      );
-      if (prevM && prevM.type === 'belt' && prevM.beltItems.length > 0) {
-        let prevPure = true;
-        for (let bi = 0; bi < prevM.beltItems.length; bi++) {
-          if (prevM.beltItems[bi].item !== itemId) {
-            prevPure = false;
+      const bKey = tileKey(m.gx, m.gz);
+      if (m.beltItems.length === 0) {
+        const inf = staticTopo.beltItemsByTile.get(bKey);
+        if (!inf || inf.size !== 1 || !inf.has(itemId)) continue;
+      } else {
+        let allMatch = true;
+        for (let bi = 0; bi < m.beltItems.length; bi++) {
+          if (m.beltItems[bi].item !== itemId) {
+            allMatch = false;
             break;
           }
         }
-        if (!prevPure) continue;
+        if (!allMatch) continue;
+      }
+      // Also check immediate upstream belt tile so we never tap a sushi/mixed belt that momentarily holds one itemId
+      const prevGx = m.gx - CAPYTORIO_DIR_DX[m.dir];
+      const prevGz = m.gz - CAPYTORIO_DIR_DZ[m.dir];
+      const prevM = engine.getMachineAt(prevGx, prevGz);
+      if (prevM && prevM.type === 'belt') {
+        if (prevM.beltItems.length > 0) {
+          let prevPure = true;
+          for (let bi = 0; bi < prevM.beltItems.length; bi++) {
+            if (prevM.beltItems[bi].item !== itemId) {
+              prevPure = false;
+              break;
+            }
+          }
+          if (!prevPure) continue;
+        } else {
+          const prevInf = staticTopo.beltItemsByTile.get(tileKey(prevGx, prevGz));
+          if (prevInf && (prevInf.size > 1 || !prevInf.has(itemId))) continue;
+        }
       }
     } else {
       if (!doesMachineProduceItem(engine, m, itemId)) continue;
@@ -1644,6 +1706,44 @@ function findTapCandidatesOnExistingProducer(
         }
       }
     }
+    let beltDeadEndPenalty = 0;
+    if (isBelt) {
+      if (hasLiveBeltForItem && m.beltItems.length === 0) {
+        beltDeadEndPenalty += 180;
+      }
+      const nextM = engine.getMachineAt(
+        m.gx + CAPYTORIO_DIR_DX[m.dir],
+        m.gz + CAPYTORIO_DIR_DZ[m.dir]
+      );
+      if (
+        !nextM ||
+        (nextM.type !== 'belt' && nextM.type !== 'tunnel' && nextM.type !== 'splitter')
+      ) {
+        beltDeadEndPenalty += 45;
+      }
+      // Check if an adjacent reach-1 or reach-2 inserter is already draining this belt tile into a consumer building
+      for (let d = 0 as CapytorioDirection; d < 4; d = (d + 1) as CapytorioDirection) {
+        for (let reach = 1; reach <= 2; reach++) {
+          const adj = engine.getMachineAt(
+            m.gx + CAPYTORIO_DIR_DX[d] * reach,
+            m.gz + CAPYTORIO_DIR_DZ[d] * reach
+          );
+          if (adj && adj.type === 'inserter' && adj.dir === d) {
+            const insReach = adj.variantItemId === 'long_handed_inserter' ? 2 : 1;
+            if (insReach !== reach) continue;
+            const dst = engine.getMachineAt(
+              adj.gx + CAPYTORIO_DIR_DX[d] * insReach,
+              adj.gz + CAPYTORIO_DIR_DZ[d] * insReach
+            );
+            if (dst && (dst.type === 'assembler' || dst.type === 'furnace' || dst.type === 'lab')) {
+              beltDeadEndPenalty += 35;
+              break;
+            }
+          }
+        }
+        if (beltDeadEndPenalty >= 80 && !hasLiveBeltForItem) break;
+      }
+    }
     const furnaceHasActivity =
       m.type === 'furnace' &&
       ((m.outputBuffer[itemId] ?? 0) > 0 || Object.keys(m.inputBuffer).length > 0);
@@ -1653,7 +1753,7 @@ function findTapCandidatesOnExistingProducer(
           ? -100
           : -40
         : isBelt
-          ? -60
+          ? -60 + beltDeadEndPenalty
           : m.type === 'assembler'
             ? -50
             : m.type === 'furnace'
@@ -2284,7 +2384,8 @@ export function buildBeltDragAction(
   thought: string,
   allowGoalOccupied: boolean = true,
   softAvoidRunways?: ReadonlySet<string>,
-  allowReleaseInlineApproach: boolean = true
+  allowReleaseInlineApproach: boolean = true,
+  longitudinalAvoidDir?: CapytorioDirection
 ): PlannedBeltDrag | null {
   // Approach candidates: prefer inline preGoal (`goal - dir`), then orthogonal side-loading neighbors of `goal`
   const approachCandidates: GridCoord[] = [];
@@ -2308,6 +2409,7 @@ export function buildBeltDragAction(
   }
 
   let routed: { path: GridCoord[]; tunnels: Array<{ entry: GridCoord; exit: GridCoord; dir: CapytorioDirection }> } | null = null;
+  let bestCost = Infinity;
   if (!engine.canFootprintFit(start.gx, start.gz, 1, 1, undefined, false, false)) return null;
   const startKey = tileKey(start.gx, start.gz);
 
@@ -2345,14 +2447,22 @@ export function buildBeltDragAction(
       distBudget,
       4,
       softAvoidRunways,
-      14,
+      2.5,
       undefined,
       undefined,
-      c === 0 ? goalEntryDir : undefined
+      c === 0 ? goalEntryDir : undefined,
+      longitudinalAvoidDir
     );
     if (res) {
-      routed = res;
-      break;
+      const routeCost = res.path.length + res.tunnels.length * 4 + (c === 0 ? 0 : 0.5);
+      if (routeCost < bestCost) {
+        bestCost = routeCost;
+        routed = res;
+      }
+      // Fast-exit only when inline approach is already near-optimal with zero tunnels!
+      if (c === 0 && res.path.length <= spanDist + 4 && res.tunnels.length === 0) {
+        break;
+      }
     }
   }
   if (!routed) return null;
@@ -2495,7 +2605,8 @@ export function buildPlateSplitterTapAndBeltActions(
   softAvoidRunways?: ReadonlySet<string>,
   poleBudget?: TutorialPoleBudget,
   preferredBeltTiles?: readonly GridCoord[],
-  allowReleaseInlineApproach: boolean = true
+  allowReleaseInlineApproach: boolean = true,
+  longitudinalAvoidDir?: CapytorioDirection
 ): { actions: ScienceTutorialAction[]; ok: boolean } {
   interface SplitterTapCand {
     splitterGx: number;
@@ -2517,13 +2628,17 @@ export function buildPlateSplitterTapAndBeltActions(
     }
   }
 
+  const staticTopo = inferStaticBeltItemTopology(engine);
   const cands: SplitterTapCand[] = [];
   for (const m of engine.machines.values()) {
     if (m.type !== 'belt') continue;
     const beltKey = tileKey(m.gx, m.gz);
     const isPreferred = preferredKeys !== null && preferredKeys.has(beltKey);
     if (m.beltItems.length === 0) {
-      if (!isPreferred) continue;
+      if (!isPreferred) {
+        const inf = staticTopo.beltItemsByTile.get(beltKey);
+        if (!inf || inf.size !== 1 || !inf.has(itemId)) continue;
+      }
     } else {
       let allMatch = true;
       for (let bi = 0; bi < m.beltItems.length; bi++) {
@@ -2625,7 +2740,8 @@ export function buildPlateSplitterTapAndBeltActions(
       `Splitting ${itemDisplayName} directly off the smelting bus delivers full belt throughput to our dedicated Science line without touching the Starter Mall.`,
       true,
       softAvoidRunways,
-      allowReleaseInlineApproach
+      allowReleaseInlineApproach,
+      longitudinalAvoidDir
     );
     if (!drag) continue;
 
@@ -2688,7 +2804,8 @@ export function buildPlateSplitterTapAndBeltActions(
       `Belting ${itemDisplayName} into our dedicated Science production line.`,
       true,
       softAvoidRunways,
-      allowReleaseInlineApproach
+      allowReleaseInlineApproach,
+      longitudinalAvoidDir
     );
     if (!drag) continue;
     reserved.clear();
@@ -3288,9 +3405,9 @@ export function planRedGreenScienceForEngine(
 
   phases.push({
     id: 'science_red_wing',
-    title: 'Automate Extendable Red Science Line (Half-Belt)',
+    title: 'Automate Red Science',
     summary:
-      'Build a dedicated extendable Iron Gear line and 10-assembler Red Science line fed straight from the smelting buses, loading Lane 0 of the combined Lab belt.',
+      'Build Iron Gears and Red Science assemblers fed from your Iron and Copper belts, then belt the packs to your Labs.',
     actions: redWingActions,
   });
 
@@ -3774,9 +3891,9 @@ export function planRedGreenScienceForEngine(
 
   phases.push({
     id: 'science_green_wing',
-    title: 'Automate Extendable Green Science Line (Half-Belt)',
+    title: 'Automate Green Science',
     summary:
-      'Build dedicated extendable 3:2 Circuits, Gears/Belts/Inserters, and 12 Green Science assemblers merging onto Lane 1 of the combined Red+Green Lab belt.',
+      'Build Electronic Circuits, Transport Belts, Inserters, and Green Science assemblers and belt the packs to your Labs.',
     actions: [
       ...greenWingActions,
       {
@@ -4222,11 +4339,11 @@ function tryPlanSpineMilitaryScienceWingForEngine(
     if (bayEndS > maxBayS) maxBayS = bayEndS;
   }
   const busMaxS = maxBayS + 4;
+  // Keep Fluid Chase lanes (t=9..12) in soft-avoid so longitudinal belts stay out while
+  // perpendicular crossings run cleanly on surface without unnecessary underground belts over empty grass.
   const fluidChaseBlocked = new Set<string>();
-  reserveCorridorFluidChase(rootSegment, -16, busMaxS + 48, fluidChaseBlocked);
-
   const corridorAvoidTiles = new Set<string>(zoneMap.runwayLogisticsAvoid);
-  for (const fk of fluidChaseBlocked) corridorAvoidTiles.add(fk);
+  reserveCorridorFluidChase(rootSegment, -16, busMaxS + 48, corridorAvoidTiles);
   if (rootSegment.corridorWidth >= 12) {
     for (let s = -4; s <= busMaxS + 6; s++) {
       for (const laneT of [5, 6]) {
@@ -4396,7 +4513,9 @@ function tryPlanSpineMilitaryScienceWingForEngine(
       label,
       thought,
       true,
-      corridorAvoidTiles
+      corridorAvoidTiles,
+      true,
+      rootSegment.spineDir
     );
     if (!belt) return null;
     for (const k of guardRes) {
@@ -4438,14 +4557,13 @@ function tryPlanSpineMilitaryScienceWingForEngine(
   void gwGrenadeOutPort;
   void gwWallOutPort;
 
-  // 1) Tap Main Bus t=1 Iron & t=2 Copper FIRST while t=13..14 are open so t=8 -> t=13 Fluid Chase
-  //    underground hops land cleanly without colliding with longitudinal return belts!
+  // 1) Tap Main Bus Iron & Copper FIRST while return lanes are open
   releaseGuardedPort('ammo_iron');
   const ammoIronTap = tapMainBusOrLive(
     'iron_plate',
     'Iron plate',
     ammoIronPort,
-    'Main Bus Iron -> Spine Steel & Ammo Bay'
+    'Iron Plates -> Steel & Ammo Bay'
   );
   if (!ammoIronTap.ok) return null;
 
@@ -4454,7 +4572,7 @@ function tryPlanSpineMilitaryScienceWingForEngine(
     'copper_plate',
     'Copper plate',
     ammoCopperPort,
-    'Main Bus Copper -> Spine Steel & Ammo Bay'
+    'Copper Plates -> Steel & Ammo Bay'
   );
   if (!ammoCopperTap.ok) return null;
 
@@ -4463,12 +4581,11 @@ function tryPlanSpineMilitaryScienceWingForEngine(
     'iron_plate',
     'Iron plate',
     gwIronPort,
-    'Main Bus Iron -> Spine Grenade & Wall Bay'
+    'Iron Plates -> Grenade & Wall Bay'
   );
   if (!gwIronTap.ok) return null;
 
-  // 2) Route Military Science output -> Labs & bay-to-bay intermediates along tracks t=14, 13
-  //    (preferring t=14 first so longitudinal belts hop cleanly under perpendicular tap-offs!)
+  // 2) Route Military Science output -> Labs & bay-to-bay intermediates
   releaseGuardedPort('mil_out');
   const labMilitaryTargets: ResolvedStampPort[] = [labMilitaryPort];
   for (let step = 1; step <= 9; step++) {
@@ -4519,9 +4636,11 @@ function tryPlanSpineMilitaryScienceWingForEngine(
         targetPort.dir,
         guardRes,
         'Belt Military Science to Labs',
-        'Return Military Science packs cleanly up the central corridor into the South Lab belt.',
+        'Deliver Military Science packs directly into the Research Labs.',
         true,
-        corridorAvoidTiles
+        corridorAvoidTiles,
+        true,
+        rootSegment.spineDir
       );
       if (belt) {
         for (const k of guardRes) {
@@ -4542,7 +4661,7 @@ function tryPlanSpineMilitaryScienceWingForEngine(
     milPlaced.side,
     'piercing_rounds_magazine',
     'Piercing Rounds -> Military Science',
-    'Route Piercing Rounds down the corridor directly into the Military Science bay.'
+    'Send Piercing Rounds straight into the Military Science assemblers.'
   );
   if (!piercingToMil) return null;
 
@@ -4555,7 +4674,7 @@ function tryPlanSpineMilitaryScienceWingForEngine(
     milPlaced.side,
     'grenade',
     'Grenades -> Military Science',
-    'Route Grenades along the corridor into the Military Science bay.'
+    'Send Grenades into the Military Science assemblers.'
   );
   if (!grenadeToMil) return null;
 
@@ -4568,12 +4687,11 @@ function tryPlanSpineMilitaryScienceWingForEngine(
     milPlaced.side,
     'stone_wall',
     'Stone Walls -> Military Science',
-    'Route Stone Walls along the corridor into the Military Science bay.'
+    'Send Stone Walls into the Military Science assemblers.'
   );
   if (!wallToMil) return null;
 
-  // 2.5) Claim Main Bus t=5 Steel trunk BEFORE off-bus Stone Brick/Coal belts so Steel owns its
-  //      dedicated Main Bus lane without blocking piercing_out (lz=7) or ammoCopperTap (lz=8)!
+  // 2.5) Claim Main Bus Steel trunk BEFORE off-bus Stone Brick/Coal belts
   releaseGuardedPort('ammo_steel');
   const steelBusActions: ScienceTutorialAction[] = [];
   if (!liveSpine.activeBusLanes.has('steel_plate') && rootSegment.corridorWidth >= 12) {
@@ -4605,11 +4723,12 @@ function tryPlanSpineMilitaryScienceWingForEngine(
         steelTrunk.headEntryTile,
         steelTrunk.headEntryDir,
         feedRes,
-        'Feed Surplus Steel onto Main Bus (t=5)',
-        'Route surplus Steel Plates from the twin furnace onto Main Bus lane t=5 so Blue Engines, Purple, and Yellow Science share one clean Steel trunk.',
+        'Feed Surplus Steel onto Main Bus',
+        'Send surplus Steel Plates onto the Main Bus so later science stages can tap Steel easily.',
         true,
         corridorAvoidTiles,
-        false
+        false,
+        rootSegment.spineDir
       );
       if (steelFeed) {
         reserved.clear();
@@ -4719,15 +4838,15 @@ function tryPlanSpineMilitaryScienceWingForEngine(
   if (landfillTiles.length > 0) {
     phases.push({
       id: 'science_military_spine_landfill',
-      title: 'Prepare Spine Corridor Landfill',
-      summary: 'Pave minimal shoreline landfill tiles so the 16-tile Military Science spine stays straight and uncramped.',
+      title: 'Fill Shallow Water for Military Science',
+      summary: 'Place landfill over small water pockets so the Military Science buildings fit cleanly.',
       actions: [
         {
           kind: 'pave_tiles',
           tileId: 'landfill',
           tiles: landfillTiles,
-          label: `Pave ${landfillTiles.length} Spine Landfill tiles`,
-          thought: 'Selectively paving shallow water along the Military spine while keeping offshore pump shorelines intact.',
+          label: `Fill ${landfillTiles.length} water tiles with Landfill`,
+          thought: 'Filling small shallow water pockets while leaving pump shorelines open.',
         },
       ],
     });
@@ -4735,13 +4854,12 @@ function tryPlanSpineMilitaryScienceWingForEngine(
 
   phases.push({
     id: 'science_military_steel_ammo',
-    title: 'Build Spine Steel & Piercing Rounds Bay',
-    summary:
-      'Tap Iron and Copper off the Main Bus (t=1, t=2), keep Coal off-bus, automate Piercing Rounds, and feed surplus Steel onto Main Bus lane t=5.',
+    title: 'Build Steel & Piercing Rounds',
+    summary: 'Smelt Steel and craft Piercing Rounds from Iron, Copper, and Coal for Military Science.',
     actions: [
-      ...mainBusActions,
       ...stampBeltMachinesFirstThenBuildings(ammoPlaced.instance),
       ...ammoPower,
+      ...mainBusActions,
       ...ammoIronTap.actions,
       ...ammoCopperTap.actions,
       ...ammoCoalTap.actions,
@@ -4751,8 +4869,8 @@ function tryPlanSpineMilitaryScienceWingForEngine(
 
   phases.push({
     id: 'science_military_grenade_wall',
-    title: 'Build Spine Grenade & Stone Wall Bay',
-    summary: 'Tap Main Bus Iron alongside off-bus Coal and Starter Stone Bricks to supply Grenades and Stone Walls.',
+    title: 'Build Grenades & Stone Walls',
+    summary: 'Craft Grenades and Stone Walls from Iron, Coal, and Stone Bricks for Military Science.',
     actions: [
       ...stampBeltMachinesFirstThenBuildings(gwPlaced.instance),
       ...gwPower,
@@ -4765,7 +4883,7 @@ function tryPlanSpineMilitaryScienceWingForEngine(
   phases.push({
     id: 'science_military_pack_wing',
     title: 'Automate Military Science & Link Labs',
-    summary: 'Assemble Military Science Packs flush along the 16-tile spine and return them cleanly up lanes t=13..14 to all 4 Labs.',
+    summary: 'Assemble Military Science packs from Piercing Rounds, Grenades, and Walls and belt them to your Labs.',
     actions: [
       ...stampBeltMachinesFirstThenBuildings(milPlaced.instance),
       ...milPower,
@@ -4784,7 +4902,7 @@ function tryPlanSpineMilitaryScienceWingForEngine(
         ],
         labAnchors: [...labAnchors],
         thought:
-          'Red, Green, and Military Science are all flowing down your 16-tile central spine into powered Labs — with surplus Steel ready on Main Bus t=5!',
+          'Red, Green, and Military Science are wired up to your Labs, with spare Steel ready for later upgrades.',
       },
     ],
   });

@@ -367,12 +367,7 @@ export class CapytorioCoalPowerTutorialRunner implements CapytorioAutopilotRunne
     if (this.status !== 'running' || !this.plan) return true;
     const act = this.currentAction();
     if (!act) return false;
-    return (
-      act.kind === 'verify_cold_start' ||
-      act.kind === 'verify_coal_power_grid' ||
-      act.kind === 'hand_mine' ||
-      act.kind === 'collect_ufo'
-    );
+    return act.kind === 'hand_mine' || act.kind === 'collect_ufo';
   }
 
   public getTargetBeacon(): StarterTutorialTargetBeacon | null {
@@ -920,8 +915,9 @@ export class CapytorioCoalPowerTutorialRunner implements CapytorioAutopilotRunne
     switch (act.kind) {
       case 'survey_note': {
         this.verifyElapsed += effDt;
-        this.ensureWalkNear(act.targetTile.gx, act.targetTile.gz, 18);
-        if (this.verifyElapsed >= 0.45 && this.actionCooldown <= 0) {
+        const noteDelay = computeTutorialReadingHoldSec('complex_step', this.speed) > 0 ? 0.45 : 0;
+        if (noteDelay > 0) this.ensureWalkNear(act.targetTile.gx, act.targetTile.gz, 18);
+        if (this.verifyElapsed >= noteDelay && this.actionCooldown <= 0) {
           this.advanceAction();
         }
         break;
@@ -1411,44 +1407,18 @@ export class CapytorioCoalPowerTutorialRunner implements CapytorioAutopilotRunne
     act: Extract<CoalPowerTutorialAction, { kind: 'verify_cold_start' }>,
     effDt: number
   ): void {
-    this.verifyElapsed += effDt;
+    this.verifyElapsed += effDt / Math.max(0.1, this.speed);
     this.engine.ensureFluidNetworkSynced();
     this.engine.getElectricNetworkSnapshot(1);
 
     const tel = this.computeCoalPowerTelemetry();
+    this.actionDetail = `Steam power plant wired (${tel.coalDrillsTotal} Coal drills · Boilers & Water connected)`;
+    this.actionThought =
+      act.thought ??
+      'Boilers, Steam engines, Coal drills, and the Water pipeline are all connected — ready to link to the Main Grid.';
 
-    // Only walk over to top up Boiler #1 if Coal belt is still in transit and starter fuel ran dry
-    if (this.verifyElapsed > 2.5 && act.boilerTiles.length > 0) {
-      const b0 = this.engine.getMachineAt(act.boilerTiles[0].gx, act.boilerTiles[0].gz);
-      if (
-        b0 &&
-        b0.fuelTimer <= 0.2 &&
-        (b0.inputBuffer.coal ?? 0) === 0
-      ) {
-        if (this.ensureWalkNear(b0.gx, b0.gz, PLACE_REACH_TILES)) {
-          withTutorialFreeBuild(this.engine, () =>
-            this.engine.insertPocketFuelToGenerator(b0.gx, b0.gz, 4)
-          );
-        }
-      }
-    }
-
-    const steamReady = tel.steamTempC >= 165 || tel.steamPowerKw > 0;
-    const drillsReady = tel.coalDrillsTotal === 0 || tel.coalDrillsActive > 0;
-
-    if (steamReady && drillsReady && this.verifyElapsed >= 0.75) {
-      this.actionDetail = `Cold-start verified: ${Math.round(tel.steamTempC)}°C Steam online with ${tel.coalDrillsActive}/${tel.coalDrillsTotal} Coal drills active!`;
-      this.actionThought =
-        'Our Boilers reached 165°C Steam and the blackout-proof Burner drills are feeding steadily—now it is safe to connect to the Main Grid!';
-      this.advanceAction();
-      return;
-    }
-
-    this.actionDetail = `Warming up Boilers (${Math.round(tel.steamTempC)}°C Steam · ${tel.coalDrillsActive}/${tel.coalDrillsTotal} Coal drills active)...`;
-    if (act.thought) this.actionThought = act.thought;
-
-    // Deterministic safety bound so a manual player edit mid-tutorial never hangs indefinitely
-    if (this.verifyElapsed >= 16.0) {
+    const holdSec = computeTutorialReadingHoldSec('complex_step', this.speed);
+    if (this.verifyElapsed >= holdSec) {
       this.advanceAction();
     }
   }
@@ -1457,7 +1427,7 @@ export class CapytorioCoalPowerTutorialRunner implements CapytorioAutopilotRunne
     act: Extract<CoalPowerTutorialAction, { kind: 'verify_coal_power_grid' }>,
     effDt: number
   ): void {
-    this.verifyElapsed += effDt;
+    this.verifyElapsed += effDt / Math.max(0.1, this.speed);
     // Verify global electric & fluid telemetry right where the hero finished placing the pole relay (zero walk-back!)
     this.engine.ensureFluidNetworkSynced();
     this.engine.getElectricNetworkSnapshot(1);
@@ -1527,19 +1497,11 @@ export class CapytorioCoalPowerTutorialRunner implements CapytorioAutopilotRunne
     }
 
     const updatedTel = this.computeCoalPowerTelemetry();
-    const steamOk =
-      updatedTel.steamTempC >= 165 || updatedTel.steamPowerKw > 0 || updatedTel.waterFlowPerSec > 0;
-    const gridOk = !act.requireMainGridLink || updatedTel.gridLinked;
-
-    if (steamOk && gridOk && this.verifyElapsed >= 0.6) {
-      this.advanceAction();
-      return;
-    }
-
-    this.actionDetail = `Syncing Power Grid (${(updatedTel.steamCapacityKw / 1000).toFixed(1)} MW capacity · ${updatedTel.gridLinked ? 'Grid Linked' : 'Linking...'})`;
+    this.actionDetail = `Power plant linked (${(updatedTel.steamCapacityKw / 1000).toFixed(1)} MW capacity)`;
     if (act.thought) this.actionThought = act.thought;
 
-    if (this.verifyElapsed >= 10.0) {
+    const holdSec = computeTutorialReadingHoldSec('complex_step', this.speed);
+    if (this.verifyElapsed >= holdSec) {
       this.advanceAction();
     }
   }

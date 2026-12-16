@@ -776,17 +776,20 @@ function evaluateCoalMiningArrayCandidate(
   const collectorBeltTiles = rawBelt.slice(Math.min(earliestActiveBeltIdx, rawBelt.length - 1));
   if (collectorBeltTiles.length === 0) return null;
 
-  // Count extra pure Coal tiles behind the tail of the collector belt (6 tiles = +6 drills inline)
-  // and on immediate parallel flanks (7-tile width pitch: perp = +-7 columns) so Run #2 cleanly doubles mining in-place
+  // Measure contiguous inward coal depth behind the tail (up to 12 tiles = +12 drills inline)
+  // so Run #1 anchors on the middle edge with the longest straight single-line inward run!
   let tailExpandCoalTiles = 0;
-  for (let back = 1; back <= 6; back++) {
+  for (let back = 1; back <= 12; back++) {
+    let rowCoal = 0;
     for (let perp = -3; perp <= 3; perp++) {
       const tx = bx - fdx * back + -fdz * perp;
       const tz = bz - fdz * back + fdx * perp;
       if (sampleCapytorioBaseResource(tx, tz)?.resource === 'coal' && !isWaterFn(tx, tz)) {
-        tailExpandCoalTiles++;
+        rowCoal++;
       }
     }
+    if (rowCoal === 0) break;
+    tailExpandCoalTiles += rowCoal;
   }
   let flankExpandCoalTiles = 0;
   for (let along = 0; along < beltLen; along += 2) {
@@ -799,6 +802,18 @@ function evaluateCoalMiningArrayCandidate(
     }
   }
   const expandableCoalTiles = tailExpandCoalTiles + flankExpandCoalTiles;
+
+  // Measure distance from the patch cross-axis centroid so the exit anchors on the middle edge
+  const px = -fdz;
+  const pz = fdx;
+  let crossSum = 0;
+  for (let i = 0; i < coalTiles.length; i++) {
+    crossSum += coalTiles[i].gx * px + coalTiles[i].gz * pz;
+  }
+  const crossCenter = coalTiles.length > 0 ? crossSum / coalTiles.length : bx * px + bz * pz;
+  const beltCross = bx * px + bz * pz;
+  const crossDistFromMid = Math.abs(beltCross - crossCenter);
+  const exitOffOre = sampleCapytorioBaseResource(exitTile.gx, exitTile.gz)?.resource !== 'coal' ? 18 : 0;
 
   const used = new Set<string>(reserved);
   for (const d of drills) reserveCoalDrillCandidate(used, d);
@@ -826,8 +841,10 @@ function evaluateCoalMiningArrayCandidate(
     drills.length * 100 +
     balancedBonus +
     totalCoalTiles * 6 +
-    tailExpandCoalTiles * 2.4 +
-    flankExpandCoalTiles * 1.1 -
+    tailExpandCoalTiles * 3.0 +
+    flankExpandCoalTiles * 1.0 +
+    exitOffOre -
+    crossDistFromMid * 8.5 -
     totalOtherOre * 90;
 
   return {
@@ -1722,7 +1739,7 @@ function planInPlaceCoalMiningExpansion(
         emptySteps = 0;
       } else {
         emptySteps++;
-        if (emptySteps >= 4) break;
+        if (emptySteps >= 2) break;
       }
     }
 
@@ -1747,167 +1764,191 @@ function planInPlaceCoalMiningExpansion(
     }
   }
 
-  // Tier 3: Add parallel self-powering mining column(s) (7-tile width pitch: perp = +-7, +-14) merging via
-  // a short local T-merge belt (<= 14 tiles) straight into the existing Coal collector belt — NEVER a new trunk belt!
+  // Tier 3: Add parallel self-powering mining column(s) (7-tile width pitch: perp = +-7, +-14, +-21)
+  // ONLY after the primary line reached the far side of the patch, ranking ALL candidate columns
+  // by longest full contiguous line FIRST before resorting to shorter edge columns!
   if (newDrills.length < targetNewDrills) {
     const primary = site.spines[0];
     const fdx = CAPYTORIO_DIR_DX[primary.beltDir];
     const fdz = CAPYTORIO_DIR_DZ[primary.beltDir];
     const px = -fdz;
     const pz = fdx;
-    const parallelOffsets = [7, -7, 14, -14];
+    const parallelOffsets = [7, -7, 14, -14, 21, -21];
+    const usedPerpOffsets = new Set<number>();
 
-    for (const perpOff of parallelOffsets) {
-      if (newDrills.length >= targetNewDrills) break;
+    interface ParallelCandidate {
+      perpOff: number;
+      drills: CoalDrillCandidate[];
+      beltPath: GridCoord[];
+      tunnels: PlannedTunnelPair[];
+      finalDir: CapytorioDirection;
+      score: number;
+    }
+
+    while (newDrills.length < targetNewDrills) {
       const remainingNeed = targetNewDrills - newDrills.length;
-
-      interface ParallelCandidate {
-        drills: CoalDrillCandidate[];
-        beltPath: GridCoord[];
-        tunnels: PlannedTunnelPair[];
-        finalDir: CapytorioDirection;
-        score: number;
-      }
       let bestParallel: ParallelCandidate | null = null;
 
-      const candidateDirs: CapytorioDirection[] = [
-        primary.beltDir,
-        oppositeFluidDir(primary.beltDir),
-      ];
+      for (const perpOff of parallelOffsets) {
+        if (usedPerpOffsets.has(perpOff)) continue;
 
-      for (const pDir of candidateDirs) {
-        const pFdx = CAPYTORIO_DIR_DX[pDir];
-        const pFdz = CAPYTORIO_DIR_DZ[pDir];
-        const baseGx = primary.tailTile.gx + px * perpOff;
-        const baseGz = primary.tailTile.gz + pz * perpOff;
+        const candidateDirs: CapytorioDirection[] = [
+          primary.beltDir,
+          oppositeFluidDir(primary.beltDir),
+        ];
 
-        const segments: Array<GridCoord[]> = [];
-        let curSeg: GridCoord[] = [];
-        for (let along = -8; along <= 14; along++) {
-          const tx = baseGx + pFdx * along;
-          const tz = baseGz + pFdz * along;
-          if (canPlaceDryRect(engine, tx, tz, 1, 1, reserved)) {
-            curSeg.push({ gx: tx, gz: tz });
-          } else {
-            if (curSeg.length >= 2) segments.push(curSeg);
-            curSeg = [];
-          }
-        }
-        if (curSeg.length >= 2) segments.push(curSeg);
+        for (const pDir of candidateDirs) {
+          const pFdx = CAPYTORIO_DIR_DX[pDir];
+          const pFdz = CAPYTORIO_DIR_DZ[pDir];
+          const baseGx = primary.tailTile.gx + px * perpOff;
+          const baseGz = primary.tailTile.gz + pz * perpOff;
 
-        for (const seg of segments) {
-          const segReserved = new Set<string>(reserved);
-          for (const p of seg) segReserved.add(tileKey(p.gx, p.gz));
-          const segDrills: CoalDrillCandidate[] = [];
-          let firstActiveIdx = seg.length;
-          let lastActiveIdx = -1;
-
-          // Step up to seg.length - 2 so both seg[i] (upstream) and seg[i+1] (downstream for Burner inserter) exist
-          for (let i = 0; i < seg.length - 1 && segDrills.length < remainingNeed; i++) {
-            const bt = seg[i];
-            const [slotA, slotB] = getSelfPoweringCoalDrillSlots(bt.gx, bt.gz, pDir);
-            for (const slot of [slotA, slotB]) {
-              if (segDrills.length >= remainingNeed) break;
-              const cand = evaluateSelfPoweringCoalDrillSlot(engine, segReserved, slot);
-              if (!cand) continue;
-              segDrills.push(cand);
-              reserveCoalDrillCandidate(segReserved, cand);
-              if (i < firstActiveIdx) firstActiveIdx = i;
-              if (i + 1 > lastActiveIdx) lastActiveIdx = i + 1;
+          const segments: Array<GridCoord[]> = [];
+          let curSeg: GridCoord[] = [];
+          for (let along = -8; along <= 14; along++) {
+            const tx = baseGx + pFdx * along;
+            const tz = baseGz + pFdz * along;
+            if (canPlaceDryRect(engine, tx, tz, 1, 1, reserved)) {
+              curSeg.push({ gx: tx, gz: tz });
+            } else {
+              if (curSeg.length >= 2) segments.push(curSeg);
+              curSeg = [];
             }
           }
+          if (curSeg.length >= 2) segments.push(curSeg);
 
-          if (segDrills.length < 2 || lastActiveIdx < firstActiveIdx) continue;
-          const collectorSlice = seg.slice(firstActiveIdx, lastActiveIdx + 1);
-          const lastBelt = collectorSlice[collectorSlice.length - 1];
-          const exitTile: GridCoord = { gx: lastBelt.gx + pFdx, gz: lastBelt.gz + pFdz };
-          if (!canPlaceDryRect(engine, exitTile.gx, exitTile.gz, 1, 1, reserved)) continue;
+          for (const seg of segments) {
+            const segReserved = new Set<string>(reserved);
+            for (const p of seg) segReserved.add(tileKey(p.gx, p.gz));
 
-          // Find shortest local T-merge into ANY existing Coal belt tile right at the Coal patch (<= 14 tiles!)
-          const mergeBlocked = new Set<string>(reserved);
-          for (const d of segDrills) reserveCoalDrillCandidate(mergeBlocked, d);
-          for (const bt of collectorSlice) mergeBlocked.add(tileKey(bt.gx, bt.gz));
+            // Extract maximal contiguous drill runs along `seg` (stop run if 2 consecutive steps yield 0 drills)
+            const segDrills: CoalDrillCandidate[] = [];
+            let firstActiveIdx = seg.length;
+            let lastActiveIdx = -1;
+            let emptyRowSteps = 0;
+            let pairedSteps = 0;
 
-          const mergeTargets: Array<{ adj: GridCoord; dirIntoBelt: CapytorioDirection; dist: number }> = [];
-          const seenAdj = new Set<string>();
-          for (const eb of activeMineBelts) {
-            const frontDir = eb.dir;
-            for (let d = 0 as CapytorioDirection; d < 4; d = (d + 1) as CapytorioDirection) {
-              if (d === frontDir) continue;
-              const adj: GridCoord = {
-                gx: eb.gx + CAPYTORIO_DIR_DX[d],
-                gz: eb.gz + CAPYTORIO_DIR_DZ[d],
-              };
-              const ak = tileKey(adj.gx, adj.gz);
-              if (seenAdj.has(ak)) continue;
-              if (!canPlaceDryRect(engine, adj.gx, adj.gz, 1, 1, mergeBlocked)) continue;
-              const dirIntoBelt = dirBetweenAdjacentTiles(adj, eb);
-              if (dirIntoBelt === null) continue;
-              const dist = manhattan(exitTile, adj);
-              if (dist > 14) continue;
-              seenAdj.add(ak);
-              mergeTargets.push({ adj, dirIntoBelt, dist });
-            }
-          }
-          mergeTargets.sort((a, b) => a.dist - b.dist);
-
-          const mergeOreAllow = computeAllowedOreExitTiles(exitTile, undefined, 16, engine, mergeBlocked);
-          for (const mt of mergeTargets.slice(0, 8)) {
-            const route =
-              exitTile.gx === mt.adj.gx && exitTile.gz === mt.adj.gz
-                ? { path: [exitTile], tunnels: [] as PlannedTunnelPair[] }
-                : routeBeltWithTunnels(
-                    engine,
-                    exitTile,
-                    mt.adj,
-                    mergeBlocked,
-                    true,
-                    1600,
-                    4,
-                    undefined,
-                    14,
-                    mergeOreAllow
-                  );
-            if (!route || route.path.length === 0 || route.path.length > 14) continue;
-
-            const combinedPath: GridCoord[] = [...collectorSlice];
-            for (const pt of route.path) {
-              const prev = combinedPath[combinedPath.length - 1];
-              if (!prev || prev.gx !== pt.gx || prev.gz !== pt.gz) {
-                combinedPath.push(pt);
+            for (let i = 0; i < seg.length - 1 && segDrills.length < remainingNeed; i++) {
+              const bt = seg[i];
+              const [slotA, slotB] = getSelfPoweringCoalDrillSlots(bt.gx, bt.gz, pDir);
+              let placedStep = 0;
+              for (const slot of [slotA, slotB]) {
+                if (segDrills.length >= remainingNeed) break;
+                const cand = evaluateSelfPoweringCoalDrillSlot(engine, segReserved, slot);
+                if (!cand) continue;
+                segDrills.push(cand);
+                reserveCoalDrillCandidate(segReserved, cand);
+                placedStep++;
+                if (i < firstActiveIdx) firstActiveIdx = i;
+                if (i + 1 > lastActiveIdx) lastActiveIdx = i + 1;
+              }
+              if (placedStep >= 2) pairedSteps++;
+              if (placedStep > 0) {
+                emptyRowSteps = 0;
+              } else if (segDrills.length > 0) {
+                emptyRowSteps++;
+                if (emptyRowSteps >= 2) break;
               }
             }
-            const score = segDrills.length * 100 - route.path.length * 4 - route.tunnels.length * 8;
-            if (!bestParallel || score > bestParallel.score) {
-              bestParallel = {
-                drills: segDrills,
-                beltPath: combinedPath,
-                tunnels: route.tunnels,
-                finalDir: mt.dirIntoBelt,
-                score,
-              };
+
+            if (segDrills.length < 2 || lastActiveIdx < firstActiveIdx) continue;
+            const collectorSlice = seg.slice(firstActiveIdx, lastActiveIdx + 1);
+            const lastBelt = collectorSlice[collectorSlice.length - 1];
+            const exitTile: GridCoord = { gx: lastBelt.gx + pFdx, gz: lastBelt.gz + pFdz };
+            if (!canPlaceDryRect(engine, exitTile.gx, exitTile.gz, 1, 1, reserved)) continue;
+
+            // Find shortest local T-merge into ANY existing Coal belt tile right at the Coal patch (<= 14 tiles!)
+            const mergeBlocked = new Set<string>(reserved);
+            for (const d of segDrills) reserveCoalDrillCandidate(mergeBlocked, d);
+            for (const bt of collectorSlice) mergeBlocked.add(tileKey(bt.gx, bt.gz));
+
+            const mergeTargets: Array<{ adj: GridCoord; dirIntoBelt: CapytorioDirection; dist: number }> = [];
+            const seenAdj = new Set<string>();
+            for (const eb of activeMineBelts) {
+              const frontDir = eb.dir;
+              for (let d = 0 as CapytorioDirection; d < 4; d = (d + 1) as CapytorioDirection) {
+                if (d === frontDir) continue;
+                const adj: GridCoord = {
+                  gx: eb.gx + CAPYTORIO_DIR_DX[d],
+                  gz: eb.gz + CAPYTORIO_DIR_DZ[d],
+                };
+                const ak = tileKey(adj.gx, adj.gz);
+                if (seenAdj.has(ak)) continue;
+                if (!canPlaceDryRect(engine, adj.gx, adj.gz, 1, 1, mergeBlocked)) continue;
+                const dirIntoBelt = dirBetweenAdjacentTiles(adj, eb);
+                if (dirIntoBelt === null) continue;
+                const dist = manhattan(exitTile, adj);
+                if (dist > 14) continue;
+                seenAdj.add(ak);
+                mergeTargets.push({ adj, dirIntoBelt, dist });
+              }
             }
-            break;
+            mergeTargets.sort((a, b) => a.dist - b.dist);
+
+            const mergeOreAllow = computeAllowedOreExitTiles(exitTile, undefined, 16, engine, mergeBlocked);
+            for (const mt of mergeTargets.slice(0, 8)) {
+              const route =
+                exitTile.gx === mt.adj.gx && exitTile.gz === mt.adj.gz
+                  ? { path: [exitTile], tunnels: [] as PlannedTunnelPair[] }
+                  : routeBeltWithTunnels(
+                      engine,
+                      exitTile,
+                      mt.adj,
+                      mergeBlocked,
+                      true,
+                      1600,
+                      4,
+                      undefined,
+                      14,
+                      mergeOreAllow
+                    );
+              if (!route || route.path.length === 0 || route.path.length > 14) continue;
+
+              const combinedPath: GridCoord[] = [...collectorSlice];
+              for (const pt of route.path) {
+                const prev = combinedPath[combinedPath.length - 1];
+                if (!prev || prev.gx !== pt.gx || prev.gz !== pt.gz) {
+                  combinedPath.push(pt);
+                }
+              }
+              const score =
+                segDrills.length * 130 +
+                pairedSteps * 40 -
+                route.path.length * 4 -
+                route.tunnels.length * 10 -
+                Math.abs(perpOff) * 0.6;
+              if (!bestParallel || score > bestParallel.score) {
+                bestParallel = {
+                  perpOff,
+                  drills: segDrills,
+                  beltPath: combinedPath,
+                  tunnels: route.tunnels,
+                  finalDir: mt.dirIntoBelt,
+                  score,
+                };
+              }
+              break;
+            }
           }
         }
       }
 
-      if (bestParallel) {
-        for (const d of bestParallel.drills) {
-          newDrills.push(d);
-          reserveCoalDrillCandidate(reserved, d);
-        }
-        for (const p of bestParallel.beltPath) {
-          reserved.add(tileKey(p.gx, p.gz));
-        }
-        beltActions.push({
-          kind: 'drag_belt_line',
-          label: `Merge parallel self-powering Coal mining row (+${bestParallel.drills.length} drills) into existing Coal belt`,
-          path: bestParallel.beltPath,
-          tunnels: bestParallel.tunnels,
-          finalDirOverride: bestParallel.finalDir,
-        });
+      if (!bestParallel) break;
+      usedPerpOffsets.add(bestParallel.perpOff);
+      for (const d of bestParallel.drills) {
+        newDrills.push(d);
+        reserveCoalDrillCandidate(reserved, d);
       }
+      for (const p of bestParallel.beltPath) {
+        reserved.add(tileKey(p.gx, p.gz));
+      }
+      beltActions.push({
+        kind: 'drag_belt_line',
+        label: `Merge parallel self-powering Coal mining row (+${bestParallel.drills.length} drills) into existing Coal belt`,
+        path: bestParallel.beltPath,
+        tunnels: bestParallel.tunnels,
+        finalDirOverride: bestParallel.finalDir,
+      });
     }
   }
 
@@ -3851,6 +3892,7 @@ export function planCoalPowerTutorialForEngine(
     waterSource: (typeof allWaterSources)[number];
     layout: PowerBlockLayout;
     waterTargetPort: GridCoord;
+    pipeRoute: PipeRouteWithUndergroundsResult;
     pipeRouteFromBoilerToShore: PipeRouteWithUndergroundsResult;
     coalArray: CoalMiningArrayPlan;
     coalBeltActions: PlannedBeltDrag[];
@@ -4291,6 +4333,7 @@ export function planCoalPowerTutorialForEngine(
           waterSource: ws,
           layout,
           waterTargetPort: chosenWaterPort,
+          pipeRoute,
           pipeRouteFromBoilerToShore: reversePipeRoute(pipeRoute),
           coalArray,
           coalBeltActions,
@@ -4318,12 +4361,12 @@ export function planCoalPowerTutorialForEngine(
     };
   }
 
-  // 4. Build the 5 zero-backtracking single-circuit autopilot phases:
-  //    UFO -> Coal Mining Site -> Coal Belt -> Expandable Power Row -> Water Pipeline -> Main Grid
+  // 4. Build the 5 module-first, low-walk autopilot phases:
+  //    UFO -> Expandable Power Row -> Coal Mining Site + Coal Belt -> Offshore Pump + Water Pipe -> Main Grid
   const {
     layout,
     waterSource,
-    pipeRouteFromBoilerToShore,
+    pipeRoute,
     coalArray,
     coalBeltActions,
     localPoles,
@@ -4416,7 +4459,7 @@ export function planCoalPowerTutorialForEngine(
       }
       return items;
     }),
-    // Seed in reverse order so the hero finishes back at the collector belt entry ready to drag forward!
+    // Seed in reverse order so the hero finishes right beside the Coal mining block!
     ...[...coalDrills].reverse().map(
       (d, revIdx): CoalPowerTutorialAction => ({
         kind: 'fuel_generator',
@@ -4428,34 +4471,10 @@ export function planCoalPowerTutorialForEngine(
         amount: seedCoalPerDrill,
       })
     ),
-    ...coalBeltActions,
   ];
 
-  // Phase 3: Build the entire expandable 6x15 Power Row in one local front-to-back sweep right where the Coal belt ends!
+  // Phase 3: Build the expandable 6x15 Power Row (Boilers, Steam Engines & Inserters FIRST), then connect the Coal delivery belt!
   const phase3Actions: CoalPowerTutorialAction[] = [
-    // Inserters right beside the Coal belt (expansion-side first since belt ended there, then head-side)
-    {
-      kind: 'place_machine',
-      label: 'Place Burner inserter #2 (blackout-proof Boiler feeder)',
-      thought:
-        'Burner inserters run on Coal instead of electricity—they never slow down or stall during a factory power brownout.',
-      machineType: 'inserter',
-      toolId: 'burner_inserter',
-      gx: layout.burnerInserters[1].gx,
-      gz: layout.burnerInserters[1].gz,
-      dir: layout.burnerInserters[1].dir,
-    },
-    {
-      kind: 'place_machine',
-      label: 'Place Burner inserter #1 (blackout-proof Boiler feeder)',
-      thought:
-        'Each Boiler gets its own Burner inserter grabbing Coal straight off the passing feed belt.',
-      machineType: 'inserter',
-      toolId: 'burner_inserter',
-      gx: layout.burnerInserters[0].gx,
-      gz: layout.burnerInserters[0].gz,
-      dir: layout.burnerInserters[0].dir,
-    },
     // Boilers directly side-by-side with direct Water passthrough & open expansion end
     {
       kind: 'place_machine',
@@ -4521,6 +4540,29 @@ export function planCoalPowerTutorialForEngine(
       gz: layout.steamEngines[2].gz,
       dir: layout.steamEngines[2].dir,
     },
+    // Back Steam Engines coupled across the central Steam/Pole bus
+    {
+      kind: 'place_machine',
+      label: 'Place Steam engine #2 (900 kW, Rank 2 Steam passthrough)',
+      thought:
+        'Steam flows straight through Steam engine #1 and the corridor pipe into Steam engine #2, capturing the full 60/s output of Boiler #1.',
+      machineType: 'generator',
+      toolId: 'steam_engine',
+      gx: layout.steamEngines[1].gx,
+      gz: layout.steamEngines[1].gz,
+      dir: layout.steamEngines[1].dir,
+    },
+    {
+      kind: 'place_machine',
+      label: 'Place Steam engine #4 (900 kW, Rank 2 Steam passthrough)',
+      thought:
+        'Steam engine #4 completes the classic Factorio 1:2:4 starter block—delivering 3.6 MW with an open runway to double on your next run.',
+      machineType: 'generator',
+      toolId: 'steam_engine',
+      gx: layout.steamEngines[3].gx,
+      gz: layout.steamEngines[3].gz,
+      dir: layout.steamEngines[3].dir,
+    },
     // Central Steam-Pipe & In-Line Pole Corridor (zero flank poles blocking row expansion!)
     {
       kind: 'place_machine',
@@ -4551,44 +4593,36 @@ export function planCoalPowerTutorialForEngine(
         'Tucking a single Small electric pole inside the central corridor covers all 4 Steam engines cleanly and repeats every 2 Boiler columns.',
       poles: localPoles,
     },
-    // Back Steam Engines coupled across the central Steam/Pole bus
+    // Inserters right beside the Coal belt
     {
       kind: 'place_machine',
-      label: 'Place Steam engine #2 (900 kW, Rank 2 Steam passthrough)',
+      label: 'Place Burner inserter #1 (blackout-proof Boiler feeder)',
       thought:
-        'Steam flows straight through Steam engine #1 and the corridor pipe into Steam engine #2, capturing the full 60/s output of Boiler #1.',
-      machineType: 'generator',
-      toolId: 'steam_engine',
-      gx: layout.steamEngines[1].gx,
-      gz: layout.steamEngines[1].gz,
-      dir: layout.steamEngines[1].dir,
+        'Each Boiler gets its own Burner inserter grabbing Coal straight off the passing feed belt.',
+      machineType: 'inserter',
+      toolId: 'burner_inserter',
+      gx: layout.burnerInserters[0].gx,
+      gz: layout.burnerInserters[0].gz,
+      dir: layout.burnerInserters[0].dir,
     },
     {
       kind: 'place_machine',
-      label: 'Place Steam engine #4 (900 kW, Rank 2 Steam passthrough)',
+      label: 'Place Burner inserter #2 (blackout-proof Boiler feeder)',
       thought:
-        'Steam engine #4 completes the classic Factorio 1:2:4 starter block—delivering 3.6 MW with an open runway to double on your next run.',
-      machineType: 'generator',
-      toolId: 'steam_engine',
-      gx: layout.steamEngines[3].gx,
-      gz: layout.steamEngines[3].gz,
-      dir: layout.steamEngines[3].dir,
+        'Burner inserters run on Coal instead of electricity—they never slow down or stall during a factory power brownout.',
+      machineType: 'inserter',
+      toolId: 'burner_inserter',
+      gx: layout.burnerInserters[1].gx,
+      gz: layout.burnerInserters[1].gz,
+      dir: layout.burnerInserters[1].dir,
     },
   ];
 
-  // Phase 4: Drag Water pipeline ONE-WAY from Boiler head intake -> Shoreline, place Offshore pump, and verify 165°C Steam!
+  // Connect Coal delivery belt right after Coal mining drills are placed (Power Row is already built!)
+  phase2Actions.push(...coalBeltActions);
+
+  // Phase 4: Place Offshore pump FIRST on shoreline, then drag Water pipeline one-way into Boiler #1!
   const phase4Actions: CoalPowerTutorialAction[] = [
-    {
-      kind: 'drag_pipe_line',
-      label:
-        pipeRouteFromBoilerToShore.tunnels.length > 0
-          ? `Smart-drag Head Water pipeline to shoreline (${pipeRouteFromBoilerToShore.tunnels.length} underground jump${pipeRouteFromBoilerToShore.tunnels.length > 1 ? 's' : ''})`
-          : 'Smart-drag Head Water pipeline from Boiler #1 to shoreline',
-      thought:
-        'Piping Water into Boiler #1’s head port feeds the whole Boiler row while keeping the opposite expansion end completely unobstructed.',
-      path: pipeRouteFromBoilerToShore.path,
-      tunnels: pipeRouteFromBoilerToShore.tunnels,
-    },
     ...(!waterSource.adopted && waterSource.pumpTile && waterSource.pumpDir !== null
       ? [
           {
@@ -4613,10 +4647,21 @@ export function planCoalPowerTutorialForEngine(
           },
         ]),
     {
-      kind: 'verify_cold_start',
-      label: 'Verify 165°C Steam ignition & 6-drill Coal feed',
+      kind: 'drag_pipe_line',
+      label:
+        pipeRoute.tunnels.length > 0
+          ? `Drag Water pipeline to Boiler #1 (${pipeRoute.tunnels.length} underground jump${pipeRoute.tunnels.length > 1 ? 's' : ''})`
+          : 'Drag Water pipeline from Offshore pump to Boiler #1',
       thought:
-        'Always verify a power plant before plugging it into a hungry factory: we check that Water flows, Steam hits 165°C, and Burner drills are mining steadily.',
+        'Piping Water into Boiler #1 feeds the whole Boiler row while keeping the opposite expansion end completely unobstructed.',
+      path: pipeRoute.path,
+      tunnels: pipeRoute.tunnels,
+    },
+    {
+      kind: 'verify_cold_start',
+      label: 'Verify Steam power setup & Coal feed',
+      thought:
+        'Boilers, Steam engines, Coal drills, and the Water pipeline are all wired up and ready to ignite 165°C Steam.',
       standTile,
       boilerTiles,
       steamEngineTiles,
@@ -4639,9 +4684,9 @@ export function planCoalPowerTutorialForEngine(
       : []),
     {
       kind: 'verify_coal_power_grid',
-      label: 'Confirm 3.6 MW Steam power online & synced with Main Grid',
+      label: 'Confirm 3.6 MW Steam power linked to Main Grid',
       thought:
-        'Checking that all 4 Steam engines are synced onto the Main Grid and ready to carry your growing factory!',
+        'All 4 Steam engines are connected to the Main Grid and ready to carry your growing factory.',
       standTile,
       boilerTiles,
       steamEngineTiles,
@@ -4654,33 +4699,33 @@ export function planCoalPowerTutorialForEngine(
     {
       id: 'gather_and_survey',
       title: 'Gather Supplies & Survey Coal Site',
-      summary: `Goal: Salvage UFO supplies at start and plan a single no-backtrack circuit neatly halfway between Water and Coal with room to extend up to ${totalExpandedBoilers} Boilers (${totalExpandedMw} MW).`,
+      summary: `Salvage starter supplies and pick an open site between Water and Coal with room to expand up to ${totalExpandedBoilers} Boilers (${totalExpandedMw} MW).`,
       actions: phase1Actions,
     },
     {
-      id: 'coal_mining_site',
-      title: `Build ${coalDrills.length}-Drill Self-Powering Coal Mine`,
-      summary: `Goal: Build a dual-lane ${coalDrills.length}-drill self-powering Burner Coal array with Burner inserters, seed drills in place, and drag one continuous Coal belt to the Power Row.`,
-      actions: phase2Actions,
-    },
-    {
       id: 'power_generation_row',
-      title: 'Build Expandable 1:2:4 Power Row (3.6 MW)',
-      summary: `Goal: Direct-couple 2 Boilers & 4 Steam engines with an in-line central pole bus and open runway for ${layout.expansionColumns}+ more Boiler columns.`,
+      title: 'Build Expandable Power Row (3.6 MW)',
+      summary: `Place 2 Boilers and 4 Steam engines first with a central power-pole aisle and open space to extend the row.`,
       actions: phase3Actions,
     },
     {
+      id: 'coal_mining_site',
+      title: `Build ${coalDrills.length}-Drill Coal Mine & Belt`,
+      summary: `Place ${coalDrills.length} self-powering Coal drills and belt Coal straight into the Boilers.`,
+      actions: phase2Actions,
+    },
+    {
       id: 'water_and_ignition',
-      title: 'Water Pipeline & 165°C Steam Ignition',
+      title: 'Place Offshore Pump & Water Pipe',
       summary: waterSource.adopted
-        ? 'Goal: Connect Head Water pipe to the existing starter water network to ignite 165°C Steam.'
-        : 'Goal: Drag Head Water pipe to the shoreline and place the 1,200/s Offshore pump to ignite 165°C Steam.',
+        ? 'Connect the Water pipe from the existing starter water line to Boiler #1.'
+        : 'Place the Offshore pump on the shoreline and pipe Water straight into Boiler #1.',
       actions: phase4Actions,
     },
     {
       id: 'grid_relay',
-      title: 'Link Main Grid (+3.6 MW)',
-      summary: 'Goal: Run a one-way multi-tier electric pole relay to the main factory / UFO grid without crossing the expansion runway.',
+      title: 'Link Main Power Grid (+3.6 MW)',
+      summary: 'Connect power poles from the Steam engines back to your main factory grid.',
       actions: phase5Actions,
     },
   ];

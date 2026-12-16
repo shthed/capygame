@@ -695,6 +695,7 @@ export abstract class CapytorioPlanetTutorialBase implements CapytorioAutopilotR
   private structuralCacheDirty = true;
   private verifyCheckAccumSec = 0;
   private verifyCheckPending = true;
+  private lastVerifyTopologyRevision = -1;
   private readonly buildFootprintScratch: TutorialBuildFootprint = {
     gx: 0,
     gz: 0,
@@ -857,6 +858,7 @@ export abstract class CapytorioPlanetTutorialBase implements CapytorioAutopilotR
     this.structuralCacheDirty = true;
     this.lastStructuralTopoRev = -1;
     this.verifyCheckPending = true;
+    this.lastVerifyTopologyRevision = -1;
     this.verifyCheckAccumSec = 0;
   }
 
@@ -1119,9 +1121,8 @@ export abstract class CapytorioPlanetTutorialBase implements CapytorioAutopilotR
       return this.emitSnapshot(false);
     }
 
-    // 3. Live verification phase (throttled polling at 4 Hz, immediate on first tick or topology change)
+    // 3. Final wrap-up step (no waiting for items to arrive; brief reading hold only at <4x speed)
     this.verifyElapsedSec += safeDt;
-    this.verifyCheckAccumSec += safeDt;
     const titles = this.getPhaseTitles();
     const lastPhaseIdx = Math.max(0, titles.length - 1);
     if (this.phaseIndex < lastPhaseIdx) {
@@ -1133,25 +1134,20 @@ export abstract class CapytorioPlanetTutorialBase implements CapytorioAutopilotR
       );
     }
 
-    const topoChanged =
-      this.structuralCacheDirty || this.lastStructuralTopoRev !== this.engine.topologyRevision;
-    if (
-      !this.verifyCheckPending &&
-      !topoChanged &&
-      this.verifyCheckAccumSec < this.getVerifyPollIntervalSec()
-    ) {
-      return;
+    const topoChanged = this.engine.topologyRevision !== this.lastVerifyTopologyRevision;
+    if (this.verifyCheckPending || topoChanged) {
+      this.verifyCheckPending = false;
+      this.lastVerifyTopologyRevision = this.engine.topologyRevision;
+      this.engine.ensureFluidNetworkSynced();
+      this.engine.getElectricNetworkSnapshot(1);
+      this.ensureStructuralCacheSynced();
+      const check = this.checkVerificationComplete();
+      if (check.detail) this.actionDetail = check.detail;
+      if (check.thought) this.actionThought = check.thought;
     }
 
-    this.verifyCheckPending = false;
-    this.verifyCheckAccumSec = 0;
-    this.ensureStructuralCacheSynced();
-
-    const check = this.checkVerificationComplete();
-    if (check.detail) this.actionDetail = check.detail;
-    if (check.thought) this.actionThought = check.thought;
-
-    if (check.complete) {
+    const holdSec = computeTutorialReadingHoldSec('complex_step', this.speed);
+    if (this.verifyElapsedSec >= holdSec) {
       this.status = 'completed';
       this.targetBeacon = null;
       this.navigator.reset();
@@ -1243,7 +1239,7 @@ export abstract class CapytorioPlanetTutorialBase implements CapytorioAutopilotR
   }
 
   public isAwaitingLiveSimulation(): boolean {
-    return this.status !== 'running' || this.actionIndex >= this.actions.length;
+    return this.status !== 'running';
   }
 
   public getTargetBeacon(): StarterTutorialTargetBeacon | null {

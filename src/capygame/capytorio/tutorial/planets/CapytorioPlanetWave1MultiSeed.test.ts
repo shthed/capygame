@@ -309,6 +309,11 @@ function runLavaMultiSeedTest(seed: number): void {
       'completed',
       `Lava World seed ${seed} failed: status=${snap.status} blocked=${snap.blockedReason} detail=${snap.actionDetail}`
     );
+    simulateEngineUntil(
+      engine,
+      () => countOutputItem(engine, 'metallurgic_science_pack') > 0,
+      260
+    );
     assert.ok(
       countOutputItem(engine, 'metallurgic_science_pack') > 0,
       `Lava World seed ${seed} produced 0 metallurgic_science_pack`
@@ -339,6 +344,11 @@ function runZappyMultiSeedTest(seed: number, fullLightningStrikeAudit: boolean):
       snap.status,
       'completed',
       `Zappy World seed ${seed} failed: status=${snap.status} blocked=${snap.blockedReason} detail=${snap.actionDetail}`
+    );
+    simulateEngineUntil(
+      engine,
+      () => countOutputItem(engine, 'electromagnetic_science_pack') > 0,
+      520
     );
     assert.ok(
       countOutputItem(engine, 'electromagnetic_science_pack') > 0,
@@ -420,6 +430,7 @@ function saveDiskZappyCheckpoint(name: string, cp: SerializedZappyCheckpoint): v
 import {
   loadSharedPlanetCheckpoint,
   saveSharedPlanetCheckpoint,
+  simulateEngineUntil,
 } from '../CapytorioTutorialTestHelpers';
 
 function cloneZappySeed1337Completed(): {
@@ -449,6 +460,11 @@ function cloneZappySeed1337Completed(): {
         runner.getStatus(),
         'completed',
         'Checkpoint Zappy seed 1337 must complete cleanly'
+      );
+      simulateEngineUntil(
+        engine,
+        () => countOutputItem(engine, 'electromagnetic_science_pack') > 0,
+        520
       );
       const emCount = countOutputItem(engine, 'electromagnetic_science_pack');
       assert.ok(
@@ -507,6 +523,11 @@ test('F13-T1-04 & F13-T2-04: Lava World seed 1337 full 120s steady-state stone-d
     runRunnerToCompletion(engine, runner, 240, 0.1);
     const snap = runner.getSnapshot();
     assert.equal(snap.status, 'completed');
+    simulateEngineUntil(
+      engine,
+      () => countOutputItem(engine, 'metallurgic_science_pack') > 0 && engine.powerSupplyMw > 0,
+      240
+    );
     const lavaSciCount = countOutputItem(engine, 'metallurgic_science_pack');
     assert.ok(lavaSciCount > 0);
     saveSharedPlanetCheckpoint(
@@ -704,6 +725,11 @@ test('F13-T2-05: Lava World mid-run abort/reset and seed 42 serialize/hydrate 30
       runnerFresh.getStatus(),
       'completed',
       `Lava World seed 42 fresh run failed: ${runnerFresh.getSnapshot().blockedReason}`
+    );
+    simulateEngineUntil(
+      engine,
+      () => countOutputItem(engine, 'metallurgic_science_pack') > 0,
+      260
     );
     assert.ok(
       countOutputItem(engine, 'metallurgic_science_pack') > 0,

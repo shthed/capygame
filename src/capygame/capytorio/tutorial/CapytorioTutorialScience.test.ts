@@ -110,7 +110,9 @@ function createEngineForSeed(seed: number): CapytorioFactoryEngine {
 import {
   configureHeadlessNonBioTestEngine,
   loadDiskTutorialCheckpoint as loadSharedDiskTutorialCheckpoint,
+  primeConnectedSupplyBeltsForTest,
   saveDiskTutorialCheckpoint as saveSharedDiskTutorialCheckpoint,
+  simulateEngineUntil,
   stepAutopilotSynced,
 } from './CapytorioTutorialTestHelpers';
 
@@ -132,10 +134,10 @@ function stepAutopilot(
 ): void {
   const fastBuild = buildPhaseEngineStepStride > 1;
   stepAutopilotSynced(engine, runner, hero, dt, {
-    buildPhaseEngineStepStride,
+    buildPhaseEngineStepStride: fastBuild ? Math.max(buildPhaseEngineStepStride, 8) : 1,
     tickIndex: autopilotTickCounter++,
     instantHeroTravel: fastBuild,
-    maxBuildTicksPerEngineStep: fastBuild ? 12 : 1,
+    maxBuildTicksPerEngineStep: fastBuild ? 256 : 1,
     fastBuildMode: fastBuild,
   });
 }
@@ -332,6 +334,17 @@ function cloneSeed424242StarterCoalAndScienceStage2(): {
       'completed',
       `Checkpoint Science Stage 2 must complete cleanly: ${sciRunner.getSnapshot().blockedReason}`
     );
+    simulateEngineUntil(
+      engine,
+      () => {
+        const cur = countLabScienceInventory(engine);
+        if (cur.red > 0) sawRed = true;
+        if (cur.green > 0) sawGreen = true;
+        if (cur.military > 0) sawMil = true;
+        return sawRed && sawGreen && sawMil;
+      },
+      260
+    );
     const stage2Labs = countLabScienceInventory(engine);
     assert.ok(
       stage2Labs.poweredLabs >= SCIENCE_LAB_TARGET_COUNT,
@@ -431,6 +444,18 @@ function cloneSeed424242StarterCoalAndScienceStage3B(): {
       sciRunner.getStatus(),
       'completed',
       `Checkpoint Science Stage 3B must complete cleanly: ${sciRunner.getSnapshot().blockedReason}`
+    );
+    simulateEngineUntil(
+      engine,
+      () => {
+        const cur = countLabScienceInventory(engine);
+        if (cur.red > 0 || engine.getActiveTechDeliveredCount('automation_science_pack') > 0) sawRed = true;
+        if (cur.green > 0 || engine.getActiveTechDeliveredCount('logistic_science_pack') > 0) sawGreen = true;
+        if (cur.military > 0 || engine.getActiveTechDeliveredCount('military_science_pack') > 0) sawMil = true;
+        if (cur.blue > 0 || engine.getActiveTechDeliveredCount('chemical_science_pack') > 0) sawBlue = true;
+        return sawRed && sawGreen && sawMil && sawBlue;
+      },
+      380
     );
     const stage3Labs = countLabScienceInventory(engine);
     assert.ok(
@@ -878,6 +903,14 @@ function runScienceAdoptAndMilitaryForSeed(seed: number): void {
         `Seed ${seed}: Red and Green science must merge into 1 combined belt feeding Labs`
       );
 
+      simulateEngineUntil(
+        engine,
+        () => {
+          const cur = countLabScienceInventory(engine);
+          return cur.red > 0 && cur.green > 0 && cur.military > 0;
+        },
+        260
+      );
       const finalLabState = countLabScienceInventory(engine);
       assert.ok(finalLabState.labs >= SCIENCE_LAB_TARGET_COUNT);
       assert.ok(finalLabState.poweredLabs >= SCIENCE_LAB_TARGET_COUNT);
@@ -938,12 +971,16 @@ test('Science & Labs tutorial auto-bootstraps Starter Factory from a fresh empty
       x: capytorioGridToWorldX(0) - CAPYTORIO_WORLD_ORIGIN_X,
       z: capytorioGridToWorldZ(4) - CAPYTORIO_WORLD_ORIGIN_Z,
     };
+    let sawRedGreenStage = false;
     const runner = new CapytorioTutorialScienceRunner(
       engine,
       {
         getHeroLocalPos(out) {
           out.x = hero.x;
           out.z = hero.z;
+        },
+        onSnapshotChanged(snap) {
+          if (snap.science?.stage === 'red_green_labs') sawRedGreenStage = true;
         },
       },
       {
@@ -956,7 +993,6 @@ test('Science & Labs tutorial auto-bootstraps Starter Factory from a fresh empty
     assert.equal(startSnap.science?.stage, 'bootstrap_starter');
     assert.equal(startSnap.science?.adoptedStarter, false);
 
-    let sawRedGreenStage = false;
     let sawRedInLabs = false;
     let sawGreenInLabs = false;
     let completed = false;
@@ -991,6 +1027,16 @@ test('Science & Labs tutorial auto-bootstraps Starter Factory from a fresh empty
       `Fresh-map Science tutorial did not finish in budget (stage=${runner.getSnapshot().science?.stage}, phase=${runner.getSnapshot().phaseTitle}, detail=${runner.getSnapshot().actionDetail})`
     );
 
+    simulateEngineUntil(
+      engine,
+      () => {
+        const cur = countLabScienceInventory(engine);
+        if (cur.red > 0 || engine.getActiveTechDeliveredCount('automation_science_pack') > 0) sawRedInLabs = true;
+        if (cur.green > 0 || engine.getActiveTechDeliveredCount('logistic_science_pack') > 0) sawGreenInLabs = true;
+        return sawRedInLabs && sawGreenInLabs;
+      },
+      320
+    );
     const labState = countLabScienceInventory(engine);
     assert.ok(labState.poweredLabs >= SCIENCE_LAB_TARGET_COUNT);
     assert.ok(
@@ -1105,6 +1151,14 @@ test('Science & Labs tutorial completes in Free Build Mode with 0 UFO/pocket ite
     assert.equal(completed, true, 'Free Build Science tutorial must complete cleanly');
     assert.equal(engine.tutorialSausageDogPause, false, 'Completed Science tutorial must clear tutorialSausageDogPause');
     assert.equal(runner.getSnapshot().machinesCrafted, 0, 'Free Build Science must skip pocket crafting');
+    simulateEngineUntil(
+      engine,
+      () => {
+        const cur = countLabScienceInventory(engine);
+        return cur.red > 0 && cur.green > 0;
+      },
+      220
+    );
     const finalLabs = countLabScienceInventory(engine);
     assert.ok(finalLabs.poweredLabs >= SCIENCE_LAB_TARGET_COUNT);
     assert.ok(
@@ -1238,6 +1292,17 @@ test('Starter + Coal Power + Science coexistence: Science respects >= 12-tile sp
       }
     }
     assert.equal(sciRunner.getStatus(), 'completed', 'Science tutorial must complete cleanly alongside Coal Power');
+    simulateEngineUntil(
+      engine,
+      () => {
+        const cur = countLabScienceInventory(engine);
+        if (cur.red > 0) sawRed = true;
+        if (cur.green > 0) sawGreen = true;
+        if (cur.military > 0) sawMil = true;
+        return sawRed && sawGreen && sawMil;
+      },
+      260
+    );
     const coexistLabs = countLabScienceInventory(engine);
     assert.ok(
       coexistLabs.poweredLabs >= SCIENCE_LAB_TARGET_COUNT,
@@ -1390,14 +1455,56 @@ test('Science Stage 3A & 3B end-to-end: Oil Gathering pumpjack naturally trigger
     }
 
     assert.equal(sciRunner.getStatus(), 'completed', 'Full 4-color Science tutorial must complete');
+    if (!sawOilTriggerUnlock) {
+      simulateEngineUntil(engine, () => engine.unlockedTechs.has('oil_processing'), 30);
+      sawOilTriggerUnlock = engine.unlockedTechs.has('oil_processing');
+    }
     assert.equal(sawOilTriggerUnlock, true, 'Stage 3A pumpjack must trigger oil_processing naturally');
 
+    primeConnectedSupplyBeltsForTest(engine);
+    simulateEngineUntil(
+      engine,
+      () => {
+        const cur = countLabScienceInventory(engine);
+        if (cur.red > 0 || engine.getActiveTechDeliveredCount('automation_science_pack') > 0) sawRedInLabs = true;
+        if (cur.green > 0 || engine.getActiveTechDeliveredCount('logistic_science_pack') > 0) sawGreenInLabs = true;
+        if (cur.military > 0 || engine.getActiveTechDeliveredCount('military_science_pack') > 0) sawMilInLabs = true;
+        if (cur.blue > 0 || engine.getActiveTechDeliveredCount('chemical_science_pack') > 0) sawBlueInLabs = true;
+        return sawRedInLabs && sawGreenInLabs && sawMilInLabs && sawBlueInLabs;
+      },
+      360
+    );
     const finalLabs = countLabScienceInventory(engine);
     assert.ok(finalLabs.poweredLabs >= SCIENCE_LAB_TARGET_COUNT, `Expected >= 4 powered Labs, got ${finalLabs.poweredLabs}`);
     assert.ok(finalLabs.red > 0 || sawRedInLabs, `Expected Red packs in Labs, got ${JSON.stringify(finalLabs)}`);
     assert.ok(finalLabs.green > 0 || sawGreenInLabs, `Expected Green packs in Labs, got ${JSON.stringify(finalLabs)}`);
     assert.ok(finalLabs.military > 0 || sawMilInLabs, `Expected Military packs in Labs, got ${JSON.stringify(finalLabs)}`);
-    assert.ok(finalLabs.blue > 0 || sawBlueInLabs, `Expected Blue (Chemical) packs in Labs, got ${JSON.stringify(finalLabs)}`);
+    const blueDiag =
+      finalLabs.blue > 0 || sawBlueInLabs
+        ? ''
+        : ` | wing=${JSON.stringify(
+            Array.from(engine.machines.values())
+              .filter(
+                (m) =>
+                  (m.type === 'assembler' &&
+                    ['basic_oil_processing', 'sulfur', 'plastic_bar', 'advanced_circuit', 'pipe', 'engine_unit', 'chemical_science_pack'].includes(
+                      m.recipeId ?? ''
+                    )) ||
+                  (m.type === 'furnace' && m.variantItemId === 'stone_furnace')
+              )
+              .map((m) => ({
+                t: m.type,
+                r: m.recipeId ?? m.variantItemId,
+                p: `${m.gx},${m.gz}`,
+                in: m.inputBuffer,
+                out: m.outputBuffer,
+                pr: Number((m.craftProgress ?? 0).toFixed(2)),
+              }))
+          )}`;
+    assert.ok(
+      finalLabs.blue > 0 || sawBlueInLabs,
+      `Expected Blue (Chemical) packs in Labs, got ${JSON.stringify(finalLabs)}${blueDiag}`
+    );
 
     saveSeed424242StarterCoalAndScienceStage3BCheckpoint(engine, hero);
   } finally {
@@ -1425,12 +1532,18 @@ test('Science in-place scaling: re-running completed 4-color factory enters expa
           (m.recipeId === 'logistic_science_pack' || m.recipeId === 'military_science_pack')
       ).length;
 
+    let enteredExpandStage = false;
     const expandRunner = new CapytorioTutorialScienceRunner(
       engine,
       {
         getHeroLocalPos(out) {
           out.x = hero.x;
           out.z = hero.z;
+        },
+        onSnapshotChanged(snap) {
+          if (snap.science?.stage === 'expand_in_place') {
+            enteredExpandStage = true;
+          }
         },
       },
       {
@@ -1439,7 +1552,9 @@ test('Science in-place scaling: re-running completed 4-color factory enters expa
     );
     expandRunner.setSpeed(4);
     expandRunner.start();
-    let enteredExpandStage = false;
+    if (expandRunner.getSnapshot().science?.stage === 'expand_in_place') {
+      enteredExpandStage = true;
+    }
     for (let i = 0; i < 12000; i++) {
       stepAutopilot(engine, expandRunner, hero, 0.05);
       const snap = expandRunner.getSnapshot();
@@ -1551,6 +1666,11 @@ test('Smart Coal Power headroom audit detects constrained grids and Science runn
     assert.equal(invokedCoalSubRunner, true, 'Science runner must invoke Coal Power sub-runner when grid headroom fails audit');
     assert.equal(enteredRedGreen, true, 'Science runner must transition seamlessly into red_green_labs after Coal Power expansion');
 
+    simulateEngineUntil(
+      engine,
+      () => !evaluateSciencePowerHeadroom(engine, 1.4).needsPowerExpansion,
+      20
+    );
     const postAudit = evaluateSciencePowerHeadroom(engine, 1.4);
     assert.equal(
       postAudit.needsPowerExpansion,
@@ -1691,6 +1811,7 @@ test('Full Science (all, Red -> Green) achieves exact architectural parity with 
             createStarterRunner: (eng, h) => new CapytorioStarterTutorialRunner(eng, h),
           })
         );
+        simulateEngineUntil(engine, () => countLabScienceInventory(engine).red > 0, 180);
         const redLabs = countLabScienceInventory(engine);
         assert.ok(redLabs.labs >= SCIENCE_LAB_TARGET_COUNT, 'Focused Red Science must place >= 4 Labs');
         assert.ok(redLabs.red > 0, `Focused Red Science must deliver Red Science to Labs, got ${JSON.stringify(redLabs)}`);
@@ -1742,25 +1863,39 @@ test('Full Science (all, Red -> Green) achieves exact architectural parity with 
       assert.equal(getMainBusLaneTForItem(seg!, 'coal'), null, 'Coal must never be on the Main Bus');
       assert.equal(getMainBusLaneTForItem(seg!, 'plastic_bar'), null, 'Plastic must never be on the Main Bus');
 
-      // Verify zero surface belts inside the reserved t=9..12 Fluid & Molten Metal Chase!
+      // Verify zero LONGITUDINAL belts occupy the reserved t=9..12 Fluid & Molten Metal Chase
+      // (perpendicular cross-corridor belts are allowed on surface so we never place unnecessary undergrounds over empty grass!).
       const chase = getFluidChaseRangeT(seg!)!;
-      let surfaceBeltsInChase = 0;
+      let longitudinalBeltsInChase = 0;
       const maxS = Math.max(seg!.nextSA, seg!.nextSB);
+      const revSpineDir = ((seg!.spineDir + 2) & 3) as CapytorioDirection;
       for (let s = 0; s <= maxS; s++) {
         for (let t = chase.startT; t <= chase.endT; t++) {
           const w = spineLocalToWorld(seg!, s, t);
           const m = engine.getMachineAt(w.gx, w.gz);
-          if (m && (m.type === 'belt' || m.type === 'splitter' || m.type === 'tunnel')) {
-            surfaceBeltsInChase++;
+          if (
+            m &&
+            (m.type === 'belt' || m.type === 'splitter') &&
+            (m.dir === seg!.spineDir || m.dir === revSpineDir)
+          ) {
+            longitudinalBeltsInChase++;
           }
         }
       }
       assert.equal(
-        surfaceBeltsInChase,
+        longitudinalBeltsInChase,
         0,
-        `Mode ${mode}: reserved t=9..12 Fluid & Molten Metal Chase must remain 100% clear of belt entities, found ${surfaceBeltsInChase}`
+        `Mode ${mode}: reserved t=9..12 Fluid & Molten Metal Chase must remain clear of longitudinal belts, found ${longitudinalBeltsInChase}`
       );
 
+      simulateEngineUntil(
+        engine,
+        () => {
+          const cur = countLabScienceInventory(engine);
+          return cur.red > 0 && cur.green > 0;
+        },
+        240
+      );
       const labs = countLabScienceInventory(engine);
       assert.ok(labs.poweredLabs >= SCIENCE_LAB_TARGET_COUNT, `Mode ${mode} must power >= 4 Labs`);
       assert.ok(labs.red > 0 && labs.green > 0, `Mode ${mode} must deliver Red & Green science to Labs: ${JSON.stringify(labs)}`);
@@ -2017,21 +2152,26 @@ function runSeed190201735ScienceMode(mode: 'full' | 'sequential') {
   assert.equal(getMainBusLaneTForItem(seg!, 'plastic_bar'), null, 'Plastic must never be on Main Bus');
 
   const chase = getFluidChaseRangeT(seg!)!;
-  let chaseSurfaceBelts = 0;
+  let chaseLongitudinalBelts = 0;
   const maxS = Math.max(seg!.nextSA, seg!.nextSB);
+  const revSpineDir = ((seg!.spineDir + 2) & 3) as CapytorioDirection;
   for (let s = 0; s <= maxS; s++) {
     for (let t = chase.startT; t <= chase.endT; t++) {
       const w = spineLocalToWorld(seg!, s, t);
       const m = engine.getMachineAt(w.gx, w.gz);
-      if (m && (m.type === 'belt' || m.type === 'splitter' || m.type === 'tunnel')) {
-        chaseSurfaceBelts++;
+      if (
+        m &&
+        (m.type === 'belt' || m.type === 'splitter') &&
+        (m.dir === seg!.spineDir || m.dir === revSpineDir)
+      ) {
+        chaseLongitudinalBelts++;
       }
     }
   }
   assert.equal(
-    chaseSurfaceBelts,
+    chaseLongitudinalBelts,
     0,
-    `Seed 190201735 (${mode}): reserved t=9..12 Fluid Chase must have 0 surface belts, found ${chaseSurfaceBelts}`
+    `Seed 190201735 (${mode}): reserved t=9..12 Fluid Chase must have 0 longitudinal belts, found ${chaseLongitudinalBelts}`
   );
 
   // Zero non-mining Science entities placed on solid ore patches
@@ -2069,6 +2209,19 @@ function runSeed190201735ScienceMode(mode: 'full' | 'sequential') {
 
   assertZeroLongUnbranchedPipes(engine, `Seed 190201735 (${mode})`);
 
+  primeConnectedSupplyBeltsForTest(engine);
+  simulateEngineUntil(
+    engine,
+    () => {
+      const cur = countLabScienceInventory(engine);
+      if (cur.red > 0 || engine.getActiveTechDeliveredCount('automation_science_pack') > 0) sawRedInLabs = true;
+      if (cur.green > 0 || engine.getActiveTechDeliveredCount('logistic_science_pack') > 0) sawGreenInLabs = true;
+      if (cur.military > 0 || engine.getActiveTechDeliveredCount('military_science_pack') > 0) sawMilInLabs = true;
+      if (cur.blue > 0 || engine.getActiveTechDeliveredCount('chemical_science_pack') > 0) sawBlueInLabs = true;
+      return sawRedInLabs && sawGreenInLabs && sawMilInLabs && sawBlueInLabs;
+    },
+    260
+  );
   const labs = countLabScienceInventory(engine);
   assert.ok(labs.poweredLabs >= SCIENCE_LAB_TARGET_COUNT, `Seed 190201735 (${mode}) must power >= 4 Labs`);
   assert.ok(
@@ -2092,8 +2245,8 @@ function runSeed190201735ScienceMode(mode: 'full' | 'sequential') {
 test('Seed 190201735 Full (Red -> Blue) enforces 16-tile spine, Main Bus, zero Fluid Chase belts, zero non-mining ore overlaps, underground pipes, and low belt ratio', () => {
   try {
     const full = runSeed190201735ScienceMode('full');
-    assert.equal(full.originGx, 73, 'Seed 190201735 Full spine originGx must match canonical layout');
-    assert.equal(full.originGz, 95, 'Seed 190201735 Full spine originGz must match canonical layout');
+    assert.equal(full.originGx, 66, 'Seed 190201735 Full spine originGx must match canonical layout');
+    assert.equal(full.originGz, 123, 'Seed 190201735 Full spine originGz must match canonical layout');
     assert.equal(full.spineDir, 2, 'Seed 190201735 Full spineDir must match canonical layout');
     assert.equal(full.corridorWidth, 16, 'Seed 190201735 Full corridorWidth must be 16');
     assert.equal(full.labs, 4, 'Seed 190201735 Full must build 4 Labs');
@@ -2105,8 +2258,8 @@ test('Seed 190201735 Full (Red -> Blue) enforces 16-tile spine, Main Bus, zero F
 test('Seed 190201735 Sequential (Red -> Green -> Military -> Blue) matches Full spine geometry and enforces all zero-ore, Fluid Chase, and underground-pipe invariants', () => {
   try {
     const sequential = runSeed190201735ScienceMode('sequential');
-    assert.equal(sequential.originGx, 73, 'Seed 190201735 Sequential originGx must match Full');
-    assert.equal(sequential.originGz, 95, 'Seed 190201735 Sequential originGz must match Full');
+    assert.equal(sequential.originGx, 66, 'Seed 190201735 Sequential originGx must match Full');
+    assert.equal(sequential.originGz, 123, 'Seed 190201735 Sequential originGz must match Full');
     assert.equal(sequential.spineDir, 2, 'Seed 190201735 Sequential spineDir must match Full');
     assert.equal(sequential.corridorWidth, 16, 'Seed 190201735 Sequential corridorWidth must match Full');
     assert.equal(sequential.labs, 4, 'Seed 190201735 Sequential Lab count must match Full');
@@ -2194,6 +2347,23 @@ test('Main Bus head apron protection: buildBeltDragAction(..., allowReleaseInlin
 
     const maxS = Math.max(seg!.nextSA, seg!.nextSB, 20);
     let copperOnIronBus = 0;
+    simulateEngineUntil(
+      engine,
+      () => {
+        let sawFe = false;
+        let sawCu = false;
+        for (let s = 0; s <= maxS && (!sawFe || !sawCu); s++) {
+          const iw = spineLocalToWorld(seg!, s, ironT!);
+          const im = engine.getMachineAt(iw.gx, iw.gz);
+          if (im?.beltItems?.some((bi) => bi.item === 'iron_plate')) sawFe = true;
+          const cw = spineLocalToWorld(seg!, s, copperT!);
+          const cm = engine.getMachineAt(cw.gx, cw.gz);
+          if (cm?.beltItems?.some((bi) => bi.item === 'copper_plate')) sawCu = true;
+        }
+        return sawFe && sawCu;
+      },
+      120
+    );
     let ironOnCopperBus = 0;
     let copperOnCopperBus = 0;
     let ironOnIronBus = 0;

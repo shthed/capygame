@@ -21,7 +21,9 @@ import {
 import {
   computeMachineSizeForDir,
   getMachineVariant,
+  inferStaticBeltItemTopology,
   manhattan,
+  tileKey,
   type GridCoord,
   type WorldRect,
 } from './CapytorioTutorialSpatialCore';
@@ -610,9 +612,16 @@ export function inspectLiveFactorySupply(
           }
         }
       }
-    } else if (m.type === 'belt' && m.beltItems.length > 0) {
-      for (let i = 0; i < m.beltItems.length; i++) {
-        addBeltTap(m.beltItems[i].item, m.gx, m.gz);
+    } else if (m.type === 'belt') {
+      if (m.beltItems.length > 0) {
+        for (let i = 0; i < m.beltItems.length; i++) {
+          addBeltTap(m.beltItems[i].item, m.gx, m.gz);
+        }
+      } else {
+        const inferred = inferStaticBeltItemTopology(engine).beltItemsByTile.get(tileKey(m.gx, m.gz));
+        if (inferred && inferred.size === 1) {
+          addBeltTap(inferred.values().next().value!, m.gx, m.gz);
+        }
       }
     } else if (isPipeMachine(m)) {
       const snaps = engine.fluidNetwork.getMachineFluidSnapshots(m.id);

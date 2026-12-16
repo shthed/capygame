@@ -74,7 +74,24 @@ import {
   auditFactoryBottlenecks,
   solveProductionDag,
 } from './CapytorioRecipeDagSolver';
-import { SCIENCE_LAB_ARRAY_STAMP } from './CapytorioTutorialSciencePlanner';
+import {
+  GREEN_SCIENCE_WING_STAMP,
+  MILITARY_STEEL_AMMO_STAMP,
+  RED_SCIENCE_WING_STAMP,
+  SCIENCE_LAB_ARRAY_STAMP,
+  SCIENCE_LOGISTICS_FEEDER_STAMP,
+  SPINE_MILITARY_STEEL_AMMO_STAMP,
+} from './CapytorioTutorialSciencePlanner';
+import { SPINE_BLUE_ENGINE_UNIT_STAMP } from './CapytorioTutorialScienceStage3Planner';
+import {
+  configureHeadlessNonBioTestEngine,
+  primeConnectedSupplyBeltsForTest,
+  setupIsolatedStampModuleForTest,
+  simulateEngineUntil,
+} from './CapytorioTutorialTestHelpers';
+import { inferStaticBeltItemTopology } from './CapytorioTutorialSpatialCore';
+import { planStarterFactoryForEngine } from './CapytorioStarterTutorialPlanner';
+import { planCoalPowerTutorialForEngine } from './CapytorioCoalPowerTutorialPlanner';
 import { findNearestCapytorioResourceTiles } from '../mapgen/CapytorioTerrainGen';
 import { CAPYTORIO_TILE_SIZE } from '../core/CapytorioData';
 
@@ -1503,6 +1520,327 @@ test('PR1 Power Router & Conditional Landfill: relay poles never sit on solid or
     resetActiveCapytorioMapGenToDefault();
   }
 });
+
+test('Isolated factory module stamps produce expected outputs when input ports are prefilled (< 1s)', () => {
+  try {
+    const cases: Array<{
+      name: string;
+      spec: TutorialStampSpec;
+      expectedOutputs: Array<{ portId: string; itemId: Parameters<typeof setupIsolatedStampModuleForTest>[1]['ports'][number]['resourceTag'] & string }>;
+      extraStock?: Array<{ portId: string; itemId: Parameters<typeof setupIsolatedStampModuleForTest>[1]['ports'][number]['resourceTag'] & string; count: number }>;
+      maxSimSec: number;
+    }> = [
+      {
+        name: 'SPINE_MILITARY_STEEL_AMMO_STAMP',
+        spec: SPINE_MILITARY_STEEL_AMMO_STAMP,
+        expectedOutputs: [
+          { portId: 'steel_out', itemId: 'steel_plate' },
+          { portId: 'piercing_out', itemId: 'piercing_rounds_magazine' },
+        ],
+        maxSimSec: 60,
+      },
+      {
+        name: 'MILITARY_STEEL_AMMO_STAMP',
+        spec: MILITARY_STEEL_AMMO_STAMP,
+        expectedOutputs: [{ portId: 'piercing_out', itemId: 'piercing_rounds_magazine' }],
+        maxSimSec: 60,
+      },
+      {
+        name: 'SPINE_BLUE_ENGINE_UNIT_STAMP',
+        spec: SPINE_BLUE_ENGINE_UNIT_STAMP,
+        expectedOutputs: [{ portId: 'engine_out', itemId: 'engine_unit' }],
+        maxSimSec: 50,
+      },
+      {
+        name: 'SCIENCE_LOGISTICS_FEEDER_STAMP',
+        spec: SCIENCE_LOGISTICS_FEEDER_STAMP,
+        expectedOutputs: [
+          { portId: 'belt_out', itemId: 'transport_belt' },
+          { portId: 'inserter_out', itemId: 'inserter' },
+        ],
+        maxSimSec: 30,
+      },
+      {
+        name: 'RED_SCIENCE_WING_STAMP',
+        spec: RED_SCIENCE_WING_STAMP,
+        expectedOutputs: [{ portId: 'red_out', itemId: 'automation_science_pack' }],
+        maxSimSec: 30,
+      },
+      {
+        name: 'GREEN_SCIENCE_WING_STAMP',
+        spec: GREEN_SCIENCE_WING_STAMP,
+        expectedOutputs: [{ portId: 'green_out', itemId: 'logistic_science_pack' }],
+        maxSimSec: 30,
+      },
+    ];
+
+    for (const tc of cases) {
+      const engine = new CapytorioFactoryEngine();
+      engine.resetToBlankStarterField();
+      const rig = setupIsolatedStampModuleForTest(engine, tc.spec, { originGx: 10, originGz: 10 });
+      if (tc.extraStock) {
+        for (const extra of tc.extraStock) {
+          const chestLoc = rig.inputChests.get(extra.portId);
+          assert.ok(chestLoc, `${tc.name}: missing input chest for ${extra.portId}`);
+          const chest = engine.getMachineAt(chestLoc.gx, chestLoc.gz);
+          assert.ok(chest, `${tc.name}: chest entity missing at (${chestLoc.gx},${chestLoc.gz})`);
+          chest.outputBuffer[extra.itemId] = extra.count;
+        }
+      }
+      const sim = simulateEngineUntil(
+        engine,
+        () => tc.expectedOutputs.every((o) => rig.countProducedOutput(o.portId, o.itemId) > 0),
+        tc.maxSimSec,
+        0.1
+      );
+      assert.equal(
+        sim.matched,
+        true,
+        `${tc.name} must produce all expected outputs within ${tc.maxSimSec}s: ${JSON.stringify(
+          tc.expectedOutputs.map((o) => ({
+            portId: o.portId,
+            itemId: o.itemId,
+            count: rig.countProducedOutput(o.portId, o.itemId),
+          }))
+        )}`
+      );
+    }
+  } finally {
+    resetActiveCapytorioMapGenToDefault();
+  }
+});
+
+test('Even 50/50 splitters inside Military & Engine stamps prevent serial starvation under trickle Iron flow', () => {
+  try {
+    // 1) SPINE_MILITARY_STEEL_AMMO_STAMP: 1 Iron Plate every 2s feeds Main Bus Steel, Piercing Steel, AND Firearm Magazine
+    {
+      const engine = new CapytorioFactoryEngine();
+      engine.resetToBlankStarterField();
+      const rig = setupIsolatedStampModuleForTest(engine, SPINE_MILITARY_STEEL_AMMO_STAMP, {
+        originGx: 10,
+        originGz: 10,
+        stockByPortId: { iron_in: 0 },
+      });
+      const ironChestLoc = rig.inputChests.get('iron_in')!;
+      const ironChest = engine.getMachineAt(ironChestLoc.gx, ironChestLoc.gz)!;
+      // Inject 1 Iron Plate every 2s for 90s (45 plates total — far below a single furnace's 100-plate stack)
+      for (let sec = 0; sec < 90; sec++) {
+        if (sec % 2 === 0) {
+          ironChest.outputBuffer.iron_plate = (ironChest.outputBuffer.iron_plate ?? 0) + 1;
+        }
+        for (let sub = 0; sub < 10; sub++) engine.step(0.1);
+      }
+      const furnaces = Array.from(engine.machines.values()).filter((m) => m.type === 'furnace');
+      const firearmAsm = Array.from(engine.machines.values()).find(
+        (m) => m.type === 'assembler' && m.recipeId === 'firearm_magazine'
+      )!;
+      const piercingAsm = Array.from(engine.machines.values()).find(
+        (m) => m.type === 'assembler' && m.recipeId === 'piercing_rounds_magazine'
+      )!;
+      const steelOnBus = rig.countProducedOutput('steel_out', 'steel_plate');
+      const firearmProduced =
+        (firearmAsm.outputBuffer.firearm_magazine ?? 0) +
+        (piercingAsm.inputBuffer.firearm_magazine ?? 0) +
+        rig.countProducedOutput('piercing_out', 'piercing_rounds_magazine');
+      const directSteelProduced =
+        (furnaces[1]?.outputBuffer.steel_plate ?? 0) +
+        (piercingAsm.inputBuffer.steel_plate ?? 0) +
+        rig.countProducedOutput('piercing_out', 'piercing_rounds_magazine');
+      assert.ok(steelOnBus > 0, `Main Bus Steel furnace must produce steel under trickle Iron (got ${steelOnBus})`);
+      assert.ok(directSteelProduced > 0, `Direct Steel furnace must produce steel under trickle Iron (got ${directSteelProduced})`);
+      assert.ok(firearmProduced > 0, `Firearm Magazine assembler must receive Iron & craft under trickle Iron (got ${firearmProduced})`);
+    }
+
+    // 2) SPINE_BLUE_ENGINE_UNIT_STAMP: 1 Iron Plate every 2s feeds BOTH Pipe AND Gear assemblers simultaneously
+    {
+      const engine = new CapytorioFactoryEngine();
+      engine.resetToBlankStarterField();
+      const rig = setupIsolatedStampModuleForTest(engine, SPINE_BLUE_ENGINE_UNIT_STAMP, {
+        originGx: 10,
+        originGz: 10,
+        stockByPortId: { iron_in: 0 },
+      });
+      const ironChestLoc = rig.inputChests.get('iron_in')!;
+      const ironChest = engine.getMachineAt(ironChestLoc.gx, ironChestLoc.gz)!;
+      for (let sec = 0; sec < 40; sec++) {
+        if (sec % 2 === 0) {
+          ironChest.outputBuffer.iron_plate = (ironChest.outputBuffer.iron_plate ?? 0) + 1;
+        }
+        for (let sub = 0; sub < 10; sub++) engine.step(0.1);
+      }
+      const engineAsm = Array.from(engine.machines.values()).find(
+        (m) => m.type === 'assembler' && m.recipeId === 'engine_unit'
+      )!;
+      const enginesOut = rig.countProducedOutput('engine_out', 'engine_unit');
+      const pipesFed = (engineAsm.inputBuffer.pipe ?? 0) + enginesOut * 2;
+      const gearsFed = (engineAsm.inputBuffer.iron_gear_wheel ?? 0) + enginesOut;
+      assert.ok(pipesFed > 0 && gearsFed > 0, `Even splitter must feed BOTH Pipe (${pipesFed}) and Gear (${gearsFed}) under trickle Iron`);
+    }
+  } finally {
+    resetActiveCapytorioMapGenToDefault();
+  }
+});
+
+test('inferStaticBeltItemTopology and primeConnectedSupplyBeltsForTest resolve t=0 chains without jumping gaps', () => {
+  try {
+    const engine = new CapytorioFactoryEngine();
+    engine.applyMapGenConfig(createCapytorioMapPreset('default', 424242), true);
+    configureHeadlessNonBioTestEngine(engine);
+    engine.freeBuildMode = true;
+
+    // Build an empty t=0 chain:
+    // Ore Chest (10,20) -> Inserter (11,20) -> Furnace (12,20 2x2) -> Inserter (14,20) -> Buffer Chest (15,20)
+    // -> Inserter (16,20) -> Belt (17,20) -> Input Tunnel (18,20) ... Output Tunnel (21,20) -> Belt (22,20)
+    // -> Belt-to-Belt Inserter (23,20) -> Belt (24,20)   [GAP at (25,20)]   Disconnected Belt (26,20)
+    engine.placeMachine('steel_chest', 10, 20, 0);
+    engine.getMachineAt(10, 20)!.outputBuffer.iron_ore = 50;
+    engine.placeMachine('inserter', 11, 20, 1);
+    engine.placeMachine('stone_furnace', 12, 20, 0);
+    engine.getMachineAt(12, 20)!.inputBuffer.iron_ore = 1;
+    engine.placeMachine('inserter', 14, 20, 1);
+    engine.placeMachine('steel_chest', 15, 20, 0);
+    engine.placeMachine('inserter', 16, 20, 1);
+    engine.placeMachine('transport_belt', 17, 20, 1);
+    engine.placeMachine('underground_belt', 18, 20, 1);
+    engine.placeMachine('underground_belt', 21, 20, 1);
+    engine.placeMachine('transport_belt', 22, 20, 1);
+    engine.placeMachine('inserter', 23, 20, 1);
+    engine.placeMachine('transport_belt', 24, 20, 1);
+    // Deliberate 1-tile gap at (25,20) before disconnected belt at (26,20)
+    engine.placeMachine('transport_belt', 26, 20, 1);
+
+    const topo = inferStaticBeltItemTopology(engine);
+    assert.equal(topo.beltItemsByTile.get(tileKey(17, 20))?.has('iron_plate'), true, 'Buffer chest -> belt must infer iron_plate at t=0');
+    assert.equal(topo.beltItemsByTile.get(tileKey(22, 20))?.has('iron_plate'), true, 'Paired tunnel -> belt must infer iron_plate at t=0');
+    assert.equal(topo.beltItemsByTile.get(tileKey(24, 20))?.has('iron_plate'), true, 'Belt -> inserter -> belt must infer iron_plate at t=0');
+    assert.equal(topo.beltItemsByTile.get(tileKey(26, 20)), undefined, 'Disconnected belt across gap must NOT infer any item');
+
+    const primed = primeConnectedSupplyBeltsForTest(engine);
+    assert.ok(primed.primedTiles >= 3, `Expected >= 3 connected belts primed, got ${primed.primedTiles}`);
+    assert.ok(engine.getMachineAt(24, 20)!.beltItems.length > 0, 'Connected downstream belt must be primed');
+    assert.equal(engine.getMachineAt(26, 20)!.beltItems.length, 0, 'Disconnected belt across gap must remain empty after priming');
+  } finally {
+    resetActiveCapytorioMapGenToDefault();
+  }
+});
+
+test('configureHeadlessNonBioTestEngine keeps logistics tests free of dogs, pollution, fallen trees, and oranges', () => {
+  try {
+    const engine = new CapytorioFactoryEngine();
+    engine.applyMapGenConfig(createCapytorioMapPreset('default', 424242), true);
+    configureHeadlessNonBioTestEngine(engine);
+    engine.freeBuildMode = true;
+
+    // Place a coal-burning furnace and harvest/clear a forest area
+    engine.placeMachine('stone_furnace', 10, 10, 0);
+    const f = engine.getMachineAt(10, 10)!;
+    f.inputBuffer.coal = 10;
+    f.inputBuffer.iron_ore = 10;
+    for (let i = 0; i < 60; i++) engine.step(0.1);
+
+    assert.equal(engine.headlessLogisticsTestMode, true);
+    assert.equal(engine.sausageDogsEnabled, false);
+    assert.equal(engine.fallenTrees.length, 0, 'headlessLogisticsTestMode must suppress rolling felled trees');
+    assert.equal(engine.spilledItems.length, 0, 'headlessLogisticsTestMode must suppress spilled oranges/items');
+    assert.equal(engine.beltOrangeCount, 0, 'headlessLogisticsTestMode must keep beltOrangeCount at 0');
+    assert.equal(engine.pollutionUnits, 0, 'headlessLogisticsTestMode must disable pollution accumulation/diffusion');
+  } finally {
+    resetActiveCapytorioMapGenToDefault();
+  }
+});
+
+test('routeBeltWithTunnels avoids unnecessary empty-grass tunnels across Fluid Chase and supports direct goalTunnelExitDir entry', () => {
+  try {
+    const engine = new CapytorioFactoryEngine();
+    engine.applyMapGenConfig(createCapytorioMapPreset('default', 424242), true);
+    configureHeadlessNonBioTestEngine(engine);
+    engine.freeBuildMode = true;
+
+    // 1) Perpendicular crossing across empty softAvoidRunways band (x=22..25) with longitudinalAvoidDir=2 (South)
+    //    must stay on the surface (0 tunnels!) rather than jumping over empty grass.
+    const softAvoid = new Set<string>();
+    for (let gx = 22; gx <= 25; gx++) {
+      for (let gz = 10; gz <= 30; gz++) {
+        softAvoid.add(tileKey(gx, gz));
+      }
+    }
+    const cross = routeBeltWithTunnels(
+      engine,
+      { gx: 20, gz: 20 },
+      { gx: 27, gz: 20 },
+      new Set<string>(),
+      true,
+      12000,
+      4,
+      softAvoid,
+      2.5,
+      undefined,
+      undefined,
+      1,
+      2
+    );
+    assert.ok(cross, 'Perpendicular crossing across empty Fluid Chase must succeed');
+    assert.equal(cross.tunnels.length, 0, `Perpendicular crossing over empty grass must use 0 tunnels, got ${cross.tunnels.length}`);
+
+    // 2) Direct goal tunnel entry when immediate surface neighbors around goal are blocked (`goalHasEntry` regression)
+    const blocked = new Set<string>([
+      tileKey(33, 20),
+      tileKey(34, 19),
+      tileKey(34, 21),
+      tileKey(35, 20),
+    ]);
+    const tunneledGoal = routeBeltWithTunnels(
+      engine,
+      { gx: 30, gz: 20 },
+      { gx: 34, gz: 20 },
+      blocked,
+      true,
+      12000,
+      4,
+      undefined,
+      2.5,
+      undefined,
+      undefined,
+      1
+    );
+    assert.ok(tunneledGoal, 'routeBeltWithTunnels must reach goal directly via underground tunnel when goalTunnelExitDir is clear');
+    assert.ok(tunneledGoal.tunnels.length >= 1, 'Expected at least 1 underground tunnel hopping the wall into goal');
+  } finally {
+    resetActiveCapytorioMapGenToDefault();
+  }
+});
+
+test('Starter and Coal Power tutorial plans use plain human-readable copy with zero internal coordinate jargon', () => {
+  try {
+    const engine = new CapytorioFactoryEngine();
+    engine.applyMapGenConfig(createCapytorioMapPreset('default', 424242), true);
+    configureHeadlessNonBioTestEngine(engine);
+
+    const starter = planStarterFactoryForEngine(engine);
+    assert.equal(starter.ok, true, `Starter plan failed: ${starter.ok ? '' : starter.reason}`);
+    const coal = planCoalPowerTutorialForEngine(engine);
+    assert.equal(coal.ok, true, `Coal plan failed: ${coal.ok ? '' : coal.reason}`);
+
+    const bannedJargonRe = /\bt\s*=\s*\d|\b16-tile\b|\bLane\s+[01]\b|\bHalf-Belt\b|\bFluid Chase\b|\bUmbilical\b/i;
+    const allPhases = [...(starter.ok ? (starter.plan?.phases ?? []) : []), ...(coal.ok ? coal.plan.phases : [])];
+    assert.ok(allPhases.length >= 6, `Expected >= 6 Starter + Coal phases to audit, got ${allPhases.length}`);
+    for (const ph of allPhases) {
+      assert.equal(bannedJargonRe.test(ph.title), false, `Phase title leaked jargon: "${ph.title}"`);
+      assert.equal(bannedJargonRe.test(ph.summary), false, `Phase summary leaked jargon: "${ph.summary}"`);
+      for (const act of ph.actions) {
+        if ('label' in act && typeof act.label === 'string') {
+          assert.equal(bannedJargonRe.test(act.label), false, `Action label leaked jargon: "${act.label}"`);
+        }
+        if ('thought' in act && typeof act.thought === 'string') {
+          assert.equal(bannedJargonRe.test(act.thought), false, `Action thought leaked jargon: "${act.thought}"`);
+        }
+      }
+    }
+  } finally {
+    resetActiveCapytorioMapGenToDefault();
+  }
+});
+
 
 
 

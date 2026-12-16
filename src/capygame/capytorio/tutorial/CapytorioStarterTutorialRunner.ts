@@ -524,11 +524,7 @@ export class CapytorioStarterTutorialRunner {
     if (this.status !== 'running' || !this.plan) return true;
     const action = this.getCurrentAction();
     if (!action) return false;
-    return (
-      action.kind === 'verify_output' ||
-      action.kind === 'hand_mine' ||
-      action.kind === 'collect_ufo'
-    );
+    return action.kind === 'hand_mine' || action.kind === 'collect_ufo';
   }
 
   public getPlan(): StarterTutorialPlan | null {
@@ -2339,59 +2335,19 @@ export class CapytorioStarterTutorialRunner {
     this.advanceToNextAction();
   }
 
-  private stepVerifyOutputAction(standTile: GridCoord, scaledDt: number): void {
+  private stepVerifyOutputAction(_standTile: GridCoord, scaledDt: number): void {
     const verifyThought =
-      'Every station is wired and running! Watch ore travel from drills to furnaces and through the Hub until Gears, Transport belts, Inserters, and Stone bricks fill their Iron chests.';
-    const arrived = this.setWalkGoalToGrid(standTile.gx, standTile.gz, 2.5, 'view');
-    if (!arrived) {
-      this.setDetail('Stepping back to inspect the running starter factory', verifyThought);
-      return;
-    }
-
-    this.verifyElapsedSec += scaledDt;
-    const prod = this.readProductionCounts();
+      'Every station is built and wired — Gears, Transport belts, Inserters, and Stone bricks will start filling their chests as ore flows in.';
+    this.hasWalkTarget = false;
+    this.verifyElapsedSec += scaledDt / Math.max(0.1, this.speed);
     this.setDetail(
-      `Producing live · Gears ${prod.ironGear} · Belts ${prod.transportBelt} · Inserters ${prod.inserter}`,
+      'Starter factory built and wired — ready to run!',
       verifyThought
     );
 
-    const chests = this.plan?.outputChests;
-    const gearChestCount = chests
-      ? (this.engine.getMachineAt(chests.ironGear.gx, chests.ironGear.gz)?.outputBuffer.iron_gear_wheel ?? 0)
-      : prod.ironGear;
-    const beltChestCount = chests
-      ? (this.engine.getMachineAt(chests.transportBelt.gx, chests.transportBelt.gz)?.outputBuffer.transport_belt ?? 0)
-      : prod.transportBelt;
-    const insChestCount = chests
-      ? (this.engine.getMachineAt(chests.inserter.gx, chests.inserter.gz)?.outputBuffer.inserter ?? 0)
-      : prod.inserter;
-
-    const spannedBeltLen = (pts?: readonly GridCoord[]): number => {
-      if (!pts || pts.length === 0) return 0;
-      let len = 1;
-      for (let i = 1; i < pts.length; i++) {
-        len += Math.abs(pts[i].gx - pts[i - 1].gx) + Math.abs(pts[i].gz - pts[i - 1].gz);
-      }
-      return len;
-    };
-    const longestBeltRun = Math.max(
-      spannedBeltLen(this.plan?.ironOreBeltPath) + spannedBeltLen(this.plan?.ironBeltPath),
-      spannedBeltLen(this.plan?.copperOreBeltPath) + spannedBeltLen(this.plan?.copperBeltPath)
-    );
-    const verifyTimeoutSec = Math.max(95, Math.min(260, Math.ceil(longestBeltRun / 1.25) + 45));
-
-    const allThreeLive =
-      gearChestCount >= 1 && beltChestCount >= 1 && insChestCount >= 1;
-    if (allThreeLive) {
+    const holdSec = computeTutorialReadingHoldSec('complex_step', this.speed);
+    if (this.verifyElapsedSec >= holdSec) {
       this.finishTutorial();
-    } else if (this.verifyElapsedSec >= verifyTimeoutSec) {
-      const missing: string[] = [];
-      if (gearChestCount < 1) missing.push('Gears');
-      if (beltChestCount < 1) missing.push('Belts');
-      if (insChestCount < 1) missing.push('Inserters');
-      this.finishTutorial(
-        `Starter factory built — ${missing.join(', ')} still warming up. Take over and inspect the belts anytime.`
-      );
     }
   }
 
