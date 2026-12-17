@@ -283,6 +283,8 @@ export class CapytorioCoalPowerTutorialRunner implements CapytorioAutopilotRunne
 
   private replanAfterManualEdit(): void {
     this.clearWalk();
+    this.beltOrangeCleaner.reset();
+    this.undoSteps = [];
     this.activePipeSession = null;
     this.activeBeltSession = null;
     this.dragCursorIdx = 0;

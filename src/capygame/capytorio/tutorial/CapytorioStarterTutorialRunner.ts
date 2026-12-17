@@ -422,6 +422,8 @@ export class CapytorioStarterTutorialRunner {
     this.activeBeltTunnels = [];
     this.activeTunnelByTile.clear();
     this.resetCopyPasteState();
+    this.beltOrangeCleaner.reset();
+    this.undoSteps = [];
     this.reactiveQueue = [];
     this.handMineRemaining = 0;
     this.actionCooldownSec = 0;

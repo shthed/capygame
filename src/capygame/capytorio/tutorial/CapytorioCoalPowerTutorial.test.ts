@@ -2065,6 +2065,11 @@ test('CapytorioCoalPowerTutorialRunner: Pause -> Manual Edit -> Resume detects t
     runner.resume();
     assert.equal(runner.getStatus(), 'running');
     assert.notEqual(runner.getPlan(), planBefore, 'Resume after manual edit must replan Coal Power');
+    assert.equal(
+      runner.canUndoStep(),
+      false,
+      'Replanning Coal Power after manual edit must clear stale pre-replan undo steps'
+    );
     assert.ok(
       runner.getSnapshot().actionDetail.includes('replanned'),
       `Expected replan detail, got "${runner.getSnapshot().actionDetail}"`

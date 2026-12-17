@@ -2448,6 +2448,11 @@ test('CapytorioStarterTutorialRunner: Pause -> Manual Edit -> Resume detects top
     runner.resume();
     assert.equal(runner.getStatus(), 'running', 'Resume after manual edit must transition back to running');
     assert.notEqual(runner.getPlan(), planRefBeforePause, 'Resume after manual edit must trigger fresh replanning');
+    assert.equal(
+      runner.canUndoStep(),
+      false,
+      'Replanning after manual edit must clear stale pre-replan undo steps so Undo never rewinds past manual edits'
+    );
     assert.ok(
       runner.getSnapshot().actionDetail.includes('replanned'),
       `Expected replan notification in actionDetail, got "${runner.getSnapshot().actionDetail}"`

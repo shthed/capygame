@@ -1212,6 +1212,7 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
     this.beltExecutor.reset();
     this.pipeExecutor.reset();
     this.resetCopyPasteState();
+    this.beltOrangeCleaner.reset();
     this.clearWalk();
     this.verifyElapsed = 0;
     this.actionCooldown = 0;
