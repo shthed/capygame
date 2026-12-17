@@ -53,6 +53,8 @@ import { AudioService } from '../services/AudioService';
 import { PwaService } from '../../services/PwaService';
 import { CapySaveSyncPanel } from './CapySaveSyncPanel';
 import { CapyStorageAnalysisPanel } from './CapyStorageAnalysisPanel';
+import type { CapytorioSaveEnvelope } from '@capytorio/index';
+import type { SaveExportFormat, SaveExportScope } from '../services/ProgressionService';
 
 export type SettingsTabId = 'gameplay' | 'capytorio' | 'theme' | 'graphics' | 'world' | 'audio' | 'saves';
 
@@ -116,12 +118,25 @@ export interface CapySettingsModalProps {
   onOpenTerms: () => void;
   onOpenJsonEditor: () => void;
   onResetProgress: () => void;
-  onExportSaveBundleFile: () => void;
-  onExportSaveBundleGzipFile?: () => void;
-  onCopySaveBundleJson: () => void;
+  onExportSaveData: (options: {
+    scope: SaveExportScope;
+    format: SaveExportFormat;
+  }) => Promise<void> | void;
+  onCopySaveData: (options: {
+    scope: SaveExportScope;
+    format: SaveExportFormat;
+  }) => Promise<void> | void;
   onToggleSaveJsonPasteOpen: () => void;
   onChangeSaveJsonDraft: (val: string) => void;
   onApplyImportedSaveBundle: (raw: string) => boolean;
+  onApplyImportedFactoryExport: (
+    envelope: CapytorioSaveEnvelope,
+    options: {
+      mode: 'replace_all' | 'merge_surface';
+      targetSurfaceId?: string;
+      includeSharedPlayerState?: boolean;
+    }
+  ) => Promise<boolean>;
 }
 
 export const CapySettingsModal: React.FC<CapySettingsModalProps> = ({
@@ -166,12 +181,12 @@ export const CapySettingsModal: React.FC<CapySettingsModalProps> = ({
   onOpenTerms,
   onOpenJsonEditor,
   onResetProgress,
-  onExportSaveBundleFile,
-  onExportSaveBundleGzipFile,
-  onCopySaveBundleJson,
+  onExportSaveData,
+  onCopySaveData,
   onToggleSaveJsonPasteOpen,
   onChangeSaveJsonDraft,
   onApplyImportedSaveBundle,
+  onApplyImportedFactoryExport,
 }) => {
   const [activeTab, setActiveTab] = useState<SettingsTabId>(initialTab);
   const [isConfirmDeleteSaveOpen, setIsConfirmDeleteSaveOpen] = useState(false);
@@ -1583,15 +1598,20 @@ export const CapySettingsModal: React.FC<CapySettingsModalProps> = ({
         isSaveJsonPasteOpen={isSaveJsonPasteOpen}
         saveJsonDraft={saveJsonDraft}
         savePortabilityFeedback={savePortabilityFeedback}
-        onExportSaveBundleFile={onExportSaveBundleFile}
-        onExportSaveBundleGzipFile={onExportSaveBundleGzipFile}
-        onCopySaveBundleJson={onCopySaveBundleJson}
+        onExportSaveData={onExportSaveData}
+        onCopySaveData={onCopySaveData}
         onToggleSaveJsonPasteOpen={onToggleSaveJsonPasteOpen}
         onChangeSaveJsonDraft={onChangeSaveJsonDraft}
         onApplyImportedSaveBundle={onApplyImportedSaveBundle}
+        onApplyImportedFactoryExport={onApplyImportedFactoryExport}
       />
 
-      <CapyStorageAnalysisPanel stats={stats} />
+      <CapyStorageAnalysisPanel
+        stats={stats}
+        onExportSurfaceTxt={(surfaceId) =>
+          void onExportSaveData({ scope: `surface:${surfaceId}`, format: 'txt' })
+        }
+      />
 
       {(isAdvancedMode || pwaStatus.installable || pwaStatus.updateAvailable) && (
         <div

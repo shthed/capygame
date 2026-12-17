@@ -24,7 +24,9 @@ import type { CapytorioFactoryOverflowPointer, PlayerStats } from '../types';
 import {
   CAPYTORIO_SAVE_ENVELOPE_FORMAT_CONST,
   CAPYTORIO_SAVE_ENVELOPE_VERSION_CONST,
+  compactCapytorioSaveEnvelope,
   countCapytorioEnvelopeMachines,
+  formatCapytorioSurfaceDisplayName,
 } from '@capytorio/CapytorioStateGuard';
 import type { CapytorioSaveEnvelope } from '@capytorio/index';
 
@@ -55,6 +57,7 @@ export interface StorageSubItem {
   label: string;
   bytes: number;
   detail?: string;
+  surfaceId?: string;
 }
 
 export interface StorageCategoryEntry {
@@ -158,27 +161,6 @@ export function formatStorageBytes(bytes: number): string {
   return `${mb.toFixed(2)} MB`;
 }
 
-function formatSurfaceDisplayName(surfaceId: string): string {
-  switch (surfaceId) {
-    case 'capys_world':
-      return 'Capys World';
-    case 'lava_world':
-      return 'Lava World';
-    case 'swamp_world':
-      return 'Swamp World';
-    case 'zappy_world':
-      return 'Zappy World';
-    case 'penguin_world':
-      return 'Penguin World';
-    default:
-      if (surfaceId.startsWith('space_platform')) {
-        const suffix = surfaceId.replace(/^space_platform_?/, '');
-        return suffix ? `Space Platform #${suffix}` : 'Space Platform';
-      }
-      return surfaceId;
-  }
-}
-
 function safeReadStorageItem(storage: Storage | undefined | null, key: string): string | null {
   if (!storage) return null;
   try {
@@ -203,212 +185,6 @@ function listStorageKeys(storage: Storage | undefined | null): string[] {
     // Ignore storage enumeration failures
   }
   return [];
-}
-
-function isPlainEmptyObject(v: unknown): boolean {
-  return Boolean(v && typeof v === 'object' && !Array.isArray(v) && Object.keys(v as object).length === 0);
-}
-
-/**
- * Strips redundant verbose default fields from a single `CapytorioSurfaceSnapshot`
- * without altering gameplay values or breaking Envelope v2 hydration.
- */
-function compactCapytorioSurfaceSnapshot(
-  surface: Record<string, unknown>
-): { compacted: Record<string, unknown>; changed: boolean } {
-  let changed = false;
-  const out: Record<string, unknown> = { ...surface };
-
-  if (Array.isArray(surface.machines)) {
-    const wires = Array.isArray(surface.circuitWires) ? surface.circuitWires : [];
-    const referencedIds = new Set<number>();
-    for (let i = 0; i < wires.length; i++) {
-      const w = wires[i] as Record<string, unknown> | null;
-      if (!w) continue;
-      if (typeof w.machineIdA === 'number') referencedIds.add(w.machineIdA);
-      if (typeof w.machineIdB === 'number') referencedIds.add(w.machineIdB);
-      if (typeof w.fromMachineId === 'number') referencedIds.add(w.fromMachineId);
-      if (typeof w.toMachineId === 'number') referencedIds.add(w.toMachineId);
-    }
-    const spoilage =
-      surface.spoilageState && typeof surface.spoilageState === 'object'
-        ? (surface.spoilageState as {
-            slotStacks?: Array<[string, ...number[]]>;
-            buckets?: Array<[string, number]>;
-          })
-        : null;
-    if (spoilage) {
-      const addSpoilageRef = (key: unknown) => {
-        if (typeof key !== 'string') return;
-        const prefixLen = key.startsWith('c:') || key.startsWith('m:') ? 2 : key.startsWith('silo:') ? 5 : 0;
-        if (prefixLen === 0) return;
-        const c2 = key.indexOf(':', prefixLen);
-        if (c2 > prefixLen) {
-          const mid = Number(key.slice(prefixLen, c2));
-          if (Number.isFinite(mid)) referencedIds.add(mid);
-        }
-      };
-      if (Array.isArray(spoilage.slotStacks)) {
-        for (let i = 0; i < spoilage.slotStacks.length; i++) {
-          addSpoilageRef(spoilage.slotStacks[i]?.[0]);
-        }
-      }
-      if (Array.isArray(spoilage.buckets)) {
-        for (let i = 0; i < spoilage.buckets.length; i++) {
-          addSpoilageRef(spoilage.buckets[i]?.[0]);
-        }
-      }
-    }
-
-    let anyMachineChanged = false;
-    const nextMachines = surface.machines.map((rawM) => {
-      if (!rawM || typeof rawM !== 'object' || Array.isArray(rawM)) return rawM;
-      const m = { ...(rawM as Record<string, unknown>) };
-      let mChanged = false;
-      if ('id' in m && typeof m.id === 'number' && !referencedIds.has(m.id)) {
-        delete m.id;
-        mChanged = true;
-      }
-      if ('inputBuffer' in m && isPlainEmptyObject(m.inputBuffer)) {
-        delete m.inputBuffer;
-        mChanged = true;
-      }
-      if ('outputBuffer' in m && isPlainEmptyObject(m.outputBuffer)) {
-        delete m.outputBuffer;
-        mChanged = true;
-      }
-      if ('beltItems' in m && Array.isArray(m.beltItems)) {
-        if (m.beltItems.length === 0) {
-          delete m.beltItems;
-          mChanged = true;
-        } else {
-          let beltChanged = false;
-          const nextBelt = m.beltItems.map((bi) => {
-            if (bi && typeof bi === 'object' && (bi as Record<string, unknown>).lane === 0) {
-              const copy = { ...(bi as Record<string, unknown>) };
-              delete copy.lane;
-              beltChanged = true;
-              return copy;
-            }
-            return bi;
-          });
-          if (beltChanged) {
-            m.beltItems = nextBelt;
-            mChanged = true;
-          }
-        }
-      }
-      if (m.splitterInputPriority === 'none') {
-        delete m.splitterInputPriority;
-        mChanged = true;
-      }
-      if (m.splitterOutputPriority === 'none') {
-        delete m.splitterOutputPriority;
-        mChanged = true;
-      }
-      if (m.splitterFilterItem === null) {
-        delete m.splitterFilterItem;
-        mChanged = true;
-      }
-      if (m.inserterFilterMode === 'whitelist') {
-        delete m.inserterFilterMode;
-        mChanged = true;
-      }
-      if (Array.isArray(m.inserterFilters) && m.inserterFilters.length === 0) {
-        delete m.inserterFilters;
-        mChanged = true;
-      }
-      if (m.inserterStackLimit === null) {
-        delete m.inserterStackLimit;
-        mChanged = true;
-      }
-      if (m.chestSlotLimit === null) {
-        delete m.chestSlotLimit;
-        mChanged = true;
-      }
-      if (mChanged) anyMachineChanged = true;
-      return mChanged ? m : rawM;
-    });
-    if (anyMachineChanged) {
-      out.machines = nextMachines;
-      changed = true;
-    }
-  }
-
-  if (Array.isArray(out.harvestedTrees) && out.harvestedTrees.length === 0) {
-    delete out.harvestedTrees;
-    changed = true;
-  }
-  if (isPlainEmptyObject(out.landingPadStorage)) {
-    delete out.landingPadStorage;
-    changed = true;
-  }
-
-  return { compacted: changed ? out : surface, changed };
-}
-
-/**
- * Compacts verbose default fields inside a parsed `CapytorioSaveEnvelope v2`
- * (each surface snapshot under `surfaces` plus optional player defaults) cleanly.
- */
-function compactCapytorioSaveEnvelope(
-  envelope: Record<string, unknown>
-): { compacted: Record<string, unknown>; changed: boolean } {
-  if (
-    envelope.format !== CAPYTORIO_SAVE_ENVELOPE_FORMAT_CONST ||
-    envelope.schemaVersion !== CAPYTORIO_SAVE_ENVELOPE_VERSION_CONST ||
-    !envelope.surfaces ||
-    typeof envelope.surfaces !== 'object' ||
-    Array.isArray(envelope.surfaces)
-  ) {
-    return { compacted: envelope, changed: false };
-  }
-
-  let changed = false;
-  const out: Record<string, unknown> = { ...envelope };
-
-  const nextSurfaces: Record<string, unknown> = {};
-  let surfacesChanged = false;
-  for (const [sid, rawSurface] of Object.entries(envelope.surfaces as Record<string, unknown>)) {
-    if (rawSurface && typeof rawSurface === 'object' && !Array.isArray(rawSurface)) {
-      const res = compactCapytorioSurfaceSnapshot(rawSurface as Record<string, unknown>);
-      nextSurfaces[sid] = res.compacted;
-      if (res.changed) surfacesChanged = true;
-    } else {
-      nextSurfaces[sid] = rawSurface;
-    }
-  }
-  if (surfacesChanged) {
-    out.surfaces = nextSurfaces;
-    changed = true;
-  }
-
-  if (envelope.player && typeof envelope.player === 'object' && !Array.isArray(envelope.player)) {
-    const player = { ...(envelope.player as Record<string, unknown>) };
-    let playerChanged = false;
-    if (Array.isArray(player.completedMilestones) && player.completedMilestones.length === 0) {
-      delete player.completedMilestones;
-      playerChanged = true;
-    }
-    if (player.altModeEnabled === true) {
-      delete player.altModeEnabled;
-      playerChanged = true;
-    }
-    if (Array.isArray(player.blueprintLibrary) && player.blueprintLibrary.length === 0) {
-      delete player.blueprintLibrary;
-      playerChanged = true;
-    }
-    if (Array.isArray(player.recentTools) && player.recentTools.length === 0) {
-      delete player.recentTools;
-      playerChanged = true;
-    }
-    if (playerChanged) {
-      out.player = player;
-      changed = true;
-    }
-  }
-
-  return { compacted: changed ? out : envelope, changed };
 }
 
 function analyzeCapytorioFactoryObject(
@@ -492,9 +268,15 @@ function analyzeCapytorioFactoryObject(
 
     surfaces.push({
       id: `surface_${id}`,
-      label: formatSurfaceDisplayName(id),
+      label: formatCapytorioSurfaceDisplayName(
+        id,
+        Array.isArray(factoryObj.spacePlatforms)
+          ? (factoryObj.spacePlatforms as Array<{ surfaceId: string; name: string }>)
+          : undefined
+      ),
       bytes: surfaceBytes,
       detail,
+      surfaceId: id,
     });
   }
 

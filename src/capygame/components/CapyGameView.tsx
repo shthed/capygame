@@ -37,7 +37,10 @@ import {
 import {
   ProgressionService,
   type CrossTabConflictState,
+  type SaveExportFormat,
+  type SaveExportScope,
 } from '../services/ProgressionService';
+import type { CapytorioSaveEnvelope } from '@capytorio/index';
 import type {
   PlacementGhostStatus,
   PlayStyleManager,
@@ -7523,92 +7526,129 @@ export const CapyGameView: React.FC = () => {
     return true;
   };
 
-  const handleExportSaveBundleFile = async () => {
-    const json = await ProgressionService.exportSaveBundleJsonAsync(
-      stats,
-      gameSettings,
-      undefined,
-      proceduralConfig
-    );
-    try {
-      const blob = new Blob([json], { type: 'application/json' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `capygame-save-${new Date().toISOString().slice(0, 10)}.json`;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      URL.revokeObjectURL(url);
-    } catch {
-      // Fallback to draft drawer if blob downloads are restricted
+  const applyImportedFactoryExport = async (
+    envelope: CapytorioSaveEnvelope,
+    options: {
+      mode: 'replace_all' | 'merge_surface';
+      targetSurfaceId?: string;
+      includeSharedPlayerState?: boolean;
     }
-    setSaveJsonDraft(json);
-    setSavePortabilityFeedback({
-      tone: 'ok',
-      message: 'Exported full v2 save backup (progress, Capytorio, settings, seeds & Parkour PB).',
+  ): Promise<boolean> => {
+    const res = await ProgressionService.importCapytorioFactoryExportAsync(envelope, {
+      ...options,
+      statsOverride: stats,
     });
-    showToast('Exported Full Save Backup JSON');
+    if (!res.ok) {
+      setSavePortabilityFeedback({ tone: 'error', message: res.error });
+      showToast(res.error);
+      return false;
+    }
+    setStats(res.stats);
+    managerRef.current?.updateStats(res.stats);
+    managerRef.current?.hydrateCapytorioFromStats(res.stats, { markDirty: false });
+    AudioService.playPrestigeFanfare();
+    const okMsg =
+      res.mode === 'merge_surface'
+        ? `Merged ${res.targetSurfaceName ?? res.targetSurfaceId ?? 'planet'} (${res.surfaceMachineCount} machines). Other planets and profile stats stayed untouched.`
+        : `Restored Capytorio factory (${res.totalMachines} machines). Profile stats and settings stayed untouched.`;
+    setSavePortabilityFeedback({ tone: 'ok', message: okMsg });
+    setSaveJsonDraft('');
+    setIsSaveJsonPasteOpen(false);
+    showToast(
+      res.mode === 'merge_surface'
+        ? `Merged ${res.targetSurfaceName ?? 'Planet'}`
+        : 'Restored Capytorio Factory'
+    );
+    return true;
   };
 
-  const handleExportSaveBundleGzipFile = async () => {
-    const result = await ProgressionService.exportSaveBundleGzipBytesAsync(
-      stats,
-      gameSettings,
-      undefined,
-      proceduralConfig
-    );
-    const ext = result.gzipped ? 'json.gz' : 'json';
-    const mime = result.gzipped ? 'application/gzip' : 'application/json';
-    try {
-      const blob = new Blob([result.bytes as unknown as BlobPart], { type: mime });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `capygame-save-${new Date().toISOString().slice(0, 10)}.${ext}`;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      URL.revokeObjectURL(url);
-    } catch {
-      // Ignore restricted download contexts
-    }
-    const savedPct =
-      result.rawBytes > 0
-        ? Math.max(0, Math.round((1 - result.bytes.byteLength / result.rawBytes) * 100))
-        : 0;
-    const kbOut = (result.bytes.byteLength / 1024).toFixed(1);
-    const kbRaw = (result.rawBytes / 1024).toFixed(1);
-    setSavePortabilityFeedback({
-      tone: 'ok',
-      message: result.gzipped
-        ? `Exported compressed .json.gz backup (${kbOut} KB vs ${kbRaw} KB raw · ${savedPct}% smaller).`
-        : `Exported save backup (${kbOut} KB).`,
-    });
-    showToast(result.gzipped ? 'Exported Compact .json.gz Backup' : 'Exported Save Backup');
+  const formatSaveExportLabel = (
+    scope: SaveExportScope,
+    surfaceName?: string
+  ): string => {
+    if (scope === 'full') return 'full profile';
+    if (scope === 'factory') return 'Capytorio factory';
+    return surfaceName ?? scope.slice('surface:'.length);
   };
 
-  const handleCopySaveBundleJson = async () => {
-    const json = await ProgressionService.exportSaveBundleJsonAsync(
-      stats,
-      gameSettings,
-      undefined,
-      proceduralConfig
-    );
-    setSaveJsonDraft(json);
-    setIsSaveJsonPasteOpen(true);
+  const handleExportSaveData = async (options: {
+    scope: SaveExportScope;
+    format: SaveExportFormat;
+  }) => {
     try {
-      if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
-        await navigator.clipboard.writeText(json);
+      const result = await ProgressionService.exportSaveDataAsync({
+        scope: options.scope,
+        format: options.format,
+        statsOverride: stats,
+        settingsOverride: gameSettings,
+        proceduralConfigOverride: proceduralConfig,
+      });
+      try {
+        const blob = new Blob([result.text], { type: result.mimeType });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = result.fileName;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        URL.revokeObjectURL(url);
+      } catch {
+        // Fallback to paste preview if blob downloads are restricted
+        setSaveJsonDraft(result.text);
       }
-    } catch {
-      // Clipboard may be blocked in non-HTTPS contexts; preview remains open for copy
+      const label = formatSaveExportLabel(result.scope, result.surfaceName);
+      const kbOut = (result.outputBytes / 1024).toFixed(1);
+      const kbRaw = (result.rawBytes / 1024).toFixed(1);
+      const savedPct =
+        result.rawBytes > 0
+          ? Math.max(0, Math.round((1 - result.outputBytes / result.rawBytes) * 100))
+          : 0;
+      const msg = result.compressed
+        ? `Exported ${label} (${result.fileName} · ${kbOut} KB vs ${kbRaw} KB raw · ${savedPct}% smaller).`
+        : `Exported ${label} (${result.fileName} · ${kbOut} KB).`;
+      setSavePortabilityFeedback({ tone: 'ok', message: msg });
+      showToast(`Exported ${label} (.${result.format})`);
+    } catch (err) {
+      const errMsg = err instanceof Error ? err.message : 'Failed to export save data.';
+      setSavePortabilityFeedback({ tone: 'error', message: errMsg });
+      showToast(errMsg);
     }
-    setSavePortabilityFeedback({
-      tone: 'ok',
-      message: 'Copied full v2 JSON backup to clipboard and opened preview.',
-    });
-    showToast('Save JSON copied');
+  };
+
+  const handleCopySaveData = async (options: {
+    scope: SaveExportScope;
+    format: SaveExportFormat;
+  }) => {
+    try {
+      const result = await ProgressionService.exportSaveDataAsync({
+        scope: options.scope,
+        format: options.format,
+        statsOverride: stats,
+        settingsOverride: gameSettings,
+        proceduralConfigOverride: proceduralConfig,
+      });
+      setSaveJsonDraft(result.text);
+      setIsSaveJsonPasteOpen(true);
+      try {
+        if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+          await navigator.clipboard.writeText(result.text);
+        }
+      } catch {
+        // Clipboard may be blocked in non-HTTPS contexts; preview remains open for manual copy
+      }
+      const label = formatSaveExportLabel(result.scope, result.surfaceName);
+      const kbOut = (result.outputBytes / 1024).toFixed(1);
+      setSavePortabilityFeedback({
+        tone: 'ok',
+        message: `Copied ${label} (.${result.format}, ${kbOut} KB) to clipboard and opened preview.`,
+      });
+      showToast(`Copied ${label} (.${result.format})`);
+    } catch (err) {
+      const errMsg = err instanceof Error ? err.message : 'Failed to copy save export.';
+      setSavePortabilityFeedback({ tone: 'error', message: errMsg });
+      showToast(errMsg);
+    }
   };
 
   const getHighScoreForMode = (mode: PlayStyle): number => {
@@ -9797,7 +9837,7 @@ export const CapyGameView: React.FC = () => {
               searchFocusNonce={capytorioSearchFocusNonce}
               onOpenPedia={openCapytorioPedia}
               onSelectedPediaEntryChange={handleDrawerSelectedPediaEntryChange}
-              onDownloadSaveBackup={handleExportSaveBundleFile}
+              onDownloadSaveBackup={() => void handleExportSaveData({ scope: 'full', format: 'txt' })}
               activePlanetId={
                 universeScale.orbitedPlanetId && universeScale.orbitedPlanetId !== 'earth'
                   ? universeScale.orbitedPlanetId
@@ -10060,12 +10100,12 @@ export const CapyGameView: React.FC = () => {
             }}
             onOpenJsonEditor={handleOpenJsonEditor}
             onResetProgress={handleResetProgress}
-            onExportSaveBundleFile={handleExportSaveBundleFile}
-            onExportSaveBundleGzipFile={() => void handleExportSaveBundleGzipFile()}
-            onCopySaveBundleJson={() => void handleCopySaveBundleJson()}
+            onExportSaveData={handleExportSaveData}
+            onCopySaveData={handleCopySaveData}
             onToggleSaveJsonPasteOpen={() => setIsSaveJsonPasteOpen((prev) => !prev)}
             onChangeSaveJsonDraft={setSaveJsonDraft}
             onApplyImportedSaveBundle={applyImportedSaveBundle}
+            onApplyImportedFactoryExport={applyImportedFactoryExport}
           />
         </Suspense>
       )}
