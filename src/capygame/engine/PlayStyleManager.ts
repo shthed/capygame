@@ -9285,6 +9285,7 @@ export class PlayStyleManager {
       const renderer = this.capytorioRenderer;
       if (renderer) {
         renderer.setAutopilotTargetBeacon(null, null, 'build', 0);
+        renderer.setTutorialArchitecturalZones?.('off', null);
         if (this.capytorioEngine) {
           this.capytorioEngine.setMapSearchHighlights([]);
           renderer.sync(

@@ -83,10 +83,10 @@ import {
   type BehindModuleExclusionStrip,
 } from './CapytorioTutorialZonePlanner';
 import {
+  ensureAndExtendMainBus,
   planCorridorBusTapOff,
   planCorridorFluidChasePipe,
   planCorridorHalfBeltMerge,
-  planCorridorMainBusTrunk,
   planMainBusExpansionLaneIfNeeded,
   routeBeltToLabHead,
 } from './CapytorioTutorialCorridorRouter';
@@ -589,7 +589,6 @@ interface StageMainBusContext {
   segment: SpineSegment;
   activeBusRanges: Map<CapytorioItemId, { minS: number; maxS: number }>;
   activeBusLanesByItem: Map<CapytorioItemId, Array<{ laneIndex: number; minS: number; maxS: number }>>;
-  fluidChaseBlocked: ReadonlySet<string>;
   fluidChaseSoftAvoid: ReadonlySet<string>;
   usedBusSplitterKeys: Set<string>;
   behindModuleStrips?: readonly BehindModuleExclusionStrip[];
@@ -605,9 +604,6 @@ function extendLiveMainBusForStage(
 ): { context: StageMainBusContext; busActions: ScienceTutorialAction[] } | null {
   if (!rootSegment || rootSegment.corridorWidth < 12) return null;
   const inferred = inferLiveSpineFromEngine(engine);
-  // Keep empty Fluid Chase tiles out of hard belt blocks so perpendicular belts cross on surface
-  // without gratuitous underground belts over empty grass (real pipes remain reserved in `reserved`).
-  const fluidChaseBlocked = new Set<string>();
   const fluidChaseSoftAvoid = new Set<string>();
   reserveCorridorFluidChase(rootSegment, -16, maxS + 48, fluidChaseSoftAvoid);
   reserveCorridorExpansionAndSetbackLanes(rootSegment, -16, maxS + 48, fluidChaseSoftAvoid);
@@ -636,32 +632,17 @@ function extendLiveMainBusForStage(
     for (let li = 0; li < liveList.length; li++) {
       const live = liveList[li];
       const laneIdx = live.laneIndex ?? li;
-      let curMaxS = live.maxS;
-      if (maxS > live.maxS) {
-        for (let tryMaxS = maxS; tryMaxS > live.maxS; tryMaxS -= 8) {
-          const tryRes = new Set<string>(reserved);
-          const ext = planCorridorMainBusTrunk(
-            engine,
-            rootSegment,
-            itemId,
-            live.maxS,
-            tryMaxS,
-            tryRes,
-            undefined,
-            laneIdx
-          );
-          if (ext.ok) {
-            reserved.clear();
-            for (const k of tryRes) reserved.add(k);
-            for (const tk of ext.tunnelTileKeys ?? []) usedBusSplitterKeys.add(`tunnel:${tk}`);
-            busActions.push(...ext.drags);
-            curMaxS = tryMaxS;
-            break;
-          }
-        }
+      const ext = ensureAndExtendMainBus(engine, rootSegment, itemId, live, {
+        desiredMaxS: maxS,
+        reserved,
+        usedBusSplitterKeys,
+        laneIndex: laneIdx,
+      });
+      if (ext.extended) {
+        busActions.push(...ext.drags);
       }
-      extendedLive.push({ ...live, maxS: curMaxS, laneIndex: laneIdx });
-      trackedLanes.push({ laneIndex: laneIdx, minS: live.minS, maxS: curMaxS });
+      extendedLive.push({ ...live, maxS: ext.maxS, laneIndex: laneIdx });
+      trackedLanes.push({ laneIndex: laneIdx, minS: ext.minS, maxS: ext.maxS });
     }
 
     // Auto-expand Iron / Copper Main Bus into parallel Lane 2+ (`t=6` Iron / `t=11` Copper) when
@@ -694,39 +675,12 @@ function extendLiveMainBusForStage(
       segment: rootSegment,
       activeBusRanges,
       activeBusLanesByItem,
-      fluidChaseBlocked,
       fluidChaseSoftAvoid,
       usedBusSplitterKeys,
       behindModuleStrips,
     },
     busActions,
   };
-}
-
-function withFluidChaseGuard<T>(
-  reserved: Set<string>,
-  fluidChaseBlocked: ReadonlySet<string> | undefined,
-  fn: () => T,
-  isSuccess: (result: T) => boolean
-): T {
-  if (!fluidChaseBlocked || fluidChaseBlocked.size === 0) {
-    return fn();
-  }
-  const added: string[] = [];
-  for (const k of fluidChaseBlocked) {
-    if (!reserved.has(k)) {
-      reserved.add(k);
-      added.push(k);
-    }
-  }
-  const guarded = fn();
-  for (let i = 0; i < added.length; i++) {
-    reserved.delete(added[i]);
-  }
-  if (isSuccess(guarded) || added.length === 0) {
-    return guarded;
-  }
-  return fn();
 }
 
 function tryRouteFluidViaChase(
@@ -826,7 +780,7 @@ function planExternalTapIfLive(
         destPort,
         reserved,
         softAvoid,
-        busContext.fluidChaseBlocked,
+        undefined,
         busContext.usedBusSplitterKeys,
         `Tap ${displayName} off Main Bus`,
         undefined,
@@ -839,26 +793,20 @@ function planExternalTapIfLive(
   }
 
   const actions: ScienceTutorialAction[] = [];
-  const tap = withFluidChaseGuard(
+  const tap = buildPlateSplitterTapAndBeltActions(
+    engine,
+    itemId,
+    displayName,
+    destPort,
     reserved,
-    busContext?.fluidChaseBlocked,
-    () =>
-      buildPlateSplitterTapAndBeltActions(
-        engine,
-        itemId,
-        displayName,
-        destPort,
-        reserved,
-        powerNodes,
-        tappedSources,
-        softAvoid,
-        poleBudget,
-        undefined,
-        true,
-        busContext?.segment.spineDir,
-        busContext?.behindModuleStrips
-      ),
-    Boolean
+    powerNodes,
+    tappedSources,
+    softAvoid,
+    poleBudget,
+    undefined,
+    true,
+    busContext?.segment.spineDir,
+    busContext?.behindModuleStrips
   );
   if (tap) {
     actions.push(...tap.actions);
@@ -1741,21 +1689,15 @@ export function planProductionScienceStageForEngine(
             stage4Aprons,
             [railOut, purpleIn0],
             () =>
-              withFluidChaseGuard(
+              routeBeltBetweenPorts(
+                engine,
+                { gx: railOut.gx, gz: railOut.gz },
+                { gx: purpleIn0.gx, gz: purpleIn0.gz },
+                purpleIn0.dir,
+                'Route Rails to Production Science',
                 reserved,
-                stage4BusContext?.fluidChaseBlocked,
-                () =>
-                  routeBeltBetweenPorts(
-                    engine,
-                    { gx: railOut.gx, gz: railOut.gz },
-                    { gx: purpleIn0.gx, gz: purpleIn0.gz },
-                    purpleIn0.dir,
-                    'Route Rails to Production Science',
-                    reserved,
-                    stage4SoftAvoid,
-                    zoneMap.behindModuleStrips
-                  ),
-                Boolean
+                stage4SoftAvoid,
+                zoneMap.behindModuleStrips
               ),
             Boolean
           );
@@ -1792,21 +1734,15 @@ export function planProductionScienceStageForEngine(
             stage4Aprons,
             [furnOut, purpleIn1],
             () =>
-              withFluidChaseGuard(
+              routeBeltBetweenPorts(
+                engine,
+                { gx: furnOut.gx, gz: furnOut.gz },
+                { gx: purpleIn1.gx, gz: purpleIn1.gz },
+                purpleIn1.dir,
+                'Route Electric Furnaces to Production Science',
                 reserved,
-                stage4BusContext?.fluidChaseBlocked,
-                () =>
-                  routeBeltBetweenPorts(
-                    engine,
-                    { gx: furnOut.gx, gz: furnOut.gz },
-                    { gx: purpleIn1.gx, gz: purpleIn1.gz },
-                    purpleIn1.dir,
-                    'Route Electric Furnaces to Production Science',
-                    reserved,
-                    stage4SoftAvoid,
-                    zoneMap.behindModuleStrips
-                  ),
-                Boolean
+                stage4SoftAvoid,
+                zoneMap.behindModuleStrips
               ),
             Boolean
           );
@@ -1843,21 +1779,15 @@ export function planProductionScienceStageForEngine(
             stage4Aprons,
             [modOut, purpleIn2],
             () =>
-              withFluidChaseGuard(
+              routeBeltBetweenPorts(
+                engine,
+                { gx: modOut.gx, gz: modOut.gz },
+                { gx: purpleIn2.gx, gz: purpleIn2.gz },
+                purpleIn2.dir,
+                'Route Productivity Modules to Production Science',
                 reserved,
-                stage4BusContext?.fluidChaseBlocked,
-                () =>
-                  routeBeltBetweenPorts(
-                    engine,
-                    { gx: modOut.gx, gz: modOut.gz },
-                    { gx: purpleIn2.gx, gz: purpleIn2.gz },
-                    purpleIn2.dir,
-                    'Route Productivity Modules to Production Science',
-                    reserved,
-                    stage4SoftAvoid,
-                    zoneMap.behindModuleStrips
-                  ),
-                Boolean
+                stage4SoftAvoid,
+                zoneMap.behindModuleStrips
               ),
             Boolean
           );
@@ -1894,22 +1824,16 @@ export function planProductionScienceStageForEngine(
       const purpleOut = findPort(purplePlaced.instance, 'out_0');
       const labTargetPort = labInfo.targetPort;
       if (purpleOut && labTargetPort) {
-        const labRouted = withFluidChaseGuard(
+        const labRouted = routeBeltToLabHead(
+          engine,
+          { gx: purpleOut.gx, gz: purpleOut.gz },
+          labTargetPort,
+          0,
+          'production_science_pack',
+          'utility_science_pack',
+          'Route Production (Purple) Science to Labs',
           reserved,
-          stage4BusContext?.fluidChaseBlocked,
-          () =>
-            routeBeltToLabHead(
-              engine,
-              { gx: purpleOut.gx, gz: purpleOut.gz },
-              labTargetPort,
-              0,
-              'production_science_pack',
-              'utility_science_pack',
-              'Route Production (Purple) Science to Labs',
-              reserved,
-              stage4SoftAvoid
-            ),
-          (r) => r.ok
+          stage4SoftAvoid
         );
         if (labRouted.ok) {
           purpleActions.push(...labRouted.actions);
@@ -2762,21 +2686,15 @@ export function planUtilityScienceStageForEngine(
         stage5Aprons,
         [src, dst],
         () =>
-          withFluidChaseGuard(
+          routeBeltBetweenPorts(
+            engine,
+            { gx: src.gx, gz: src.gz },
+            { gx: dst.gx, gz: dst.gz },
+            dst.dir,
+            label,
             reserved,
-            stage5BusContext?.fluidChaseBlocked,
-            () =>
-              routeBeltBetweenPorts(
-                engine,
-                { gx: src.gx, gz: src.gz },
-                { gx: dst.gx, gz: dst.gz },
-                dst.dir,
-                label,
-                reserved,
-                stage5SoftAvoid,
-                zoneMap.behindModuleStrips
-              ),
-            Boolean
+            stage5SoftAvoid,
+            zoneMap.behindModuleStrips
           ),
         Boolean
       );
@@ -2892,22 +2810,16 @@ export function planUtilityScienceStageForEngine(
       const yellowOut = findPort(yellowPb.instance, 'out_0');
       const labTargetPort = labInfo.targetPort;
       if (yellowOut && labTargetPort) {
-        const labRouted = withFluidChaseGuard(
+        const labRouted = routeBeltToLabHead(
+          engine,
+          { gx: yellowOut.gx, gz: yellowOut.gz },
+          labTargetPort,
+          1,
+          'production_science_pack',
+          'utility_science_pack',
+          'Route Utility (Yellow) Science to Labs',
           reserved,
-          stage5BusContext?.fluidChaseBlocked,
-          () =>
-            routeBeltToLabHead(
-              engine,
-              { gx: yellowOut.gx, gz: yellowOut.gz },
-              labTargetPort,
-              1,
-              'production_science_pack',
-              'utility_science_pack',
-              'Route Utility (Yellow) Science to Labs',
-              reserved,
-              stage5SoftAvoid
-            ),
-          (r) => r.ok
+          stage5SoftAvoid
         );
         if (labRouted.ok) {
           yellowActions.push(...labRouted.actions);

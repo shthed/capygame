@@ -37,6 +37,7 @@ import {
   oppositeFluidDir,
   resolveOffshorePumpAutoDir,
 } from '../networks/CapytorioFluidNetwork';
+import { pickDirectionallyDiverseCandidates } from './CapytorioMiningArrayPlanner';
 import {
   CAPYTORIO_DIR_DX,
   CAPYTORIO_DIR_DZ,
@@ -961,22 +962,10 @@ export function selectRankedCoalMiningArraysForTarget(
   }
   if (scored.length > 0) {
     scored.sort((a, b) => b.score - a.score);
-    const picked: CoalMiningArrayPlan[] = [];
-    const seenDirs = new Set<number>();
-    // First pass: pick best candidate per distinct beltDir so fallback tests genuinely different patch rims
-    for (let i = 0; i < scored.length && picked.length < maxCount; i++) {
-      const cand = scored[i].arr;
-      if (seenDirs.has(cand.beltDir)) continue;
-      seenDirs.add(cand.beltDir);
-      picked.push(cand);
-    }
-    // Second pass: fill remaining slots with next highest-scoring distinct candidates
-    for (let i = 0; i < scored.length && picked.length < maxCount; i++) {
-      const cand = scored[i].arr;
-      if (picked.includes(cand)) continue;
-      picked.push(cand);
-    }
-    return picked;
+    return pickDirectionallyDiverseCandidates(
+      scored.map((s) => ({ item: s.arr, score: s.score })),
+      maxCount
+    );
   }
 
   // Fallback for cramped/tiny Coal patches: try 2-column array, then greedy 1-2 drill fallback

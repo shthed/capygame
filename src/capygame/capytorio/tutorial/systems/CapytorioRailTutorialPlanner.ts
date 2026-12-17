@@ -28,7 +28,11 @@ import {
   type PlannedMachineBuild,
   type WorldRect,
 } from '../CapytorioTutorialSpatialCore';
-import { detectLiveFactoryZones, detectRawOrePatchZones } from '../CapytorioTutorialZonePlanner';
+import {
+  detectLiveFactoryZones,
+  detectRawOrePatchZones,
+  doesRectOverlapBehindModuleStrips,
+} from '../CapytorioTutorialZonePlanner';
 import { isRectClearOfOrePatches } from '../CapytorioTutorialSpinePlanner';
 
 export const RAIL_TUTORIAL_REQUIRED_TECHS = [
@@ -355,7 +359,8 @@ export function planCapytorioRailTutorial(
   const liveZones = detectLiveFactoryZones(engine);
   const oreZones = detectRawOrePatchZones(CAPYTORIO_LANDING_PAD_GX, CAPYTORIO_LANDING_PAD_GZ, 160);
   let chosenOrigin: GridCoord | null = null;
-  let bestDist = Infinity;
+  let bestScore = Infinity;
+  let bestBehindPenalty = Infinity;
 
   // Search strictly EVEN (x0, z0) coordinates for exact Factorio 2.1 port parity
   for (const oreBuf of [4, 0]) {
@@ -374,15 +379,24 @@ export function planCapytorioRailTutorial(
             x0 + 9 - CAPYTORIO_LANDING_PAD_GX,
             z0 + 13 - CAPYTORIO_LANDING_PAD_GZ
           );
-          if (centerDist >= bestDist) continue;
+          const ovalRect: WorldRect = { gx: x0 - 8, gz: z0 - 6, width: 34, height: 39 };
+          const behindPenalty = doesRectOverlapBehindModuleStrips(
+            ovalRect,
+            liveZones.behindModuleStrips
+          )
+            ? 80
+            : 0;
+          const score = centerDist + behindPenalty;
+          if (score >= bestScore) continue;
           if (!isOvalSiteValid(engine, x0, z0, oreZones, oreBuf, liveZones.hardReservedRunways)) continue;
-          bestDist = centerDist;
+          bestScore = score;
+          bestBehindPenalty = behindPenalty;
           chosenOrigin = { gx: x0, gz: z0 };
         }
       }
-      if (chosenOrigin) break;
+      if (chosenOrigin && (bestBehindPenalty === 0 || radius >= 60)) break;
     }
-    if (chosenOrigin) break;
+    if (chosenOrigin && bestBehindPenalty === 0) break;
   }
 
   if (!chosenOrigin) {

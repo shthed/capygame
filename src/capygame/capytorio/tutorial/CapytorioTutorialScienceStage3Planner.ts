@@ -86,6 +86,7 @@ import {
   type SpineSegment,
 } from './CapytorioTutorialSpinePlanner';
 import {
+  ensureAndExtendMainBus,
   planCorridorBusTapOff,
   planCorridorMainBusTrunk,
   routeSlimCorridorStreams,
@@ -1196,9 +1197,6 @@ function tryPlanSpineChemicalScienceWingForEngine(
     if (bayEndS > maxBayS) maxBayS = bayEndS;
   }
   const busMaxS = maxBayS + 4;
-  // Keep Fluid Chase lanes (t=9..12) in soft-avoid so longitudinal belts stay out while
-  // perpendicular crossings run cleanly on surface without unnecessary underground belts over empty grass.
-  const fluidChaseBlocked = new Set<string>();
   const corridorAvoidTiles = new Set<string>(zoneMap.runwayLogisticsAvoid);
   const spineLayout = getSpineCorridorLayout(rootSegment.corridorWidth);
   reserveCorridorFluidChase(rootSegment, -16, busMaxS + 48, corridorAvoidTiles);
@@ -1246,30 +1244,16 @@ function tryPlanSpineChemicalScienceWingForEngine(
     releaseStage3PreReserved(itemId);
     const live = liveSpine.activeBusLanes.get(itemId);
     if (live) {
-      let curMaxS = live.maxS;
-      if (busMaxS > live.maxS) {
-        for (let tryMaxS = busMaxS; tryMaxS > live.maxS; tryMaxS -= 8) {
-          const tryRes = new Set<string>(reserved);
-          const ext = planCorridorMainBusTrunk(
-            engine,
-            rootSegment,
-            itemId,
-            live.maxS,
-            tryMaxS,
-            tryRes,
-            virtualDryTiles.size > 0 ? virtualDryTiles : undefined
-          );
-          if (ext.ok) {
-            reserved.clear();
-            for (const k of tryRes) reserved.add(k);
-            for (const tk of ext.tunnelTileKeys ?? []) usedBusSplitterKeys.add(`tunnel:${tk}`);
-            mainBusActions.push(...ext.drags);
-            curMaxS = tryMaxS;
-            break;
-          }
-        }
+      const ext = ensureAndExtendMainBus(engine, rootSegment, itemId, live, {
+        desiredMaxS: busMaxS,
+        reserved,
+        usedBusSplitterKeys,
+        virtualDryTiles: virtualDryTiles.size > 0 ? virtualDryTiles : undefined,
+      });
+      if (ext.extended) {
+        mainBusActions.push(...ext.drags);
       }
-      activeBusRanges.set(itemId, { minS: live.minS, maxS: curMaxS });
+      activeBusRanges.set(itemId, { minS: ext.minS, maxS: ext.maxS });
     } else if (itemId === 'electronic_circuit' || itemId === 'steel_plate') {
       // Feed-once initialization of Main Bus t=6 (Electronic Circuits) or t=5 (Steel) from live producer belts
       const baseFromS = stage3BaseFromS;
@@ -1299,14 +1283,12 @@ function tryPlanSpineChemicalScienceWingForEngine(
           dir: trunk.headEntryDir,
           resourceTag: itemId,
         };
-        const guardRes = new Set<string>(tryRes);
-        for (const fk of fluidChaseBlocked) guardRes.add(fk);
         const feed = buildTapAndBeltActions(
           engine,
           itemId,
           itemId === 'electronic_circuit' ? 'Electronic circuit' : 'Steel plate',
           headPort,
-          guardRes,
+          tryRes,
           tryPow,
           tryTapped,
           corridorAvoidTiles,
@@ -1315,9 +1297,7 @@ function tryPlanSpineChemicalScienceWingForEngine(
         );
         if (feed.ok) {
           reserved.clear();
-          for (const k of guardRes) {
-            if (!fluidChaseBlocked.has(k)) reserved.add(k);
-          }
+          for (const k of tryRes) reserved.add(k);
           powerNodes.length = 0;
           for (let i = 0; i < tryPow.length; i++) powerNodes.push(tryPow[i]);
           Object.assign(poleBudget, tryBudget);
@@ -1349,7 +1329,7 @@ function tryPlanSpineChemicalScienceWingForEngine(
         destPort,
         reserved,
         corridorAvoidTiles,
-        fluidChaseBlocked,
+        undefined,
         usedBusSplitterKeys,
         label,
         virtualDryTiles.size > 0 ? virtualDryTiles : undefined
@@ -1358,23 +1338,18 @@ function tryPlanSpineChemicalScienceWingForEngine(
         return { ok: true, actions: tap.actions };
       }
     }
-    const guardRes = new Set<string>(reserved);
-    for (const fk of fluidChaseBlocked) guardRes.add(fk);
     const fallback = buildTapAndBeltActions(
       engine,
       itemId,
       displayName,
       destPort,
-      guardRes,
+      reserved,
       powerNodes,
       tappedSources,
       corridorAvoidTiles,
       poleBudget
     );
     if (fallback.ok) {
-      for (const k of guardRes) {
-        if (!fluidChaseBlocked.has(k)) reserved.add(k);
-      }
       return fallback;
     }
     return { ok: false, actions: [] };
@@ -1436,7 +1411,6 @@ function tryPlanSpineChemicalScienceWingForEngine(
     if (stream && rootSegment.corridorWidth >= 14) {
       const res = routeSlimCorridorStreams(engine, rootSegment, [stream], [], reserved, {
         allowedTracks: spineLayout.scienceReturnTracks,
-        fluidChaseBlocked,
         virtualDryTiles: virtualDryTiles.size > 0 ? virtualDryTiles : undefined,
       });
       const drags = res.dragsByStreamId.get(stream.id);
@@ -1449,14 +1423,12 @@ function tryPlanSpineChemicalScienceWingForEngine(
       gx: outPort.gx + CAPYTORIO_DIR_DX[outPort.dir],
       gz: outPort.gz + CAPYTORIO_DIR_DZ[outPort.dir],
     };
-    const guardRes = new Set<string>(reserved);
-    for (const fk of fluidChaseBlocked) guardRes.add(fk);
     const belt = buildBeltDragAction(
       engine,
       start,
       { gx: destPort.gx, gz: destPort.gz },
       destPort.dir,
-      guardRes,
+      reserved,
       label,
       thought,
       true,
@@ -1465,9 +1437,6 @@ function tryPlanSpineChemicalScienceWingForEngine(
       rootSegment.spineDir
     );
     if (!belt) return null;
-    for (const k of guardRes) {
-      if (!fluidChaseBlocked.has(k)) reserved.add(k);
-    }
     return [belt];
   };
 
@@ -1563,7 +1532,6 @@ function tryPlanSpineChemicalScienceWingForEngine(
   if (blueReturnStream && rootSegment.corridorWidth >= 14) {
     const res = routeSlimCorridorStreams(engine, rootSegment, [blueReturnStream], [], reserved, {
       allowedTracks: [...spineLayout.scienceReturnTracks].reverse(),
-      fluidChaseBlocked,
       virtualDryTiles: virtualDryTiles.size > 0 ? virtualDryTiles : undefined,
     });
     const drags = res.dragsByStreamId.get(blueReturnStream.id);
@@ -1582,14 +1550,12 @@ function tryPlanSpineChemicalScienceWingForEngine(
         blueToLabsActions = [];
         break;
       }
-      const guardRes = new Set<string>(reserved);
-      for (const fk of fluidChaseBlocked) guardRes.add(fk);
       const belt = buildBeltDragAction(
         engine,
         blueStart,
         { gx: targetPort.gx, gz: targetPort.gz },
         targetPort.dir,
-        guardRes,
+        reserved,
         'Belt Chemical (Blue) Science to Labs',
         'Deliver Chemical (Blue) Science packs directly into your Research Labs.',
         true,
@@ -1598,9 +1564,6 @@ function tryPlanSpineChemicalScienceWingForEngine(
         rootSegment.spineDir
       );
       if (belt) {
-        for (const k of guardRes) {
-          if (!fluidChaseBlocked.has(k)) reserved.add(k);
-        }
         blueToLabsActions = [belt];
       }
     }
@@ -1705,7 +1668,6 @@ function tryPlanSpineChemicalScienceWingForEngine(
       const pumpjackCenter = pjCand.center;
 
       const siteReserved = new Set<string>(reserved);
-      for (const fk of fluidChaseBlocked) siteReserved.add(fk);
       const sitePowerNodes = [...powerNodes];
       const siteBudget = { ...poleBudget };
       const inlinePumpjackActions: ScienceTutorialAction[] = [];
@@ -1999,10 +1961,10 @@ function tryPlanSpineChemicalScienceWingForEngine(
         if (sulfurBelt) {
           for (let pi = 0; pi < sulfurBelt.path.length; pi++) {
             const pt = sulfurBelt.path[pi];
-            // Encourage Plastic to hug Sulfur's 1-2 tile parallel flank (except inside fluidChaseBlocked)
+            // Encourage Plastic to hug Sulfur's 1-2 tile parallel flank
             for (let d = 0; d < 4; d++) {
               const fk = tileKey(pt.gx + CAPYTORIO_DIR_DX[d], pt.gz + CAPYTORIO_DIR_DZ[d]);
-              if (!fluidChaseBlocked.has(fk)) plasticAvoid.delete(fk);
+              plasticAvoid.delete(fk);
             }
           }
         }
@@ -2040,9 +2002,7 @@ function tryPlanSpineChemicalScienceWingForEngine(
         appendStampPowerNodes(tryPow, candInst);
 
         reserved.clear();
-        for (const k of tryRes) {
-          if (!fluidChaseBlocked.has(k)) reserved.add(k);
-        }
+        for (const k of tryRes) reserved.add(k);
         powerNodes.length = 0;
         for (let i = 0; i < tryPow.length; i++) powerNodes.push(tryPow[i]);
         Object.assign(poleBudget, tryBudget);

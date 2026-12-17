@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.144.0] - 2026-12-17 ([#TBD](https://github.com/shthed/capygame/pull/TBD))
+
+- **Live 3D Architectural Zone Guides During Tutorials:** While any Starter, Coal Power, or Science autopilot tutorial is active on a factory spine, subtle translucent floor bands now highlight your Main Bus lanes, 4-tile Beeport setbacks, Fluid corridor, and behind-module expansion runways—and fade away automatically once the tutorial finishes so your factory floor stays uncluttered (see the [Capytorio Reference](./CAPYTORIO.md)). *(Est. ~1.5d by hand / ~35m AI)*
+- **Seamless Pause, Edit & Resume Replanning:** You can now pause the Starter Factory, Coal Power, or Science autopilot at any moment, place or remove machines yourself, and press Resume—the autopilot automatically detects your edits and replans the remaining steps around your changes while preserving normal undo-and-replay behavior when no manual edits were made. *(Est. ~1.5d by hand / ~35m AI)*
+- **Faster Living Bio-World Tutorial & Expansion-Safe Rail, Nuclear, and Bio Layouts:** Removed live gear, pollination, and belt-ore arrival waits from the Living Bio-World autopilot so it builds straight through at your chosen speed while bees and bandana Sausage Dogs keep working live afterward. Bio-World workshops, beehives, miners, 16-direction Rail loops, and twin-reactor Nuclear plants now also steer clear of existing behind-module expansion runways. *(Est. ~1.5d by hand / ~35m AI)*
+- **Cleaner Shared Mining & Science Tutorial Architecture:** Unified full-belt mining array planning and main-bus extension helpers across Starter, Coal Power, and Science tutorials, decoupled Science tutorials from the Starter planner chunk, and split Science blueprint stamps and factory audits into dedicated modules for leaner builds and easier maintenance. *(Est. ~1.5d by hand / ~40m AI)*
+
 ## [1.143.0] - 2026-12-17 ([#245](https://github.com/shthed/capygame/pull/245))
 
 - **Automatic Multi-Lane Iron & Copper Main Bus Expansion:** Late-game Science autopilots now track total Iron and Copper plate demand across your factory and automatically open parallel bus lanes—complete with a head balancer splitter—whenever demand outgrows a single belt's throughput, putting the 4+4 reserved Iron and Copper bus lanes to active use (see the [Capytorio Reference](./CAPYTORIO.md)). *(Est. ~2d by hand / ~45m AI)*

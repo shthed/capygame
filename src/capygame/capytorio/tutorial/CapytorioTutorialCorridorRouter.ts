@@ -1159,6 +1159,92 @@ export function planMainBusExpansionLaneIfNeeded(
   };
 }
 
+export interface EnsureMainBusExtendOptions {
+  desiredMaxS: number;
+  reserved: Set<string>;
+  usedBusSplitterKeys?: Set<string>;
+  virtualDryTiles?: ReadonlySet<string>;
+  laneIndex?: number;
+  stepBackS?: number;
+}
+
+export interface EnsureMainBusExtendResult {
+  extended: boolean;
+  minS: number;
+  maxS: number;
+  drags: PlannedBeltDrag[];
+  tunnelTileKeys: string[];
+}
+
+/**
+ * Shared Main Bus extension helper reused across Stage 1--5 Science planners.
+ * Extends an existing live Main Bus lane forward from `liveLane.maxS` up to `desiredMaxS`
+ * (gracefully stepping back by `stepBackS = 8` tiles if terrain/obstacles truncate the tail),
+ * commits newly reserved tiles, and registers tunnel keys in `usedBusSplitterKeys`.
+ */
+export function ensureAndExtendMainBus(
+  engine: CapytorioFactoryEngine,
+  segment: SpineSegment,
+  itemId: CapytorioItemId,
+  liveLane: Pick<InferredLiveBusLane, 'minS' | 'maxS' | 'laneIndex'>,
+  options: EnsureMainBusExtendOptions
+): EnsureMainBusExtendResult {
+  const {
+    desiredMaxS,
+    reserved,
+    usedBusSplitterKeys,
+    virtualDryTiles,
+    laneIndex = liveLane.laneIndex ?? 0,
+    stepBackS = 8,
+  } = options;
+  if (desiredMaxS <= liveLane.maxS) {
+    return {
+      extended: false,
+      minS: liveLane.minS,
+      maxS: liveLane.maxS,
+      drags: [],
+      tunnelTileKeys: [],
+    };
+  }
+  for (let tryMaxS = desiredMaxS; tryMaxS > liveLane.maxS; tryMaxS -= stepBackS) {
+    const tryRes = new Set<string>(reserved);
+    const ext = planCorridorMainBusTrunk(
+      engine,
+      segment,
+      itemId,
+      liveLane.maxS,
+      tryMaxS,
+      tryRes,
+      virtualDryTiles,
+      laneIndex
+    );
+    if (ext.ok) {
+      reserved.clear();
+      for (const k of tryRes) reserved.add(k);
+      const tunnelTileKeys = ext.tunnelTileKeys ?? [];
+      if (usedBusSplitterKeys) {
+        for (let i = 0; i < tunnelTileKeys.length; i++) {
+          usedBusSplitterKeys.add(`tunnel:${tunnelTileKeys[i]}`);
+        }
+      }
+      return {
+        extended: true,
+        minS: liveLane.minS,
+        maxS: tryMaxS,
+        drags: ext.drags,
+        tunnelTileKeys,
+      };
+    }
+  }
+  return {
+    extended: false,
+    minS: liveLane.minS,
+    maxS: liveLane.maxS,
+    drags: [],
+    tunnelTileKeys: [],
+  };
+}
+
 export interface CorridorBusTapOffResult {
   ok: boolean;
   tapS: number;
