@@ -22,8 +22,14 @@ import {
 import {
   detectLiveFactoryZones,
   detectRawOrePatchZones,
+  doesRectOverlapBehindModuleStrips,
 } from '../CapytorioTutorialZonePlanner';
-import { isRectClearOfOrePatches } from '../CapytorioTutorialSpinePlanner';
+import {
+  getSpineCorridorLayout,
+  inferLiveSpineFromEngine,
+  isRectClearOfOrePatches,
+  spineLocalToWorld,
+} from '../CapytorioTutorialSpinePlanner';
 
 export const LOGISTICS_TUTORIAL_REQUIRED_TECHS = [
   'forager_bee_robotics',
@@ -57,6 +63,8 @@ export interface LogisticsChestSetup {
 export interface LogisticsTutorialPlan {
   ok: true;
   adoptedExistingBeeport: boolean;
+  /** True when the 4x4 Beeport was snapped directly into a 30-tile Main Spine 4-tile Beeport setback (`t=0..3` or `t=26..29`). */
+  snappedToSpineSetback?: boolean;
   origin: GridCoord;
   beeportPos: GridCoord;
   powerBuilds: PlannedMachineBuild[];
@@ -189,7 +197,10 @@ function findBestFreshLogisticsOrigin(
             const d = Math.hypot(cx + DISTRICT_W * 0.5 - zcx, cz + DISTRICT_H * 0.5 - zcz);
             if (d < 16) crowdPenalty += (16 - d) * 1.5;
           }
-          const score = distFromOrigin + crowdPenalty;
+          const behindPenalty = doesRectOverlapBehindModuleStrips(rect, liveZones.behindModuleStrips)
+            ? 80
+            : 0;
+          const score = distFromOrigin + crowdPenalty + behindPenalty;
           if (score < bestScore) {
             bestScore = score;
             bestOrigin = { gx: cx, gz: cz };
@@ -201,6 +212,91 @@ function findBestFreshLogisticsOrigin(
       }
     }
     if (bestOrigin) return bestOrigin;
+  }
+  return null;
+}
+
+interface ResolvedLogisticsLayoutCoords {
+  snappedToSpineSetback: boolean;
+  origin: GridCoord;
+  beeportPos: GridCoord;
+  substationPos: GridCoord;
+  solarPositions: [GridCoord, GridCoord, GridCoord];
+  accumulatorPos: GridCoord;
+  passiveProviderPos: GridCoord;
+  activeProviderPos: GridCoord;
+  storagePos: GridCoord;
+  bufferPos: GridCoord;
+  requesterPos: GridCoord;
+}
+
+/**
+ * When a live 30-tile Main Spine exists, snaps the entire `4x4` Beeport + Substation + Solar +
+ * Accumulator + 5 Logistic Chests cleanly inside either dedicated 4-tile Beeport setback
+ * (`t = 26..29` Side A or `t = 0..3` Side B) with zero overlap into bus lanes or module fronts.
+ */
+function tryFindSpineSetbackLogisticsLayout(
+  engine: CapytorioFactoryEngine,
+  oreZones: ReturnType<typeof detectRawOrePatchZones>
+): ResolvedLogisticsLayoutCoords | null {
+  const inferred = inferLiveSpineFromEngine(engine);
+  const seg = inferred.rootSegment;
+  if (!seg || seg.corridorWidth < 28) return null;
+  const layout = getSpineCorridorLayout(seg.corridorWidth);
+  const setbackBands: Array<{ startT: number; endT: number }> = [
+    { startT: layout.sideASetbackStartT, endT: layout.sideASetbackEndT },
+    { startT: layout.sideBSetbackStartT, endT: layout.sideBSetbackEndT },
+  ];
+
+  const toWorldBoxTopLeft = (
+    s0: number,
+    s1: number,
+    t0: number,
+    t1: number
+  ): { gx: number; gz: number; width: number; height: number } => {
+    const a = spineLocalToWorld(seg, s0, t0);
+    const b = spineLocalToWorld(seg, s1, t1);
+    const minX = Math.min(a.gx, b.gx);
+    const maxX = Math.max(a.gx, b.gx);
+    const minZ = Math.min(a.gz, b.gz);
+    const maxZ = Math.max(a.gz, b.gz);
+    return { gx: minX, gz: minZ, width: maxX - minX + 1, height: maxZ - minZ + 1 };
+  };
+
+  const maxScanS = Math.max(24, Math.max(seg.nextSA, seg.nextSB) + 12);
+  for (const band of setbackBands) {
+    if (band.endT - band.startT + 1 < 4) continue;
+    for (let s = 3; s <= maxScanS; s += 2) {
+      // Full 17x4 setback strip (`s-3 .. s+13`, `band.startT .. band.startT+3`)
+      const stripBox = toWorldBoxTopLeft(s - 3, s + 13, band.startT, band.startT + 3);
+      if (!isRectClearForLogistics(engine, stripBox, oreZones, 0, EMPTY_RESERVED)) continue;
+
+      const bpBox = toWorldBoxTopLeft(s, s + 3, band.startT, band.startT + 3);
+      const subBox = toWorldBoxTopLeft(s + 4, s + 5, band.startT, band.startT + 1);
+      const sol1Box = toWorldBoxTopLeft(s + 6, s + 8, band.startT, band.startT + 2);
+      const sol2Box = toWorldBoxTopLeft(s + 9, s + 11, band.startT, band.startT + 2);
+      const sol3Box = toWorldBoxTopLeft(s - 3, s - 1, band.startT, band.startT + 2);
+      const accBox = toWorldBoxTopLeft(s + 12, s + 13, band.startT, band.startT + 1);
+      const chestT = band.startT + 3;
+
+      return {
+        snappedToSpineSetback: true,
+        origin: { gx: stripBox.gx, gz: stripBox.gz },
+        beeportPos: { gx: bpBox.gx, gz: bpBox.gz },
+        substationPos: { gx: subBox.gx, gz: subBox.gz },
+        solarPositions: [
+          { gx: sol1Box.gx, gz: sol1Box.gz },
+          { gx: sol2Box.gx, gz: sol2Box.gz },
+          { gx: sol3Box.gx, gz: sol3Box.gz },
+        ],
+        accumulatorPos: { gx: accBox.gx, gz: accBox.gz },
+        passiveProviderPos: spineLocalToWorld(seg, s + 4, chestT),
+        activeProviderPos: spineLocalToWorld(seg, s + 6, chestT),
+        storagePos: spineLocalToWorld(seg, s + 8, chestT),
+        bufferPos: spineLocalToWorld(seg, s + 10, chestT),
+        requesterPos: spineLocalToWorld(seg, s + 12, chestT),
+      };
+    }
   }
   return null;
 }
@@ -363,24 +459,55 @@ export function planCapytorioLogisticsTutorial(
     };
   }
 
-  const origin = findBestFreshLogisticsOrigin(engine, oreZones);
-  if (!origin) {
-    return {
-      ok: false,
-      blockedReason:
-        'Could not locate an open dry 12x10 site clear of ore patches for the Beeport Logistics hub.',
+  let coords = tryFindSpineSetbackLogisticsLayout(engine, oreZones);
+  if (!coords) {
+    const origin = findBestFreshLogisticsOrigin(engine, oreZones);
+    if (!origin) {
+      return {
+        ok: false,
+        blockedReason:
+          'Could not locate an open dry 12x10 site clear of ore patches for the Beeport Logistics hub.',
+      };
+    }
+    const ox = origin.gx;
+    const oz = origin.gz;
+    coords = {
+      snappedToSpineSetback: false,
+      origin,
+      beeportPos: { gx: ox + 4, gz: oz + 2 },
+      substationPos: { gx: ox + 2, gz: oz + 2 },
+      solarPositions: [
+        { gx: ox + 0, gz: oz + 6 },
+        { gx: ox + 3, gz: oz + 6 },
+        { gx: ox + 8, gz: oz + 6 },
+      ],
+      accumulatorPos: { gx: ox + 6, gz: oz + 6 },
+      passiveProviderPos: { gx: ox + 1, gz: oz + 0 },
+      activeProviderPos: { gx: ox + 3, gz: oz + 0 },
+      storagePos: { gx: ox + 5, gz: oz + 0 },
+      bufferPos: { gx: ox + 7, gz: oz + 0 },
+      requesterPos: { gx: ox + 9, gz: oz + 0 },
     };
   }
 
-  const ox = origin.gx;
-  const oz = origin.gz;
-  const beeportPos: GridCoord = { gx: ox + 4, gz: oz + 2 };
+  const {
+    origin,
+    beeportPos,
+    substationPos,
+    solarPositions,
+    accumulatorPos,
+    passiveProviderPos,
+    activeProviderPos,
+    storagePos,
+    bufferPos,
+    requesterPos,
+  } = coords;
 
   const powerBuilds: PlannedMachineBuild[] = [
     {
       kind: 'place_machine',
-      gx: ox + 2,
-      gz: oz + 2,
+      gx: substationPos.gx,
+      gz: substationPos.gz,
       dir: 0,
       machineType: 'chest',
       toolId: 'substation',
@@ -388,8 +515,8 @@ export function planCapytorioLogisticsTutorial(
     },
     {
       kind: 'place_machine',
-      gx: ox + 0,
-      gz: oz + 6,
+      gx: solarPositions[0].gx,
+      gz: solarPositions[0].gz,
       dir: 0,
       machineType: 'generator',
       toolId: 'solar_panel',
@@ -397,8 +524,8 @@ export function planCapytorioLogisticsTutorial(
     },
     {
       kind: 'place_machine',
-      gx: ox + 3,
-      gz: oz + 6,
+      gx: solarPositions[1].gx,
+      gz: solarPositions[1].gz,
       dir: 0,
       machineType: 'generator',
       toolId: 'solar_panel',
@@ -406,8 +533,8 @@ export function planCapytorioLogisticsTutorial(
     },
     {
       kind: 'place_machine',
-      gx: ox + 8,
-      gz: oz + 6,
+      gx: solarPositions[2].gx,
+      gz: solarPositions[2].gz,
       dir: 0,
       machineType: 'generator',
       toolId: 'solar_panel',
@@ -415,8 +542,8 @@ export function planCapytorioLogisticsTutorial(
     },
     {
       kind: 'place_machine',
-      gx: ox + 6,
-      gz: oz + 6,
+      gx: accumulatorPos.gx,
+      gz: accumulatorPos.gz,
       dir: 0,
       machineType: 'chest',
       toolId: 'accumulator',
@@ -432,15 +559,11 @@ export function planCapytorioLogisticsTutorial(
       dir: 0,
       machineType: 'chest',
       toolId: 'beeport',
-      label: 'Beeport (50x50 logistic / 110x110 construction hub)',
+      label: coords.snappedToSpineSetback
+        ? 'Beeport (snapped inside Main Spine 4-tile setback)'
+        : 'Beeport (50x50 logistic / 110x110 construction hub)',
     },
   ];
-
-  const passiveProviderPos: GridCoord = { gx: ox + 1, gz: oz + 0 };
-  const activeProviderPos: GridCoord = { gx: ox + 3, gz: oz + 0 };
-  const storagePos: GridCoord = { gx: ox + 5, gz: oz + 0 };
-  const bufferPos: GridCoord = { gx: ox + 7, gz: oz + 0 };
-  const requesterPos: GridCoord = { gx: ox + 9, gz: oz + 0 };
 
   const chestBuilds: PlannedMachineBuild[] = [
     {
@@ -529,6 +652,7 @@ export function planCapytorioLogisticsTutorial(
   return {
     ok: true,
     adoptedExistingBeeport: false,
+    snappedToSpineSetback: coords.snappedToSpineSetback,
     origin,
     beeportPos,
     powerBuilds,

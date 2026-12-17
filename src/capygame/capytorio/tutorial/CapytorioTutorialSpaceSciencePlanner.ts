@@ -10,7 +10,11 @@ import {
   CAPYTORIO_ELECTRIC_POLE_SPECS,
   getCapytorioFootprint,
   type CapytorioDirection,
+  type CapytorioFluidId,
+  type CapytorioItemId,
 } from '../core/CapytorioData';
+import { CAPYTORIO_DIR_DX, CAPYTORIO_DIR_DZ } from '../core/CapytorioLogisticsMath';
+import { getMachineFluidBoxTemplates } from '../networks/CapytorioFluidNetwork';
 import type { CapytorioFactoryEngine } from '../sim/CapytorioFactoryEngine';
 import {
   createPlannedPowerNode,
@@ -29,7 +33,12 @@ import {
   withTutorialFreeBuild,
   type GridCoord,
 } from './CapytorioTutorialSpatialCore';
-import { getMainGridNodes } from './CapytorioTutorialRouters';
+import {
+  buildPumpedPipeActions,
+  getMainGridNodes,
+  reserveBeltTunnelSpans,
+  routeBeltWithTunnels,
+} from './CapytorioTutorialRouters';
 import {
   attachSpineBehindModuleRunways,
   detectLiveFactoryZones,
@@ -37,6 +46,7 @@ import {
   type BehindModuleExclusionStrip,
 } from './CapytorioTutorialZonePlanner';
 import {
+  buildPlateSplitterTapAndBeltActions,
   detectLabArrayPortsFromEngine,
   inspectScienceFactoryReadiness,
   type ScienceTutorialAction,
@@ -248,6 +258,98 @@ export function planSpaceScienceSurfaceStageForEngine(
     libCtx
   );
 
+  const tappedSources = new Set<string>();
+  let rocketFuelOutPort: { gx: number; gz: number; dir: CapytorioDirection } | null = null;
+
+  const planSpaceLiveFluidTap = (
+    fluidId: CapytorioFluidId,
+    label: string,
+    destTile: GridCoord
+  ): ScienceTutorialAction[] => {
+    engine.ensureFluidNetworkSynced();
+    const seen = new Set<string>();
+    const candidates: Array<{ tile: GridCoord; dist: number }> = [];
+    for (const m of engine.machines.values()) {
+      const v = m.variantItemId;
+      const isCarrier = v === 'pipe' || v === 'pipe_to_ground' || v === 'storage_tank';
+      const isLiveCarrier =
+        isCarrier &&
+        (engine.fluidNetwork.getActiveFluidIdForMachine(m.id) === fluidId ||
+          Boolean(m.fluidBoxes?.some((fb) => fb.fluidId === fluidId)));
+      const isLightOilRefinery =
+        fluidId === 'light_oil' &&
+        v === 'oil_refinery' &&
+        m.recipeId === 'advanced_oil_processing';
+      if (!isLiveCarrier && !isLightOilRefinery) continue;
+      const templates = getMachineFluidBoxTemplates(
+        m.type,
+        v,
+        m.gx,
+        m.gz,
+        m.dir,
+        m.recipeId,
+        engine.surfaceId,
+        true,
+        Boolean(m.flipped),
+        m.turretDir8,
+        m.fluidOutputScale ?? 1
+      );
+      for (let ti = 0; ti < templates.length; ti++) {
+        const tpl = templates[ti];
+        const matches = isLiveCarrier
+          ? tpl.filterFluidId === fluidId || tpl.filterFluidId === null
+          : tpl.role === 'output' && tpl.filterFluidId === fluidId;
+        if (!matches) continue;
+        for (let pi = 0; pi < tpl.ports.length; pi++) {
+          const port = tpl.ports[pi];
+          const nx = port.gx + CAPYTORIO_DIR_DX[port.outDir];
+          const nz = port.gz + CAPYTORIO_DIR_DZ[port.outDir];
+          const k = tileKey(nx, nz);
+          if (seen.has(k) || reserved.has(k)) continue;
+          if (!engine.canFootprintFit(nx, nz, 1, 1, undefined, false, false)) continue;
+          if (
+            !engine.fluidNetwork.checkFluidMixingForPlacement(
+              'chest',
+              'pipe',
+              nx,
+              nz,
+              0,
+              undefined,
+              undefined,
+              fluidId
+            ).ok
+          ) {
+            continue;
+          }
+          seen.add(k);
+          candidates.push({
+            tile: { gx: nx, gz: nz },
+            dist: Math.abs(nx - destTile.gx) + Math.abs(nz - destTile.gz),
+          });
+        }
+      }
+    }
+    if (candidates.length === 0) return [];
+    candidates.sort((a, b) => a.dist - b.dist);
+    const maxTries = Math.min(3, candidates.length);
+    for (let i = 0; i < maxTries; i++) {
+      const pumped = buildPumpedPipeActions(
+        engine,
+        candidates[i].tile,
+        destTile,
+        reserved,
+        powerNodes,
+        poleBudget,
+        label,
+        `Piping ${fluidId.replace(/_/g, ' ')} straight into the Rocket Fuel bay so orbital launches stay fueled automatically.`,
+        zoneMap.runwayLogisticsAvoid,
+        fluidId
+      );
+      if (pumped && pumped.length > 0) return pumped;
+    }
+    return [];
+  };
+
   if (rocketFuelRes.strategy === 'synthesize_new_bay' && rootSegment) {
     const rocketFuelBay = synthesizeFluidChemBay({
       recipeId: 'rocket_fuel',
@@ -338,6 +440,40 @@ export function planSpaceScienceSurfaceStageForEngine(
           )
         );
       }
+      // Wire live Light Oil fluid input and live Solid Fuel belt input into Rocket Fuel bay when present
+      const lightOilPort = pb.instance.ports.find((p) => p.id === 'fluid_in_0');
+      if (lightOilPort) {
+        rfActions.push(
+          ...planSpaceLiveFluidTap(
+            'light_oil',
+            'Tap Light Oil to Rocket Fuel Bay',
+            { gx: lightOilPort.gx, gz: lightOilPort.gz }
+          )
+        );
+      }
+      const solidFuelPort = pb.instance.ports.find((p) => p.id === 'in_0');
+      if (solidFuelPort) {
+        const sfTap = buildPlateSplitterTapAndBeltActions(
+          engine,
+          'solid_fuel',
+          'Solid Fuel',
+          solidFuelPort,
+          reserved,
+          powerNodes,
+          tappedSources,
+          zoneMap.runwayLogisticsAvoid,
+          poleBudget,
+          undefined,
+          true,
+          rootSegment.spineDir,
+          zoneMap.behindModuleStrips
+        );
+        if (sfTap) rfActions.push(...sfTap.actions);
+      }
+      const rfOut = pb.instance.ports.find((p) => p.flow === 'output' && p.kind === 'belt');
+      if (rfOut) {
+        rocketFuelOutPort = { gx: rfOut.gx, gz: rfOut.gz, dir: rfOut.dir };
+      }
       phases.push({
         id: 'space_rocket_fuel',
         title: 'Automate Rocket Fuel',
@@ -412,6 +548,142 @@ export function planSpaceScienceSurfaceStageForEngine(
         'Rocket Silo Power Bridge'
       )
     );
+
+    // Wire Rocket Silo ingredient feeds (Rocket Fuel, Low Density Structure, Processing Units)
+    // onto the powered West flank (`siloCoord.gx - 1`, within `siloPole`'s supply coverage).
+    const wireSiloIngredient = (
+      itemId: CapytorioItemId,
+      displayName: string,
+      insGzOffset: number,
+      plannedSourcePort?: { gx: number; gz: number; dir: CapytorioDirection } | null
+    ): void => {
+      const insGx = siloCoord.gx - 1;
+      const insGz = siloCoord.gz + insGzOffset;
+      const feedGx = siloCoord.gx - 2;
+      const feedGz = insGz;
+      const insKey = tileKey(insGx, insGz);
+      const feedKey = tileKey(feedGx, feedGz);
+      if (
+        reserved.has(insKey) ||
+        reserved.has(feedKey) ||
+        !engine.canFootprintFit(insGx, insGz, 1, 1, undefined, false, false) ||
+        !engine.canFootprintFit(feedGx, feedGz, 1, 1, undefined, false, false)
+      ) {
+        return;
+      }
+      if (plannedSourcePort) {
+        const srcStart: GridCoord = {
+          gx: plannedSourcePort.gx + CAPYTORIO_DIR_DX[plannedSourcePort.dir],
+          gz: plannedSourcePort.gz + CAPYTORIO_DIR_DZ[plannedSourcePort.dir],
+        };
+        const hasBehind = zoneMap.behindModuleStrips.length > 0;
+        let routed = routeBeltWithTunnels(
+          engine,
+          srcStart,
+          { gx: feedGx, gz: feedGz },
+          reserved,
+          true,
+          24000,
+          4,
+          zoneMap.runwayLogisticsAvoid,
+          10,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          hasBehind ? zoneMap.behindModuleStrips : undefined,
+          'hard'
+        );
+        if ((!routed || routed.path.length === 0) && hasBehind) {
+          routed = routeBeltWithTunnels(
+            engine,
+            srcStart,
+            { gx: feedGx, gz: feedGz },
+            reserved,
+            true,
+            24000,
+            4,
+            zoneMap.runwayLogisticsAvoid,
+            10,
+            undefined,
+            undefined,
+            undefined,
+            undefined,
+            zoneMap.behindModuleStrips,
+            'graded_soft'
+          );
+        }
+        if (routed && routed.path.length > 0) {
+          for (let i = 0; i < routed.path.length; i++) {
+            reserved.add(tileKey(routed.path[i].gx, routed.path[i].gz));
+          }
+          if (routed.tunnels.length > 0) {
+            reserveBeltTunnelSpans(reserved, routed.tunnels);
+          }
+          reserved.add(insKey);
+          launchActions.push(
+            {
+              kind: 'drag_belt_line',
+              label: `Route ${displayName} to Rocket Silo`,
+              path: routed.path,
+              tunnels: routed.tunnels,
+              finalDirOverride: 1,
+              thought: `Belting ${displayName} straight to the Rocket Silo so rocket parts assemble automatically.`,
+            },
+            {
+              kind: 'place_machine',
+              machineType: 'inserter',
+              toolId: 'fast_inserter',
+              gx: insGx,
+              gz: insGz,
+              dir: 1,
+              label: `Load ${displayName} into Rocket Silo`,
+            }
+          );
+        }
+        return;
+      }
+
+      const tap = buildPlateSplitterTapAndBeltActions(
+        engine,
+        itemId,
+        displayName,
+        {
+          id: `silo_in_${itemId}`,
+          kind: 'belt',
+          flow: 'input',
+          gx: feedGx,
+          gz: feedGz,
+          dir: 1,
+          resourceTag: itemId,
+        },
+        reserved,
+        powerNodes,
+        tappedSources,
+        zoneMap.runwayLogisticsAvoid,
+        poleBudget,
+        undefined,
+        true,
+        rootSegment?.spineDir,
+        zoneMap.behindModuleStrips
+      );
+      if (tap && tap.actions.length > 0) {
+        reserved.add(insKey);
+        launchActions.push(...tap.actions, {
+          kind: 'place_machine',
+          machineType: 'inserter',
+          toolId: 'fast_inserter',
+          gx: insGx,
+          gz: insGz,
+          dir: 1,
+          label: `Load ${displayName} into Rocket Silo`,
+        });
+      }
+    };
+
+    wireSiloIngredient('rocket_fuel', 'Rocket Fuel', 2, rocketFuelOutPort);
+    wireSiloIngredient('low_density_structure', 'Low Density Structure', 5);
+    wireSiloIngredient('processing_unit', 'Processing Units', 6);
   } else {
     launchActions.push({
       kind: 'adopt_existing',

@@ -38,6 +38,7 @@ import {
   planCorridorFluidChasePipe,
   planCorridorHalfBeltMerge,
   planCorridorMainBusTrunk,
+  planMainBusExpansionLaneIfNeeded,
   type CorridorStreamRequest,
 } from './CapytorioTutorialCorridorRouter';
 import {
@@ -55,10 +56,13 @@ import {
   DEFAULT_SPINE_CORRIDOR_WIDTH,
   LEGACY_16_SPINE_CORRIDOR_LANES,
   LEGACY_SPINE_CORRIDOR_WIDTH,
+  MAIN_BUS_SINGLE_BELT_CAPACITY_PER_SEC,
   SPINE_CORRIDOR_LANES,
   SPINE_BEEPORT_SETBACK_TILES,
   createSpineSegment,
+  estimateLiveMainBusDemandPerSec,
   getFluidChaseRangeT,
+  getMainBusLaneCapacityCount,
   getMainBusLaneTForItem,
   getSpineCorridorLayout,
   inferLiveSpineFromEngine,
@@ -1343,5 +1347,141 @@ test('planCorridorMainBusTrunk & planCorridorBusTapOff: guards new trunk headEnt
     resetActiveCapytorioMapGenToDefault();
   }
 });
+
+test('Wave 2 Multi-Lane Main Bus: maps Iron (t=7,6,5,4) & Copper (t=10,11,12,13), auto-opens Lane 2 with head balancer splitter when demand exceeds 13.2/s, and detects both lanes in inferLiveSpineFromEngine', () => {
+  try {
+    const engine = createEngineForSeed(424242);
+    engine.freeBuildMode = true;
+    const zoneMap = detectLiveFactoryZones(engine);
+    const cand = selectOptimalSpineAnchorAndDirection(
+      engine,
+      zoneMap,
+      zoneMap.hardReservedRunways,
+      {
+        searchCenter: { gx: 0, gz: 0 },
+        corridorWidth: DEFAULT_SPINE_CORRIDOR_WIDTH,
+        probeLengthS: 44,
+        probeSideDepthT: 18,
+      }
+    );
+    assert.ok(cand, 'Must find an open 30-tile spine anchor');
+    const seg = cand.segment;
+
+    // 1. Verify 4+4 lane index coordinates & spill lanes
+    assert.equal(getMainBusLaneCapacityCount(seg, 'iron_plate'), 4);
+    assert.equal(getMainBusLaneCapacityCount(seg, 'copper_plate'), 4);
+    assert.deepEqual(
+      [0, 1, 2, 3].map((idx) => getMainBusLaneTForItem(seg, 'iron_plate', idx)),
+      [7, 6, 5, 4]
+    );
+    assert.deepEqual(
+      [0, 1, 2, 3].map((idx) => getMainBusLaneTForItem(seg, 'copper_plate', idx)),
+      [10, 11, 12, 13]
+    );
+    assert.deepEqual(
+      [0, 1, 2, 3].map((idx) => getMainBusSpillT(seg, 'iron_plate', idx)),
+      [8, 5, 4, 5]
+    );
+    assert.deepEqual(
+      [0, 1, 2, 3].map((idx) => getMainBusSpillT(seg, 'copper_plate', idx)),
+      [9, 12, 13, 12]
+    );
+
+    // 2. Place Labs on Side A + Iron Gears on Side B so inferLiveSpineFromEngine detects the 30-tile spine,
+    //    and lay Iron Lane 0 (t=7) across s=0..24 with live iron_plate items.
+    const policy = resolveBayGenerationPolicy(engine);
+    const labInst = instantiateStampOnSpine(synthesizeLabArrayBay(4, policy).baseStamp, seg, 'A', 0, 0);
+    const gearBay = synthesizeDualRowMirroredBay({
+      recipeId: 'iron_gear_wheel',
+      outputItemId: 'iron_gear_wheel',
+      solidInputs: [{ itemId: 'iron_plate', ratePerSec: 6 }],
+      outputRatePerSec: 3,
+      machineCount: 2,
+      policy,
+    });
+    const gearInst = instantiateStampOnSpine(gearBay.baseStamp, seg, 'B', 0, 0);
+    for (const m of [...labInst.machines, ...gearInst.machines]) {
+      const tool = m.toolId ?? CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE[m.machineType];
+      engine.placeMachine(tool, m.gx, m.gz, m.dir, m.recipeId);
+    }
+    const reserved = new Set<string>();
+    const lane0 = planCorridorMainBusTrunk(engine, seg, 'iron_plate', 0, 24, reserved, undefined, 0);
+    assert.equal(lane0.ok, true, 'Iron Lane 0 trunk must plan cleanly');
+    for (const drag of lane0.drags) {
+      for (const pt of drag.path) {
+        const res = engine.placeMachine('transport_belt', pt.gx, pt.gz, seg.spineDir);
+        if (res.ok && res.machine) {
+          res.machine.beltItems = [{ item: 'iron_plate', lane: 0, progress: 0.5 }];
+        }
+      }
+    }
+
+    const inferredBefore = inferLiveSpineFromEngine(engine);
+    assert.ok(inferredBefore.rootSegment, 'Must infer live 30-tile spine');
+    const ironLanesBefore = inferredBefore.activeBusLanesByItem.get('iron_plate') ?? [];
+    assert.equal(ironLanesBefore.length, 1, 'Before expansion, exactly 1 Iron Main Bus lane must be active');
+    assert.equal(ironLanesBefore[0].trackT, 7);
+
+    // 3. Demand <= single-belt capacity must NOT expand
+    const liveDemand = estimateLiveMainBusDemandPerSec(engine, 'iron_plate');
+    assert.ok(
+      liveDemand < MAIN_BUS_SINGLE_BELT_CAPACITY_PER_SEC,
+      `Expected 2-assembler Iron live demand < 13.2/s, got ${liveDemand}`
+    );
+    const noExpand = planMainBusExpansionLaneIfNeeded(
+      engine,
+      inferredBefore.rootSegment!,
+      'iron_plate',
+      ironLanesBefore,
+      1.0,
+      24,
+      new Set<string>()
+    );
+    assert.equal(noExpand.expanded, false, 'Demand below 13.2/s must not open Lane 2');
+
+    // 4. Demand exceeding MAIN_BUS_SINGLE_BELT_CAPACITY_PER_SEC (13.2/s) MUST open Iron Lane 2 (t=6) with balancer splitter!
+    const exp = planMainBusExpansionLaneIfNeeded(
+      engine,
+      inferredBefore.rootSegment!,
+      'iron_plate',
+      ironLanesBefore,
+      MAIN_BUS_SINGLE_BELT_CAPACITY_PER_SEC + 3.0 - liveDemand,
+      24,
+      new Set<string>()
+    );
+    assert.equal(exp.expanded, true, 'Demand exceeding 13.2/s must open Iron Lane 2');
+    assert.equal(exp.laneIndex, 1);
+    assert.equal(exp.laneT, 6);
+    const balancerSplitter = exp.actions.find(
+      (a) => a.kind === 'place_machine' && a.machineType === 'splitter'
+    );
+    assert.ok(balancerSplitter, 'Lane 2 expansion must emit a 2x1 head balancer splitter bridging t=7 & t=6');
+
+    // Materialize Lane 2 actions onto engine and verify inferLiveSpineFromEngine detects BOTH lanes!
+    for (const act of exp.actions) {
+      if (act.kind === 'place_machine') {
+        const tool = act.toolId ?? CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE[act.machineType];
+        engine.placeMachine(tool, act.gx, act.gz, act.dir, act.recipeId);
+      } else if (act.kind === 'drag_belt_line') {
+        for (const pt of act.path) {
+          const res = engine.placeMachine('transport_belt', pt.gx, pt.gz, seg.spineDir);
+          if (res.ok && res.machine) {
+            res.machine.beltItems = [{ item: 'iron_plate', lane: 0, progress: 0.5 }];
+          }
+        }
+      }
+    }
+    const inferredAfter = inferLiveSpineFromEngine(engine);
+    const ironLanesAfter = inferredAfter.activeBusLanesByItem.get('iron_plate') ?? [];
+    assert.equal(ironLanesAfter.length, 2, 'After expansion, inferLiveSpineFromEngine must detect 2 Iron Main Bus lanes');
+    assert.deepEqual(
+      ironLanesAfter.map((l) => l.trackT),
+      [7, 6]
+    );
+  } finally {
+    resetActiveCapytorioMapGenToDefault();
+  }
+});
+
 
 

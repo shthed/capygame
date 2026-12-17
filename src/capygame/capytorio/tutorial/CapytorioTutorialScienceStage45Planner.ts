@@ -34,6 +34,7 @@ import {
   type PlannedPipeDrag,
 } from './CapytorioTutorialSpatialCore';
 import {
+  buildPumpedPipeActions,
   getMainGridNodes,
   reserveBeltTunnelSpans,
   reservePipeTunnelSpans,
@@ -68,9 +69,11 @@ import {
   reserveCorridorFluidChase,
   spineLocalToWorld,
   worldToSpineLocal,
+  type InferredLiveBusLane,
   type PlacedSpineBay,
   type SpineSegment,
 } from './CapytorioTutorialSpinePlanner';
+import { solveProductionDag } from './CapytorioRecipeDagSolver';
 import {
   createFactoryLibraryContext,
   resolveOrExpandSupply,
@@ -84,6 +87,7 @@ import {
   planCorridorFluidChasePipe,
   planCorridorHalfBeltMerge,
   planCorridorMainBusTrunk,
+  planMainBusExpansionLaneIfNeeded,
   routeBeltToLabHead,
 } from './CapytorioTutorialCorridorRouter';
 
@@ -584,6 +588,7 @@ function resolveLabTargetPortForPurpleYellow(
 interface StageMainBusContext {
   segment: SpineSegment;
   activeBusRanges: Map<CapytorioItemId, { minS: number; maxS: number }>;
+  activeBusLanesByItem: Map<CapytorioItemId, Array<{ laneIndex: number; minS: number; maxS: number }>>;
   fluidChaseBlocked: ReadonlySet<string>;
   fluidChaseSoftAvoid: ReadonlySet<string>;
   usedBusSplitterKeys: Set<string>;
@@ -595,7 +600,8 @@ function extendLiveMainBusForStage(
   rootSegment: SpineSegment | null,
   maxS: number,
   reserved: Set<string>,
-  behindModuleStrips?: readonly BehindModuleExclusionStrip[]
+  behindModuleStrips?: readonly BehindModuleExclusionStrip[],
+  addedBusDemandPerSec?: Partial<Record<'iron_plate' | 'copper_plate', number>>
 ): { context: StageMainBusContext; busActions: ScienceTutorialAction[] } | null {
   if (!rootSegment || rootSegment.corridorWidth < 12) return null;
   const inferred = inferLiveSpineFromEngine(engine);
@@ -606,42 +612,88 @@ function extendLiveMainBusForStage(
   reserveCorridorFluidChase(rootSegment, -16, maxS + 48, fluidChaseSoftAvoid);
   reserveCorridorExpansionAndSetbackLanes(rootSegment, -16, maxS + 48, fluidChaseSoftAvoid);
   const activeBusRanges = new Map<CapytorioItemId, { minS: number; maxS: number }>();
+  const activeBusLanesByItem = new Map<
+    CapytorioItemId,
+    Array<{ laneIndex: number; minS: number; maxS: number }>
+  >();
   const busActions: ScienceTutorialAction[] = [];
 
   const usedBusSplitterKeys = new Set<string>();
 
   for (const itemId of ['iron_plate', 'copper_plate', 'steel_plate', 'electronic_circuit'] as const) {
-    const live = inferred.activeBusLanes.get(itemId);
-    if (!live) continue;
-    let curMaxS = live.maxS;
-    if (maxS > live.maxS) {
-      for (let tryMaxS = maxS; tryMaxS > live.maxS; tryMaxS -= 8) {
-        const tryRes = new Set<string>(reserved);
-        const ext = planCorridorMainBusTrunk(
-          engine,
-          rootSegment,
-          itemId,
-          live.maxS,
-          tryMaxS,
-          tryRes
-        );
-        if (ext.ok) {
-          reserved.clear();
-          for (const k of tryRes) reserved.add(k);
-          for (const tk of ext.tunnelTileKeys ?? []) usedBusSplitterKeys.add(`tunnel:${tk}`);
-          busActions.push(...ext.drags);
-          curMaxS = tryMaxS;
-          break;
+    const detectedList = inferred.activeBusLanesByItem.get(itemId);
+    const liveList: InferredLiveBusLane[] =
+      detectedList && detectedList.length > 0
+        ? detectedList
+        : inferred.activeBusLanes.has(itemId)
+          ? [inferred.activeBusLanes.get(itemId)!]
+          : [];
+    if (liveList.length === 0) continue;
+
+    const extendedLive: InferredLiveBusLane[] = [];
+    const trackedLanes: Array<{ laneIndex: number; minS: number; maxS: number }> = [];
+
+    for (let li = 0; li < liveList.length; li++) {
+      const live = liveList[li];
+      const laneIdx = live.laneIndex ?? li;
+      let curMaxS = live.maxS;
+      if (maxS > live.maxS) {
+        for (let tryMaxS = maxS; tryMaxS > live.maxS; tryMaxS -= 8) {
+          const tryRes = new Set<string>(reserved);
+          const ext = planCorridorMainBusTrunk(
+            engine,
+            rootSegment,
+            itemId,
+            live.maxS,
+            tryMaxS,
+            tryRes,
+            undefined,
+            laneIdx
+          );
+          if (ext.ok) {
+            reserved.clear();
+            for (const k of tryRes) reserved.add(k);
+            for (const tk of ext.tunnelTileKeys ?? []) usedBusSplitterKeys.add(`tunnel:${tk}`);
+            busActions.push(...ext.drags);
+            curMaxS = tryMaxS;
+            break;
+          }
         }
       }
+      extendedLive.push({ ...live, maxS: curMaxS, laneIndex: laneIdx });
+      trackedLanes.push({ laneIndex: laneIdx, minS: live.minS, maxS: curMaxS });
     }
-    activeBusRanges.set(itemId, { minS: live.minS, maxS: curMaxS });
+
+    // Auto-expand Iron / Copper Main Bus into parallel Lane 2+ (`t=6` Iron / `t=11` Copper) when
+    // cumulative live + stage demand exceeds a single belt (`13.2 items/s`) on 30-tile corridors!
+    if (itemId === 'iron_plate' || itemId === 'copper_plate') {
+      const addedDemand = addedBusDemandPerSec?.[itemId] ?? 0;
+      const exp = planMainBusExpansionLaneIfNeeded(
+        engine,
+        rootSegment,
+        itemId,
+        extendedLive,
+        addedDemand,
+        maxS,
+        reserved,
+        usedBusSplitterKeys
+      );
+      if (exp.expanded) {
+        for (const tk of exp.tunnelTileKeys) usedBusSplitterKeys.add(`tunnel:${tk}`);
+        busActions.push(...exp.actions);
+        trackedLanes.push({ laneIndex: exp.laneIndex, minS: exp.minS, maxS: exp.maxS });
+      }
+    }
+
+    activeBusRanges.set(itemId, { minS: trackedLanes[0].minS, maxS: trackedLanes[0].maxS });
+    activeBusLanesByItem.set(itemId, trackedLanes);
   }
 
   return {
     context: {
       segment: rootSegment,
       activeBusRanges,
+      activeBusLanesByItem,
       fluidChaseBlocked,
       fluidChaseSoftAvoid,
       usedBusSplitterKeys,
@@ -761,23 +813,28 @@ function planExternalTapIfLive(
   poleBudget: ReturnType<typeof createTutorialPoleBudget>,
   busContext?: StageMainBusContext | null
 ): ScienceTutorialAction[] {
-  const busRange = busContext?.activeBusRanges.get(itemId);
-  if (busContext && busRange) {
-    const busTap = planCorridorBusTapOff(
-      engine,
-      busContext.segment,
-      itemId,
-      busRange.minS,
-      busRange.maxS,
-      destPort,
-      reserved,
-      softAvoid,
-      busContext.fluidChaseBlocked,
-      busContext.usedBusSplitterKeys,
-      `Tap ${displayName} off Main Bus`
-    );
-    if (busTap.ok) {
-      return [...busTap.actions];
+  const busLanes = busContext?.activeBusLanesByItem.get(itemId);
+  if (busContext && busLanes && busLanes.length > 0) {
+    for (let li = busLanes.length - 1; li >= 0; li--) {
+      const lane = busLanes[li];
+      const busTap = planCorridorBusTapOff(
+        engine,
+        busContext.segment,
+        itemId,
+        lane.minS,
+        lane.maxS,
+        destPort,
+        reserved,
+        softAvoid,
+        busContext.fluidChaseBlocked,
+        busContext.usedBusSplitterKeys,
+        `Tap ${displayName} off Main Bus`,
+        undefined,
+        lane.laneIndex
+      );
+      if (busTap.ok) {
+        return [...busTap.actions];
+      }
     }
   }
 
@@ -975,7 +1032,9 @@ function planLiveFluidTapIfPresent(
   destPort: ResolvedStampPort,
   reserved: Set<string>,
   softAvoid: ReadonlySet<string>,
-  plannedPipeFluids?: Map<string, PlannedFluidTile>
+  plannedPipeFluids?: Map<string, PlannedFluidTile>,
+  powerNodes?: PlannedPowerNode[],
+  poleBudget?: ReturnType<typeof createTutorialPoleBudget>
 ): ScienceTutorialAction[] {
   engine.ensureFluidNetworkSynced();
 
@@ -1074,12 +1133,65 @@ function planLiveFluidTapIfPresent(
 
   const maxTries = Math.min(4, ordered.length);
   for (let i = 0; i < maxTries; i++) {
+    const srcTile = ordered[i].tile;
     const dist = ordered[i].dist;
+    const maxAxis = Math.max(Math.abs(srcTile.gx - destPort.gx), Math.abs(srcTile.gz - destPort.gz));
+    if (maxAxis > 245 && powerNodes) {
+      const tempFluidBlocked: string[] = [];
+      if (plannedPipeFluids) {
+        if (
+          isAdjacentToDifferentPlannedFluid(srcTile.gx, srcTile.gz, fluidId, plannedPipeFluids) ||
+          isAdjacentToDifferentPlannedFluid(destPort.gx, destPort.gz, fluidId, plannedPipeFluids)
+        ) {
+          continue;
+        }
+        for (const entry of plannedPipeFluids.values()) {
+          if (entry.fluidId === fluidId) continue;
+          for (let d = 0; d < 4; d++) {
+            const nk = tileKey(entry.gx + CAPYTORIO_DIR_DX[d], entry.gz + CAPYTORIO_DIR_DZ[d]);
+            if (!reserved.has(nk)) {
+              reserved.add(nk);
+              tempFluidBlocked.push(nk);
+            }
+          }
+        }
+      }
+      let pumped: ReturnType<typeof buildPumpedPipeActions> = null;
+      try {
+        pumped = buildPumpedPipeActions(
+          engine,
+          srcTile,
+          { gx: destPort.gx, gz: destPort.gz },
+          reserved,
+          powerNodes,
+          poleBudget,
+          label,
+          `Pumping ${fluidId.replace(/_/g, ' ')} with inline booster relays so long-distance fluid segments stay pressurized.`,
+          softAvoid,
+          fluidId
+        );
+      } finally {
+        for (let bi = 0; bi < tempFluidBlocked.length; bi++) {
+          reserved.delete(tempFluidBlocked[bi]);
+        }
+      }
+      if (pumped && pumped.length > 0) {
+        if (plannedPipeFluids) {
+          for (let pi = 0; pi < pumped.length; pi++) {
+            const act = pumped[pi];
+            if (act.kind === 'drag_pipe_line') {
+              recordPlannedPipeDragFluids(plannedPipeFluids, act, fluidId);
+            }
+          }
+        }
+        return pumped;
+      }
+    }
     const maxExpansions =
       dist > 180 ? 220000 : dist > 100 ? 140000 : dist > 50 ? 64000 : 32000;
     let pipe = routePipeBetweenPorts(
       engine,
-      ordered[i].tile,
+      srcTile,
       { gx: destPort.gx, gz: destPort.gz },
       label,
       reserved,
@@ -1091,7 +1203,7 @@ function planLiveFluidTapIfPresent(
     if (!pipe && softAvoid.size > 0 && dist > 140) {
       pipe = routePipeBetweenPorts(
         engine,
-        ordered[i].tile,
+        srcTile,
         { gx: destPort.gx, gz: destPort.gz },
         label,
         reserved,
@@ -1158,6 +1270,56 @@ function reserveLiveFluidOutputPortAprons(
   }
 }
 
+interface StageDagSizing {
+  getMachineCount: (recipeId: CapytorioRecipeId, min: number, max: number, fallback: number) => number;
+  getOutputRate: (recipeId: CapytorioRecipeId, fallback: number) => number;
+  getRawRate: (itemId: CapytorioItemId) => number;
+}
+
+function solveStageDagSizing(
+  targetItem: CapytorioItemId,
+  targetRatePerSec: number,
+  policy: ReturnType<typeof createFactoryLibraryContext>['policy'],
+  rawStopItems: readonly CapytorioItemId[]
+): StageDagSizing {
+  const dag = solveProductionDag(
+    [{ itemId: targetItem, ratePerSec: targetRatePerSec }],
+    {
+      assemblerVariant: policy.assemblerTier,
+      beltTier: policy.beltTier,
+      rawResources: new Set<CapytorioItemId>(rawStopItems),
+    }
+  );
+  const byRecipe = new Map<CapytorioRecipeId, { machineCount: number; outputRatePerSec: number }>();
+  for (let i = 0; i < dag.nodes.length; i++) {
+    const n = dag.nodes[i];
+    byRecipe.set(n.recipeId, {
+      machineCount: n.machineCount,
+      outputRatePerSec: n.outputRatePerSec,
+    });
+  }
+  const rawMap = new Map<CapytorioItemId, number>();
+  for (let i = 0; i < dag.rawResources.length; i++) {
+    const r = dag.rawResources[i];
+    rawMap.set(r.itemId, (rawMap.get(r.itemId) ?? 0) + r.ratePerSec);
+  }
+  return {
+    getMachineCount: (recipeId, min, max, fallback) => {
+      const node = byRecipe.get(recipeId);
+      if (!node || !Number.isFinite(node.machineCount) || node.machineCount <= 0) return fallback;
+      return Math.max(min, Math.min(max, Math.ceil(node.machineCount)));
+    },
+    getOutputRate: (recipeId, fallback) => {
+      const node = byRecipe.get(recipeId);
+      if (!node || !Number.isFinite(node.outputRatePerSec) || node.outputRatePerSec <= 0) {
+        return fallback;
+      }
+      return node.outputRatePerSec;
+    },
+    getRawRate: (itemId) => rawMap.get(itemId) ?? 0,
+  };
+}
+
 export function planProductionScienceStageForEngine(
   engine: CapytorioFactoryEngine,
   existingLabAnchors?: readonly GridCoord[]
@@ -1189,6 +1351,12 @@ export function planProductionScienceStageForEngine(
   }
 
   const policy = libCtx.policy;
+  const stage4Dag = solveStageDagSizing(
+    'production_science_pack',
+    0.15,
+    policy,
+    ['iron_plate', 'copper_plate', 'steel_plate', 'stone', 'stone_brick', 'electronic_circuit', 'advanced_circuit']
+  );
   const reserved = new Set<string>(libCtx.reservedTiles);
   reserveLiveFluidOutputPortAprons(engine, reserved);
   const powerNodes: PlannedPowerNode[] = getMainGridNodes(engine);
@@ -1261,12 +1429,12 @@ export function planProductionScienceStageForEngine(
         recipeId: 'production_science_pack',
         outputItemId: 'production_science_pack',
         solidInputs: [
-          { itemId: 'rail', ratePerSec: 1.5 },
-          { itemId: 'electric_furnace', ratePerSec: 0.05 },
-          { itemId: 'productivity_module', ratePerSec: 0.05 },
+          { itemId: 'rail', ratePerSec: stage4Dag.getOutputRate('rail', 1.5) },
+          { itemId: 'electric_furnace', ratePerSec: stage4Dag.getOutputRate('electric_furnace', 0.05) },
+          { itemId: 'productivity_module', ratePerSec: stage4Dag.getOutputRate('productivity_module', 0.05) },
         ],
-        outputRatePerSec: 0.15,
-        machineCount: 2,
+        outputRatePerSec: stage4Dag.getOutputRate('production_science_pack', 0.15),
+        machineCount: stage4Dag.getMachineCount('production_science_pack', 1, 2, 2),
         policy,
       })
     );
@@ -1279,16 +1447,16 @@ export function planProductionScienceStageForEngine(
       synthesizeDirectInsertionRatioBay({
         producerRecipeId: 'iron_stick',
         producerInputItem: 'iron_plate',
-        producerInputRatePerSec: 1.0,
+        producerInputRatePerSec: Math.max(0.5, stage4Dag.getOutputRate('iron_stick', 1.5) * 0.5),
         consumerRecipeId: 'rail',
         consumerOutputItem: 'rail',
-        consumerOutputRatePerSec: 2.0,
+        consumerOutputRatePerSec: stage4Dag.getOutputRate('rail', 1.5),
         consumerExternalInputs: [
-          { itemId: 'stone', ratePerSec: 1.0 },
-          { itemId: 'steel_plate', ratePerSec: 1.0 },
+          { itemId: 'stone', ratePerSec: stage4Dag.getRawRate('stone') || 0.75 },
+          { itemId: 'steel_plate', ratePerSec: stage4Dag.getRawRate('steel_plate') || 0.75 },
         ],
         ratio: '1:1',
-        tileCount: 1,
+        tileCount: stage4Dag.getMachineCount('rail', 1, 2, 1),
         policy,
       })
     );
@@ -1306,8 +1474,8 @@ export function planProductionScienceStageForEngine(
           { itemId: 'advanced_circuit', ratePerSec: 0.25 },
           { itemId: 'stone_brick', ratePerSec: 0.5 },
         ],
-        outputRatePerSec: 0.05,
-        machineCount: 2,
+        outputRatePerSec: stage4Dag.getOutputRate('electric_furnace', 0.05),
+        machineCount: stage4Dag.getMachineCount('electric_furnace', 1, 2, 2),
         policy,
       })
     );
@@ -1324,8 +1492,8 @@ export function planProductionScienceStageForEngine(
           { itemId: 'advanced_circuit', ratePerSec: 0.25 },
           { itemId: 'electronic_circuit', ratePerSec: 0.25 },
         ],
-        outputRatePerSec: 0.05,
-        machineCount: 2,
+        outputRatePerSec: stage4Dag.getOutputRate('productivity_module', 0.05),
+        machineCount: stage4Dag.getMachineCount('productivity_module', 1, 2, 2),
         policy,
       })
     );
@@ -1445,7 +1613,11 @@ export function planProductionScienceStageForEngine(
       rootSegment,
       stage4MaxS + 2,
       reserved,
-      zoneMap.behindModuleStrips
+      zoneMap.behindModuleStrips,
+      {
+        iron_plate: stage4Dag.getRawRate('iron_plate'),
+        copper_plate: stage4Dag.getRawRate('copper_plate'),
+      }
     );
     const stage4BusContext = stage4Bus?.context ?? null;
     const stage4SoftAvoid = new Set<string>(zoneMap.runwayLogisticsAvoid);
@@ -1830,6 +2002,23 @@ export function planUtilityScienceStageForEngine(
   }
 
   const policy = libCtx.policy;
+  const stage5Dag = solveStageDagSizing(
+    'utility_science_pack',
+    0.15,
+    policy,
+    [
+      'iron_plate',
+      'copper_plate',
+      'steel_plate',
+      'plastic_bar',
+      'electronic_circuit',
+      'advanced_circuit',
+      'engine_unit',
+      'sulfur',
+      'water',
+      'heavy_oil',
+    ]
+  );
   const reserved = new Set<string>(libCtx.reservedTiles);
   const powerNodes: PlannedPowerNode[] = getMainGridNodes(engine);
   const poleBudget = createTutorialPoleBudget(engine);
@@ -1857,12 +2046,12 @@ export function planUtilityScienceStageForEngine(
 
   const needLube = (libCtx.supply.baysByRecipe.get('lubricant')?.length ?? 0) === 0;
   const needAcid = (libCtx.supply.baysByRecipe.get('sulfuric_acid')?.length ?? 0) === 0;
-  const needBattery = needRecipe('battery', 'battery', 0.2);
-  const needElecEng = needRecipe('electric_engine_unit', 'electric_engine_unit', 0.1);
-  const needBeeFrame = needRecipe('bee_frame', 'bee_frame', 0.05);
-  const needBlueCirc = needRecipe('processing_unit', 'processing_unit', 0.1);
-  const needLds = needRecipe('low_density_structure', 'low_density_structure', 0.15);
-  const needYellow = needRecipe('utility_science_pack', 'utility_science_pack', 0.15, false);
+  const needBattery = needRecipe('battery', 'battery', stage5Dag.getOutputRate('battery', 0.2));
+  const needElecEng = needRecipe('electric_engine_unit', 'electric_engine_unit', stage5Dag.getOutputRate('electric_engine_unit', 0.1));
+  const needBeeFrame = needRecipe('bee_frame', 'bee_frame', stage5Dag.getOutputRate('bee_frame', 0.05));
+  const needBlueCirc = needRecipe('processing_unit', 'processing_unit', stage5Dag.getOutputRate('processing_unit', 0.1));
+  const needLds = needRecipe('low_density_structure', 'low_density_structure', stage5Dag.getOutputRate('low_density_structure', 0.15));
+  const needYellow = needRecipe('utility_science_pack', 'utility_science_pack', stage5Dag.getOutputRate('utility_science_pack', 0.15), false);
 
   if (needYellow) {
     baysToPlace.push(
@@ -1870,12 +2059,12 @@ export function planUtilityScienceStageForEngine(
         recipeId: 'utility_science_pack',
         outputItemId: 'utility_science_pack',
         solidInputs: [
-          { itemId: 'low_density_structure', ratePerSec: 0.15 },
-          { itemId: 'processing_unit', ratePerSec: 0.1 },
-          { itemId: 'bee_frame', ratePerSec: 0.05 },
+          { itemId: 'low_density_structure', ratePerSec: stage5Dag.getOutputRate('low_density_structure', 0.15) },
+          { itemId: 'processing_unit', ratePerSec: stage5Dag.getOutputRate('processing_unit', 0.1) },
+          { itemId: 'bee_frame', ratePerSec: stage5Dag.getOutputRate('bee_frame', 0.05) },
         ],
-        outputRatePerSec: 0.15,
-        machineCount: 2,
+        outputRatePerSec: stage5Dag.getOutputRate('utility_science_pack', 0.15),
+        machineCount: stage5Dag.getMachineCount('utility_science_pack', 1, 2, 2),
         policy,
       })
     );
@@ -1893,8 +2082,8 @@ export function planUtilityScienceStageForEngine(
           { itemId: 'copper_plate', ratePerSec: 1.0 },
           { itemId: 'plastic_bar', ratePerSec: 0.25 },
         ],
-        outputRatePerSec: 0.1,
-        machineCount: 2,
+        outputRatePerSec: stage5Dag.getOutputRate('low_density_structure', 0.15),
+        machineCount: stage5Dag.getMachineCount('low_density_structure', 1, 2, 2),
         policy,
       })
     );
@@ -1913,9 +2102,9 @@ export function planUtilityScienceStageForEngine(
           { itemId: 'advanced_circuit', ratePerSec: 0.2 },
         ],
         fluidInputs: [{ itemId: 'sulfuric_acid', ratePerSec: 0.5 }],
-        outputRatePerSec: 0.1,
+        outputRatePerSec: stage5Dag.getOutputRate('processing_unit', 0.1),
         isFluidOutput: false,
-        machineCount: 2,
+        machineCount: stage5Dag.getMachineCount('processing_unit', 1, 2, 2),
         policy,
       })
     );
@@ -1929,13 +2118,13 @@ export function planUtilityScienceStageForEngine(
         recipeId: 'bee_frame',
         outputItemId: 'bee_frame',
         solidInputs: [
-          { itemId: 'electric_engine_unit', ratePerSec: 0.05 },
-          { itemId: 'battery', ratePerSec: 0.1 },
+          { itemId: 'electric_engine_unit', ratePerSec: stage5Dag.getOutputRate('electric_engine_unit', 0.05) },
+          { itemId: 'battery', ratePerSec: stage5Dag.getOutputRate('battery', 0.1) },
           { itemId: 'steel_plate', ratePerSec: 0.05 },
           { itemId: 'electronic_circuit', ratePerSec: 0.15 },
         ],
-        outputRatePerSec: 0.05,
-        machineCount: 2,
+        outputRatePerSec: stage5Dag.getOutputRate('bee_frame', 0.05),
+        machineCount: stage5Dag.getMachineCount('bee_frame', 1, 2, 2),
         policy,
       })
     );
@@ -1954,9 +2143,9 @@ export function planUtilityScienceStageForEngine(
           { itemId: 'electronic_circuit', ratePerSec: 0.2 },
         ],
         fluidInputs: [{ itemId: 'lubricant', ratePerSec: 1.5 }],
-        outputRatePerSec: 0.1,
+        outputRatePerSec: stage5Dag.getOutputRate('electric_engine_unit', 0.1),
         isFluidOutput: false,
-        machineCount: 2,
+        machineCount: stage5Dag.getMachineCount('electric_engine_unit', 1, 2, 2),
         policy,
       })
     );
@@ -1975,9 +2164,9 @@ export function planUtilityScienceStageForEngine(
           { itemId: 'copper_plate', ratePerSec: 0.25 },
         ],
         fluidInputs: [{ itemId: 'sulfuric_acid', ratePerSec: 5.0 }],
-        outputRatePerSec: 0.25,
+        outputRatePerSec: stage5Dag.getOutputRate('battery', 0.25),
         isFluidOutput: false,
-        machineCount: 2,
+        machineCount: stage5Dag.getMachineCount('battery', 1, 2, 2),
         policy,
       })
     );
@@ -1996,9 +2185,9 @@ export function planUtilityScienceStageForEngine(
           { itemId: 'iron_plate', ratePerSec: 0.5 },
         ],
         fluidInputs: [{ itemId: 'water', ratePerSec: 50.0 }],
-        outputRatePerSec: 25.0,
+        outputRatePerSec: stage5Dag.getOutputRate('sulfuric_acid', 25.0),
         isFluidOutput: true,
-        machineCount: 1,
+        machineCount: stage5Dag.getMachineCount('sulfuric_acid', 1, 2, 1),
         policy,
       })
     );
@@ -2014,9 +2203,9 @@ export function planUtilityScienceStageForEngine(
         machineVariant: 'chemical_plant',
         solidInputs: [],
         fluidInputs: [{ itemId: 'heavy_oil', ratePerSec: 10.0 }],
-        outputRatePerSec: 10.0,
+        outputRatePerSec: stage5Dag.getOutputRate('lubricant', 10.0),
         isFluidOutput: true,
-        machineCount: 1,
+        machineCount: stage5Dag.getMachineCount('lubricant', 1, 2, 1),
         policy,
       })
     );
@@ -2116,7 +2305,11 @@ export function planUtilityScienceStageForEngine(
       rootSegment,
       stage5MaxS + 2,
       reserved,
-      zoneMap.behindModuleStrips
+      zoneMap.behindModuleStrips,
+      {
+        iron_plate: stage5Dag.getRawRate('iron_plate'),
+        copper_plate: stage5Dag.getRawRate('copper_plate'),
+      }
     );
     const stage5BusContext = stage5Bus?.context ?? null;
     const stage5SoftAvoid = new Set<string>(zoneMap.runwayLogisticsAvoid);
@@ -2403,7 +2596,9 @@ export function planUtilityScienceStageForEngine(
                 heavyIn,
                 reserved,
                 zoneMap.runwayLogisticsAvoid,
-                plannedPipeFluids
+                plannedPipeFluids,
+                powerNodes,
+                poleBudget
               ),
             (acts) => acts.length > 0
           )
@@ -2426,7 +2621,9 @@ export function planUtilityScienceStageForEngine(
                 waterIn,
                 reserved,
                 zoneMap.runwayLogisticsAvoid,
-                plannedPipeFluids
+                plannedPipeFluids,
+                powerNodes,
+                poleBudget
               ),
             (acts) => acts.length > 0
           )

@@ -23,13 +23,17 @@ import {
   type PlannedTunnelPair,
 } from './CapytorioTutorialSpatialCore';
 import {
+  estimateLiveMainBusDemandPerSec,
   FLUID_CHASE_LANE_BY_FLUID,
   getFluidChaseRangeT,
+  getMainBusLaneCapacityCount,
   getMainBusLaneTForItem,
   getSpineCorridorLayout,
+  MAIN_BUS_SINGLE_BELT_CAPACITY_PER_SEC,
   SPINE_CORRIDOR_LANES,
   spineLocalToWorld,
   worldToSpineLocal,
+  type InferredLiveBusLane,
   type SpineSegment,
   type SpineSide,
 } from './CapytorioTutorialSpinePlanner';
@@ -849,19 +853,33 @@ export function routeSlimCorridorStreams(
  */
 export function getMainBusSpillT(
   segment: SpineSegment,
-  itemId: CapytorioItemId
+  itemId: CapytorioItemId,
+  laneIndex: number = 0
 ): number | null {
-  const laneT = getMainBusLaneTForItem(segment, itemId);
+  const laneT = getMainBusLaneTForItem(segment, itemId, laneIndex);
   if (laneT === null) return null;
   if (segment.corridorWidth >= 28) {
-    // 30-tile layout: Iron t=7 -> spill 8, Copper t=10 -> spill 9, Steel t=16 -> spill 15, Circuit t=17 -> spill 18
-    // Zero splitters ever touch Side B/A 4-tile Beeport setbacks (0..3, 26..29) or Iron/Copper expansion (4..6, 11..13)!
-    if (itemId === 'iron_plate') return SPINE_CORRIDOR_LANES.BUS_GAP_1_START_T; // 8
-    if (itemId === 'copper_plate') return SPINE_CORRIDOR_LANES.BUS_GAP_1_END_T; // 9
-    if (itemId === 'steel_plate') return SPINE_CORRIDOR_LANES.BUS_GAP_2_END_T; // 15
-    if (itemId === 'electronic_circuit') return SPINE_CORRIDOR_LANES.BUS_GAP_3_START_T; // 18
+    // 30-tile layout:
+    // Lane 0: Iron t=7 -> spill 8, Copper t=10 -> spill 9, Steel t=16 -> spill 15, Circuit t=17 -> spill 18.
+    // Lane 1+: Iron t=6,5,4 spills outward toward -t (5,4), Copper t=11,12,13 spills outward toward +t (12,13).
+    // Zero splitters ever touch Side B/A 4-tile Beeport setbacks (0..3, 26..29)!
+    if (laneIndex === 0) {
+      if (itemId === 'iron_plate') return SPINE_CORRIDOR_LANES.BUS_GAP_1_START_T; // 8
+      if (itemId === 'copper_plate') return SPINE_CORRIDOR_LANES.BUS_GAP_1_END_T; // 9
+      if (itemId === 'steel_plate') return SPINE_CORRIDOR_LANES.BUS_GAP_2_END_T; // 15
+      if (itemId === 'electronic_circuit') return SPINE_CORRIDOR_LANES.BUS_GAP_3_START_T; // 18
+      return null;
+    }
+    const layout = getSpineCorridorLayout(segment.corridorWidth);
+    if (itemId === 'iron_plate') {
+      return laneT - 1 >= layout.ironStartT ? laneT - 1 : laneT + 1;
+    }
+    if (itemId === 'copper_plate') {
+      return laneT + 1 <= layout.copperEndT ? laneT + 1 : laneT - 1;
+    }
     return null;
   }
+  if (laneIndex > 0) return null;
   if (segment.corridorWidth >= 14) {
     // Legacy 16-tile layout: Iron t=1 -> 0, Copper t=2 -> 3, Steel t=5 -> 4, Circuit t=6 -> 7
     if (itemId === 'iron_plate') return 0;
@@ -893,8 +911,9 @@ export interface MainBusTrunkPlanResult {
 
 /**
  * Builds or extends a straight longitudinal Main Bus trunk belt along `itemId`'s dedicated lane
- * (`t = 7 Iron, t = 10 Copper, t = 16 Steel, t = 17 Electronic circuit` on 30-tile corridors) flowing along `+s` (`spineDir`).
- * Idempotently adopts any existing live trunk tiles and hops straight under perpendicular crossings.
+ * (`t = 7..4 Iron, t = 10..13 Copper, t = 16 Steel, t = 17 Electronic circuit` on 30-tile corridors)
+ * flowing along `+s` (`spineDir`). Idempotently adopts existing live trunk tiles and hops straight
+ * under perpendicular crossings.
  */
 export function planCorridorMainBusTrunk(
   engine: CapytorioFactoryEngine,
@@ -903,9 +922,10 @@ export function planCorridorMainBusTrunk(
   fromS: number,
   toS: number,
   reserved: Set<string>,
-  virtualDryTiles?: ReadonlySet<string>
+  virtualDryTiles?: ReadonlySet<string>,
+  laneIndex: number = 0
 ): MainBusTrunkPlanResult {
-  const laneT = getMainBusLaneTForItem(segment, itemId);
+  const laneT = getMainBusLaneTForItem(segment, itemId, laneIndex);
   if (laneT === null || toS < fromS) {
     return {
       ok: false,
@@ -928,7 +948,7 @@ export function planCorridorMainBusTrunk(
     fromS,
     toS,
     segment.spineDir,
-    `Main ${itemId} Belt`,
+    laneIndex > 0 ? `Main ${itemId} Belt (Lane ${laneIndex + 1})` : `Main ${itemId} Belt`,
     tryReserved,
     true,
     undefined,
@@ -999,6 +1019,146 @@ export function planCorridorMainBusTrunk(
   };
 }
 
+export interface MainBusExpansionLaneResult {
+  expanded: boolean;
+  laneIndex: number;
+  laneT: number;
+  minS: number;
+  maxS: number;
+  actions: Array<PlannedMachineBuild | PlannedBeltDrag>;
+  tunnelTileKeys: string[];
+}
+
+/**
+ * Checks cumulative Iron/Copper Main Bus demand (`liveDemand + addedStageDemandPerSec`) against
+ * active belt capacity (`activeLanes.length * 13.2 items/s`). On 30-tile corridors (`4+4` lanes),
+ * when demand crosses the single-lane threshold and a spare parallel lane (`t=6` Iron / `t=11` Copper)
+ * is available, places a clean `2x1` head balancer splitter across `(splitS, prevLaneT) + (splitS, nextLaneT)`
+ * and extends the new parallel trunk through `targetMaxS` so downstream stages draw across both lanes
+ * without 7-splitter serial starvation (and future smelter columns can plug straight into the new lane head).
+ */
+export function planMainBusExpansionLaneIfNeeded(
+  engine: CapytorioFactoryEngine,
+  segment: SpineSegment,
+  itemId: 'iron_plate' | 'copper_plate',
+  activeLanes: readonly InferredLiveBusLane[],
+  addedStageDemandPerSec: number,
+  targetMaxS: number,
+  reserved: Set<string>,
+  usedBusSplitterKeys?: Set<string>,
+  virtualDryTiles?: ReadonlySet<string>
+): MainBusExpansionLaneResult {
+  const empty: MainBusExpansionLaneResult = {
+    expanded: false,
+    laneIndex: -1,
+    laneT: -1,
+    minS: 0,
+    maxS: 0,
+    actions: [],
+    tunnelTileKeys: [],
+  };
+  if (segment.corridorWidth < 28 || activeLanes.length === 0) return empty;
+  const maxCapacity = getMainBusLaneCapacityCount(segment, itemId);
+  const nextLaneIndex = activeLanes.length;
+  if (nextLaneIndex >= maxCapacity) return empty;
+
+  const liveDemand = estimateLiveMainBusDemandPerSec(engine, itemId);
+  const totalDemand = liveDemand + Math.max(0, addedStageDemandPerSec);
+  if (totalDemand <= activeLanes.length * MAIN_BUS_SINGLE_BELT_CAPACITY_PER_SEC) {
+    return empty;
+  }
+
+  const prevLane = activeLanes[nextLaneIndex - 1];
+  const prevLaneT = prevLane.trackT;
+  const nextLaneT = getMainBusLaneTForItem(segment, itemId, nextLaneIndex);
+  if (nextLaneT === null || Math.abs(nextLaneT - prevLaneT) !== 1) return empty;
+
+  const canTileFit = (gx: number, gz: number, key: string): boolean => {
+    if (engine.canFootprintFit(gx, gz, 1, 1, undefined, false, false)) return true;
+    return Boolean(
+      virtualDryTiles?.has(key) && !engine.getMachineAt(gx, gz) && !engine.hasCliffAt(gx, gz)
+    );
+  };
+
+  // Pick the earliest clean upstream `splitS` on `prevLane` to place a 2x1 parallel bus balancer splitter
+  const scanStart = prevLane.minS + 1;
+  const scanEnd = Math.min(prevLane.maxS - 1, targetMaxS - 2);
+  let chosenSplitS = -1;
+  for (let s = scanStart; s <= scanEnd; s++) {
+    const prevWorld = spineLocalToWorld(segment, s, prevLaneT);
+    const nextWorld = spineLocalToWorld(segment, s, nextLaneT);
+    const prevKey = tileKey(prevWorld.gx, prevWorld.gz);
+    const nextKey = tileKey(nextWorld.gx, nextWorld.gz);
+    if (usedBusSplitterKeys?.has(prevKey) || usedBusSplitterKeys?.has(nextKey)) continue;
+    const livePrev = engine.getMachineAt(prevWorld.gx, prevWorld.gz);
+    if (!livePrev || livePrev.type !== 'belt' || livePrev.dir !== segment.spineDir) continue;
+    if (reserved.has(nextKey) || engine.getMachineAt(nextWorld.gx, nextWorld.gz)) continue;
+    if (!canTileFit(nextWorld.gx, nextWorld.gz, nextKey)) continue;
+    // Keep >= 1 tile gap from adjacent splitters on prevLane
+    const beforeW = spineLocalToWorld(segment, s - 1, prevLaneT);
+    const afterW = spineLocalToWorld(segment, s + 1, prevLaneT);
+    if (
+      engine.getMachineAt(beforeW.gx, beforeW.gz)?.type === 'splitter' ||
+      engine.getMachineAt(afterW.gx, afterW.gz)?.type === 'splitter' ||
+      usedBusSplitterKeys?.has(tileKey(beforeW.gx, beforeW.gz)) ||
+      usedBusSplitterKeys?.has(tileKey(afterW.gx, afterW.gz))
+    ) {
+      continue;
+    }
+    chosenSplitS = s;
+    break;
+  }
+  if (chosenSplitS < 0) return empty;
+
+  const trunkStartS = chosenSplitS + 1;
+  const trunkEndS = Math.max(trunkStartS + 3, targetMaxS);
+  const tryReserved = new Set<string>(reserved);
+  const prevWorld = spineLocalToWorld(segment, chosenSplitS, prevLaneT);
+  const nextWorld = spineLocalToWorld(segment, chosenSplitS, nextLaneT);
+  const prevKey = tileKey(prevWorld.gx, prevWorld.gz);
+  const nextKey = tileKey(nextWorld.gx, nextWorld.gz);
+  tryReserved.add(prevKey);
+  tryReserved.add(nextKey);
+
+  const trunk = planCorridorMainBusTrunk(
+    engine,
+    segment,
+    itemId,
+    trunkStartS,
+    trunkEndS,
+    tryReserved,
+    virtualDryTiles,
+    nextLaneIndex
+  );
+  if (!trunk.ok) return empty;
+
+  const splitterAction: PlannedMachineBuild = {
+    kind: 'place_machine',
+    label: `Expand ${itemId === 'iron_plate' ? 'Iron Plate' : 'Copper Plate'} Main Bus (Parallel Belt ${nextLaneIndex + 1})`,
+    machineType: 'splitter',
+    toolId: 'splitter',
+    gx: Math.min(prevWorld.gx, nextWorld.gx),
+    gz: Math.min(prevWorld.gz, nextWorld.gz),
+    dir: segment.spineDir,
+    thought: `Cumulative ${itemId === 'iron_plate' ? 'Iron plate' : 'Copper plate'} draw exceeded a single belt, so we open a parallel Main Bus lane to feed late-game bays without starving downstream lines.`,
+  };
+
+  reserved.clear();
+  for (const k of tryReserved) reserved.add(k);
+  usedBusSplitterKeys?.add(prevKey);
+  usedBusSplitterKeys?.add(nextKey);
+
+  return {
+    expanded: true,
+    laneIndex: nextLaneIndex,
+    laneT: nextLaneT,
+    minS: chosenSplitS,
+    maxS: trunkEndS,
+    actions: [splitterAction, ...trunk.drags],
+    tunnelTileKeys: trunk.tunnelTileKeys ?? [],
+  };
+}
+
 export interface CorridorBusTapOffResult {
   ok: boolean;
   tapS: number;
@@ -1011,7 +1171,7 @@ export interface CorridorBusTapOffResult {
  * Places a collision-free `2x1` splitter on `(tapS, laneT) + (tapS, spillT)` along the Main Bus
  * (always spilling into the lane's dedicated gap — NEVER colliding with an adjacent bus lane!)
  * and routes a crisp perpendicular tap leg into `destPort`, hopping cleanly under crossing bus
- * lanes and under the 4-tile Reserved Fluid Chase (`t = 9..12`) via early yellow underground belts!
+ * lanes and under the 4-tile Reserved Fluid Chase via early yellow underground belts!
  */
 export function planCorridorBusTapOff(
   engine: CapytorioFactoryEngine,
@@ -1025,10 +1185,11 @@ export function planCorridorBusTapOff(
   fluidChaseBlocked?: ReadonlySet<string>,
   usedBusSplitterKeys?: Set<string>,
   label?: string,
-  virtualDryTiles?: ReadonlySet<string>
+  virtualDryTiles?: ReadonlySet<string>,
+  laneIndex: number = 0
 ): CorridorBusTapOffResult {
-  const laneT = getMainBusLaneTForItem(segment, itemId);
-  const spillT = getMainBusSpillT(segment, itemId);
+  const laneT = getMainBusLaneTForItem(segment, itemId, laneIndex);
+  const spillT = getMainBusSpillT(segment, itemId, laneIndex);
   if (laneT === null || spillT === null || busMaxS - busMinS < 2) {
     return { ok: false, tapS: -1, laneT: -1, spillT: -1, actions: [] };
   }

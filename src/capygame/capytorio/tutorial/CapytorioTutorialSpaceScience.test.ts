@@ -2528,3 +2528,163 @@ test('Real-progression regression (core 5 seeds: live oil_refinery + offshore_pu
 test('Real-progression regression (extended 4 seeds: live oil_refinery + offshore_pump -> Stage 4 -> Stage 5): zero fluid mixing, water & heavy_oil taps live-connected, acid->PU emitted, Lab belts routed', () => {
   runStage4To5RealProgressionRegression([1337, 8888, 31415, 271828]);
 });
+
+test('Wave 2 Space Science: wires Rocket Fuel bay (light_oil + solid_fuel) and routes Rocket Fuel, LDS & Processing Units into powered West-flank Rocket Silo fast_inserters', () => {
+  try {
+    const orbitalLogistics = new CapytorioOrbitalLogistics();
+    const engine = createSurfaceEngine(424242, orbitalLogistics);
+    const { labAnchors } = stagePowered8PackLabsAndStarterAnchor(engine);
+    for (const tid of [...PURPLE_SCIENCE_PREREQ_TECHS, ...YELLOW_SCIENCE_PREREQ_TECHS, ...SPACE_SCIENCE_PREREQ_TECHS]) {
+      engine.unlockedTechs.add(tid);
+    }
+
+    const plan = planSpaceScienceSurfaceStageForEngine(engine, labAnchors);
+    assert.equal(plan.ok, true, `Space Science surface plan must succeed: ${plan.blockedReason}`);
+    const actions = plan.plan!.phases.flatMap((p) => p.actions);
+
+    // Must place Rocket Silo and Rocket Fuel chemical plant bay
+    const siloAct = actions.find((a) => a.kind === 'place_machine' && a.toolId === 'rocket_silo');
+    assert.ok(siloAct && siloAct.kind === 'place_machine', 'Space Science must place a 9x9 rocket_silo');
+    const rfAct = actions.find((a) => a.kind === 'place_machine' && a.recipeId === 'rocket_fuel');
+    assert.ok(rfAct && rfAct.kind === 'place_machine', 'Space Science must place a rocket_fuel chemical plant');
+
+    // Must place West-flank fast_inserters feeding rocket_fuel, LDS, and processing_unit into the Rocket Silo
+    const siloInserters = actions.filter(
+      (a) =>
+        a.kind === 'place_machine' &&
+        a.toolId === 'fast_inserter' &&
+        a.gx === siloAct.gx - 1 &&
+        a.gz >= siloAct.gz &&
+        a.gz < siloAct.gz + 9
+    );
+    assert.ok(
+      siloInserters.length >= 1,
+      `Expected >= 1 West-flank fast_inserter feeding Rocket Silo at gx=${siloAct.gx - 1}, got ${siloInserters.length}`
+    );
+    const rfToSiloBelt = actions.find(
+      (a) => a.kind === 'drag_belt_line' && a.label.includes('Rocket Fuel') && a.label.includes('Rocket Silo')
+    );
+    assert.ok(
+      rfToSiloBelt && rfToSiloBelt.kind === 'drag_belt_line' && rfToSiloBelt.path.length > 0,
+      'Space Science must route a live belt from Rocket Fuel bay to Rocket Silo'
+    );
+  } finally {
+    resetActiveCapytorioMapGenToDefault();
+  }
+});
+
+test('Wave 2 Power Audit Escalation: Science runner escalates to Nuclear Power on Stage 4+ when nuclear_power is unlocked and power headroom is low', () => {
+  try {
+    const engine = createSurfaceEngine(424242);
+    stagePowered8PackLabsAndStarterAnchor(engine);
+    for (const tid of [...PURPLE_SCIENCE_PREREQ_TECHS, 'nuclear_power' as CapytorioTechId]) {
+      engine.unlockedTechs.add(tid);
+    }
+    // Undock the 40 MW UFO Landing Pad and leave only 1 solar panel (0.06 MW) so power audit triggers!
+    engine.freeBuildMode = false;
+    engine.ufoDockedOnLandingPad = false;
+    let kept = 0;
+    for (const m of [...engine.machines.values()]) {
+      if (m.variantItemId === 'solar_panel') {
+        if (kept < 1) {
+          kept++;
+        } else {
+          engine.demolishAt(m.gx, m.gz);
+        }
+      }
+    }
+    engine.step(0.1);
+
+    let nuclearTriggered = 0;
+    let coalTriggered = 0;
+    const makeSnap = () => ({
+      status: 'completed' as const,
+      tutorialId: 'nuclear_power' as const,
+      phaseIndex: 0,
+      phaseCount: 1,
+      phaseTitle: 'Done',
+      phaseTitles: ['Done'],
+      phaseSummary: 'Done',
+      stepIndex: 0,
+      stepCount: 1,
+      actionTitle: 'Done',
+      actionDetail: 'Done',
+      actionThought: '',
+      targetBeacon: null,
+      machinesCrafted: 0,
+      machinesFromUfo: 0,
+      machinesPlaced: 0,
+      oreHandMined: 0,
+      production: { ironGear: 0, transportBelt: 0, inserter: 0, stoneBrick: 0 },
+      beltsPlaced: 0,
+      pipesPlaced: 0,
+      pausedReason: null,
+      blockedReason: null,
+      speed: 4 as const,
+      canUndo: false,
+      nextUndoLabel: null,
+      completedSteps: 1,
+      totalSteps: 1,
+      progress01: 1,
+    });
+    const fakeSubRunner = (onStart: () => void) => ({
+      start: () => {
+        onStart();
+        return makeSnap();
+      },
+      tick: () => {},
+      pause: () => {},
+      pauseByManualInput: () => {},
+      pauseByDistance: () => {},
+      resume: () => {},
+      stop: () => {},
+      takeOver: () => {},
+      setSpeed: () => {},
+      isRunning: () => false,
+      getSpeed: () => 4 as const,
+      getTargetBeacon: () => null,
+      canUndoStep: () => false,
+      getNextUndoStepLabel: () => null,
+      undoLastStep: () => ({ ok: false, label: '', changedCount: 0 }),
+      getWalkTarget: () => null,
+      getStatus: () => 'completed' as const,
+      getSnapshot: () => makeSnap(),
+    });
+
+    const host: StarterTutorialHost = {
+      getHeroLocalPos: (out) => {
+        out.x = 0;
+        out.z = 0;
+      },
+      onSnapshotChanged: () => {},
+    };
+    const runner = new CapytorioTutorialScienceRunner(engine, host, {
+      focusScience: 'purple',
+      maxStage: 'space',
+      createStarterRunner: () => fakeSubRunner(() => {}),
+      createNuclearPowerRunner: () =>
+        fakeSubRunner(() => {
+          nuclearTriggered++;
+        }),
+      createCoalPowerRunner: () =>
+        fakeSubRunner(() => {
+          coalTriggered++;
+        }),
+    });
+    runner.setSpeed(4);
+    runner.start();
+    withTutorialTestFastBuildMode(() => {
+      for (let i = 0; i < 6; i++) {
+        runner.tick(0.1);
+        if (nuclearTriggered > 0 || coalTriggered > 0) break;
+      }
+    });
+    assert.ok(
+      nuclearTriggered >= 1,
+      `Expected Stage 4+ low-power audit with nuclear_power unlocked to escalate to Nuclear Power (nuclear=${nuclearTriggered}, coal=${coalTriggered})`
+    );
+  } finally {
+    resetActiveCapytorioMapGenToDefault();
+  }
+});
+
