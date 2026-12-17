@@ -3,6 +3,7 @@ import {
   ChevronDown,
   ChevronRight,
   Database,
+  Download,
   HardDrive,
   RefreshCw,
   Sparkles,
@@ -18,9 +19,13 @@ import {
 
 interface CapyStorageAnalysisPanelProps {
   stats: PlayerStats;
+  onExportSurfaceTxt?: (surfaceId: string) => void;
 }
 
-export const CapyStorageAnalysisPanel: React.FC<CapyStorageAnalysisPanelProps> = ({ stats }) => {
+export const CapyStorageAnalysisPanel: React.FC<CapyStorageAnalysisPanelProps> = ({
+  stats,
+  onExportSurfaceTxt,
+}) => {
   const [report, setReport] = useState<StorageAnalysisReport | null>(null);
   const [loading, setLoading] = useState(false);
   const [compacting, setCompacting] = useState(false);
@@ -321,9 +326,27 @@ export const CapyStorageAnalysisPanel: React.FC<CapyStorageAnalysisPanelProps> =
                                       <span className="text-zinc-500"> · {surf.detail}</span>
                                     ) : null}
                                   </span>
-                                  <span className="font-mono text-zinc-200 tabular-nums shrink-0">
-                                    {formatStorageBytes(surf.bytes)}
-                                  </span>
+                                  <div className="flex items-center gap-2 shrink-0">
+                                    <span className="font-mono text-zinc-200 tabular-nums">
+                                      {formatStorageBytes(surf.bytes)}
+                                    </span>
+                                    {onExportSurfaceTxt && surf.surfaceId && (
+                                      <button
+                                        type="button"
+                                        data-testid={`storage-export-surface-${surf.surfaceId}`}
+                                        onClick={() => {
+                                          AudioService.playUiClick('tap');
+                                          onExportSurfaceTxt(surf.surfaceId!);
+                                        }}
+                                        title={`Export ${surf.label} as compact .txt`}
+                                        aria-label={`Export ${surf.label} as compact .txt`}
+                                        className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-mono bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-200 border border-emerald-400/35 cursor-pointer transition-colors"
+                                      >
+                                        <Download className="w-2.5 h-2.5 shrink-0" />
+                                        <span>.txt</span>
+                                      </button>
+                                    )}
+                                  </div>
                                 </div>
                               ))}
                             </div>

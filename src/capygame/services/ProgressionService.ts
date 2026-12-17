@@ -36,9 +36,18 @@ import {
 } from '../engine/GameplayFunMath';
 
 import {
+  CAPYTORIO_SAVE_ENVELOPE_FORMAT_CONST,
+  CAPYTORIO_SAVE_ENVELOPE_VERSION_CONST,
+  type CapytorioSavedSurfaceDescriptor,
+  compactCapytorioSaveEnvelope,
   countCapytorioEnvelopeMachines,
+  extractSingleSurfaceEnvelope,
+  formatCapytorioSurfaceDisplayName,
+  listCapytorioEnvelopeSurfaces,
+  mergeSingleSurfaceIntoEnvelope,
   sanitizeCapytorioStateShallow,
 } from '@capytorio/CapytorioStateGuard';
+import type { CapytorioSaveEnvelope } from '@capytorio/index';
 import { CAPYGAME_VERSION } from '../config/appVersion';
 import {
   type ProceduralGameConfig,
@@ -84,7 +93,12 @@ export const SAVE_SYNC_CHANNEL_NAME = 'capy_game_save_sync_v1';
 export const FACTORY_IDB_OVERFLOW_BYTES = 64_000;
 export const CLOUD_GZIP_THRESHOLD_BYTES = 256_000;
 export const CAPYGAME_SAVE_BUNDLE_GZIP_SCHEMA = 'capygame-save-bundle-v3-gz' as const;
+export const CAPYTORIO_FACTORY_EXPORT_GZIP_SCHEMA = 'capytorio-factory-export-v1-gz' as const;
 const COMPACT_EXPORT_THRESHOLD_BYTES = 512_000;
+
+export type SaveExportScope = 'full' | 'factory' | `surface:${string}`;
+export type SaveExportFormat = 'txt' | 'json';
+export type SaveImportKind = 'full_bundle' | 'factory_all' | 'factory_surface';
 
 export type SaveMetaKind = 'save' | 'settings' | 'reset' | 'import';
 
@@ -168,10 +182,59 @@ export interface CapyCompressedSaveBundle {
   payload: string;
 }
 
+export interface CapyFactoryCompressedExport {
+  schema: typeof CAPYTORIO_FACTORY_EXPORT_GZIP_SCHEMA;
+  encoding: 'gzip-base64';
+  scope: 'factory' | 'surface';
+  surfaceId?: string;
+  surfaceName?: string;
+  appVersion?: string;
+  exportedAtIso: string;
+  updatedAtMs: number;
+  rawBytes: number;
+  surfaceIds: string[];
+  totalMachines: number;
+  payload: string;
+}
+
+export interface SaveDataExportResult {
+  text: string;
+  fileName: string;
+  mimeType: string;
+  rawBytes: number;
+  outputBytes: number;
+  compressed: boolean;
+  scope: SaveExportScope;
+  format: SaveExportFormat;
+  surfaceId?: string;
+  surfaceName?: string;
+  machineCount?: number;
+}
+
+export type CapytorioFactoryImportResult =
+  | {
+      ok: true;
+      stats: PlayerStats;
+      mode: 'replace_all' | 'merge_surface';
+      targetSurfaceId?: string;
+      targetSurfaceName?: string;
+      surfaceMachineCount: number;
+      totalMachines: number;
+    }
+  | {
+      ok: false;
+      error: string;
+    };
+
 export type SaveBundleImportResult =
   | {
       ok: true;
-      schema: 'capygame-save-bundle-v3-gz' | 'capygame-save-bundle-v2';
+      schema:
+        | 'capygame-save-bundle-v3-gz'
+        | 'capygame-save-bundle-v2'
+        | 'capytorio-factory-export-v1-gz'
+        | 'capytorio-save-envelope';
+      importKind?: SaveImportKind;
       exportedAtIso: string;
       updatedAtMs: number;
       stats: PlayerStats;
@@ -183,6 +246,12 @@ export type SaveBundleImportResult =
       warnings: string[];
       /** Decompressed plain JSON text (populated by async parser so UI callers decompress once). */
       normalizedJsonText?: string;
+      /** Populated when importing a standalone Capytorio factory or single-planet export. */
+      incomingFactoryEnvelope?: CapytorioSaveEnvelope;
+      targetSurfaceId?: string;
+      targetSurfaceName?: string;
+      incomingSurfaceMachineCount?: number;
+      incomingSurfaceIds?: string[];
     }
   | {
       ok: false;
@@ -1354,6 +1423,231 @@ export class ProgressionService {
   }
 
   /**
+   * Lists saved Capytorio surfaces (planets & orbital space platforms) after resolving any
+   * IndexedDB-offloaded megabase so the Settings export scope dropdown stays complete.
+   */
+  public static async listSavedCapytorioSurfacesAsync(
+    statsOverride?: PlayerStats
+  ): Promise<CapytorioSavedSurfaceDescriptor[]> {
+    const hydratedStats = await this.hydrateOverflowFactoryAsync(statsOverride);
+    return listCapytorioEnvelopeSurfaces(hydratedStats.capytorioFactory);
+  }
+
+  /**
+   * Unified save export supporting:
+   * - `scope: 'full'` (full CapyGame profile: progress, factory, settings, world seed, Parkour PB)
+   * - `scope: 'factory'` (standalone Capytorio multi-surface factory envelope)
+   * - `scope: 'surface:<surfaceId>'` (standalone single planet or space platform + shared player state)
+   * in either minified `Compact .txt` (`gzip-base64`, ~85–90% smaller, pure ASCII) or `Plain .json`.
+   */
+  public static async exportSaveDataAsync(options: {
+    scope: SaveExportScope;
+    format: SaveExportFormat;
+    statsOverride?: PlayerStats;
+    settingsOverride?: CapyGameSettings;
+    ghostOverride?: QuantizedGhostRun | null;
+    proceduralConfigOverride?: ProceduralGameConfig;
+  }): Promise<SaveDataExportResult> {
+    const {
+      scope,
+      format,
+      statsOverride,
+      settingsOverride,
+      ghostOverride,
+      proceduralConfigOverride,
+    } = options;
+    const nowMs = Date.now();
+    const exportedAtIso = new Date(nowMs).toISOString();
+    const dateSlug = exportedAtIso.slice(0, 10);
+
+    const hydratedStats = await this.hydrateOverflowFactoryAsync(statsOverride);
+    const compactedFactory = hydratedStats.capytorioFactory
+      ? (compactCapytorioSaveEnvelope(
+          hydratedStats.capytorioFactory as unknown as Record<string, unknown>
+        ).compacted as unknown as CapytorioSaveEnvelope)
+      : undefined;
+
+    if (scope === 'full') {
+      const cleanStats: PlayerStats = {
+        ...this.sanitizePlayerStats(hydratedStats),
+        capytorioFactory: compactedFactory,
+        capytorioFactoryOverflow: undefined,
+      };
+      const bundle: CapySaveBundle = {
+        schema: 'capygame-save-bundle-v2',
+        appVersion: CAPYGAME_VERSION,
+        exportedAtIso,
+        updatedAtMs: nowMs,
+        saveKey: SAVE_KEY,
+        settingsKey: SETTINGS_KEY,
+        stats: cleanStats,
+        settings: this.sanitizeGameSettings(settingsOverride ?? this.loadSettings()),
+        proceduralConfig: proceduralConfigOverride ?? loadSavedProceduralConfig(),
+        yuzuGhostRun: ghostOverride !== undefined ? ghostOverride : loadBestYuzuGhostRun(),
+        firstRunSetupComplete: hasCompletedFirstRunSetup(),
+      };
+      const compactJson = JSON.stringify(bundle);
+      const rawBytes = measureUtf8ByteLength(compactJson);
+      const machineCount = countCapytorioEnvelopeMachines(compactedFactory);
+
+      if (format === 'txt') {
+        const compressed = await compressUtf8Gzip(compactJson);
+        if (compressed) {
+          const summary = buildSaveSnapshotSummary({
+            stats: cleanStats,
+            proceduralConfig: bundle.proceduralConfig,
+            yuzuGhostRun: bundle.yuzuGhostRun,
+            updatedAtMs: nowMs,
+            exportedAtIso,
+          });
+          const wrapper: CapyCompressedSaveBundle = {
+            schema: CAPYGAME_SAVE_BUNDLE_GZIP_SCHEMA,
+            encoding: 'gzip-base64',
+            appVersion: CAPYGAME_VERSION,
+            exportedAtIso,
+            updatedAtMs: nowMs,
+            rawBytes,
+            summary,
+            payload: bytesToBase64(compressed.bytes),
+          };
+          const text = JSON.stringify(wrapper);
+          return {
+            text,
+            fileName: `capygame-save-${dateSlug}.txt`,
+            mimeType: 'text/plain;charset=utf-8',
+            rawBytes,
+            outputBytes: measureUtf8ByteLength(text),
+            compressed: true,
+            scope,
+            format,
+            machineCount,
+          };
+        }
+        return {
+          text: compactJson,
+          fileName: `capygame-save-${dateSlug}.txt`,
+          mimeType: 'text/plain;charset=utf-8',
+          rawBytes,
+          outputBytes: rawBytes,
+          compressed: false,
+          scope,
+          format,
+          machineCount,
+        };
+      }
+
+      const jsonText =
+        compactJson.length >= COMPACT_EXPORT_THRESHOLD_BYTES
+          ? compactJson
+          : JSON.stringify(bundle, null, 2);
+      return {
+        text: jsonText,
+        fileName: `capygame-save-${dateSlug}.json`,
+        mimeType: 'application/json',
+        rawBytes,
+        outputBytes: measureUtf8ByteLength(jsonText),
+        compressed: false,
+        scope,
+        format,
+        machineCount,
+      };
+    }
+
+    if (!compactedFactory) {
+      throw new Error('No Capytorio factory save found to export.');
+    }
+
+    let targetEnvelope: CapytorioSaveEnvelope;
+    let surfaceId: string | undefined;
+    let surfaceName: string | undefined;
+    let baseFileName: string;
+
+    if (scope.startsWith('surface:')) {
+      surfaceId = scope.slice('surface:'.length);
+      const extracted = extractSingleSurfaceEnvelope(compactedFactory, surfaceId);
+      if (!extracted) {
+        throw new Error(`Surface "${surfaceId}" was not found in your saved Capytorio factory.`);
+      }
+      targetEnvelope = extracted;
+      surfaceName = formatCapytorioSurfaceDisplayName(surfaceId, targetEnvelope.spacePlatforms);
+      const safeSlug = surfaceId.replace(/[^a-z0-9_-]/gi, '_');
+      baseFileName = `capytorio-${safeSlug}-${dateSlug}`;
+    } else {
+      targetEnvelope = compactedFactory;
+      baseFileName = `capytorio-factory-${dateSlug}`;
+    }
+
+    const compactEnvelopeJson = JSON.stringify(targetEnvelope);
+    const rawBytes = measureUtf8ByteLength(compactEnvelopeJson);
+    const totalMachines = countCapytorioEnvelopeMachines(targetEnvelope);
+    const surfaceIds = Object.keys(targetEnvelope.surfaces);
+
+    if (format === 'txt') {
+      const compressed = await compressUtf8Gzip(compactEnvelopeJson);
+      if (compressed) {
+        const wrapper: CapyFactoryCompressedExport = {
+          schema: CAPYTORIO_FACTORY_EXPORT_GZIP_SCHEMA,
+          encoding: 'gzip-base64',
+          scope: surfaceId ? 'surface' : 'factory',
+          ...(surfaceId ? { surfaceId, surfaceName } : {}),
+          appVersion: CAPYGAME_VERSION,
+          exportedAtIso,
+          updatedAtMs: nowMs,
+          rawBytes,
+          surfaceIds,
+          totalMachines,
+          payload: bytesToBase64(compressed.bytes),
+        };
+        const text = JSON.stringify(wrapper);
+        return {
+          text,
+          fileName: `${baseFileName}.txt`,
+          mimeType: 'text/plain;charset=utf-8',
+          rawBytes,
+          outputBytes: measureUtf8ByteLength(text),
+          compressed: true,
+          scope,
+          format,
+          surfaceId,
+          surfaceName,
+          machineCount: totalMachines,
+        };
+      }
+      return {
+        text: compactEnvelopeJson,
+        fileName: `${baseFileName}.txt`,
+        mimeType: 'text/plain;charset=utf-8',
+        rawBytes,
+        outputBytes: rawBytes,
+        compressed: false,
+        scope,
+        format,
+        surfaceId,
+        surfaceName,
+        machineCount: totalMachines,
+      };
+    }
+
+    const jsonText =
+      compactEnvelopeJson.length >= COMPACT_EXPORT_THRESHOLD_BYTES
+        ? compactEnvelopeJson
+        : JSON.stringify(targetEnvelope, null, 2);
+    return {
+      text: jsonText,
+      fileName: `${baseFileName}.json`,
+      mimeType: 'application/json',
+      rawBytes,
+      outputBytes: measureUtf8ByteLength(jsonText),
+      compressed: false,
+      scope,
+      format,
+      surfaceId,
+      surfaceName,
+      machineCount: totalMachines,
+    };
+  }
+
+  /**
    * Exports a compact gzipped `.json.gz` save backup (`Uint8Array`) containing the full
    * hydrated `capygame-save-bundle-v2` JSON payload.
    */
@@ -1436,6 +1730,82 @@ export class ProgressionService {
     return measureUtf8ByteLength(wrappedJson) < rawBytes ? wrappedJson : plainJson;
   }
 
+  private static buildFactoryImportParseResult(
+    envelope: CapytorioSaveEnvelope,
+    opts: {
+      schema: 'capytorio-factory-export-v1-gz' | 'capytorio-save-envelope';
+      explicitScope?: 'factory' | 'surface';
+      explicitSurfaceId?: string;
+      updatedAtMs?: number;
+      exportedAtIso?: string;
+      normalizedJsonText: string;
+    }
+  ): SaveBundleImportResult {
+    const surfaceIds = Object.keys(envelope.surfaces);
+    const isSurface =
+      opts.explicitScope === 'surface' ||
+      (opts.explicitScope !== 'factory' && surfaceIds.length === 1);
+    const targetSurfaceId = isSurface
+      ? opts.explicitSurfaceId && envelope.surfaces[opts.explicitSurfaceId]
+        ? opts.explicitSurfaceId
+        : surfaceIds[0]
+      : undefined;
+    const targetSurfaceName = targetSurfaceId
+      ? formatCapytorioSurfaceDisplayName(targetSurfaceId, envelope.spacePlatforms)
+      : undefined;
+    const incomingSurfaceMachineCount = targetSurfaceId
+      ? Array.isArray(envelope.surfaces[targetSurfaceId]?.machines)
+        ? envelope.surfaces[targetSurfaceId].machines.length
+        : 0
+      : countCapytorioEnvelopeMachines(envelope);
+    const updatedAtMs =
+      typeof opts.updatedAtMs === 'number' && Number.isFinite(opts.updatedAtMs) && opts.updatedAtMs > 0
+        ? Math.round(opts.updatedAtMs)
+        : envelope.meta?.savedAtMs && Number.isFinite(envelope.meta.savedAtMs)
+          ? Math.round(envelope.meta.savedAtMs)
+          : Date.now();
+    const exportedAtIso =
+      typeof opts.exportedAtIso === 'string' && opts.exportedAtIso.trim().length > 0
+        ? opts.exportedAtIso
+        : new Date(updatedAtMs).toISOString();
+
+    const baseStats = this.sanitizePlayerStats(this.loadStats());
+    const previewStats: PlayerStats = {
+      ...baseStats,
+      capytorioFactory: envelope,
+      capytorioFactoryOverflow: undefined,
+    };
+    const settings = this.sanitizeGameSettings(this.loadSettings());
+    const summary = buildSaveSnapshotSummary({
+      stats: previewStats,
+      proceduralConfig: loadSavedProceduralConfig(),
+      yuzuGhostRun: loadBestYuzuGhostRun(),
+      updatedAtMs,
+      exportedAtIso,
+    });
+
+    return {
+      ok: true,
+      schema: opts.schema,
+      importKind: isSurface ? 'factory_surface' : 'factory_all',
+      exportedAtIso,
+      updatedAtMs,
+      stats: previewStats,
+      settings,
+      proceduralConfig: null,
+      yuzuGhostRun: null,
+      firstRunSetupComplete: null,
+      summary,
+      warnings: [],
+      normalizedJsonText: opts.normalizedJsonText,
+      incomingFactoryEnvelope: envelope,
+      targetSurfaceId,
+      targetSurfaceName,
+      incomingSurfaceMachineCount,
+      incomingSurfaceIds: surfaceIds,
+    };
+  }
+
   public static async parseAndValidateSaveBundleAsync(
     input: string | Uint8Array
   ): Promise<SaveBundleImportResult> {
@@ -1467,37 +1837,94 @@ export class ProgressionService {
       return { ok: false, error: 'Invalid JSON syntax. Please check your backup file.' };
     }
 
-    if (
-      parsed &&
-      typeof parsed === 'object' &&
-      !Array.isArray(parsed) &&
-      (parsed as Record<string, unknown>).schema === CAPYGAME_SAVE_BUNDLE_GZIP_SCHEMA
-    ) {
-      const wrapper = parsed as Partial<CapyCompressedSaveBundle>;
-      if (wrapper.encoding !== 'gzip-base64' || typeof wrapper.payload !== 'string') {
-        return {
-          ok: false,
-          error: 'Malformed compressed save bundle (expected gzip-base64 payload).',
-        };
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      const rec = parsed as Record<string, unknown>;
+
+      if (rec.schema === CAPYGAME_SAVE_BUNDLE_GZIP_SCHEMA) {
+        const wrapper = parsed as Partial<CapyCompressedSaveBundle>;
+        if (wrapper.encoding !== 'gzip-base64' || typeof wrapper.payload !== 'string') {
+          return {
+            ok: false,
+            error: 'Malformed compressed save bundle (expected gzip-base64 payload).',
+          };
+        }
+        try {
+          const gzBytes = base64ToBytes(wrapper.payload);
+          const decompressedJson = await decompressUtf8Gzip(gzBytes);
+          const inner = this.parseAndValidateSaveBundle(decompressedJson);
+          if (!inner.ok) return inner;
+          return {
+            ...inner,
+            schema: CAPYGAME_SAVE_BUNDLE_GZIP_SCHEMA,
+            importKind: 'full_bundle',
+            normalizedJsonText: decompressedJson,
+          };
+        } catch (err) {
+          return {
+            ok: false,
+            error:
+              err instanceof Error && err.message
+                ? `Failed to decompress backup: ${err.message}`
+                : 'Failed to decompress capygame-save-bundle-v3-gz backup.',
+          };
+        }
       }
-      try {
-        const gzBytes = base64ToBytes(wrapper.payload);
-        const decompressedJson = await decompressUtf8Gzip(gzBytes);
-        const inner = this.parseAndValidateSaveBundle(decompressedJson);
-        if (!inner.ok) return inner;
-        return {
-          ...inner,
-          schema: CAPYGAME_SAVE_BUNDLE_GZIP_SCHEMA,
-          normalizedJsonText: decompressedJson,
-        };
-      } catch (err) {
-        return {
-          ok: false,
-          error:
-            err instanceof Error && err.message
-              ? `Failed to decompress cloud backup: ${err.message}`
-              : 'Failed to decompress capygame-save-bundle-v3-gz backup.',
-        };
+
+      if (rec.schema === CAPYTORIO_FACTORY_EXPORT_GZIP_SCHEMA) {
+        const wrapper = parsed as Partial<CapyFactoryCompressedExport>;
+        if (wrapper.encoding !== 'gzip-base64' || typeof wrapper.payload !== 'string') {
+          return {
+            ok: false,
+            error: 'Malformed compressed factory export (expected gzip-base64 payload).',
+          };
+        }
+        try {
+          const gzBytes = base64ToBytes(wrapper.payload);
+          const decompressedJson = await decompressUtf8Gzip(gzBytes);
+          const innerRaw = JSON.parse(decompressedJson);
+          const envelope = sanitizeCapytorioStateShallow(innerRaw);
+          if (!envelope) {
+            return {
+              ok: false,
+              error: 'Compressed factory export does not contain a valid CapytorioSaveEnvelope v2.',
+            };
+          }
+          const explicitScope =
+            wrapper.scope === 'surface' || wrapper.scope === 'factory' ? wrapper.scope : undefined;
+          return this.buildFactoryImportParseResult(envelope, {
+            schema: CAPYTORIO_FACTORY_EXPORT_GZIP_SCHEMA,
+            explicitScope,
+            explicitSurfaceId: typeof wrapper.surfaceId === 'string' ? wrapper.surfaceId : undefined,
+            updatedAtMs: wrapper.updatedAtMs,
+            exportedAtIso: wrapper.exportedAtIso,
+            normalizedJsonText: decompressedJson,
+          });
+        } catch (err) {
+          return {
+            ok: false,
+            error:
+              err instanceof Error && err.message
+                ? `Failed to decompress factory export: ${err.message}`
+                : 'Failed to decompress capytorio-factory-export-v1-gz file.',
+          };
+        }
+      }
+
+      if (
+        rec.format === CAPYTORIO_SAVE_ENVELOPE_FORMAT_CONST &&
+        rec.schemaVersion === CAPYTORIO_SAVE_ENVELOPE_VERSION_CONST
+      ) {
+        const envelope = sanitizeCapytorioStateShallow(parsed);
+        if (!envelope) {
+          return {
+            ok: false,
+            error: 'Malformed Capytorio factory save envelope.',
+          };
+        }
+        return this.buildFactoryImportParseResult(envelope, {
+          schema: 'capytorio-save-envelope',
+          normalizedJsonText: text,
+        });
       }
     }
 
@@ -1505,6 +1932,7 @@ export class ProgressionService {
     if (!res.ok) return res;
     return {
       ...res,
+      importKind: 'full_bundle',
       normalizedJsonText: text,
     };
   }
@@ -1514,12 +1942,159 @@ export class ProgressionService {
   ): Promise<SaveBundleImportResult> {
     const parsed = await this.parseAndValidateSaveBundleAsync(input);
     if (!parsed.ok) return parsed;
+    if (
+      (parsed.importKind === 'factory_surface' || parsed.importKind === 'factory_all') &&
+      parsed.incomingFactoryEnvelope
+    ) {
+      const factoryApplied = await this.importCapytorioFactoryExportAsync(
+        parsed.incomingFactoryEnvelope,
+        {
+          mode: parsed.importKind === 'factory_surface' ? 'merge_surface' : 'replace_all',
+          targetSurfaceId: parsed.targetSurfaceId,
+        }
+      );
+      if (!factoryApplied.ok) {
+        return { ok: false, error: factoryApplied.error };
+      }
+      return {
+        ...parsed,
+        stats: factoryApplied.stats,
+      };
+    }
     const applied = this.importSaveBundleJson(parsed.normalizedJsonText ?? '');
     if (!applied.ok) return applied;
     return {
       ...applied,
       schema: parsed.schema,
+      importKind: 'full_bundle',
       normalizedJsonText: parsed.normalizedJsonText,
+    };
+  }
+
+  /**
+   * Imports a standalone Capytorio factory export (either replacing all factory surfaces or
+   * safely merging a single planet / space platform into the existing universe while preserving
+   * other planets, Forest/Sanctuary stats, settings, world seeds, and Parkour PB).
+   */
+  public static async importCapytorioFactoryExportAsync(
+    envelope: CapytorioSaveEnvelope,
+    options: {
+      mode: 'replace_all' | 'merge_surface';
+      targetSurfaceId?: string;
+      includeSharedPlayerState?: boolean;
+      statsOverride?: PlayerStats;
+    }
+  ): Promise<CapytorioFactoryImportResult> {
+    const sanitizedIncoming = sanitizeCapytorioStateShallow(envelope);
+    if (!sanitizedIncoming) {
+      return { ok: false, error: 'Incoming payload is not a valid CapytorioSaveEnvelope v2.' };
+    }
+
+    const existingHydrated = await this.hydrateOverflowFactoryAsync(options.statsOverride);
+    let nextFactory: CapytorioSaveEnvelope;
+    let resolvedSurfaceId: string | undefined;
+    let resolvedSurfaceName: string | undefined;
+    let surfaceMachineCount = 0;
+
+    if (options.mode === 'merge_surface') {
+      const incomingKeys = Object.keys(sanitizedIncoming.surfaces);
+      const surfaceId =
+        options.targetSurfaceId && sanitizedIncoming.surfaces[options.targetSurfaceId]
+          ? options.targetSurfaceId
+          : incomingKeys[0];
+      if (!surfaceId || !sanitizedIncoming.surfaces[surfaceId]) {
+        return {
+          ok: false,
+          error: 'Single-planet export does not contain a valid surface snapshot.',
+        };
+      }
+      try {
+        nextFactory = mergeSingleSurfaceIntoEnvelope(
+          existingHydrated.capytorioFactory,
+          sanitizedIncoming,
+          surfaceId,
+          { includeSharedPlayerState: options.includeSharedPlayerState }
+        );
+      } catch (err) {
+        return {
+          ok: false,
+          error: err instanceof Error ? err.message : 'Failed to merge planet snapshot.',
+        };
+      }
+      resolvedSurfaceId = surfaceId;
+      resolvedSurfaceName = formatCapytorioSurfaceDisplayName(surfaceId, nextFactory.spacePlatforms);
+      surfaceMachineCount = Array.isArray(nextFactory.surfaces[surfaceId]?.machines)
+        ? nextFactory.surfaces[surfaceId].machines.length
+        : 0;
+    } else {
+      nextFactory = sanitizedIncoming;
+      surfaceMachineCount = countCapytorioEnvelopeMachines(nextFactory);
+    }
+
+    const nowMs = Date.now();
+    this.ensureLifecycleHooks();
+    if (this.saveTimerId !== null) {
+      clearTimeout(this.saveTimerId);
+      this.saveTimerId = null;
+    }
+    this.pendingFlush = false;
+    this.autosavePaused = false;
+    this.pendingExternalMeta = null;
+    this.conflictState = null;
+    this.queuedOffThreadFactorySave = null;
+    clearWorkerSyncedSurfaceEpochs();
+    this.localWriteEpoch++;
+
+    const updatedStats: PlayerStats = {
+      ...existingHydrated,
+      capytorioFactory: nextFactory,
+      capytorioFactoryOverflow: undefined,
+    };
+    this.cachedStats = updatedStats;
+
+    const prebakedFactoryJson = JSON.stringify(nextFactory);
+    const factoryBytes = measureUtf8ByteLength(prebakedFactoryJson);
+    const overflowsIdb = factoryBytes >= this.factoryOverflowThresholdBytes;
+
+    if (!overflowsIdb) {
+      void clearAllFactoryRevisionsInIdb();
+      this.persistStatsToStorageRaw(updatedStats, nowMs, false, false, prebakedFactoryJson);
+    } else if (typeof window !== 'undefined' && typeof localStorage !== 'undefined') {
+      const compactStats: PlayerStats = {
+        ...updatedStats,
+        capytorioFactory: undefined,
+        capytorioFactoryOverflow: undefined,
+      };
+      try {
+        localStorage.setItem(SAVE_KEY, JSON.stringify(compactStats));
+        this.localWriteEpoch++;
+        this.recordLocalSaveTimestampMs(nowMs);
+      } catch (e) {
+        console.warn('Failed to flush compact stats before factory import IDB staging', e);
+      }
+    }
+
+    this.recordLocalSaveTimestampMs(nowMs);
+    const meta = this.writeSaveMeta('import', nowMs);
+    this.hasUnsavedLocalChanges = false;
+    this.emitCrossTabEvent({
+      type: 'resolved',
+      action: 'claimed_ownership',
+      rev: meta.rev,
+    });
+
+    if (overflowsIdb) {
+      void this.startTwoPhaseFactoryIdbCommit(updatedStats, prebakedFactoryJson, nowMs, 'import');
+    }
+
+    return {
+      ok: true,
+      stats: updatedStats,
+      mode: options.mode,
+      targetSurfaceId: resolvedSurfaceId,
+      targetSurfaceName: resolvedSurfaceName,
+      surfaceMachineCount,
+      totalMachines: countCapytorioEnvelopeMachines(nextFactory),
     };
   }
 

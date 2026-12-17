@@ -1,8 +1,11 @@
 import type {
   CapytorioRequiredTiersManifest,
   CapytorioSaveEnvelope,
+  CapytorioSaveEnvelopeMeta,
   CapytorioSurfaceSnapshot,
+  CapytorioUniverseMetadata,
 } from './core/CapytorioSaveEnvelope';
+import type { CapytorioSpacePlatformSerialized } from './space/CapytorioSpaceContracts';
 import {
   getCapytorioPlanetDisplayName,
   type CapytorioPlanetId,
@@ -30,6 +33,48 @@ const ALIEN_PLANET_IDS_GUARD = new Set<CapytorioPlanetId>([
   'swamp_world',
   'penguin_world',
 ]);
+const CANONICAL_PLANET_ORDER: readonly string[] = [
+  'capys_world',
+  'lava_world',
+  'zappy_world',
+  'swamp_world',
+  'penguin_world',
+];
+
+export interface CapytorioSavedSurfaceDescriptor {
+  surfaceId: string;
+  displayName: string;
+  machineCount: number;
+  isSpacePlatform: boolean;
+}
+
+export function formatCapytorioSurfaceDisplayName(
+  surfaceId: string,
+  spacePlatforms?: ReadonlyArray<Pick<CapytorioSpacePlatformSerialized, 'surfaceId' | 'name'>>
+): string {
+  switch (surfaceId) {
+    case 'capys_world':
+      return 'Capys World';
+    case 'lava_world':
+      return 'Lava World';
+    case 'swamp_world':
+      return 'Swamp World';
+    case 'zappy_world':
+      return 'Zappy World';
+    case 'penguin_world':
+      return 'Penguin World';
+    default:
+      if (surfaceId.startsWith('space_platform')) {
+        const matched = spacePlatforms?.find((p) => p && p.surfaceId === surfaceId);
+        if (matched && typeof matched.name === 'string' && matched.name.trim().length > 0) {
+          return matched.name.trim();
+        }
+        const suffix = surfaceId.replace(/^space_platform_?/, '');
+        return suffix ? `Space Platform #${suffix}` : 'Space Platform';
+      }
+      return surfaceId;
+  }
+}
 
 export function capytorioGridToWorldXLite(gx: number): number {
   return CAPYTORIO_WORLD_ORIGIN_X_CONST + gx * CAPYTORIO_TILE_SIZE_CONST;
@@ -222,6 +267,455 @@ export function extractCapytorioRequiredTiers(
     }
   }
   return { rails, space, planets: Array.from(planets) };
+}
+
+function isPlainEmptyObjectGuard(v: unknown): boolean {
+  return Boolean(v && typeof v === 'object' && !Array.isArray(v) && Object.keys(v as object).length === 0);
+}
+
+/**
+ * Zero-dependency `meta` manifest builder matching `buildCapytorioSaveEnvelopeMeta`
+ * without importing engine or Three.js modules.
+ */
+export function buildCapytorioSaveEnvelopeMetaLite(
+  surfaces: Record<string, CapytorioSurfaceSnapshot>,
+  spacePlatforms: ReadonlyArray<CapytorioSpacePlatformSerialized> | undefined,
+  universe: CapytorioUniverseMetadata,
+  savedAtMs: number = Date.now()
+): CapytorioSaveEnvelopeMeta {
+  const surfaceIds = Object.keys(surfaces);
+  let totalMachineCount = 0;
+  let rails = false;
+  let space = Boolean(
+    (spacePlatforms && spacePlatforms.length > 0) ||
+      universe.activeSurfaceId.startsWith('space_platform') ||
+      universe.viewedSurfaceId?.startsWith('space_platform')
+  );
+  const planetsSet = new Set<CapytorioPlanetId>();
+  const maybeAddAlienPlanet = (id?: string | null) => {
+    if (id && ALIEN_PLANET_IDS_GUARD.has(id as CapytorioPlanetId)) {
+      planetsSet.add(id as CapytorioPlanetId);
+    }
+  };
+  maybeAddAlienPlanet(universe.activeSurfaceId);
+  maybeAddAlienPlanet(universe.physicalSurfaceId);
+  maybeAddAlienPlanet(universe.viewedSurfaceId);
+
+  for (let i = 0; i < surfaceIds.length; i++) {
+    const sid = surfaceIds[i];
+    const snap = surfaces[sid];
+    if (!snap) continue;
+    maybeAddAlienPlanet(sid);
+    if (sid.startsWith('space_platform')) space = true;
+    const machines = snap.machines;
+    if (Array.isArray(machines)) {
+      totalMachineCount += machines.length;
+      if (!space) {
+        for (let j = 0; j < machines.length; j++) {
+          if (machines[j]?.variantItemId === 'rocket_silo') {
+            space = true;
+            break;
+          }
+        }
+      }
+    }
+    if (
+      !rails &&
+      ((snap.rails &&
+        ((snap.rails.segments?.length ?? 0) > 0 ||
+          (snap.rails.ramps?.length ?? 0) > 0 ||
+          (snap.rails.supports?.length ?? 0) > 0 ||
+          (snap.rails.trains?.length ?? 0) > 0 ||
+          (snap.rails.trainStops?.length ?? 0) > 0 ||
+          (snap.rails.signals?.length ?? 0) > 0 ||
+          (snap.rails.ghostRails?.length ?? 0) > 0)) ||
+        (snap.vehicles && (snap.vehicles.vehicles?.length ?? 0) > 0))
+    ) {
+      rails = true;
+    }
+    const ext = snap.planetExtensions;
+    if (ext) {
+      if (ext.lavaWorld) planetsSet.add('lava_world');
+      if (ext.zappyWorld) planetsSet.add('zappy_world');
+      if (ext.swampWorld) planetsSet.add('swamp_world');
+      if (ext.penguinWorld) planetsSet.add('penguin_world');
+    }
+  }
+
+  return {
+    savedAtMs: Number.isFinite(savedAtMs) && savedAtMs > 0 ? Math.round(savedAtMs) : Date.now(),
+    totalMachineCount,
+    surfaceIds,
+    requiredTiers: {
+      rails,
+      space,
+      planets: Array.from(planetsSet),
+    },
+  };
+}
+
+/**
+ * Strips redundant verbose default fields from a single `CapytorioSurfaceSnapshot`
+ * without altering gameplay values or breaking Envelope v2 hydration.
+ */
+export function compactCapytorioSurfaceSnapshot(
+  surface: Record<string, unknown>
+): { compacted: Record<string, unknown>; changed: boolean } {
+  let changed = false;
+  const out: Record<string, unknown> = { ...surface };
+
+  if (Array.isArray(surface.machines)) {
+    const wires = Array.isArray(surface.circuitWires) ? surface.circuitWires : [];
+    const referencedIds = new Set<number>();
+    for (let i = 0; i < wires.length; i++) {
+      const w = wires[i] as Record<string, unknown> | null;
+      if (!w) continue;
+      if (typeof w.machineIdA === 'number') referencedIds.add(w.machineIdA);
+      if (typeof w.machineIdB === 'number') referencedIds.add(w.machineIdB);
+      if (typeof w.fromMachineId === 'number') referencedIds.add(w.fromMachineId);
+      if (typeof w.toMachineId === 'number') referencedIds.add(w.toMachineId);
+    }
+    const spoilage =
+      surface.spoilageState && typeof surface.spoilageState === 'object'
+        ? (surface.spoilageState as {
+            slotStacks?: Array<[string, ...number[]]>;
+            buckets?: Array<[string, number]>;
+          })
+        : null;
+    if (spoilage) {
+      const addSpoilageRef = (key: unknown) => {
+        if (typeof key !== 'string') return;
+        const prefixLen =
+          key.startsWith('c:') || key.startsWith('m:') ? 2 : key.startsWith('silo:') ? 5 : 0;
+        if (prefixLen === 0) return;
+        const c2 = key.indexOf(':', prefixLen);
+        if (c2 > prefixLen) {
+          const mid = Number(key.slice(prefixLen, c2));
+          if (Number.isFinite(mid)) referencedIds.add(mid);
+        }
+      };
+      if (Array.isArray(spoilage.slotStacks)) {
+        for (let i = 0; i < spoilage.slotStacks.length; i++) {
+          addSpoilageRef(spoilage.slotStacks[i]?.[0]);
+        }
+      }
+      if (Array.isArray(spoilage.buckets)) {
+        for (let i = 0; i < spoilage.buckets.length; i++) {
+          addSpoilageRef(spoilage.buckets[i]?.[0]);
+        }
+      }
+    }
+
+    let anyMachineChanged = false;
+    const nextMachines = surface.machines.map((rawM) => {
+      if (!rawM || typeof rawM !== 'object' || Array.isArray(rawM)) return rawM;
+      const m = { ...(rawM as Record<string, unknown>) };
+      let mChanged = false;
+      if ('id' in m && typeof m.id === 'number' && !referencedIds.has(m.id)) {
+        delete m.id;
+        mChanged = true;
+      }
+      if ('inputBuffer' in m && isPlainEmptyObjectGuard(m.inputBuffer)) {
+        delete m.inputBuffer;
+        mChanged = true;
+      }
+      if ('outputBuffer' in m && isPlainEmptyObjectGuard(m.outputBuffer)) {
+        delete m.outputBuffer;
+        mChanged = true;
+      }
+      if ('beltItems' in m && Array.isArray(m.beltItems)) {
+        if (m.beltItems.length === 0) {
+          delete m.beltItems;
+          mChanged = true;
+        } else {
+          let beltChanged = false;
+          const nextBelt = m.beltItems.map((bi) => {
+            if (bi && typeof bi === 'object' && (bi as Record<string, unknown>).lane === 0) {
+              const copy = { ...(bi as Record<string, unknown>) };
+              delete copy.lane;
+              beltChanged = true;
+              return copy;
+            }
+            return bi;
+          });
+          if (beltChanged) {
+            m.beltItems = nextBelt;
+            mChanged = true;
+          }
+        }
+      }
+      if (m.splitterInputPriority === 'none') {
+        delete m.splitterInputPriority;
+        mChanged = true;
+      }
+      if (m.splitterOutputPriority === 'none') {
+        delete m.splitterOutputPriority;
+        mChanged = true;
+      }
+      if (m.splitterFilterItem === null) {
+        delete m.splitterFilterItem;
+        mChanged = true;
+      }
+      if (m.inserterFilterMode === 'whitelist') {
+        delete m.inserterFilterMode;
+        mChanged = true;
+      }
+      if (Array.isArray(m.inserterFilters) && m.inserterFilters.length === 0) {
+        delete m.inserterFilters;
+        mChanged = true;
+      }
+      if (m.inserterStackLimit === null) {
+        delete m.inserterStackLimit;
+        mChanged = true;
+      }
+      if (m.chestSlotLimit === null) {
+        delete m.chestSlotLimit;
+        mChanged = true;
+      }
+      if (mChanged) anyMachineChanged = true;
+      return mChanged ? m : rawM;
+    });
+    if (anyMachineChanged) {
+      out.machines = nextMachines;
+      changed = true;
+    }
+  }
+
+  if (Array.isArray(out.harvestedTrees) && out.harvestedTrees.length === 0) {
+    delete out.harvestedTrees;
+    changed = true;
+  }
+  if (isPlainEmptyObjectGuard(out.landingPadStorage)) {
+    delete out.landingPadStorage;
+    changed = true;
+  }
+
+  return { compacted: changed ? out : surface, changed };
+}
+
+/**
+ * Compacts verbose default fields inside a parsed `CapytorioSaveEnvelope v2`
+ * (each surface snapshot under `surfaces` plus optional player defaults) cleanly.
+ */
+export function compactCapytorioSaveEnvelope(
+  envelope: Record<string, unknown>
+): { compacted: Record<string, unknown>; changed: boolean } {
+  if (
+    envelope.format !== CAPYTORIO_SAVE_ENVELOPE_FORMAT_CONST ||
+    envelope.schemaVersion !== CAPYTORIO_SAVE_ENVELOPE_VERSION_CONST ||
+    !envelope.surfaces ||
+    typeof envelope.surfaces !== 'object' ||
+    Array.isArray(envelope.surfaces)
+  ) {
+    return { compacted: envelope, changed: false };
+  }
+
+  let changed = false;
+  const out: Record<string, unknown> = { ...envelope };
+
+  const nextSurfaces: Record<string, unknown> = {};
+  let surfacesChanged = false;
+  for (const [sid, rawSurface] of Object.entries(envelope.surfaces as Record<string, unknown>)) {
+    if (rawSurface && typeof rawSurface === 'object' && !Array.isArray(rawSurface)) {
+      const res = compactCapytorioSurfaceSnapshot(rawSurface as Record<string, unknown>);
+      nextSurfaces[sid] = res.compacted;
+      if (res.changed) surfacesChanged = true;
+    } else {
+      nextSurfaces[sid] = rawSurface;
+    }
+  }
+  if (surfacesChanged) {
+    out.surfaces = nextSurfaces;
+    changed = true;
+  }
+
+  if (envelope.player && typeof envelope.player === 'object' && !Array.isArray(envelope.player)) {
+    const player = { ...(envelope.player as Record<string, unknown>) };
+    let playerChanged = false;
+    if (Array.isArray(player.completedMilestones) && player.completedMilestones.length === 0) {
+      delete player.completedMilestones;
+      playerChanged = true;
+    }
+    if (player.altModeEnabled === true) {
+      delete player.altModeEnabled;
+      playerChanged = true;
+    }
+    if (Array.isArray(player.blueprintLibrary) && player.blueprintLibrary.length === 0) {
+      delete player.blueprintLibrary;
+      playerChanged = true;
+    }
+    if (Array.isArray(player.recentTools) && player.recentTools.length === 0) {
+      delete player.recentTools;
+      playerChanged = true;
+    }
+    if (playerChanged) {
+      out.player = player;
+      changed = true;
+    }
+  }
+
+  return { compacted: changed ? out : envelope, changed };
+}
+
+/**
+ * Returns sorted descriptors for every surface (planet or space platform) saved in an envelope.
+ */
+export function listCapytorioEnvelopeSurfaces(
+  envelope: CapytorioSaveEnvelope | null | undefined
+): CapytorioSavedSurfaceDescriptor[] {
+  if (!envelope || typeof envelope !== 'object' || !envelope.surfaces) return [];
+  const descriptors: CapytorioSavedSurfaceDescriptor[] = [];
+  for (const [surfaceId, snap] of Object.entries(envelope.surfaces)) {
+    if (!snap || typeof snap !== 'object') continue;
+    const isSpacePlatform = surfaceId.startsWith('space_platform');
+    descriptors.push({
+      surfaceId,
+      displayName: formatCapytorioSurfaceDisplayName(surfaceId, envelope.spacePlatforms),
+      machineCount: Array.isArray(snap.machines) ? snap.machines.length : 0,
+      isSpacePlatform,
+    });
+  }
+  descriptors.sort((a, b) => {
+    if (a.isSpacePlatform !== b.isSpacePlatform) return a.isSpacePlatform ? 1 : -1;
+    const ai = CANONICAL_PLANET_ORDER.indexOf(a.surfaceId);
+    const bi = CANONICAL_PLANET_ORDER.indexOf(b.surfaceId);
+    if (ai !== -1 || bi !== -1) {
+      if (ai === -1) return 1;
+      if (bi === -1) return -1;
+      return ai - bi;
+    }
+    return a.surfaceId.localeCompare(b.surfaceId);
+  });
+  return descriptors;
+}
+
+/**
+ * Extracts a standalone, compacted single-surface `CapytorioSaveEnvelope v2` containing
+ * ONLY `surfaceId` (plus its matching `spacePlatforms` deck if orbital) and shared `player` state.
+ */
+export function extractSingleSurfaceEnvelope(
+  envelope: CapytorioSaveEnvelope,
+  surfaceId: string
+): CapytorioSaveEnvelope | null {
+  const rawSnap = envelope.surfaces?.[surfaceId];
+  if (!rawSnap || typeof rawSnap !== 'object') return null;
+
+  const isPlanet = VALID_PLANET_IDS_GUARD.has(surfaceId);
+  const physicalSurfaceId: CapytorioPlanetId = isPlanet
+    ? (surfaceId as CapytorioPlanetId)
+    : VALID_PLANET_IDS_GUARD.has(envelope.universe.physicalSurfaceId)
+      ? envelope.universe.physicalSurfaceId
+      : 'capys_world';
+
+  const universe: CapytorioUniverseMetadata = {
+    activeSurfaceId: surfaceId,
+    physicalSurfaceId,
+    visitedPlanets: [physicalSurfaceId],
+  };
+
+  const matchedPlatforms = surfaceId.startsWith('space_platform')
+    ? envelope.spacePlatforms?.filter((p) => p && p.surfaceId === surfaceId)
+    : undefined;
+  const spacePlatforms =
+    matchedPlatforms && matchedPlatforms.length > 0 ? matchedPlatforms : undefined;
+
+  const surfaces: Record<string, CapytorioSurfaceSnapshot> = {
+    [surfaceId]: { ...rawSnap, surfaceId },
+  };
+
+  const draft: CapytorioSaveEnvelope = {
+    format: CAPYTORIO_SAVE_ENVELOPE_FORMAT_CONST,
+    schemaVersion: CAPYTORIO_SAVE_ENVELOPE_VERSION_CONST,
+    meta: buildCapytorioSaveEnvelopeMetaLite(surfaces, spacePlatforms, universe),
+    universe,
+    player: envelope.player,
+    surfaces,
+    ...(spacePlatforms ? { spacePlatforms } : {}),
+  };
+
+  return compactCapytorioSaveEnvelope(draft as unknown as Record<string, unknown>)
+    .compacted as unknown as CapytorioSaveEnvelope;
+}
+
+/**
+ * Safely merges a single planet or space platform from `incomingEnvelope` into `baseEnvelope`,
+ * replacing only `targetSurfaceId` while keeping other surfaces, universe pointers, and (by default)
+ * shared player state intact. If `baseEnvelope` is absent, returns a standalone single-surface envelope.
+ */
+export function mergeSingleSurfaceIntoEnvelope(
+  baseEnvelope: CapytorioSaveEnvelope | null | undefined,
+  incomingEnvelope: CapytorioSaveEnvelope,
+  targetSurfaceId: string,
+  options?: { includeSharedPlayerState?: boolean }
+): CapytorioSaveEnvelope {
+  const incomingSnap = incomingEnvelope.surfaces?.[targetSurfaceId];
+  if (!incomingSnap || typeof incomingSnap !== 'object') {
+    throw new Error(`Incoming factory export does not contain surface "${targetSurfaceId}".`);
+  }
+
+  if (!baseEnvelope || !baseEnvelope.surfaces || Object.keys(baseEnvelope.surfaces).length === 0) {
+    const standalone = extractSingleSurfaceEnvelope(incomingEnvelope, targetSurfaceId);
+    if (!standalone) {
+      throw new Error(`Could not extract standalone surface "${targetSurfaceId}".`);
+    }
+    return standalone;
+  }
+
+  const nextSurfaces: Record<string, CapytorioSurfaceSnapshot> = {
+    ...baseEnvelope.surfaces,
+    [targetSurfaceId]: { ...incomingSnap, surfaceId: targetSurfaceId },
+  };
+
+  const visitedSet = new Set<CapytorioPlanetId>(['capys_world']);
+  if (Array.isArray(baseEnvelope.universe.visitedPlanets)) {
+    for (let i = 0; i < baseEnvelope.universe.visitedPlanets.length; i++) {
+      const pid = baseEnvelope.universe.visitedPlanets[i];
+      if (VALID_PLANET_IDS_GUARD.has(pid)) visitedSet.add(pid);
+    }
+  }
+  if (VALID_PLANET_IDS_GUARD.has(targetSurfaceId)) {
+    visitedSet.add(targetSurfaceId as CapytorioPlanetId);
+  }
+
+  const nextUniverse: CapytorioUniverseMetadata = {
+    ...baseEnvelope.universe,
+    visitedPlanets: Array.from(visitedSet),
+  };
+
+  let nextSpacePlatforms = baseEnvelope.spacePlatforms
+    ? [...baseEnvelope.spacePlatforms]
+    : undefined;
+  if (targetSurfaceId.startsWith('space_platform')) {
+    const incomingPlatform = incomingEnvelope.spacePlatforms?.find(
+      (p) => p && p.surfaceId === targetSurfaceId
+    );
+    if (incomingPlatform) {
+      const list = nextSpacePlatforms ? [...nextSpacePlatforms] : [];
+      const existingIdx = list.findIndex((p) => p && p.surfaceId === targetSurfaceId);
+      if (existingIdx >= 0) {
+        list[existingIdx] = incomingPlatform;
+      } else {
+        list.push(incomingPlatform);
+      }
+      nextSpacePlatforms = list;
+    }
+  }
+
+  const nextPlayer = options?.includeSharedPlayerState
+    ? incomingEnvelope.player
+    : baseEnvelope.player;
+
+  return {
+    format: CAPYTORIO_SAVE_ENVELOPE_FORMAT_CONST,
+    schemaVersion: CAPYTORIO_SAVE_ENVELOPE_VERSION_CONST,
+    meta: buildCapytorioSaveEnvelopeMetaLite(nextSurfaces, nextSpacePlatforms, nextUniverse),
+    universe: nextUniverse,
+    player: nextPlayer,
+    surfaces: nextSurfaces,
+    ...(nextSpacePlatforms && nextSpacePlatforms.length > 0
+      ? { spacePlatforms: nextSpacePlatforms }
+      : {}),
+  };
 }
 
 export type CapytorioClipboardPointerAction =

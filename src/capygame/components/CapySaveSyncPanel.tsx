@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useId, useRef, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -15,7 +15,13 @@ import {
 } from 'lucide-react';
 import type { CapyGameSettings, PlayerStats } from '../types';
 import type { ProceduralGameConfig } from '../config/ProceduralGameConfig';
-import { ProgressionService } from '../services/ProgressionService';
+import type { CapytorioSaveEnvelope } from '@capytorio/index';
+import type { CapytorioSavedSurfaceDescriptor } from '@capytorio/CapytorioStateGuard';
+import {
+  ProgressionService,
+  type SaveExportFormat,
+  type SaveExportScope,
+} from '../services/ProgressionService';
 import {
   type SaveSnapshotComparison,
   type SaveSnapshotSummary,
@@ -41,12 +47,25 @@ export interface CapySaveSyncPanelProps {
   isSaveJsonPasteOpen: boolean;
   saveJsonDraft: string;
   savePortabilityFeedback: { tone: 'ok' | 'error'; message: string } | null;
-  onExportSaveBundleFile: () => void;
-  onExportSaveBundleGzipFile?: () => void;
-  onCopySaveBundleJson: () => void;
+  onExportSaveData: (options: {
+    scope: SaveExportScope;
+    format: SaveExportFormat;
+  }) => Promise<void> | void;
+  onCopySaveData: (options: {
+    scope: SaveExportScope;
+    format: SaveExportFormat;
+  }) => Promise<void> | void;
   onToggleSaveJsonPasteOpen: () => void;
   onChangeSaveJsonDraft: (val: string) => void;
   onApplyImportedSaveBundle: (raw: string) => boolean;
+  onApplyImportedFactoryExport: (
+    envelope: CapytorioSaveEnvelope,
+    options: {
+      mode: 'replace_all' | 'merge_surface';
+      targetSurfaceId?: string;
+      includeSharedPlayerState?: boolean;
+    }
+  ) => Promise<boolean>;
 }
 
 type PendingConfirmation =
@@ -58,6 +77,28 @@ type PendingConfirmation =
       incomingSummary: SaveSnapshotSummary;
       comparison: SaveSnapshotComparison;
       warningsCount: number;
+    }
+  | {
+      kind: 'import_factory_surface';
+      sourceLabel: string;
+      envelope: CapytorioSaveEnvelope;
+      surfaceId: string;
+      surfaceName: string;
+      incomingMachines: number;
+      localMachines: number;
+      localHasFactory: boolean;
+      localSurfaceExists: boolean;
+      exportedAtMs: number;
+    }
+  | {
+      kind: 'import_factory_all';
+      sourceLabel: string;
+      envelope: CapytorioSaveEnvelope;
+      incomingSurfaceIds: string[];
+      incomingMachines: number;
+      localSurfaceCount: number;
+      localMachines: number;
+      exportedAtMs: number;
     }
   | {
       kind: 'cloud_conflict';
@@ -130,16 +171,24 @@ export const CapySaveSyncPanel: React.FC<CapySaveSyncPanelProps> = ({
   isSaveJsonPasteOpen,
   saveJsonDraft,
   savePortabilityFeedback,
-  onExportSaveBundleFile,
-  onExportSaveBundleGzipFile,
-  onCopySaveBundleJson,
+  onExportSaveData,
+  onCopySaveData,
   onToggleSaveJsonPasteOpen,
   onChangeSaveJsonDraft,
   onApplyImportedSaveBundle,
+  onApplyImportedFactoryExport,
 }) => {
   const saveImportFileInputRef = useRef<HTMLInputElement | null>(null);
+  const scopeSelectId = useId();
+  const mergePlayerCheckboxId = useId();
   const [isDraggingFile, setIsDraggingFile] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
+  const [exportScope, setExportScope] = useState<SaveExportScope>('full');
+  const [exportFormat, setExportFormat] = useState<SaveExportFormat>('txt');
+  const [exportBusy, setExportBusy] = useState(false);
+  const [savedSurfaces, setSavedSurfaces] = useState<CapytorioSavedSurfaceDescriptor[]>([]);
+  const [includeSharedPlayerOnMerge, setIncludeSharedPlayerOnMerge] = useState(false);
+  const [importBusy, setImportBusy] = useState(false);
 
   const [account, setAccount] = useState<CloudAccountProfile | null>(() =>
     CloudSyncService.getActiveAccount()
@@ -153,6 +202,30 @@ export const CapySaveSyncPanel: React.FC<CapySaveSyncPanelProps> = ({
 
   const googleDriveConfigured = isGoogleDriveSyncConfigured();
   const playGamesAvailable = isPlayGamesBridgeAvailable();
+
+  useEffect(() => {
+    let active = true;
+    void ProgressionService.listSavedCapytorioSurfacesAsync(stats)
+      .then((surfaces) => {
+        if (!active) return;
+        setSavedSurfaces(surfaces);
+        setExportScope((prev) => {
+          if (prev === 'full') return prev;
+          if (prev === 'factory') return surfaces.length > 0 ? prev : 'full';
+          if (prev.startsWith('surface:')) {
+            const sid = prev.slice('surface:'.length);
+            return surfaces.some((s) => s.surfaceId === sid) ? prev : 'full';
+          }
+          return 'full';
+        });
+      })
+      .catch(() => {
+        if (active) setSavedSurfaces([]);
+      });
+    return () => {
+      active = false;
+    };
+  }, [stats.capytorioFactory, stats.capytorioFactoryOverflow?.rev]);
 
   useEffect(() => {
     let active = true;
@@ -198,11 +271,64 @@ export const CapySaveSyncPanel: React.FC<CapySaveSyncPanelProps> = ({
   const getCurrentLocalSummary = (): SaveSnapshotSummary =>
     ProgressionService.getLocalSnapshotSummary(stats, proceduralConfig);
 
+  const handleRunExport = async (mode: 'download' | 'copy') => {
+    setLocalError(null);
+    setExportBusy(true);
+    try {
+      if (mode === 'download') {
+        await onExportSaveData({ scope: exportScope, format: exportFormat });
+      } else {
+        await onCopySaveData({ scope: exportScope, format: exportFormat });
+      }
+    } catch (err) {
+      setLocalError(err instanceof Error ? err.message : 'Failed to export save data.');
+    } finally {
+      setExportBusy(false);
+    }
+  };
+
   const stageLocalImportPreview = async (input: string | Uint8Array, sourceLabel: string) => {
     setLocalError(null);
     const parsed = await ProgressionService.parseAndValidateSaveBundleAsync(input);
     if (!parsed.ok) {
       setLocalError(parsed.error);
+      return;
+    }
+    if (
+      parsed.importKind === 'factory_surface' &&
+      parsed.incomingFactoryEnvelope &&
+      parsed.targetSurfaceId
+    ) {
+      const localSurfaces = await ProgressionService.listSavedCapytorioSurfacesAsync(stats);
+      const existingMatch = localSurfaces.find((s) => s.surfaceId === parsed.targetSurfaceId);
+      setIncludeSharedPlayerOnMerge(false);
+      setPendingConfirm({
+        kind: 'import_factory_surface',
+        sourceLabel,
+        envelope: parsed.incomingFactoryEnvelope,
+        surfaceId: parsed.targetSurfaceId,
+        surfaceName: parsed.targetSurfaceName ?? parsed.targetSurfaceId,
+        incomingMachines: parsed.incomingSurfaceMachineCount ?? 0,
+        localMachines: existingMatch?.machineCount ?? 0,
+        localHasFactory: localSurfaces.length > 0,
+        localSurfaceExists: Boolean(existingMatch),
+        exportedAtMs: parsed.updatedAtMs,
+      });
+      return;
+    }
+    if (parsed.importKind === 'factory_all' && parsed.incomingFactoryEnvelope) {
+      const localSurfaces = await ProgressionService.listSavedCapytorioSurfacesAsync(stats);
+      const localMachines = localSurfaces.reduce((acc, s) => acc + s.machineCount, 0);
+      setPendingConfirm({
+        kind: 'import_factory_all',
+        sourceLabel,
+        envelope: parsed.incomingFactoryEnvelope,
+        incomingSurfaceIds: parsed.incomingSurfaceIds ?? Object.keys(parsed.incomingFactoryEnvelope.surfaces),
+        incomingMachines: parsed.incomingSurfaceMachineCount ?? parsed.summary.capytorioEntities,
+        localSurfaceCount: localSurfaces.length,
+        localMachines,
+        exportedAtMs: parsed.updatedAtMs,
+      });
       return;
     }
     const localSummary = getCurrentLocalSummary();
@@ -443,48 +569,18 @@ export const CapySaveSyncPanel: React.FC<CapySaveSyncPanelProps> = ({
         isDraggingFile ? 'border-sky-400 bg-sky-950/25' : 'border-emerald-400/25'
       }`}
     >
-      {/* Header & Local JSON Backup Actions */}
-      <div className="space-y-2">
+      {/* Header & Local Backup / Export Actions */}
+      <div className="space-y-2.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <div className="text-xs font-semibold text-zinc-100">
               Save Backup &amp; Cloud Sync
             </div>
             <div className="text-[10px] font-mono text-zinc-400 mt-0.5">
-              Full profile: progress, Capytorio factory, settings, world seeds &amp; Parkour PB
+              Export compact .txt (gzip+base64) or plain .json for full profile or a single planet
             </div>
           </div>
           <div className="flex flex-wrap items-center gap-1.5">
-            <button
-              type="button"
-              data-testid="settings-export-save-btn"
-              onClick={onExportSaveBundleFile}
-              className="flex items-center gap-1 px-2.5 py-1 rounded text-[11px] font-mono bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-400/35 cursor-pointer"
-            >
-              <Download className="w-3 h-3" />
-              <span>Export JSON</span>
-            </button>
-            {onExportSaveBundleGzipFile && (
-              <button
-                type="button"
-                data-testid="settings-export-save-gz-btn"
-                onClick={onExportSaveBundleGzipFile}
-                title="Download compact gzipped .json.gz backup (~90% smaller for large factories)"
-                className="flex items-center gap-1 px-2.5 py-1 rounded text-[11px] font-mono bg-teal-500/15 hover:bg-teal-500/25 text-teal-200 border border-teal-400/35 cursor-pointer"
-              >
-                <Download className="w-3 h-3" />
-                <span>Export .gz</span>
-              </button>
-            )}
-            <button
-              type="button"
-              data-testid="settings-copy-save-btn"
-              onClick={onCopySaveBundleJson}
-              className="flex items-center gap-1 px-2 py-1 rounded text-[11px] font-mono bg-zinc-900 hover:bg-zinc-800 text-zinc-200 border border-white/15 cursor-pointer"
-            >
-              <Copy className="w-3 h-3" />
-              <span>Copy</span>
-            </button>
             <button
               type="button"
               data-testid="settings-import-save-btn"
@@ -500,7 +596,112 @@ export const CapySaveSyncPanel: React.FC<CapySaveSyncPanelProps> = ({
               onClick={onToggleSaveJsonPasteOpen}
               className="px-2 py-1 rounded text-[11px] font-mono bg-zinc-900 hover:bg-zinc-800 text-zinc-300 border border-white/15 cursor-pointer"
             >
-              {isSaveJsonPasteOpen ? 'Hide JSON' : 'Paste JSON'}
+              {isSaveJsonPasteOpen ? 'Hide Paste' : 'Paste Save'}
+            </button>
+          </div>
+        </div>
+
+        {/* Unified Scope + Format Export Bar */}
+        <div
+          data-testid="settings-unified-export-bar"
+          className="p-2 rounded-lg bg-zinc-900/75 border border-white/10 flex flex-wrap items-end gap-2"
+        >
+          <div className="flex flex-col gap-1 flex-1 min-w-[170px]">
+            <label
+              htmlFor={scopeSelectId}
+              className="text-[10px] font-mono uppercase tracking-wider text-zinc-400"
+            >
+              Export Scope
+            </label>
+            <select
+              id={scopeSelectId}
+              name="saveExportScope"
+              data-testid="settings-export-scope-select"
+              value={exportScope}
+              onChange={(e) => setExportScope(e.target.value as SaveExportScope)}
+              className="h-7 px-2 rounded bg-zinc-950 border border-white/15 text-[11px] font-mono text-zinc-100 focus:outline-none focus:border-emerald-400/60"
+            >
+              <option value="full">Full Profile (All Saves)</option>
+              {savedSurfaces.length > 0 && (
+                <option value="factory">
+                  Capytorio Factory (All {savedSurfaces.length} Surface
+                  {savedSurfaces.length === 1 ? '' : 's'})
+                </option>
+              )}
+              {savedSurfaces.length > 0 && (
+                <optgroup label="Single Planet / Platform">
+                  {savedSurfaces.map((surf) => (
+                    <option key={surf.surfaceId} value={`surface:${surf.surfaceId}`}>
+                      {surf.displayName} ({surf.machineCount} machine
+                      {surf.machineCount === 1 ? '' : 's'})
+                    </option>
+                  ))}
+                </optgroup>
+              )}
+            </select>
+          </div>
+
+          <div className="flex flex-col gap-1">
+            <span className="text-[10px] font-mono uppercase tracking-wider text-zinc-400">
+              Format
+            </span>
+            <div
+              role="group"
+              aria-label="Export file format"
+              className="inline-flex h-7 rounded bg-zinc-950 border border-white/15 p-0.5"
+            >
+              <button
+                type="button"
+                data-testid="settings-export-format-txt"
+                aria-pressed={exportFormat === 'txt'}
+                onClick={() => setExportFormat('txt')}
+                title="Minified pure-ASCII gzip+base64 .txt (~85–90% smaller, Antigravity-friendly)"
+                className={`px-2 rounded text-[11px] font-mono transition-colors cursor-pointer ${
+                  exportFormat === 'txt'
+                    ? 'bg-emerald-500/25 text-emerald-200 border border-emerald-400/40'
+                    : 'text-zinc-400 hover:text-zinc-200 border border-transparent'
+                }`}
+              >
+                Compact .txt
+              </button>
+              <button
+                type="button"
+                data-testid="settings-export-format-json"
+                aria-pressed={exportFormat === 'json'}
+                onClick={() => setExportFormat('json')}
+                title="Uncompressed plain JSON"
+                className={`px-2 rounded text-[11px] font-mono transition-colors cursor-pointer ${
+                  exportFormat === 'json'
+                    ? 'bg-sky-500/20 text-sky-200 border border-sky-400/40'
+                    : 'text-zinc-400 hover:text-zinc-200 border border-transparent'
+                }`}
+              >
+                Plain .json
+              </button>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              data-testid="settings-export-save-btn"
+              disabled={exportBusy}
+              onClick={() => void handleRunExport('download')}
+              className="h-7 flex items-center gap-1 px-2.5 rounded text-[11px] font-mono font-semibold bg-emerald-500/20 hover:bg-emerald-500/30 disabled:opacity-50 text-emerald-200 border border-emerald-400/40 cursor-pointer whitespace-nowrap"
+            >
+              <Download className="w-3 h-3" />
+              <span>{exportBusy ? 'Exporting...' : `Export .${exportFormat}`}</span>
+            </button>
+            <button
+              type="button"
+              data-testid="settings-copy-save-btn"
+              disabled={exportBusy}
+              onClick={() => void handleRunExport('copy')}
+              title="Copy selected export scope and format to clipboard"
+              className="h-7 flex items-center gap-1 px-2 rounded text-[11px] font-mono bg-zinc-950 hover:bg-zinc-800 disabled:opacity-50 text-zinc-200 border border-white/15 cursor-pointer whitespace-nowrap"
+            >
+              <Copy className="w-3 h-3" />
+              <span>Copy</span>
             </button>
           </div>
         </div>
@@ -508,7 +709,7 @@ export const CapySaveSyncPanel: React.FC<CapySaveSyncPanelProps> = ({
         <input
           ref={saveImportFileInputRef}
           type="file"
-          accept=".json,.gz,application/json,application/gzip"
+          accept=".txt,.json,.gz,text/plain,application/json,application/gzip"
           data-testid="settings-import-save-input"
           onChange={handleFileInputChange}
           className="hidden"
@@ -516,7 +717,7 @@ export const CapySaveSyncPanel: React.FC<CapySaveSyncPanelProps> = ({
 
         {isDraggingFile && (
           <div className="text-[11px] font-mono text-sky-300 text-center py-2 rounded border border-dashed border-sky-400/60 bg-sky-500/10">
-            Drop your CapyGame .json or .json.gz save file to preview and restore
+            Drop your CapyGame .txt, .json, or .json.gz save (or single-planet export) to preview and restore
           </div>
         )}
 
@@ -526,7 +727,8 @@ export const CapySaveSyncPanel: React.FC<CapySaveSyncPanelProps> = ({
               data-testid="settings-import-json-textarea"
               value={saveJsonDraft}
               onChange={(e) => onChangeSaveJsonDraft(e.target.value)}
-              placeholder="Paste capygame-save-bundle-v3-gz or v2 JSON here..."
+              placeholder="Paste compact .txt, full .json, or single-planet Capytorio export here..."
+              spellCheck={false}
               rows={5}
               className="w-full rounded-lg bg-zinc-900 border border-white/15 p-2 text-[11px] font-mono text-zinc-100 focus:outline-none focus:border-sky-400/60"
             />
@@ -535,7 +737,7 @@ export const CapySaveSyncPanel: React.FC<CapySaveSyncPanelProps> = ({
                 type="button"
                 data-testid="settings-apply-import-json-btn"
                 disabled={!saveJsonDraft.trim()}
-                onClick={() => void stageLocalImportPreview(saveJsonDraft, 'Pasted JSON backup')}
+                onClick={() => void stageLocalImportPreview(saveJsonDraft, 'Pasted save backup')}
                 className="px-3 py-1 rounded text-[11px] font-mono bg-sky-500/20 hover:bg-sky-500/30 disabled:opacity-40 text-sky-200 border border-sky-400/40 cursor-pointer"
               >
                 Preview &amp; Import
@@ -547,6 +749,7 @@ export const CapySaveSyncPanel: React.FC<CapySaveSyncPanelProps> = ({
         {(localError || savePortabilityFeedback) && (
           <div
             data-testid="settings-save-status"
+            aria-live="polite"
             className={`text-[11px] font-mono px-2.5 py-1.5 rounded border ${
               localError || savePortabilityFeedback?.tone === 'error'
                 ? 'bg-rose-500/10 text-rose-300 border-rose-400/30'
@@ -810,6 +1013,165 @@ export const CapySaveSyncPanel: React.FC<CapySaveSyncPanelProps> = ({
                   className="px-3 py-1 rounded text-[11px] font-mono font-semibold bg-emerald-500/25 hover:bg-emerald-500/35 text-emerald-200 border border-emerald-400/45 cursor-pointer"
                 >
                   Restore Backup
+                </button>
+              </div>
+            </>
+          )}
+
+          {pendingConfirm.kind === 'import_factory_surface' && (
+            <>
+              <div className="flex items-start gap-2">
+                <AlertTriangle className="w-4 h-4 text-emerald-300 shrink-0 mt-0.5" />
+                <div>
+                  <div className="text-xs font-semibold text-zinc-100">
+                    {pendingConfirm.localHasFactory
+                      ? `Merge Single Planet: ${pendingConfirm.surfaceName}`
+                      : `Import Planet: ${pendingConfirm.surfaceName}`}{' '}
+                    ({pendingConfirm.sourceLabel})
+                  </div>
+                  <div className="text-[11px] text-zinc-400">
+                    {pendingConfirm.localHasFactory
+                      ? 'Replaces only this surface in your Capytorio universe. All other planets, Forest/Sanctuary stats, settings, world seeds, and Parkour PB stay untouched.'
+                      : 'Creates a Capytorio factory from this standalone planet snapshot while keeping your Forest/Sanctuary stats, settings, world seeds, and Parkour PB untouched.'}
+                  </div>
+                </div>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px] font-mono">
+                <div className="p-2.5 rounded-lg bg-zinc-950 border border-white/10 space-y-1">
+                  <div className="font-semibold text-zinc-200">This Device ({pendingConfirm.surfaceName})</div>
+                  <div className="text-zinc-400">
+                    {pendingConfirm.localSurfaceExists
+                      ? `${pendingConfirm.localMachines.toLocaleString()} machine${pendingConfirm.localMachines === 1 ? '' : 's'}`
+                      : 'Not yet colonized on this device'}
+                  </div>
+                </div>
+                <div className="p-2.5 rounded-lg bg-zinc-950 border border-emerald-400/25 space-y-1">
+                  <div className="font-semibold text-emerald-200">
+                    Incoming ({pendingConfirm.surfaceName})
+                  </div>
+                  <div className="text-zinc-300">
+                    {pendingConfirm.incomingMachines.toLocaleString()} machine
+                    {pendingConfirm.incomingMachines === 1 ? '' : 's'}
+                  </div>
+                  <div className="text-[10px] text-zinc-500">
+                    {formatSaveTimestamp(pendingConfirm.exportedAtMs)}
+                  </div>
+                </div>
+              </div>
+              {pendingConfirm.localHasFactory && (
+                <div className="flex items-center gap-2 pt-0.5">
+                  <input
+                    id={mergePlayerCheckboxId}
+                    type="checkbox"
+                    data-testid="save-confirm-merge-player-checkbox"
+                    checked={includeSharedPlayerOnMerge}
+                    onChange={(e) => setIncludeSharedPlayerOnMerge(e.target.checked)}
+                    className="rounded border-white/20 bg-zinc-950 text-emerald-400 focus:ring-emerald-400/50 cursor-pointer"
+                  />
+                  <label
+                    htmlFor={mergePlayerCheckboxId}
+                    className="text-[11px] text-zinc-300 cursor-pointer select-none"
+                  >
+                    Also update shared player state (unlocked techs, pocket inventory &amp; blueprints)
+                  </label>
+                </div>
+              )}
+              <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  data-testid="save-confirm-cancel-btn"
+                  disabled={importBusy}
+                  onClick={() => setPendingConfirm(null)}
+                  className="px-2.5 py-1 rounded text-[11px] font-mono bg-zinc-800 hover:bg-zinc-700 disabled:opacity-50 text-zinc-300 border border-white/10 cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  data-testid="save-confirm-merge-surface-btn"
+                  disabled={importBusy}
+                  onClick={() => {
+                    setImportBusy(true);
+                    void onApplyImportedFactoryExport(pendingConfirm.envelope, {
+                      mode: 'merge_surface',
+                      targetSurfaceId: pendingConfirm.surfaceId,
+                      includeSharedPlayerState: includeSharedPlayerOnMerge,
+                    })
+                      .then((ok) => {
+                        if (ok) setPendingConfirm(null);
+                      })
+                      .finally(() => setImportBusy(false));
+                  }}
+                  className="px-3 py-1 rounded text-[11px] font-mono font-semibold bg-emerald-500/25 hover:bg-emerald-500/35 disabled:opacity-50 text-emerald-200 border border-emerald-400/45 cursor-pointer"
+                >
+                  {importBusy ? 'Merging...' : `Merge ${pendingConfirm.surfaceName}`}
+                </button>
+              </div>
+            </>
+          )}
+
+          {pendingConfirm.kind === 'import_factory_all' && (
+            <>
+              <div className="flex items-start gap-2">
+                <AlertTriangle className="w-4 h-4 text-amber-300 shrink-0 mt-0.5" />
+                <div>
+                  <div className="text-xs font-semibold text-zinc-100">
+                    Restore Capytorio Factory ({pendingConfirm.sourceLabel})
+                  </div>
+                  <div className="text-[11px] text-zinc-400">
+                    Replaces your Capytorio factory surfaces while keeping Forest/Sanctuary stats,
+                    settings, world seeds, and Parkour PB untouched.
+                  </div>
+                </div>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px] font-mono">
+                <div className="p-2.5 rounded-lg bg-zinc-950 border border-white/10 space-y-1">
+                  <div className="font-semibold text-zinc-200">This Device Factory</div>
+                  <div className="text-zinc-400">
+                    {pendingConfirm.localSurfaceCount} surface
+                    {pendingConfirm.localSurfaceCount === 1 ? '' : 's'} ·{' '}
+                    {pendingConfirm.localMachines.toLocaleString()} machines
+                  </div>
+                </div>
+                <div className="p-2.5 rounded-lg bg-zinc-950 border border-emerald-400/25 space-y-1">
+                  <div className="font-semibold text-emerald-200">Incoming Factory</div>
+                  <div className="text-zinc-300">
+                    {pendingConfirm.incomingSurfaceIds.length} surface
+                    {pendingConfirm.incomingSurfaceIds.length === 1 ? '' : 's'} ·{' '}
+                    {pendingConfirm.incomingMachines.toLocaleString()} machines
+                  </div>
+                  <div className="text-[10px] text-zinc-500">
+                    {formatSaveTimestamp(pendingConfirm.exportedAtMs)}
+                  </div>
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  data-testid="save-confirm-cancel-btn"
+                  disabled={importBusy}
+                  onClick={() => setPendingConfirm(null)}
+                  className="px-2.5 py-1 rounded text-[11px] font-mono bg-zinc-800 hover:bg-zinc-700 disabled:opacity-50 text-zinc-300 border border-white/10 cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  data-testid="save-confirm-restore-factory-btn"
+                  disabled={importBusy}
+                  onClick={() => {
+                    setImportBusy(true);
+                    void onApplyImportedFactoryExport(pendingConfirm.envelope, {
+                      mode: 'replace_all',
+                    })
+                      .then((ok) => {
+                        if (ok) setPendingConfirm(null);
+                      })
+                      .finally(() => setImportBusy(false));
+                  }}
+                  className="px-3 py-1 rounded text-[11px] font-mono font-semibold bg-emerald-500/25 hover:bg-emerald-500/35 disabled:opacity-50 text-emerald-200 border border-emerald-400/45 cursor-pointer"
+                >
+                  {importBusy ? 'Restoring...' : 'Restore Factory'}
                 </button>
               </div>
             </>

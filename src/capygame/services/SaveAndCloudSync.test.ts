@@ -6,6 +6,7 @@ import { DEFAULT_CAPY_SETTINGS, INITIAL_PLAYER_STATS } from '../types';
 import { DEFAULT_PROCEDURAL_GAME_CONFIG, cloneProceduralConfig } from '../config/ProceduralGameConfig';
 import {
   CAPYGAME_SAVE_BUNDLE_GZIP_SCHEMA,
+  CAPYTORIO_FACTORY_EXPORT_GZIP_SCHEMA,
   FACTORY_IDB_OVERFLOW_BYTES,
   ProgressionService,
   SAVE_META_KEY,
@@ -2330,6 +2331,403 @@ test('Lifecycle durability: visibilitychange (hidden) triggers async IDB flush w
     env.cleanup();
   }
 });
+
+test('Unified exportSaveDataAsync (.txt gzip+base64 and .json) supports full profile, factory-only, single planet, and space platform exports', async () => {
+  const env = installMockMultiTabBrowserEnv();
+  const idb = createInMemoryFactoryIdbAdapter();
+  setFactoryIdbAdapterForTest(idb.adapter);
+
+  try {
+    ProgressionService.resetMultiTabSyncStateForTest({ tabId: 'tab_export_scopes' });
+    ProgressionService.setFactoryOverflowThresholdForTest(200);
+
+    const multiPlanetFactory = {
+      format: 'capytorio-save-envelope' as const,
+      schemaVersion: 2 as const,
+      meta: {
+        savedAtMs: 5000,
+        totalMachineCount: 85,
+        surfaceIds: ['capys_world', 'lava_world', 'space_platform_1'],
+        requiredTiers: { rails: false, space: true, planets: ['lava_world'] },
+      },
+      universe: {
+        activeSurfaceId: 'capys_world',
+        physicalSurfaceId: 'capys_world' as const,
+        visitedPlanets: ['capys_world', 'lava_world'],
+      },
+      player: {
+        pocketItems: { iron_plate: 42 },
+        unlockedTechs: ['automation', 'foundry'],
+        activeTechId: null,
+        techDelivered: {},
+        completedMilestones: [],
+        altModeEnabled: true,
+        blueprintLibrary: [],
+        recentTools: [],
+        rocketLaunches: 3,
+        totalProduced: 900,
+        score: 1200,
+      },
+      surfaces: {
+        capys_world: {
+          surfaceId: 'capys_world',
+          mapGen: { seed: 101 },
+          machines: Array.from({ length: 60 }, (_, i) => ({
+            id: i + 1,
+            type: 'belt' as const,
+            gx: i % 15,
+            gz: Math.floor(i / 15),
+            dir: 1 as const,
+            inputBuffer: {},
+            outputBuffer: {},
+            beltItems: [],
+          })),
+        },
+        lava_world: {
+          surfaceId: 'lava_world',
+          mapGen: { seed: 202 },
+          machines: Array.from({ length: 20 }, (_, i) => ({
+            id: 100 + i,
+            type: 'smelter' as const,
+            variantItemId: 'foundry' as const,
+            gx: i,
+            gz: 2,
+            dir: 0 as const,
+            inputBuffer: {},
+            outputBuffer: {},
+          })),
+        },
+        space_platform_1: {
+          surfaceId: 'space_platform_1',
+          machines: Array.from({ length: 5 }, (_, i) => ({
+            id: 200 + i,
+            type: 'belt' as const,
+            gx: i,
+            gz: 0,
+            dir: 1 as const,
+          })),
+        },
+      },
+      spacePlatforms: [
+        {
+          surfaceId: 'space_platform_1',
+          name: 'Capy Express',
+          locationPlanetId: 'capys_world',
+          destinationPlanetId: null,
+          inTransit: false,
+          transitProgress01: 0,
+          routeDistanceKm: 0,
+          velocityKmPerSec: 0,
+          solarPowerPct: 300,
+          foundationTiles: [
+            [0, 0],
+            [1, 0],
+          ],
+        },
+      ],
+    } as unknown as NonNullable<typeof INITIAL_PLAYER_STATS.capytorioFactory>;
+
+    const stats = {
+      ...structuredClone(INITIAL_PLAYER_STATS),
+      coins: 5555,
+      dna: 333,
+      capytorioFactory: multiPlanetFactory,
+    };
+
+    // Offload to IDB so surface listing & export prove IDB hydration works transparently
+    ProgressionService.saveStats(stats);
+    await ProgressionService.flushPendingOverflowCommitForTest();
+    const persistedCompact = ProgressionService.loadStats(true);
+    assert.ok(persistedCompact.capytorioFactoryOverflow, 'Factory should be offloaded to IDB');
+
+    // 1. Surface listing hydrates IDB and sorts planets before orbital platforms
+    const listed = await ProgressionService.listSavedCapytorioSurfacesAsync(persistedCompact);
+    assert.deepEqual(
+      listed.map((s) => s.surfaceId),
+      ['capys_world', 'lava_world', 'space_platform_1']
+    );
+    assert.equal(listed[0].displayName, 'Capys World');
+    assert.equal(listed[0].machineCount, 60);
+    assert.equal(listed[1].displayName, 'Lava World');
+    assert.equal(listed[1].machineCount, 20);
+    assert.equal(listed[2].displayName, 'Capy Express');
+    assert.equal(listed[2].isSpacePlatform, true);
+
+    // 2. Full profile Compact .txt export (gzip+base64)
+    const fullTxt = await ProgressionService.exportSaveDataAsync({
+      scope: 'full',
+      format: 'txt',
+      statsOverride: persistedCompact,
+      settingsOverride: DEFAULT_CAPY_SETTINGS,
+    });
+    assert.equal(fullTxt.compressed, true);
+    assert.match(fullTxt.fileName, /^capygame-save-\d{4}-\d{2}-\d{2}\.txt$/);
+    assert.equal(fullTxt.mimeType, 'text/plain;charset=utf-8');
+    assert.ok(fullTxt.outputBytes < fullTxt.rawBytes, 'Full .txt export should shrink payload');
+    const parsedFull = await ProgressionService.parseAndValidateSaveBundleAsync(fullTxt.text);
+    assert.equal(parsedFull.ok, true);
+    if (parsedFull.ok) {
+      assert.equal(parsedFull.schema, CAPYGAME_SAVE_BUNDLE_GZIP_SCHEMA);
+      assert.equal(parsedFull.importKind, 'full_bundle');
+      assert.equal(parsedFull.stats.coins, 5555);
+      assert.equal(parsedFull.stats.capytorioFactory?.surfaces.lava_world.machines.length, 20);
+      // Redundant default fields were compacted before gzip
+      assert.equal('inputBuffer' in (parsedFull.stats.capytorioFactory?.surfaces.capys_world.machines[0] ?? {}), false);
+    }
+
+    // 3. Single-planet Compact .txt export (lava_world) is standalone and dramatically smaller
+    const lavaTxt = await ProgressionService.exportSaveDataAsync({
+      scope: 'surface:lava_world',
+      format: 'txt',
+      statsOverride: persistedCompact,
+    });
+    assert.equal(lavaTxt.compressed, true);
+    assert.match(lavaTxt.fileName, /^capytorio-lava_world-\d{4}-\d{2}-\d{2}\.txt$/);
+    assert.equal(lavaTxt.surfaceId, 'lava_world');
+    assert.equal(lavaTxt.surfaceName, 'Lava World');
+    assert.equal(lavaTxt.machineCount, 20);
+    const lavaWrapper = JSON.parse(lavaTxt.text) as Record<string, unknown>;
+    assert.equal(lavaWrapper.schema, CAPYTORIO_FACTORY_EXPORT_GZIP_SCHEMA);
+    assert.equal(lavaWrapper.scope, 'surface');
+    assert.equal(lavaWrapper.surfaceId, 'lava_world');
+    assert.deepEqual(lavaWrapper.surfaceIds, ['lava_world']);
+
+    const parsedLava = await ProgressionService.parseAndValidateSaveBundleAsync(lavaTxt.text);
+    assert.equal(parsedLava.ok, true);
+    if (parsedLava.ok) {
+      assert.equal(parsedLava.importKind, 'factory_surface');
+      assert.equal(parsedLava.targetSurfaceId, 'lava_world');
+      assert.equal(parsedLava.incomingSurfaceMachineCount, 20);
+      assert.deepEqual(Object.keys(parsedLava.incomingFactoryEnvelope!.surfaces), ['lava_world']);
+      assert.equal(parsedLava.incomingFactoryEnvelope!.spacePlatforms, undefined);
+      assert.deepEqual(parsedLava.incomingFactoryEnvelope!.player.unlockedTechs, ['automation', 'foundry']);
+    }
+
+    // 4. Single space-platform Plain .json export includes matching spacePlatforms deck only
+    const platJson = await ProgressionService.exportSaveDataAsync({
+      scope: 'surface:space_platform_1',
+      format: 'json',
+      statsOverride: persistedCompact,
+    });
+    assert.equal(platJson.compressed, false);
+    assert.match(platJson.fileName, /^capytorio-space_platform_1-\d{4}-\d{2}-\d{2}\.json$/);
+    const parsedPlat = await ProgressionService.parseAndValidateSaveBundleAsync(platJson.text);
+    assert.equal(parsedPlat.ok, true);
+    if (parsedPlat.ok) {
+      assert.equal(parsedPlat.schema, 'capytorio-save-envelope');
+      assert.equal(parsedPlat.importKind, 'factory_surface');
+      assert.equal(parsedPlat.targetSurfaceId, 'space_platform_1');
+      assert.equal(parsedPlat.targetSurfaceName, 'Capy Express');
+      assert.equal(parsedPlat.incomingFactoryEnvelope?.spacePlatforms?.length, 1);
+      assert.equal(parsedPlat.incomingFactoryEnvelope?.spacePlatforms?.[0]?.name, 'Capy Express');
+    }
+
+    // 5. All-factory Compact .txt export marks scope='factory' -> importKind='factory_all'
+    const factoryAllTxt = await ProgressionService.exportSaveDataAsync({
+      scope: 'factory',
+      format: 'txt',
+      statsOverride: persistedCompact,
+    });
+    assert.match(factoryAllTxt.fileName, /^capytorio-factory-\d{4}-\d{2}-\d{2}\.txt$/);
+    const parsedFactoryAll = await ProgressionService.parseAndValidateSaveBundleAsync(factoryAllTxt.text);
+    assert.equal(parsedFactoryAll.ok, true);
+    if (parsedFactoryAll.ok) {
+      assert.equal(parsedFactoryAll.importKind, 'factory_all');
+      assert.deepEqual(parsedFactoryAll.incomingSurfaceIds, [
+        'capys_world',
+        'lava_world',
+        'space_platform_1',
+      ]);
+    }
+  } finally {
+    ProgressionService.setFactoryOverflowThresholdForTest();
+    setFactoryIdbAdapterForTest(null);
+    ProgressionService.resetMultiTabSyncStateForTest();
+    env.cleanup();
+  }
+});
+
+test('Single-planet merge import updates only that planet in an IDB-offloaded universe and preserves other planets, stats, and player state by default', async () => {
+  const env = installMockMultiTabBrowserEnv();
+  const idb = createInMemoryFactoryIdbAdapter();
+  setFactoryIdbAdapterForTest(idb.adapter);
+
+  try {
+    ProgressionService.resetMultiTabSyncStateForTest({ tabId: 'tab_planet_merge' });
+    ProgressionService.setFactoryOverflowThresholdForTest(200);
+
+    const existingFactory = {
+      format: 'capytorio-save-envelope' as const,
+      schemaVersion: 2 as const,
+      meta: {
+        savedAtMs: 1000,
+        totalMachineCount: 15,
+        surfaceIds: ['capys_world', 'lava_world'],
+        requiredTiers: { rails: false, space: false, planets: ['lava_world'] },
+      },
+      universe: {
+        activeSurfaceId: 'capys_world',
+        physicalSurfaceId: 'capys_world' as const,
+        visitedPlanets: ['capys_world', 'lava_world'],
+      },
+      player: {
+        pocketItems: { iron_plate: 100 },
+        unlockedTechs: ['automation', 'logistics'],
+        activeTechId: null,
+        techDelivered: {},
+        rocketLaunches: 2,
+        totalProduced: 500,
+        score: 700,
+      },
+      surfaces: {
+        capys_world: {
+          surfaceId: 'capys_world',
+          mapGen: { seed: 11 },
+          machines: Array.from({ length: 10 }, (_, i) => ({
+            type: 'belt' as const,
+            gx: i,
+            gz: 0,
+            dir: 1 as const,
+          })),
+        },
+        lava_world: {
+          surfaceId: 'lava_world',
+          mapGen: { seed: 22 },
+          machines: Array.from({ length: 5 }, (_, i) => ({
+            type: 'belt' as const,
+            gx: i,
+            gz: 1,
+            dir: 1 as const,
+          })),
+        },
+      },
+    } as unknown as NonNullable<typeof INITIAL_PLAYER_STATS.capytorioFactory>;
+
+    const baseStats = {
+      ...structuredClone(INITIAL_PLAYER_STATS),
+      coins: 7777,
+      dna: 444,
+      capytorioFactory: existingFactory,
+    };
+    ProgressionService.saveStats(baseStats);
+    await ProgressionService.flushPendingOverflowCommitForTest();
+    const compactOnDisk = ProgressionService.loadStats(true);
+    assert.ok(compactOnDisk.capytorioFactoryOverflow, 'Base factory must be offloaded to IDB');
+
+    // Construct an edited Lava World standalone export with 32 machines and different player techs
+    const incomingLava = {
+      format: 'capytorio-save-envelope' as const,
+      schemaVersion: 2 as const,
+      meta: {
+        savedAtMs: 2000,
+        totalMachineCount: 32,
+        surfaceIds: ['lava_world'],
+        requiredTiers: { rails: false, space: false, planets: ['lava_world'] },
+      },
+      universe: {
+        activeSurfaceId: 'lava_world',
+        physicalSurfaceId: 'lava_world' as const,
+        visitedPlanets: ['lava_world'],
+      },
+      player: {
+        pocketItems: { tungsten_plate: 99 },
+        unlockedTechs: ['automation', 'foundry', 'metallurgic_science_pack'],
+        activeTechId: null,
+        techDelivered: {},
+        rocketLaunches: 9,
+        totalProduced: 9999,
+        score: 9999,
+      },
+      surfaces: {
+        lava_world: {
+          surfaceId: 'lava_world',
+          mapGen: { seed: 22 },
+          machines: Array.from({ length: 32 }, (_, i) => ({
+            type: 'smelter' as const,
+            gx: i,
+            gz: 3,
+            dir: 0 as const,
+          })),
+        },
+      },
+    } as unknown as NonNullable<typeof INITIAL_PLAYER_STATS.capytorioFactory>;
+
+    // 1. Default merge (includeSharedPlayerState: false) updates ONLY lava_world
+    const merged = await ProgressionService.importCapytorioFactoryExportAsync(incomingLava, {
+      mode: 'merge_surface',
+      targetSurfaceId: 'lava_world',
+      includeSharedPlayerState: false,
+      statsOverride: compactOnDisk,
+    });
+    assert.equal(merged.ok, true);
+    if (merged.ok) {
+      assert.equal(merged.mode, 'merge_surface');
+      assert.equal(merged.targetSurfaceId, 'lava_world');
+      assert.equal(merged.surfaceMachineCount, 32);
+      assert.equal(merged.totalMachines, 42);
+      assert.equal(merged.stats.coins, 7777, 'Profile coins must stay untouched');
+      assert.equal(merged.stats.dna, 444, 'Profile DNA must stay untouched');
+      assert.equal(
+        merged.stats.capytorioFactory?.surfaces.capys_world.machines.length,
+        10,
+        'Untouched planet from IDB must remain intact'
+      );
+      assert.equal(merged.stats.capytorioFactory?.surfaces.lava_world.machines.length, 32);
+      assert.deepEqual(
+        merged.stats.capytorioFactory?.player.unlockedTechs,
+        ['automation', 'logistics'],
+        'Local shared player state must be preserved by default'
+      );
+    }
+    await ProgressionService.flushPendingOverflowCommitForTest();
+
+    // 2. Opt-in includeSharedPlayerState: true updates shared player state while still preserving capys_world
+    const mergedWithPlayer = await ProgressionService.importCapytorioFactoryExportAsync(
+      incomingLava,
+      {
+        mode: 'merge_surface',
+        targetSurfaceId: 'lava_world',
+        includeSharedPlayerState: true,
+      }
+    );
+    assert.equal(mergedWithPlayer.ok, true);
+    if (mergedWithPlayer.ok) {
+      assert.equal(mergedWithPlayer.stats.capytorioFactory?.surfaces.capys_world.machines.length, 10);
+      assert.deepEqual(mergedWithPlayer.stats.capytorioFactory?.player.unlockedTechs, [
+        'automation',
+        'foundry',
+        'metallurgic_science_pack',
+      ]);
+    }
+    await ProgressionService.flushPendingOverflowCommitForTest();
+
+    // 3. Importing a single-planet export into a blank profile with no existing factory initializes cleanly
+    const blankStats = {
+      ...structuredClone(INITIAL_PLAYER_STATS),
+      coins: 123,
+      capytorioFactory: undefined,
+      capytorioFactoryOverflow: undefined,
+    };
+    const freshImport = await ProgressionService.importCapytorioFactoryExportAsync(incomingLava, {
+      mode: 'merge_surface',
+      targetSurfaceId: 'lava_world',
+      statsOverride: blankStats,
+    });
+    assert.equal(freshImport.ok, true);
+    if (freshImport.ok) {
+      assert.equal(freshImport.stats.coins, 123);
+      assert.deepEqual(Object.keys(freshImport.stats.capytorioFactory?.surfaces ?? {}), ['lava_world']);
+      assert.equal(freshImport.stats.capytorioFactory?.surfaces.lava_world.machines.length, 32);
+    }
+    await ProgressionService.flushPendingOverflowCommitForTest();
+  } finally {
+    ProgressionService.setFactoryOverflowThresholdForTest();
+    setFactoryIdbAdapterForTest(null);
+    ProgressionService.resetMultiTabSyncStateForTest();
+    env.cleanup();
+  }
+});
+
 
 
 
