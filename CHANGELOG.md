@@ -1,6 +1,6 @@
 # Changelog
 
-## [1.141.0] - 2026-12-17 ([#TBD](https://github.com/shthed/capygame/pull/TBD))
+## [1.141.0] - 2026-12-17 ([#243](https://github.com/shthed/capygame/pull/243))
 
 - **Roomier 30-Tile Main Spine with Beeport Setbacks & 4+4 Iron/Copper Bus Capacity:** Expanded the Capytorio factory autopilot's central spine to leave a dedicated 4-tile setback on both sides between the main bus and module fronts—giving you clean space to drop Beeports right along your spine—while reserving room for up to 4 full belts of Iron Plates and 4 full belts of Copper Plates alongside Steel, Electronic Circuits, Fluid mains, and Science return lines. Existing factories built on older narrower spines continue to work seamlessly (see the [Capytorio Reference](./CAPYTORIO.md)). *(Est. ~3d by hand / ~1.5h AI)*
 - **Always-Factory-Adjacent Oil Refineries with Automatic Booster Pumps:** Chemical (Blue) Science now keeps the Oil Refinery, Sulfur, and Plastic complex right next to your main factory and nearby water even when the nearest oilfield is hundreds of tiles away. For long Crude Oil pipelines, the autopilot automatically inserts powered inline booster pumps along the underground pipe run so pressure stays healthy across the entire map instead of building the refinery far out in the oilfield and dragging long Coal, Sulfur, and Plastic belts back home. *(Est. ~2d by hand / ~1h AI)*
