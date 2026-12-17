@@ -1,6 +1,6 @@
 # Changelog
 
-## [1.142.0] - 2026-12-17 ([#TBD](https://github.com/shthed/capygame/pull/TBD))
+## [1.142.0] - 2026-12-17 ([#244](https://github.com/shthed/capygame/pull/244))
 
 - **Starter Mall & Coal Power Autopilot Reliability:** Fixed a rare deadlock in the Starter Factory Mall where two inserters feeding Iron Gears into the Inserter assembler could race on long Copper belts and block Electronic Circuits from entering. Also fixed an edge case where the Coal Power autopilot could get stuck when a Coal patch bordered another ore deposit with a tiny enclosed grass pocket between them—ore exits now confirm reachability to open ground and automatically fall back to alternate Coal patch sides (see the [Capytorio Reference](./CAPYTORIO.md)). *(Est. ~1.5d by hand / ~35m AI)*
 - **Protected Expansion Runways & Long-Distance Fluid Taps Through Late-Game Science:** Fixed a Steel and Electronic Circuit bus-lane reservation mismatch during Chemical (Blue) Science on the 30-tile spine, extended full-length behind-module expansion runway protection across Production (Purple), Utility (Yellow), and Space (White) Science (including the Rocket Silo and Cargo Landing Pad), and scaled long-distance shoreline water tap routing so Utility Science connects reliably even on wide factories. *(Est. ~1d by hand / ~30m AI)*
