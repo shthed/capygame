@@ -1,6 +1,6 @@
 # Changelog
 
-## [1.144.0] - 2026-12-17 ([#TBD](https://github.com/shthed/capygame/pull/TBD))
+## [1.144.0] - 2026-12-17 ([#247](https://github.com/shthed/capygame/pull/247))
 
 - **Live 3D Architectural Zone Guides During Tutorials:** While any Starter, Coal Power, or Science autopilot tutorial is active on a factory spine, subtle translucent floor bands now highlight your Main Bus lanes, 4-tile Beeport setbacks, Fluid corridor, and behind-module expansion runways—and fade away automatically once the tutorial finishes so your factory floor stays uncluttered (see the [Capytorio Reference](./CAPYTORIO.md)). *(Est. ~1.5d by hand / ~35m AI)*
 - **Seamless Pause, Edit & Resume Replanning:** You can now pause the Starter Factory, Coal Power, or Science autopilot at any moment, place or remove machines yourself, and press Resume—the autopilot automatically detects your edits and replans the remaining steps around your changes while preserving normal undo-and-replay behavior when no manual edits were made. *(Est. ~1.5d by hand / ~35m AI)*
