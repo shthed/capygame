@@ -130,7 +130,7 @@ export const CAPYGAME_TUTORIALS: CapyTutorial[] = [
         id: 'red_science_bay',
         title: 'Shared Gears & Mirrored Red Science Bay',
         instruction:
-          'Places a shared extendable Iron Gear bay across the corridor and 10 mirrored Red Science assemblers merging Copper + Gears cleanly onto a single half-belt.',
+          'Places a shared extendable Iron Gear bay across the corridor and 10 mirrored Red Science assemblers merging Copper + Gears cleanly onto opposite sides of one shared belt.',
         controlHint: 'Outward-Expandable Rows · Ore-Safe Clearance',
       },
     ],
@@ -234,7 +234,7 @@ export const CAPYGAME_TUTORIALS: CapyTutorial[] = [
         id: 'purple_labs',
         title: 'Production Science → North Outer Lab Belt',
         instruction:
-          'Routes Rails, Electric Furnaces, and Productivity Modules into Production Science assemblers and feeds Lane 0 of the Labs North Outer belt.',
+          'Routes Rails, Electric Furnaces, and Productivity Modules into Production Science assemblers and feeds the Labs North Outer belt.',
         controlHint: 'Pause / 0.1x–4x / Undo / Take Over Anytime',
       },
     ],
@@ -260,7 +260,7 @@ export const CAPYGAME_TUTORIALS: CapyTutorial[] = [
         id: 'yellow_labs',
         title: 'Blue Circuits, LDS, Bee Frames & Utility Science',
         instruction:
-          'Combines Low Density Structures, Processing Units, and Bee Frames into Utility Science merged onto Lane 1 of the Labs North Outer belt.',
+          'Combines Low Density Structures, Processing Units, and Bee Frames into Utility Science merged cleanly onto the Labs North Outer belt.',
         controlHint: 'Unlocks Rocket Silo & Space Age',
       },
     ],
@@ -279,14 +279,14 @@ export const CAPYGAME_TUTORIALS: CapyTutorial[] = [
         id: 'space_surface_launchpad',
         title: 'Rocket Fuel, 9x9 Rocket Silo & Cargo Landing Pad',
         instruction:
-          'Places a powered 9x9 Rocket Silo and 8x8 Cargo Landing Pad + 4x5 Unloading Bay clear of ore patches, belted straight onto Lane 1 of the Labs South Outer belt.',
+          'Places a powered 9x9 Rocket Silo and 8x8 Cargo Landing Pad + 4x5 Unloading Bay clear of ore patches, belted straight onto the Labs South Outer belt.',
         controlHint: 'Auto-Sets Orbital Drop-Pod Requests',
       },
       {
         id: 'space_orbital_deck',
-        title: 'Launch space_platform_1 & Orbital White Science',
+        title: 'Launch Space Platform & Orbital White Science',
         instruction:
-          'Launches the Starter Pack to found space_platform_1, expands conductive foundation with 300% solar panels, 3 Asteroid Collectors, 3 Crushers, an Electric Furnace, and zero-gravity Space Science drop-poding straight to your Labs.',
+          'Launches the Starter Pack to establish your orbital Space Platform, expands conductive foundation with 300% solar panels, 3 Asteroid Collectors, 3 Crushers, an Electric Furnace, and zero-gravity Space Science drop-podding straight to your Labs.',
         controlHint: 'Open Remote View [M] to Watch Orbit Live',
       },
     ],

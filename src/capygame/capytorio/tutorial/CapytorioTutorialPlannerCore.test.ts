@@ -1821,7 +1821,7 @@ test('Starter and Coal Power tutorial plans use plain human-readable copy with z
     const coal = planCoalPowerTutorialForEngine(engine);
     assert.equal(coal.ok, true, `Coal plan failed: ${coal.ok ? '' : coal.reason}`);
 
-    const bannedJargonRe = /\bt\s*=\s*\d|\b16-tile\b|\bLane\s+[01]\b|\bHalf-Belt\b|\bFluid Chase\b|\bUmbilical\b/i;
+    const bannedJargonRe = /\bt\s*=\s*\d|\b(?:16|30)-tile\b|\bLane\s+[01]\b|\bHalf-Belt\b|\bFluid Chase\b|\bUmbilical\b|\bspace_platform_\d+\b/i;
     const allPhases = [...(starter.ok ? (starter.plan?.phases ?? []) : []), ...(coal.ok ? coal.plan.phases : [])];
     assert.ok(allPhases.length >= 6, `Expected >= 6 Starter + Coal phases to audit, got ${allPhases.length}`);
     for (const ph of allPhases) {

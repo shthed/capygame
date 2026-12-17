@@ -919,13 +919,14 @@ export function precomputeCoalMiningArrays(
  * Picks the best precomputed Coal Mining Array that avoids `blockedTiles` and points cleanly toward
  * `preferNear`, falling back to live array search or `findCoalDrillPlacements` on tiny custom patches.
  */
-export function selectBestCoalMiningArrayForTarget(
+export function selectRankedCoalMiningArraysForTarget(
   engine: CapytorioFactoryEngine,
   precomputed: readonly CoalMiningArrayPlan[],
   blockedTiles: ReadonlySet<string>,
   preferNear: GridCoord,
-  cachedCoalTiles: readonly GridCoord[]
-): CoalMiningArrayPlan | null {
+  cachedCoalTiles: readonly GridCoord[],
+  maxCount: number = 4
+): CoalMiningArrayPlan[] {
   const fitsWithoutCollision = (arr: CoalMiningArrayPlan): boolean => {
     if (blockedTiles.has(tileKey(arr.exitTile.gx, arr.exitTile.gz))) return false;
     for (const b of arr.collectorBeltTiles) {
@@ -945,8 +946,7 @@ export function selectBestCoalMiningArrayForTarget(
     return true;
   };
 
-  let best: CoalMiningArrayPlan | null = null;
-  let bestScore = -Infinity;
+  const scored: Array<{ arr: CoalMiningArrayPlan; score: number }> = [];
   for (let i = 0; i < precomputed.length; i++) {
     const arr = precomputed[i];
     if (!fitsWithoutCollision(arr)) continue;
@@ -957,30 +957,66 @@ export function selectBestCoalMiningArrayForTarget(
     const alignDot = vx * CAPYTORIO_DIR_DX[arr.beltDir] + vz * CAPYTORIO_DIR_DZ[arr.beltDir];
     const alignBonus = alignDot > 0 ? 12 : alignDot < 0 ? -6 : 0;
     const score = arr.qualityScore - distToTarget * 1.4 + alignBonus;
-    if (score > bestScore) {
-      bestScore = score;
-      best = arr;
-    }
+    scored.push({ arr, score });
   }
-  if (best) return best;
+  if (scored.length > 0) {
+    scored.sort((a, b) => b.score - a.score);
+    const picked: CoalMiningArrayPlan[] = [];
+    const seenDirs = new Set<number>();
+    // First pass: pick best candidate per distinct beltDir so fallback tests genuinely different patch rims
+    for (let i = 0; i < scored.length && picked.length < maxCount; i++) {
+      const cand = scored[i].arr;
+      if (seenDirs.has(cand.beltDir)) continue;
+      seenDirs.add(cand.beltDir);
+      picked.push(cand);
+    }
+    // Second pass: fill remaining slots with next highest-scoring distinct candidates
+    for (let i = 0; i < scored.length && picked.length < maxCount; i++) {
+      const cand = scored[i].arr;
+      if (picked.includes(cand)) continue;
+      picked.push(cand);
+    }
+    return picked;
+  }
 
   // Fallback for cramped/tiny Coal patches: try 2-column array, then greedy 1-2 drill fallback
   const fallbackArrays = precomputeCoalMiningArrays(engine, blockedTiles, cachedCoalTiles, 2);
-  if (fallbackArrays.length > 0) return fallbackArrays[0];
+  if (fallbackArrays.length > 0) return fallbackArrays.slice(0, maxCount);
 
   const greedy = findCoalDrillPlacements(engine, blockedTiles, preferNear, 150, cachedCoalTiles);
-  if (!greedy || greedy.drills.length === 0) return null;
+  if (!greedy || greedy.drills.length === 0) return [];
   const d0 = greedy.drills[0];
-  return {
-    drills: [d0],
-    collectorBeltTiles: [],
-    exitTile: d0.ejectTile,
-    beltDir: d0.dir,
-    centerTile: { gx: d0.gx + 1, gz: d0.gz + 1 },
-    handMineTile: greedy.handMineTile,
-    expandableCoalTiles: 0,
-    qualityScore: d0.coalTileCount * 10,
-  };
+  return [
+    {
+      drills: [d0],
+      collectorBeltTiles: [],
+      exitTile: d0.ejectTile,
+      beltDir: d0.dir,
+      centerTile: { gx: d0.gx + 1, gz: d0.gz + 1 },
+      handMineTile: greedy.handMineTile,
+      expandableCoalTiles: 0,
+      qualityScore: d0.coalTileCount * 10,
+    },
+  ];
+}
+
+export function selectBestCoalMiningArrayForTarget(
+  engine: CapytorioFactoryEngine,
+  precomputed: readonly CoalMiningArrayPlan[],
+  blockedTiles: ReadonlySet<string>,
+  preferNear: GridCoord,
+  cachedCoalTiles: readonly GridCoord[]
+): CoalMiningArrayPlan | null {
+  return (
+    selectRankedCoalMiningArraysForTarget(
+      engine,
+      precomputed,
+      blockedTiles,
+      preferNear,
+      cachedCoalTiles,
+      1
+    )[0] ?? null
+  );
 }
 
 /**
@@ -4121,141 +4157,178 @@ export function planCoalPowerTutorialForEngine(
       const runwayProtected = new Set<string>(blockReserved);
       markExpansionRunwayReserved(runwayProtected, layout, FULL_PUMP_EXTRA_BOILER_COLS);
 
-      // Select cleanest 6-drill Coal Mining Array avoiding both the power block and its open expansion runway
-      const coalArray =
-        selectBestCoalMiningArrayForTarget(
-          engine,
-          precomputedCoalArrays,
-          runwayProtected,
-          layout.coalBeltEntry,
-          cachedCoalTiles
-        ) ??
-        selectBestCoalMiningArrayForTarget(
+      // Select top ranked distinct-direction Coal Mining Arrays avoiding both the power block and its open expansion runway;
+      // if the primary exit rim is pinched by an adjacent foreign ore patch, fall back cleanly to alternate exit directions.
+      let candidateCoalArrays = selectRankedCoalMiningArraysForTarget(
+        engine,
+        precomputedCoalArrays,
+        runwayProtected,
+        layout.coalBeltEntry,
+        cachedCoalTiles,
+        4
+      );
+      if (candidateCoalArrays.length === 0) {
+        candidateCoalArrays = selectRankedCoalMiningArraysForTarget(
           engine,
           precomputedCoalArrays,
           blockReserved,
           layout.coalBeltEntry,
-          cachedCoalTiles
+          cachedCoalTiles,
+          4
         );
-      if (!coalArray) continue;
-
-      const routeReserved = new Set<string>(runwayProtected);
-      const relaxedRouteReserved = new Set<string>(blockReserved);
-      for (const d of coalArray.drills) {
-        markRectReserved(routeReserved, d.gx, d.gz, 2, 2);
-        markRectReserved(relaxedRouteReserved, d.gx, d.gz, 2, 2);
-        if (d.spurBelt) {
-          routeReserved.add(tileKey(d.spurBelt.gx, d.spurBelt.gz));
-          relaxedRouteReserved.add(tileKey(d.spurBelt.gx, d.spurBelt.gz));
-        }
-        if (d.fuelInserter) {
-          routeReserved.add(tileKey(d.fuelInserter.gx, d.fuelInserter.gz));
-          relaxedRouteReserved.add(tileKey(d.fuelInserter.gx, d.fuelInserter.gz));
-        }
       }
-      for (const b of coalArray.collectorBeltTiles) {
-        routeReserved.add(tileKey(b.gx, b.gz));
-        relaxedRouteReserved.add(tileKey(b.gx, b.gz));
-      }
+      if (candidateCoalArrays.length === 0) continue;
 
-      // Route Water pipe strictly to the HEAD intake (never blocking the expansion end!), avoiding the runway
-      const chosenWaterPort = layout.waterIntakeHead;
-      if (!canPlaceDryRect(engine, chosenWaterPort.gx, chosenWaterPort.gz, 1, 1, relaxedRouteReserved)) {
-        continue;
-      }
-      const pipeProbeSteps = Math.min(12000, Math.max(3200, manhattan(ws.tapTile, chosenWaterPort) * 60));
-      let pipeRoute = routePipeWithUndergrounds(engine, ws.tapTile, chosenWaterPort, routeReserved, pipeProbeSteps);
-      if (!pipeRoute) {
-        // Fallback: keep first 6 expansion columns protected, relax far tail only if needed
-        const partialRunway = new Set<string>(relaxedRouteReserved);
-        markExpansionRunwayReserved(partialRunway, layout, 6);
-        pipeRoute =
-          routePipeWithUndergrounds(engine, ws.tapTile, chosenWaterPort, partialRunway, pipeProbeSteps) ??
-          routePipeWithUndergrounds(engine, ws.tapTile, chosenWaterPort, relaxedRouteReserved, 12000);
-      }
-      if (!pipeRoute) continue;
-
-      const scoreAfterPipe =
-        distScore + pipeRoute.path.length * 0.95 + pipeRoute.tunnels.length * 4 + adoptedBonus;
-
+      let chosenCoalArray: CoalMiningArrayPlan | null = null;
+      let chosenPipeRoute: ReturnType<typeof routePipeWithUndergrounds> = null;
+      let chosenMainBelt: ReturnType<typeof routeBeltWithTunnels> = null;
+      let chosenBeltBlocked: Set<string> | null = null;
+      let chosenRelaxedBeltBlocked: Set<string> | null = null;
+      let chosenScoreAfterPipe = Infinity;
       const orderedRow = layout.coalBeltTiles;
       const rowEntry = orderedRow[0];
+      const chosenWaterPort = layout.waterIntakeHead;
 
-      const beltDist = manhattan(coalArray.exitTile, rowEntry);
-      const minBeltLen = 1 + Math.ceil(beltDist / 3);
-      if (bestSite && scoreAfterPipe + minBeltLen * 0.95 >= bestSite.score) continue;
+      for (let cai = 0; cai < candidateCoalArrays.length; cai++) {
+        const candArray = candidateCoalArrays[cai];
+        const routeReserved = new Set<string>(runwayProtected);
+        const relaxedRouteReserved = new Set<string>(blockReserved);
+        for (const d of candArray.drills) {
+          markRectReserved(routeReserved, d.gx, d.gz, 2, 2);
+          markRectReserved(relaxedRouteReserved, d.gx, d.gz, 2, 2);
+          if (d.spurBelt) {
+            routeReserved.add(tileKey(d.spurBelt.gx, d.spurBelt.gz));
+            relaxedRouteReserved.add(tileKey(d.spurBelt.gx, d.spurBelt.gz));
+          }
+          if (d.fuelInserter) {
+            routeReserved.add(tileKey(d.fuelInserter.gx, d.fuelInserter.gz));
+            relaxedRouteReserved.add(tileKey(d.fuelInserter.gx, d.fuelInserter.gz));
+          }
+        }
+        for (const b of candArray.collectorBeltTiles) {
+          routeReserved.add(tileKey(b.gx, b.gz));
+          relaxedRouteReserved.add(tileKey(b.gx, b.gz));
+        }
 
-      // Reserve pipe path tiles before routing Coal belt (belt can tunnel under pipes!)
-      const beltBlocked = new Set<string>(routeReserved);
-      const relaxedBeltBlocked = new Set<string>(relaxedRouteReserved);
-      for (const pt of pipeRoute.path) {
-        beltBlocked.add(tileKey(pt.gx, pt.gz));
-        relaxedBeltBlocked.add(tileKey(pt.gx, pt.gz));
-      }
-      beltBlocked.delete(tileKey(rowEntry.gx, rowEntry.gz));
-      beltBlocked.delete(tileKey(coalArray.exitTile.gx, coalArray.exitTile.gz));
-      relaxedBeltBlocked.delete(tileKey(rowEntry.gx, rowEntry.gz));
-      relaxedBeltBlocked.delete(tileKey(coalArray.exitTile.gx, coalArray.exitTile.gz));
+        // Route Water pipe strictly to the HEAD intake (never blocking the expansion end!), avoiding the runway
+        if (!canPlaceDryRect(engine, chosenWaterPort.gx, chosenWaterPort.gz, 1, 1, relaxedRouteReserved)) {
+          continue;
+        }
+        const pipeProbeSteps = Math.min(12000, Math.max(3200, manhattan(ws.tapTile, chosenWaterPort) * 60));
+        let pipeRoute = routePipeWithUndergrounds(engine, ws.tapTile, chosenWaterPort, routeReserved, pipeProbeSteps);
+        if (!pipeRoute) {
+          // Fallback: keep first 6 expansion columns protected, relax far tail only if needed
+          const partialRunway = new Set<string>(relaxedRouteReserved);
+          markExpansionRunwayReserved(partialRunway, layout, 6);
+          pipeRoute =
+            routePipeWithUndergrounds(engine, ws.tapTile, chosenWaterPort, partialRunway, pipeProbeSteps) ??
+            routePipeWithUndergrounds(engine, ws.tapTile, chosenWaterPort, relaxedRouteReserved, 12000);
+        }
+        if (!pipeRoute) continue;
 
-      const beltProbeSteps = Math.min(22000, Math.max(3600, beltDist * 55));
-      const coalOreExitAllow = computeAllowedOreExitTiles(
-        coalArray.exitTile,
-        undefined,
-        24,
-        engine,
-        beltBlocked
-      );
-      let mainBelt = routeBeltWithTunnels(
-        engine,
-        coalArray.exitTile,
-        rowEntry,
-        beltBlocked,
-        true,
-        beltProbeSteps,
-        4,
-        undefined,
-        14,
-        coalOreExitAllow
-      );
-      if (!mainBelt || mainBelt.path.length === 0) {
-        const partialBeltBlocked = new Set<string>(relaxedBeltBlocked);
-        markExpansionRunwayReserved(partialBeltBlocked, layout, 6);
-        partialBeltBlocked.delete(tileKey(rowEntry.gx, rowEntry.gz));
-        partialBeltBlocked.delete(tileKey(coalArray.exitTile.gx, coalArray.exitTile.gz));
-        const relaxedCoalOreExitAllow = computeAllowedOreExitTiles(
-          coalArray.exitTile,
+        const scoreAfterPipe =
+          distScore + pipeRoute.path.length * 0.95 + pipeRoute.tunnels.length * 4 + adoptedBonus;
+
+        const beltDist = manhattan(candArray.exitTile, rowEntry);
+        const minBeltLen = 1 + Math.ceil(beltDist / 3);
+        if (bestSite && scoreAfterPipe + minBeltLen * 0.95 >= bestSite.score) continue;
+
+        // Reserve pipe path tiles before routing Coal belt (belt can tunnel under pipes!)
+        const beltBlocked = new Set<string>(routeReserved);
+        const relaxedBeltBlocked = new Set<string>(relaxedRouteReserved);
+        for (const pt of pipeRoute.path) {
+          beltBlocked.add(tileKey(pt.gx, pt.gz));
+          relaxedBeltBlocked.add(tileKey(pt.gx, pt.gz));
+        }
+        beltBlocked.delete(tileKey(rowEntry.gx, rowEntry.gz));
+        beltBlocked.delete(tileKey(candArray.exitTile.gx, candArray.exitTile.gz));
+        relaxedBeltBlocked.delete(tileKey(rowEntry.gx, rowEntry.gz));
+        relaxedBeltBlocked.delete(tileKey(candArray.exitTile.gx, candArray.exitTile.gz));
+
+        const beltProbeSteps = Math.min(22000, Math.max(3600, beltDist * 55));
+        const coalOreExitAllow = computeAllowedOreExitTiles(
+          candArray.exitTile,
           undefined,
           24,
           engine,
-          relaxedBeltBlocked
+          beltBlocked
         );
-        mainBelt =
-          routeBeltWithTunnels(
-            engine,
-            coalArray.exitTile,
-            rowEntry,
-            partialBeltBlocked,
-            true,
-            beltProbeSteps,
-            4,
+        let mainBelt = routeBeltWithTunnels(
+          engine,
+          candArray.exitTile,
+          rowEntry,
+          beltBlocked,
+          true,
+          beltProbeSteps,
+          4,
+          undefined,
+          14,
+          coalOreExitAllow
+        );
+        if (!mainBelt || mainBelt.path.length === 0) {
+          const partialBeltBlocked = new Set<string>(relaxedBeltBlocked);
+          markExpansionRunwayReserved(partialBeltBlocked, layout, 6);
+          partialBeltBlocked.delete(tileKey(rowEntry.gx, rowEntry.gz));
+          partialBeltBlocked.delete(tileKey(candArray.exitTile.gx, candArray.exitTile.gz));
+          const relaxedCoalOreExitAllow = computeAllowedOreExitTiles(
+            candArray.exitTile,
             undefined,
-            14,
-            relaxedCoalOreExitAllow
-          ) ??
-          routeBeltWithTunnels(
+            24,
             engine,
-            coalArray.exitTile,
-            rowEntry,
-            relaxedBeltBlocked,
-            true,
-            22000,
-            4,
-            undefined,
-            14,
-            relaxedCoalOreExitAllow
+            relaxedBeltBlocked
           );
+          mainBelt =
+            routeBeltWithTunnels(
+              engine,
+              candArray.exitTile,
+              rowEntry,
+              partialBeltBlocked,
+              true,
+              beltProbeSteps,
+              4,
+              undefined,
+              14,
+              relaxedCoalOreExitAllow
+            ) ??
+            routeBeltWithTunnels(
+              engine,
+              candArray.exitTile,
+              rowEntry,
+              relaxedBeltBlocked,
+              true,
+              22000,
+              4,
+              undefined,
+              14,
+              relaxedCoalOreExitAllow
+            );
+        }
+        if (!mainBelt || mainBelt.path.length === 0) continue;
+
+        chosenCoalArray = candArray;
+        chosenPipeRoute = pipeRoute;
+        chosenMainBelt = mainBelt;
+        chosenBeltBlocked = beltBlocked;
+        chosenRelaxedBeltBlocked = relaxedBeltBlocked;
+        chosenScoreAfterPipe = scoreAfterPipe;
+        break;
       }
-      if (!mainBelt || mainBelt.path.length === 0) continue;
+
+      if (
+        !chosenCoalArray ||
+        !chosenPipeRoute ||
+        !chosenMainBelt ||
+        !chosenBeltBlocked ||
+        !chosenRelaxedBeltBlocked
+      ) {
+        continue;
+      }
+      const coalArray = chosenCoalArray;
+      const pipeRoute = chosenPipeRoute;
+      const mainBelt = chosenMainBelt;
+      const beltBlocked = chosenBeltBlocked;
+      const relaxedBeltBlocked = chosenRelaxedBeltBlocked;
+      const scoreAfterPipe = chosenScoreAfterPipe;
 
       const scoreAfterBelt = scoreAfterPipe + mainBelt.path.length * 0.95;
       if (bestSite && scoreAfterBelt >= bestSite.score) continue;

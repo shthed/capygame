@@ -90,6 +90,8 @@ export interface PlannedMachineBuild {
   recipeId?: CapytorioRecipeId;
   /** Optional Factorio-style chest slot cap applied when placing a chest */
   chestSlotLimit?: number;
+  /** Optional Factorio 2.0+ inserter whitelist filters applied when placing an inserter */
+  inserterFilters?: CapytorioItemId[];
 }
 
 export interface PlannedBeltDrag {
@@ -262,6 +264,32 @@ export function computeAllowedOreExitTiles(
     return true;
   };
 
+  // Verify a non-ore landing tile connects to open exterior land rather than an enclosed
+  // ore-ringed "donut-hole" grass pocket (which would trap routeBeltWithTunnels with zero escape).
+  const reachesOpenNonOreExterior = (exitGx: number, exitGz: number): boolean => {
+    const extVisited = new Set<string>([tileKey(exitGx, exitGz)]);
+    const extQueue: GridCoord[] = [{ gx: exitGx, gz: exitGz }];
+    let extHead = 0;
+    while (extHead < extQueue.length) {
+      const cur = extQueue[extHead++];
+      if (Math.abs(cur.gx - exitGx) + Math.abs(cur.gz - exitGz) >= 8 || extVisited.size >= 28) {
+        return true;
+      }
+      for (let d = 0; d < 4; d++) {
+        const nx = cur.gx + dirDx[d];
+        const nz = cur.gz + dirDz[d];
+        const nk = tileKey(nx, nz);
+        if (extVisited.has(nk)) continue;
+        if (!isPassableExitStep(nx, nz)) continue;
+        const nr = sampleCapytorioBaseResource(nx, nz);
+        if (nr && !SOLID_ORE_FLUID_VENT_EXCLUSIONS.has(nr.resource)) continue;
+        extVisited.add(nk);
+        extQueue.push({ gx: nx, gz: nz });
+      }
+    }
+    return false;
+  };
+
   let anyCleanRay = false;
   for (let di = 0; di < dirs.length; di++) {
     const d = dirs[di];
@@ -275,7 +303,9 @@ export function computeAllowedOreExitTiles(
       if (!isPassableExitStep(gx, gz)) break;
       const r = sampleCapytorioBaseResource(gx, gz);
       if (!r || SOLID_ORE_FLUID_VENT_EXCLUSIONS.has(r.resource)) {
-        exitedCleanly = true;
+        if (reachesOpenNonOreExterior(gx, gz)) {
+          exitedCleanly = true;
+        }
         break;
       }
       if (r.resource !== targetResource) {
@@ -296,7 +326,7 @@ export function computeAllowedOreExitTiles(
     return allowed;
   }
 
-  // Fallback: shortest BFS strictly within `targetResource` to reach any clear non-ore edge tile
+  // Fallback: shortest BFS strictly within `targetResource` to reach any clear open exterior edge tile
   interface BfsNode {
     gx: number;
     gz: number;
@@ -307,6 +337,7 @@ export function computeAllowedOreExitTiles(
   const queue: BfsNode[] = [{ gx: start.gx, gz: start.gz, dist: 0, parent: null }];
   let qHead = 0;
   let foundNode: BfsNode | null = null;
+  let fallbackEnclosedNode: BfsNode | null = null;
 
   while (qHead < queue.length && qHead < 512) {
     const cur = queue[qHead++];
@@ -320,8 +351,12 @@ export function computeAllowedOreExitTiles(
       if (!isPassableExitStep(nx, nz)) continue;
       const r = sampleCapytorioBaseResource(nx, nz);
       if (!r || SOLID_ORE_FLUID_VENT_EXCLUSIONS.has(r.resource)) {
-        foundNode = cur;
-        break;
+        if (reachesOpenNonOreExterior(nx, nz)) {
+          foundNode = cur;
+          break;
+        }
+        if (!fallbackEnclosedNode) fallbackEnclosedNode = cur;
+        continue;
       }
       if (r.resource !== targetResource) continue;
       visited.add(nk);
@@ -330,8 +365,9 @@ export function computeAllowedOreExitTiles(
     if (foundNode) break;
   }
 
-  if (foundNode) {
-    let cur: BfsNode | null = foundNode;
+  const chosenNode = foundNode ?? fallbackEnclosedNode;
+  if (chosenNode) {
+    let cur: BfsNode | null = chosenNode;
     while (cur) {
       allowed.add(tileKey(cur.gx, cur.gz));
       cur = cur.parent;

@@ -152,6 +152,10 @@ jobs:
           path: gh-pages
           name: github-pages-${{ github.run_attempt }}
 
+      - name: Wait for Pages artifact availability
+        if: steps.check_pages.outputs.exists == 'true' && steps.sync_pages.outputs.has_changes == 'true'
+        run: sleep 5
+
       - name: Deploy to GitHub Pages
         if: steps.check_pages.outputs.exists == 'true' && steps.sync_pages.outputs.has_changes == 'true'
         id: deployment

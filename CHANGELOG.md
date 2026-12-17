@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.142.0] - 2026-12-17 ([#244](https://github.com/shthed/capygame/pull/244))
+
+- **Starter Mall & Coal Power Autopilot Reliability:** Fixed a rare deadlock in the Starter Factory Mall where two inserters feeding Iron Gears into the Inserter assembler could race on long Copper belts and block Electronic Circuits from entering. Also fixed an edge case where the Coal Power autopilot could get stuck when a Coal patch bordered another ore deposit with a tiny enclosed grass pocket between them—ore exits now confirm reachability to open ground and automatically fall back to alternate Coal patch sides (see the [Capytorio Reference](./CAPYTORIO.md)). *(Est. ~1.5d by hand / ~35m AI)*
+- **Protected Expansion Runways & Long-Distance Fluid Taps Through Late-Game Science:** Fixed a Steel and Electronic Circuit bus-lane reservation mismatch during Chemical (Blue) Science on the 30-tile spine, extended full-length behind-module expansion runway protection across Production (Purple), Utility (Yellow), and Space (White) Science (including the Rocket Silo and Cargo Landing Pad), and scaled long-distance shoreline water tap routing so Utility Science connects reliably even on wide factories. *(Est. ~1d by hand / ~30m AI)*
+- **Cleaner Plain-English Tutorial Cards & Stronger Multi-Seed Verification:** Removed leftover internal lane and platform identifiers from Capypedia tutorial descriptions, upgraded multi-seed tutorial soak testing to cover genuinely distinct random world terrains and true simulation timing, and hardened release preview cleanup workflows (see the [Testing Guide](./TESTING.md)). *(Est. ~1d by hand / ~30m AI)*
+
 ## [1.141.0] - 2026-12-17 ([#243](https://github.com/shthed/capygame/pull/243))
 
 - **Roomier 30-Tile Main Spine with Beeport Setbacks & 4+4 Iron/Copper Bus Capacity:** Expanded the Capytorio factory autopilot's central spine to leave a dedicated 4-tile setback on both sides between the main bus and module fronts—giving you clean space to drop Beeports right along your spine—while reserving room for up to 4 full belts of Iron Plates and 4 full belts of Copper Plates alongside Steel, Electronic Circuits, Fluid mains, and Science return lines. Existing factories built on older narrower spines continue to work seamlessly (see the [Capytorio Reference](./CAPYTORIO.md)). *(Est. ~3d by hand / ~1.5h AI)*

@@ -7291,17 +7291,20 @@ function planStarterFactoryForEngineWithCaps(
         undefined,
         'Clean direct-insertion handoff: fresh Electronic circuits swing straight into the Inserter assembler with zero extra belts.'
       )
-    : mallMachine(
-        'inserter',
-        8,
-        13,
-        0,
-        'Placing Expansion Bus -> Inserter Long-handed inserter',
-        undefined,
-        undefined,
-        'Inserters sit first along our Gear+Circuit Mall bus so they always receive Electronic circuits first before overflow stocks Assemblers and Drills.',
-        'long_handed_inserter'
-      );
+    : {
+        ...mallMachine(
+          'inserter',
+          8,
+          13,
+          0,
+          'Placing Expansion Bus -> Inserter Long-handed inserter',
+          undefined,
+          undefined,
+          'Filtered to Electronic circuits so it sits first along our Gear+Circuit Mall bus without ever racing the Gear arm above.',
+          'long_handed_inserter'
+        ),
+        inserterFilters: ['electronic_circuit'] as CapytorioItemId[],
+      };
   const inserterAsmBuild = mallMachine(
     'assembler',
     8,

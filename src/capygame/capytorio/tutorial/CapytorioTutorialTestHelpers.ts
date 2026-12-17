@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import type { CapytorioDirection, CapytorioItemId } from '../core/CapytorioData';
 import { CAPYTORIO_DIR_DX, CAPYTORIO_DIR_DZ } from '../core/CapytorioLogisticsMath';
 import type { CapytorioFactoryEngine } from '../sim/CapytorioFactoryEngine';
@@ -16,10 +17,38 @@ export interface SerializedDiskCheckpoint<T = unknown> {
   payload: T;
 }
 
+let cachedTutorialPlannerFingerprint: string | null = null;
+
+function getTutorialPlannerSourceFingerprint(): string {
+  if (cachedTutorialPlannerFingerprint !== null) return cachedTutorialPlannerFingerprint;
+  try {
+    const dir = path.dirname(fileURLToPath(import.meta.url));
+    const entries = fs.readdirSync(dir).filter((f) => f.endsWith('.ts') && !f.endsWith('.test.ts')).sort();
+    let h = 2166136261 >>> 0;
+    for (let i = 0; i < entries.length; i++) {
+      const name = entries[i];
+      const st = fs.statSync(path.join(dir, name));
+      const token = `${name}:${st.size}:${Math.floor(st.mtimeMs)}`;
+      for (let j = 0; j < token.length; j++) {
+        h ^= token.charCodeAt(j);
+        h = Math.imul(h, 16777619) >>> 0;
+      }
+    }
+    cachedTutorialPlannerFingerprint = h.toString(16);
+  } catch {
+    cachedTutorialPlannerFingerprint = 'nofp';
+  }
+  return cachedTutorialPlannerFingerprint;
+}
+
+function buildEffectiveCheckpointVersion(schemaVersion: string): string {
+  return `${schemaVersion}@${getTutorialPlannerSourceFingerprint()}`;
+}
+
 /**
  * Loads an ephemeral per-run tutorial checkpoint from `CAPY_TUTORIAL_CHECKPOINT_DIR`
- * when the stored `schemaVersion` matches. Returns `null` on miss, stale version,
- * or concurrent worker race so every caller cleanly self-bootstraps solo.
+ * when the stored `schemaVersion` (plus planner source fingerprint) matches.
+ * Returns `null` on miss, stale version, or concurrent worker race so every caller cleanly self-bootstraps solo.
  */
 export function loadDiskTutorialCheckpoint<T>(
   name: string,
@@ -27,10 +56,11 @@ export function loadDiskTutorialCheckpoint<T>(
 ): T | null {
   const dir = process.env.CAPY_TUTORIAL_CHECKPOINT_DIR?.trim();
   if (!dir) return null;
+  const effectiveVersion = buildEffectiveCheckpointVersion(schemaVersion);
   try {
     const raw = fs.readFileSync(path.join(dir, `${name}.json`), 'utf8');
     const parsed = JSON.parse(raw) as Partial<SerializedDiskCheckpoint<T>>;
-    if (parsed && parsed.schemaVersion === schemaVersion && parsed.payload !== undefined) {
+    if (parsed && parsed.schemaVersion === effectiveVersion && parsed.payload !== undefined) {
       return parsed.payload as T;
     }
   } catch {
@@ -50,11 +80,12 @@ export function saveDiskTutorialCheckpoint<T>(
 ): void {
   const dir = process.env.CAPY_TUTORIAL_CHECKPOINT_DIR?.trim();
   if (!dir) return;
+  const effectiveVersion = buildEffectiveCheckpointVersion(schemaVersion);
   try {
     fs.mkdirSync(dir, { recursive: true });
     const tmpPath = path.join(dir, `${name}.${process.pid}.${Date.now()}.tmp`);
     const finalPath = path.join(dir, `${name}.json`);
-    const envelope: SerializedDiskCheckpoint<T> = { schemaVersion, payload };
+    const envelope: SerializedDiskCheckpoint<T> = { schemaVersion: effectiveVersion, payload };
     fs.writeFileSync(tmpPath, JSON.stringify(envelope), 'utf8');
     fs.renameSync(tmpPath, finalPath);
   } catch {

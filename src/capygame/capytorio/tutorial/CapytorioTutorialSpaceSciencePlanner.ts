@@ -30,7 +30,12 @@ import {
   type GridCoord,
 } from './CapytorioTutorialSpatialCore';
 import { getMainGridNodes } from './CapytorioTutorialRouters';
-import { detectLiveFactoryZones } from './CapytorioTutorialZonePlanner';
+import {
+  attachSpineBehindModuleRunways,
+  detectLiveFactoryZones,
+  doesRectOverlapBehindModuleStrips,
+  type BehindModuleExclusionStrip,
+} from './CapytorioTutorialZonePlanner';
 import {
   detectLabArrayPortsFromEngine,
   inspectScienceFactoryReadiness,
@@ -114,35 +119,49 @@ function findDryOreClearRect(
   height: number,
   reserved: ReadonlySet<string>,
   oreZones: ReturnType<typeof detectLiveFactoryZones>['zones'],
-  maxRadius: number = 64
+  maxRadius: number = 64,
+  behindModuleStrips?: readonly BehindModuleExclusionStrip[]
 ): GridCoord | null {
-  for (let r = 8; r <= maxRadius; r += 4) {
-    for (let dz = -r; dz <= r; dz += 4) {
-      for (let dx = -r; dx <= r; dx += 4) {
-        if (Math.abs(dx) !== r && Math.abs(dz) !== r) continue;
-        const gx = center.gx + dx;
-        const gz = center.gz + dz;
-        let blocked = false;
-        for (let iz = 0; iz < height && !blocked; iz++) {
-          for (let ix = 0; ix < width; ix++) {
-            if (isLandingPadApron(gx + ix, gz + iz) || reserved.has(tileKey(gx + ix, gz + iz))) {
-              blocked = true;
-              break;
+  const passes: ReadonlyArray<readonly BehindModuleExclusionStrip[] | undefined> =
+    behindModuleStrips && behindModuleStrips.length > 0
+      ? [behindModuleStrips, undefined]
+      : [undefined];
+  for (let pi = 0; pi < passes.length; pi++) {
+    const activeStrips = passes[pi];
+    for (let r = 8; r <= maxRadius; r += 4) {
+      for (let dz = -r; dz <= r; dz += 4) {
+        for (let dx = -r; dx <= r; dx += 4) {
+          if (Math.abs(dx) !== r && Math.abs(dz) !== r) continue;
+          const gx = center.gx + dx;
+          const gz = center.gz + dz;
+          if (
+            activeStrips &&
+            doesRectOverlapBehindModuleStrips({ gx, gz, width, height }, activeStrips)
+          ) {
+            continue;
+          }
+          let blocked = false;
+          for (let iz = 0; iz < height && !blocked; iz++) {
+            for (let ix = 0; ix < width; ix++) {
+              if (isLandingPadApron(gx + ix, gz + iz) || reserved.has(tileKey(gx + ix, gz + iz))) {
+                blocked = true;
+                break;
+              }
             }
           }
+          if (blocked) continue;
+          if (!canPlaceDryRect(engine, gx, gz, width, height, reserved, true)) continue;
+          if (
+            !isRectClearOfOrePatches(
+              { gx, gz, width, height },
+              oreZones,
+              Math.max(4, DEFAULT_ORE_MINER_BUFFER_TILES - 2)
+            )
+          ) {
+            continue;
+          }
+          return { gx, gz };
         }
-        if (blocked) continue;
-        if (!canPlaceDryRect(engine, gx, gz, width, height, reserved, true)) continue;
-        if (
-          !isRectClearOfOrePatches(
-            { gx, gz, width, height },
-            oreZones,
-            Math.max(4, DEFAULT_ORE_MINER_BUFFER_TILES - 2)
-          )
-        ) {
-          continue;
-        }
-        return { gx, gz };
       }
     }
   }
@@ -291,6 +310,13 @@ export function planSpaceScienceSurfaceStageForEngine(
         ...rfPoles,
       ];
       reserveInstantiatedStamp(reserved, pb.instance);
+      const rfSeg = layout.segments.find((s) => s.id === pb.segmentId) ?? rootSegment;
+      attachSpineBehindModuleRunways(engine, zoneMap, [
+        {
+          bounds: pb.instance.bounds,
+          outwardDir: pb.side === 'A' ? rfSeg.sideADir : rfSeg.sideBDir,
+        },
+      ]);
       const powerPort = pb.instance.ports.find((p) => p.id === 'power_in');
       if (powerPort) {
         const powerMachine = pb.instance.machines.find(
@@ -325,7 +351,16 @@ export function planSpaceScienceSurfaceStageForEngine(
   const launchActions: ScienceTutorialAction[] = [];
   const siloOrigin =
     existingSilo ??
-    findDryOreClearRect(engine, readiness.factoryCenter, 11, 11, reserved, oreZones, 72);
+    findDryOreClearRect(
+      engine,
+      readiness.factoryCenter,
+      11,
+      11,
+      reserved,
+      oreZones,
+      72,
+      zoneMap.behindModuleStrips
+    );
   if (!siloOrigin) {
     return {
       ok: false,
@@ -389,7 +424,16 @@ export function planSpaceScienceSurfaceStageForEngine(
   // Place 8x8 Cargo Landing Pad + adjacent 4x5 Unloading Bay (total footprint 14x10)
   const padBlock = existingPad
     ? existingPad
-    : findDryOreClearRect(engine, labAnchors[0], 14, 10, reserved, oreZones, 72);
+    : findDryOreClearRect(
+        engine,
+        labAnchors[0],
+        14,
+        10,
+        reserved,
+        oreZones,
+        72,
+        zoneMap.behindModuleStrips
+      );
   if (!padBlock) {
     return {
       ok: false,
@@ -635,16 +679,15 @@ export function planSpaceScienceSurfaceStageForEngine(
     }
   }
 
-  // Route Space Science output belt from Landing Pad Unloading Bay -> Labs South Outer Belt (`blue_in` Lane 1)
+  // Route Space Science output belt from Landing Pad Unloading Bay -> Labs South Outer Belt
   if (hasAdjacentUnloadBay || unloadCandidateFits) {
     const spaceSoftAvoid = new Set<string>(zoneMap.runwayLogisticsAvoid);
-    const chaseAdded: string[] = [];
     if (rootSegment && rootSegment.corridorWidth >= 12) {
       const chaseMaxS = Math.max(rootSegment.nextSA, rootSegment.nextSB) + 48;
       reserveCorridorFluidChase(rootSegment, -16, chaseMaxS, spaceSoftAvoid);
       reserveCorridorExpansionAndSetbackLanes(rootSegment, -16, chaseMaxS, spaceSoftAvoid);
     }
-    let labRouted = routeBeltToLabHead(
+    const labRouted = routeBeltToLabHead(
       engine,
       extractBeltStart,
       labTargetPort,
@@ -655,22 +698,6 @@ export function planSpaceScienceSurfaceStageForEngine(
       reserved,
       spaceSoftAvoid
     );
-    for (let i = 0; i < chaseAdded.length; i++) {
-      reserved.delete(chaseAdded[i]);
-    }
-    if (!labRouted.ok && chaseAdded.length > 0) {
-      labRouted = routeBeltToLabHead(
-        engine,
-        extractBeltStart,
-        labTargetPort,
-        1,
-        'chemical_science_pack',
-        'space_science_pack',
-        'Route Space (White) Science from Cargo Landing Pad to Labs',
-        reserved,
-        spaceSoftAvoid
-      );
-    }
     if (labRouted.ok) {
       launchActions.push(...labRouted.actions);
     }
@@ -689,7 +716,7 @@ export function planSpaceScienceSurfaceStageForEngine(
     id: 'space_orbital_launch',
     title: 'Launch Space Platform & Build Orbital White Science Station',
     summary:
-      'Configure Cargo Landing Pad drop-pod requests, launch the Starter Pack to found space_platform_1, and construct the zero-gravity White Science deck.',
+      'Configure Cargo Landing Pad drop-pod requests, launch the Starter Pack to found your orbital Space Platform, and construct the zero-gravity White Science deck.',
     actions: [
       {
         kind: 'configure_landing_pad',
@@ -705,7 +732,7 @@ export function planSpaceScienceSurfaceStageForEngine(
         siloCoord,
         padCoord,
         thought:
-          'Space Science packs can only be crafted in zero gravity (gravity = 0). Launching a Starter Pack creates space_platform_1 with 300% solar yield and conductive foundation tiles.',
+          'Space Science packs can only be crafted in zero gravity (gravity = 0). Launching a Starter Pack establishes your orbital Space Platform with 300% solar yield and conductive foundation tiles.',
       },
     ],
   });

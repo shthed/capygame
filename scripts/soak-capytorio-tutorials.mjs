@@ -42,11 +42,15 @@ import {
   detectLiveFactoryZones,
   rectsOverlap,
 } from '../src/capygame/capytorio/tutorial/CapytorioTutorialZonePlanner';
+import { inferLiveSpineFromEngine } from '../src/capygame/capytorio/tutorial/CapytorioTutorialSpinePlanner';
+import { stepEngineSynced } from '../src/capygame/capytorio/tutorial/CapytorioTutorialTestHelpers';
 
 function parseArgs(argv) {
   const opts = {
     seeds: 100,
-    startSeed: 1,
+    // Default >= 1001 so every seed stays above FactorioNoise's Taus88 floor (seed < 341 clamps to 341),
+    // ensuring genuine shoreline, elevation, and ore-patch diversity across every soaked map.
+    startSeed: 1001,
     workers: Math.max(1, Math.min(os.cpus().length, 8)),
     mode: 'both',
     freeBuild: false,
@@ -176,7 +180,7 @@ function runStarterSeed(seed, preset, freeBuild) {
       }
     }
     runner.tick(dt);
-    engine.step(dt * runner.getSpeed());
+    stepEngineSynced(engine, dt * runner.getSpeed());
   }
 
   // Let live factory step briefly if any output chest is still warming up
@@ -331,7 +335,7 @@ function runCoalPowerSeed(seed, preset, freeBuild) {
       }
     }
     runner.tick(dt);
-    engine.step(dt * runner.getSpeed());
+    stepEngineSynced(engine, dt * runner.getSpeed());
   }
   const simMs = performance.now() - tSim0;
 
@@ -421,7 +425,7 @@ function runScienceSeed(seed, preset, freeBuild, includeCoalCoexistence) {
         }
       }
       runner.tick(dt);
-      engine.step(dt * runner.getSpeed());
+      stepEngineSynced(engine, dt * runner.getSpeed());
       onTick?.();
     }
   };
@@ -611,6 +615,33 @@ function runScienceSeed(seed, preset, freeBuild, includeCoalCoexistence) {
       simMs,
       poles,
       reason: `Labs missing Chemical (Blue) Science: poweredLabs=${tel?.poweredLabs} red=${tel?.redInLabs} green=${tel?.greenInLabs} mil=${tel?.militaryInLabs} blue=${tel?.blueInLabs}`,
+    };
+  }
+
+  // Verify zero fluid segments exceed CAPYTORIO_FLUID_SEGMENT_MAX_EXTENT (inline booster pumps active!)
+  const fluidSegs = engine.fluidNetwork?.segments ? [...engine.fluidNetwork.segments.values()] : [];
+  const overExtentCount = fluidSegs.filter((s) => s.overExtent).length;
+  if (overExtentCount > 0) {
+    return {
+      ok: false,
+      seed,
+      tutorial: tutorialTag,
+      planMs,
+      simMs,
+      poles,
+      reason: `Found ${overExtentCount} fluid segment(s) with overExtent === true`,
+    };
+  }
+  const liveSpine = inferLiveSpineFromEngine(engine);
+  if (liveSpine.rootSegment && liveSpine.rootSegment.corridorWidth < 8) {
+    return {
+      ok: false,
+      seed,
+      tutorial: tutorialTag,
+      planMs,
+      simMs,
+      poles,
+      reason: `Unexpected narrow Spine corridorWidth=${liveSpine.rootSegment.corridorWidth}`,
     };
   }
 

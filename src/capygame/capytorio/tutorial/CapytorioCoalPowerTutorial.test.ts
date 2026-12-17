@@ -2008,6 +2008,26 @@ test('Tutorial camera respects manual user zoom override and frames current + re
   }
 });
 
+test('CapytorioCoalPowerTutorialRunner: Seed 22 regression escapes ore-ringed donut-hole pocket via alternate Coal mining array orientation', () => {
+  try {
+    const engine = createEngineForSeed(22, 'default');
+    const { runner } = runCoalPowerToCompletion(engine, 14000);
+    const snap = runner.getSnapshot();
+    assert.equal(
+      runner.getStatus(),
+      'completed',
+      `Seed 22 must complete cleanly via alternate Coal mining array exit (detail=${snap.actionDetail})`
+    );
+    const cp = snap.coalPower;
+    assert.ok(cp && cp.steamTempC >= 165, `Seed 22 must reach >= 165C steam, got ${cp?.steamTempC}`);
+    assert.equal(cp?.gridLinked, true, 'Seed 22 Coal Power must link to Main Grid');
+    assert.equal(cp?.steamCapacityKw, 3600, 'Seed 22 Coal Power must deliver 3.6 MW');
+  } finally {
+    resetActiveCapytorioMapGenToDefault();
+  }
+});
+
+
 
 
 

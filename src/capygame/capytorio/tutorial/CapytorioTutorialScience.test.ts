@@ -1770,7 +1770,7 @@ test('Chemical & Oil tutorial (Stage 3A & 3B) and all downstream Science stages 
   }
 });
 
-test('Full Science (all, Red -> Green) achieves exact architectural parity with running individual Red then Green tutorials sequentially on the 16-tile Main Bus Spine', () => {
+test('Full Science (all, Red -> Green) achieves exact architectural parity with running individual Red then Green tutorials sequentially on the 30-tile Main Bus Spine', () => {
   try {
     const runBatch = (mode: 'full' | 'sequential') => {
       const { engine, hero } = cloneSeed424242FreeBuildStarter();
@@ -1864,7 +1864,7 @@ test('Full Science (all, Red -> Green) achieves exact architectural parity with 
       assert.equal(getMainBusLaneTForItem(seg!, 'coal'), null, 'Coal must never be on the Main Bus');
       assert.equal(getMainBusLaneTForItem(seg!, 'plastic_bar'), null, 'Plastic must never be on the Main Bus');
 
-      // Verify zero LONGITUDINAL belts occupy the reserved t=9..12 Fluid & Molten Metal Chase
+      // Verify zero LONGITUDINAL belts occupy the reserved Fluid & Molten Metal Chase
       // (perpendicular cross-corridor belts are allowed on surface so we never place unnecessary undergrounds over empty grass!).
       const chase = getFluidChaseRangeT(seg!)!;
       let longitudinalBeltsInChase = 0;
@@ -1886,7 +1886,7 @@ test('Full Science (all, Red -> Green) achieves exact architectural parity with 
       assert.equal(
         longitudinalBeltsInChase,
         0,
-        `Mode ${mode}: reserved t=9..12 Fluid & Molten Metal Chase must remain clear of longitudinal belts, found ${longitudinalBeltsInChase}`
+        `Mode ${mode}: reserved t=${chase.startT}..${chase.endT} Fluid & Molten Metal Chase must remain clear of longitudinal belts, found ${longitudinalBeltsInChase}`
       );
 
       simulateEngineUntil(
@@ -2172,7 +2172,7 @@ function runSeed190201735ScienceMode(mode: 'full' | 'sequential') {
   assert.equal(
     chaseLongitudinalBelts,
     0,
-    `Seed 190201735 (${mode}): reserved t=9..12 Fluid Chase must have 0 longitudinal belts, found ${chaseLongitudinalBelts}`
+    `Seed 190201735 (${mode}): reserved t=${chase.startT}..${chase.endT} Fluid Chase must have 0 longitudinal belts, found ${chaseLongitudinalBelts}`
   );
 
   // Zero non-mining Science entities placed on solid ore patches
@@ -2522,6 +2522,56 @@ test('Seed 421337 full progression: 30-tile Main Spine with 4-tile setbacks, fac
       closeBehindSideABelts,
       0,
       `Seed 421337 must leave an unobstructed expansion runway immediately behind Side A bays (t=52..64), got ${closeBehindSideABelts} belts`
+    );
+
+    // Verify zero underground belt tunnel pairs hop purely over empty open grass outside
+    // the reserved 30-tile Main Spine corridor (future bus lanes, fluid chase, and 4-tile Beeport setbacks)
+    const emptyGrassTunnels: string[] = [];
+    const chase = getFluidChaseRangeT(seg!);
+    for (const m of machines) {
+      if (m.type !== 'tunnel' || engine.getTunnelRole(m) !== 'input') continue;
+      const dx = CAPYTORIO_DIR_DX[m.dir];
+      const dz = CAPYTORIO_DIR_DZ[m.dir];
+      let exitStep = -1;
+      for (let step = 1; step <= 5; step++) {
+        const nb = engine.getMachineAt(m.gx + dx * step, m.gz + dz * step);
+        if (nb && nb.type === 'tunnel' && nb.dir === m.dir && engine.getTunnelRole(nb) === 'output') {
+          exitStep = step;
+          break;
+        }
+      }
+      if (exitStep <= 1) continue;
+      let spansObstacleOrReservedZone = false;
+      for (let step = 1; step < exitStep; step++) {
+        const sx = m.gx + dx * step;
+        const sz = m.gz + dz * step;
+        const loc = worldToSpineLocal(seg!, sx, sz);
+        const inMainSpine = loc.t >= 0 && loc.t < seg!.corridorWidth;
+        const inChase =
+          chase !== null && loc.t >= chase.startT && loc.t <= chase.endT;
+        if (
+          engine.getMachineAt(sx, sz) ||
+          engine.isTileWater(sx, sz) ||
+          engine.hasCliffAt(sx, sz) ||
+          engine.getResourceAt(sx, sz) ||
+          inMainSpine ||
+          inChase
+        ) {
+          spansObstacleOrReservedZone = true;
+          break;
+        }
+      }
+      if (!spansObstacleOrReservedZone) {
+        const loc = worldToSpineLocal(seg!, m.gx, m.gz);
+        emptyGrassTunnels.push(
+          `(${m.gx},${m.gz})->dir=${m.dir} span=${exitStep} (s=${loc.s},t=${loc.t})`
+        );
+      }
+    }
+    assert.equal(
+      emptyGrassTunnels.length,
+      0,
+      `Seed 421337 must have 0 empty-grass underground belt tunnels, found ${emptyGrassTunnels.length}: ${emptyGrassTunnels.join(', ')}`
     );
   } finally {
     resetActiveCapytorioMapGenToDefault();
