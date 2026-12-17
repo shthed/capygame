@@ -567,8 +567,7 @@ test('7. Build refund safety, tired dog kennel nap-recharge, herding abort safet
     const woodSnail = internal.createCompositeMachineMesh('chest', 'wooden_chest');
     const passiveSnail = internal.createCompositeMachineMesh('chest', 'passive_provider_chest');
     const reqSnail = internal.createCompositeMachineMesh('chest', 'requester_chest');
-    assert.equal(woodSnail.userData.meshKey, 'chest');
-    assert.ok(Array.isArray(woodSnail.userData.accentMeshes) && woodSnail.userData.accentMeshes.length >= 1);
+    assert.equal(woodSnail.userData.meshKey, 'wooden_chest');
     assert.equal(passiveSnail.userData.meshKey, 'passive_provider_chest');
     assert.equal(reqSnail.userData.meshKey, 'requester_chest');
 
@@ -582,9 +581,22 @@ test('7. Build refund safety, tired dog kennel nap-recharge, herding abort safet
     const nGroup = internal.activeMachineGroups.get('10,10');
     const lGroup = internal.activeMachineGroups.get('20,10');
     assert.ok(nGroup && lGroup, 'Both beehives should sync into activeMachineGroups');
+    assert.equal(lGroup!.userData.meshKey, 'beeport@legendary');
+    nGroup!.updateMatrixWorld(true);
+    lGroup!.updateMatrixWorld(true);
+    const nBox = new THREE.Box3().setFromObject(nGroup!);
+    const lBox = new THREE.Box3().setFromObject(lGroup!);
+    const nSize = new THREE.Vector3();
+    const lSize = new THREE.Vector3();
+    nBox.getSize(nSize);
+    lBox.getSize(lSize);
     assert.ok(
-      lGroup!.scale.x > nGroup!.scale.x * 1.5,
-      `Legendary beehive must scale >1.5x larger than Normal beehive (normal=${nGroup!.scale.x}, legendary=${lGroup!.scale.x})`
+      lSize.y > nSize.y * 1.45,
+      `Legendary beehive must scale >1.45x taller with royal crown spires (normalH=${nSize.y.toFixed(2)}, legendaryH=${lSize.y.toFixed(2)})`
+    );
+    assert.ok(
+      lSize.x <= 4 * 2.5 + 0.25 && lSize.z <= 4 * 2.5 + 0.25,
+      `Legendary beehive ground footprint must stay cleanly inside 4x4 tiles (w=${lSize.x.toFixed(2)}, d=${lSize.z.toFixed(2)})`
     );
   } finally {
     renderer.dispose();

@@ -19,6 +19,7 @@ import {
   type CapytorioItemShape,
   type CapytorioMachineType,
 } from '../core/CapytorioData';
+import type { CapytorioQualityId } from '../networks/CapytorioQualitySystem';
 import {
   canCapytorioToolFlip,
   isCapytorioInserterToolId,
@@ -46,6 +47,15 @@ import {
 
 export const REGISTERED_PLANET_MODEL_REGISTRIES: CapytorioPlanetModelRegistry[] = [];
 
+export const BIO_QUALITY_ORNAMENT_VARIANTS: ReadonlySet<string> = new Set([
+  'small_electric_pole',
+  'medium_electric_pole',
+  'big_electric_pole',
+  'substation',
+  'beacon',
+  'beeport',
+]);
+
 export function registerCapytorioPlanetModelRegistry(registry: CapytorioPlanetModelRegistry): void {
   if (!REGISTERED_PLANET_MODEL_REGISTRIES.includes(registry)) {
     REGISTERED_PLANET_MODEL_REGISTRIES.push(registry);
@@ -63,8 +73,18 @@ function hasRegisteredPlanetModel(variantItemId?: string): boolean {
 export function resolveMachineMeshKey(
   type: CapytorioMachineType,
   variantItemId?: string,
-  visualTheme: CapytorioVisualTheme = 'bio'
+  visualTheme: CapytorioVisualTheme = 'bio',
+  quality?: CapytorioQualityId
 ): string {
+  if (
+    visualTheme === 'bio' &&
+    variantItemId &&
+    quality &&
+    quality !== 'normal' &&
+    BIO_QUALITY_ORNAMENT_VARIANTS.has(variantItemId)
+  ) {
+    return `${variantItemId}@${quality}`;
+  }
   if (
     variantItemId &&
     (DEDICATED_CAPYTORIO_VARIANT_MODELS.has(variantItemId) ||
@@ -86,7 +106,10 @@ export function resolveMachineVisualScale(
   if (
     type === 'splitter' ||
     variantItemId === 'burner_mining_drill' ||
+    variantItemId === 'pumpjack' ||
     variantItemId === 'boiler' ||
+    variantItemId === 'steam_engine' ||
+    variantItemId === 'centrifuge' ||
     variantItemId === 'pump' ||
     variantItemId === 'locomotive' ||
     variantItemId === 'cargo_wagon' ||
@@ -99,7 +122,6 @@ export function resolveMachineVisualScale(
     variantItemId === 'car' ||
     variantItemId === 'tank' ||
     variantItemId === 'capytron' ||
-    variantItemId === 'flamethrower_turret' ||
     variantItemId === 'heat_exchanger' ||
     variantItemId === 'heating_tower' ||
     variantItemId === 'recycler' ||
@@ -261,11 +283,12 @@ export class CapytorioBuildingMeshFactory {
 
   public createCompositeMachineMesh(
     type: CapytorioMachineType,
-    variantItemId?: string
+    variantItemId?: string,
+    quality?: CapytorioQualityId
   ): THREE.Group {
     const g = new THREE.Group();
     const spec = CAPYTORIO_MACHINE_SPECS[type];
-    const meshKey = resolveMachineMeshKey(type, variantItemId, this.host.visualTheme);
+    const meshKey = resolveMachineMeshKey(type, variantItemId, this.host.visualTheme, quality);
     const variantSpec = variantItemId ? resolveCapytorioPlaceableSpec(variantItemId) : null;
     const initialTint = variantSpec?.tintHex ?? spec.colorHex;
     const accentMat = this.host.getCachedAccentMat(initialTint);
@@ -298,7 +321,7 @@ export class CapytorioBuildingMeshFactory {
       effectiveBioVariantId &&
       isCapytorioBioModelVariant(effectiveBioVariantId)
     ) {
-      const bioGroup = createBioMachineModel(effectiveBioVariantId);
+      const bioGroup = createBioMachineModel(effectiveBioVariantId, quality ?? 'normal');
       if (bioGroup) {
         while (bioGroup.children.length > 0) {
           g.add(bioGroup.children[0]);
@@ -317,6 +340,7 @@ export class CapytorioBuildingMeshFactory {
         if (ud.statusLamp) g.userData.statusLamp = ud.statusLamp;
         if (ud.roboDrones) g.userData.roboDrones = ud.roboDrones;
         if (ud.isRadarDish) g.userData.isRadarDish = ud.isRadarDish;
+        if (ud.isBeaconAntennas) g.userData.isBeaconAntennas = ud.isBeaconAntennas;
         if (ud.asymmetricChute) g.userData.asymmetricChute = ud.asymmetricChute;
         if (ud.asymmetricMirrorPart) g.userData.asymmetricMirrorPart = ud.asymmetricMirrorPart;
         if (ud.asymmetricLeftPart) g.userData.asymmetricLeftPart = ud.asymmetricLeftPart;
@@ -428,7 +452,15 @@ export class CapytorioBuildingMeshFactory {
           type
         );
         if (planetGroup) {
-          g.add(planetGroup);
+          while (planetGroup.children.length > 0) {
+            g.add(planetGroup.children[0]);
+          }
+          const pud = planetGroup.userData;
+          for (const key in pud) {
+            if (Object.prototype.hasOwnProperty.call(pud, key) && key !== 'accentMeshes') {
+              g.userData[key] = pud[key];
+            }
+          }
           g.traverse((node) => {
             node.userData.__occluderRoot = g;
             node.userData.ignoreCameraFade = true;

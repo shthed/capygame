@@ -397,11 +397,7 @@ export function createBioExtendedMachineModel(variantItemId: string): THREE.Grou
     const coreVent = addPart(root, cachedGeo('ext_se_vent', () => new THREE.CylinderGeometry(0.45, 0.56, 0.62, 10)), sporeGlowMat, 0, 3.72, 0);
     root.userData.fireboxMesh = coreVent;
 
-    // Normalize static frame & bellows first, then attach spinning wooden waterwheel/spore-turbine
-    // inside `inner` so parent scale `[2.86, 1.78, 4.72]` cancels out to pure 1:1 world meters!
-    normalizeExtBioModel(root, 2.86, 1.78, 4.72);
-    const inner = root.children[0] as THREE.Group;
-
+    // Native [1,1,1] world meters: attach spinning wooden waterwheel/spore-turbine directly to root
     const flywheel = new THREE.Group();
     flywheel.position.set(-2.68, 2.05, 0.1);
     // Wooden rim + hub + 6 broad organic paddle spokes rotating around X (`flywheel.rotation.x`)
@@ -432,7 +428,7 @@ export function createBioExtendedMachineModel(variantItemId: string): THREE.Grou
         0
       );
     }
-    inner.add(flywheel);
+    root.add(flywheel);
     root.userData.flywheel = flywheel;
     return root;
   }

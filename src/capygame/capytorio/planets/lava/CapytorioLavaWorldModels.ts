@@ -6,9 +6,10 @@
  * Every model stays strictly within its canonical Factorio 2.1.26 tile footprint (`THREE.Box3` verified):
  * - `foundry` (`5x5`)
  * - `big_mining_drill` (`5x5`)
- * - `turbo_transport_belt` (`1x1`), `turbo_underground_belt` (`1x1`), `turbo_splitter` (`2x1`)
  * - `artillery_turret` (`3x3`)
  * - `artillery_wagon` (`2x6`)
+ * (`turbo_transport_belt`, `turbo_underground_belt`, and `turbo_splitter` inherit the full
+ * GPU-instanced Tier-4 green scrolling belt, depth-punched tunnel, and dual-rotor splitter pipelines.)
  */
 
 import * as THREE from 'three';
@@ -19,9 +20,6 @@ import type { CapytorioPlanetModelRegistry } from '../CapytorioPlanetContracts';
 export const LAVA_WORLD_DEDICATED_MODEL_IDS: ReadonlySet<string> = new Set([
   'foundry',
   'big_mining_drill',
-  'turbo_transport_belt',
-  'turbo_underground_belt',
-  'turbo_splitter',
   'artillery_turret',
   'artillery_wagon',
 ]);
@@ -40,6 +38,8 @@ function addMesh(
   const m = new THREE.Mesh(geo, mat);
   m.position.set(x, y, z);
   if (rx || ry || rz) m.rotation.set(rx, ry, rz);
+  m.castShadow = true;
+  m.receiveShadow = true;
   group.add(m);
   return m;
 }
@@ -159,72 +159,6 @@ export function buildVulcanusVariantModel(
       1.2,
       -span * 0.38
     );
-    return group;
-  }
-
-  if (variantItemId === 'turbo_transport_belt') {
-    // 1x1 Turbo belt (2.5m x 2.5m): reinforced dark tungsten rails + bright green chevron deck
-    addMesh(
-      group,
-      getCachedGeo('vulc_turbo_belt_base', () => new THREE.BoxGeometry(T * 0.92, 0.24, T * 0.96)),
-      mats.steelDark,
-      0,
-      0.12,
-      0
-    );
-    const track = addMesh(
-      group,
-      getCachedGeo('vulc_turbo_belt_track', () => new THREE.BoxGeometry(T * 0.72, 0.08, T * 0.94)),
-      accentMat,
-      0,
-      0.26,
-      0
-    );
-    accentMeshes.push(track);
-    return group;
-  }
-
-  if (variantItemId === 'turbo_underground_belt') {
-    // 1x1 Turbo underground belt hood
-    addMesh(
-      group,
-      getCachedGeo('vulc_turbo_ug_base', () => new THREE.BoxGeometry(T * 0.92, 0.24, T * 0.94)),
-      mats.steelDark,
-      0,
-      0.12,
-      0
-    );
-    const hood = addMesh(
-      group,
-      getCachedGeo('vulc_turbo_ug_hood', () => chamferedBox(T * 0.86, 0.95, T * 0.64, 0.05)),
-      accentMat,
-      0,
-      0.66,
-      -T * 0.12
-    );
-    accentMeshes.push(hood);
-    return group;
-  }
-
-  if (variantItemId === 'turbo_splitter') {
-    // 2x1 Turbo splitter (5.0m x 2.5m)
-    addMesh(
-      group,
-      getCachedGeo('vulc_turbo_split_base', () => chamferedBox(T * 1.92, 0.36, T * 0.92, 0.04)),
-      mats.steelDark,
-      0,
-      0.18,
-      0
-    );
-    const bridge = addMesh(
-      group,
-      getCachedGeo('vulc_turbo_split_bridge', () => chamferedBox(T * 1.82, 0.56, T * 0.44, 0.05)),
-      accentMat,
-      0,
-      0.64,
-      0
-    );
-    accentMeshes.push(bridge);
     return group;
   }
 

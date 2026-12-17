@@ -19,6 +19,7 @@ import {
   type CapytorioItemShape,
   type CapytorioMachineType,
 } from '../core/CapytorioData';
+import type { CapytorioQualityId } from '../networks/CapytorioQualitySystem';
 import {
   resolveCapytorioPlaceableSpec,
   type CapytorioFactoryEngine,
@@ -59,7 +60,11 @@ export interface CapytorioInstancedBatchMaterials {
 export interface CapytorioInstancedBatchHost {
   readonly root: THREE.Group;
   readonly materials: CapytorioInstancedBatchMaterials;
-  createTemplate: (type: CapytorioMachineType, variantItemId?: string) => THREE.Group;
+  createTemplate: (
+    type: CapytorioMachineType,
+    variantItemId?: string,
+    quality?: CapytorioQualityId
+  ) => THREE.Group;
   disposeTemplate?: (template: THREE.Group) => void;
   emitHeldItem: (
     shape: CapytorioItemShape,
@@ -990,12 +995,13 @@ export class CapytorioInstancedMachineBatcher {
   private getOrBuildTemplate(
     meshKey: string,
     type: CapytorioMachineType,
-    variantItemId?: string
+    variantItemId?: string,
+    quality?: CapytorioQualityId
   ): BatchTemplateEntry {
     const cached = this.templates.get(meshKey);
     if (cached) return cached;
 
-    const template = this.host.createTemplate(type, variantItemId);
+    const template = this.host.createTemplate(type, variantItemId, quality);
     template.updateMatrixWorld(true);
     const accentSet = new Set<THREE.Mesh>(
       (template.userData.accentMeshes as THREE.Mesh[] | undefined) ?? []
@@ -1745,7 +1751,7 @@ export class CapytorioInstancedMachineBatcher {
       return false;
     }
 
-    const entry = this.getOrBuildTemplate(meshKey, m.type, m.variantItemId);
+    const entry = this.getOrBuildTemplate(meshKey, m.type, m.variantItemId, m.quality);
     if (entry.mode === 'fallback') {
       return false;
     }
@@ -1856,7 +1862,7 @@ export class CapytorioInstancedMachineBatcher {
       if (!this.skipStaticEmit) {
         this.emitStaticParts(entry.staticParts, _mBase, rgb);
         const tierMult = m.tierMult ?? 1.0;
-        const tierIdx = tierMult >= 2.8 ? 2 : tierMult >= 1.8 ? 1 : 0;
+        const tierIdx = tierMult >= 3.8 ? 3 : tierMult >= 2.8 ? 2 : tierMult >= 1.8 ? 1 : 0;
         const deckPool =
           entry.beltDeckPools[tierIdx] ?? entry.beltDeckPools[0];
         if (deckPool) {
@@ -1904,7 +1910,7 @@ export class CapytorioInstancedMachineBatcher {
     const roleParts = role === 'output' ? entry.output : entry.input;
     this.emitStaticParts(roleParts.staticParts, _mBase, rgb);
     const tierMult = m.tierMult ?? 1.0;
-    const tierIdx = tierMult >= 2.8 ? 2 : tierMult >= 1.8 ? 1 : 0;
+    const tierIdx = tierMult >= 3.8 ? 3 : tierMult >= 2.8 ? 2 : tierMult >= 1.8 ? 1 : 0;
     const deckTierPools =
       roleParts.deckPartsByTier[tierIdx] ?? roleParts.deckPartsByTier[0];
     if (deckTierPools) {

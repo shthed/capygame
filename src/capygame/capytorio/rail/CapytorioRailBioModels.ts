@@ -326,9 +326,9 @@ export function buildBioMultiSleeperGeometry(): THREE.BufferGeometry {
     const z = offsets[i];
     // Rounded organic cedar log tie matching classic 2.18m width & low rail clearance
     parts.push(cyl(0.052, 0.06, 2.18, 7, 0, -0.005, z, 0, 0, Math.PI * 0.5));
-    // Subtle moss shoulder pads tucked cleanly at the outer tie ends
-    parts.push(sph(0.09, 6, 5, -1.0, 0.015, z, 1.1, 0.55, 0.9));
-    parts.push(sph(0.09, 6, 5, 1.0, 0.015, z, 1.1, 0.55, 0.9));
+    // Carved tie-end timber collars (no brown spheres masquerading as green moss)
+    parts.push(cyl(0.064, 0.064, 0.14, 7, -0.98, -0.004, z, 0, 0, Math.PI * 0.5));
+    parts.push(cyl(0.064, 0.064, 0.14, 7, 0.98, -0.004, z, 0, 0, Math.PI * 0.5));
   }
   return mergeStaticParts(parts);
 }
@@ -354,7 +354,7 @@ export function buildBioRailRampGeometry(rampLength: number): THREE.BufferGeomet
 
 /**
  * Root-Arch Viaduct Pillar (`rail_support`, `3x3`): fluted ancient-oak trunk pier with
- * 4 splayed mossy root buttresses at the base and wide arched timber corbel capital on top.
+ * 4 splayed root buttresses at the base and wide arched timber corbel capital on top.
  */
 export function buildBioRailSupportGeometry(elevatedHeight: number): THREE.BufferGeometry {
   const h = elevatedHeight;
@@ -382,26 +382,28 @@ export function buildBioRailSupportGeometry(elevatedHeight: number): THREE.Buffe
 }
 
 /**
- * Wooden Meadow Whistle-Stop Station (`train_stop`): moss-shingled carved oak shelter
- * signpost framed by mossy stones, crowned with a hanging golden lantern and little brass bell.
+ * Wooden Meadow Whistle-Stop Station (`train_stop`): carved oak shelter signpost
+ * with non-emissive wooden signboard & bell on the frame and a warm glowing firefly lantern beacon.
  */
 export function buildBioTrainStopGeometries(): TrainStopGeometrySet {
   const frameParts: StaticGeoPart[] = [
-    // Grounded mossy stone & timber plinth
+    // Grounded timber plinth
     cyl(1.05, 1.25, 0.34, 8, 0, 0.17, 0),
     // Carved oak station mast
     cyl(0.24, 0.34, 4.15, 8, 0, 2.18, 0),
     // Side cantilevered branch arm
     cyl(0.14, 0.18, 1.65, 7, 0.68, 3.85, 0, 0, 0, Math.PI * 0.5),
-    // Cozy pitched moss-shingled mini shelter roof over the whistle-stop sign
+    // Cozy pitched timber mini shelter roof over the whistle-stop sign
     box(1.35, 0.22, 1.15, -0.35, 4.65, 0, 0, 0, 0.38),
     box(1.35, 0.22, 1.15, 0.58, 4.65, 0, 0, 0, -0.38),
+    // Carved wooden whistle-stop signboard & hanging bell (non-emissive!)
+    box(1.78, 0.66, 0.32, 0.12, 4.12, 0),
+    cyl(0.12, 0.28, 0.32, 8, 0.78, 3.56, 0),
   ];
   const beaconParts: StaticGeoPart[] = [
-    // Warm wooden whistle-stop signboard + hanging firefly lantern + little brass bell
-    box(1.78, 0.66, 0.32, 0.12, 4.12, 0),
-    sph(0.36, 10, 8, 1.32, 3.45, 0, 0.92, 1.12, 0.92),
-    cyl(0.12, 0.28, 0.32, 8, 0.78, 3.56, 0),
+    // Warm glowing firefly lantern globe only (eliminates blinding neon signboard bleed)
+    sph(0.38, 10, 8, 1.32, 3.45, 0, 0.92, 1.14, 0.92),
+    sph(0.16, 8, 6, 0.12, 4.86, 0),
   ];
   return {
     beacon: mergeStaticParts(beaconParts),
@@ -410,7 +412,7 @@ export function buildBioTrainStopGeometries(): TrainStopGeometrySet {
 }
 
 /**
- * Firefly Traffic Toadstool stalk (`rail_signal` & `rail_chain_signal` stem, centered at y=0, height 1.5m).
+ * Firefly Traffic Toadstool stalk (`rail_signal` stem, centered at y=0, height 1.5m).
  */
 export function buildBioSignalStemGeometry(): THREE.BufferGeometry {
   return mergeStaticParts([
@@ -423,7 +425,7 @@ export function buildBioSignalStemGeometry(): THREE.BufferGeometry {
 }
 
 /**
- * Firefly Traffic Toadstool glowing cap (`rail_signal` & `rail_chain_signal` lamp, tinted by live signal color!).
+ * Firefly Traffic Toadstool glowing cap (`rail_signal` lamp, tinted by live signal color!).
  */
 export function buildBioSignalCapGeometry(): THREE.BufferGeometry {
   return mergeStaticParts([
@@ -438,6 +440,48 @@ export function buildBioSignalCapGeometry(): THREE.BufferGeometry {
     },
     // Glowing gill under-disc so red/yellow/green/blue signal state shines from every angle
     cyl(0.48, 0.22, 0.12, 10, 0, -0.08, 0),
+  ]);
+}
+
+/**
+ * Staggered Twin-Cap Firefly Chain-Signal Toadstool stalk (`rail_chain_signal` stem):
+ * taller main stalk paired with a leaning secondary sprout so chain signals are unmistakable
+ * from single-cap `rail_signal` posts at medium and far zoom.
+ */
+export function buildBioChainSignalStemGeometry(): THREE.BufferGeometry {
+  return mergeStaticParts([
+    cyl(0.16, 0.27, 1.72, 8, -0.18, 0.12, 0),
+    { geo: new THREE.TorusGeometry(0.24, 0.06, 6, 10), x: -0.18, y: 0.64, z: 0, rx: Math.PI * 0.5 },
+    cyl(0.12, 0.2, 1.12, 8, 0.34, -0.16, 0.14, 0, 0, -0.22),
+    sph(0.42, 8, 6, 0.06, -0.62, 0.04, 1.32, 0.62, 1.05),
+  ]);
+}
+
+/**
+ * Staggered Twin-Cap Firefly Chain-Signal glowing caps (`rail_chain_signal` lamp).
+ */
+export function buildBioChainSignalCapGeometry(): THREE.BufferGeometry {
+  return mergeStaticParts([
+    {
+      geo: new THREE.SphereGeometry(0.52, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.6),
+      x: -0.18,
+      y: 0.12,
+      z: 0,
+      sx: 1.04,
+      sy: 0.86,
+      sz: 1.04,
+    },
+    cyl(0.46, 0.2, 0.11, 10, -0.18, 0.12, 0),
+    {
+      geo: new THREE.SphereGeometry(0.4, 10, 7, 0, Math.PI * 2, 0, Math.PI * 0.6),
+      x: 0.44,
+      y: -0.44,
+      z: 0.14,
+      sx: 1.02,
+      sy: 0.82,
+      sz: 1.02,
+    },
+    cyl(0.35, 0.16, 0.09, 8, 0.44, -0.44, 0.14),
   ]);
 }
 
@@ -460,7 +504,8 @@ export function buildClassicArtilleryWagonGeometries(): CargoWagonGeometrySet {
   ];
   pushBioTimberBogies(darkParts, [-5.1, -3.7, 3.7, 5.1]);
   const trimParts: StaticGeoPart[] = [
-    box(3.74, 0.18, 12.6, 0, 1.05, 0),
+    box(0.16, 0.18, 12.6, -1.82, 1.05, 0),
+    box(0.16, 0.18, 12.6, 1.82, 1.05, 0),
     cyl(0.52, 0.52, 0.35, 10, 0, 2.35, -0.45, Math.PI * 0.5 + 0.18, 0, 0),
   ];
   return {
@@ -472,17 +517,16 @@ export function buildClassicArtilleryWagonGeometries(): CargoWagonGeometrySet {
 
 /**
  * Bio Acorn-Mortar Rail Flatcar (`artillery_wagon`, `2x6`, `-Z` forward):
- * woven timber flatcar with carved ironwood breech cradle, elevated reinforced-bamboo
- * long-range mortar barrel, brass collar bands, and rear giant-acorn ammo rack!
+ * woven timber flatcar with carved ironwood breech cradle (`dark`), elevated green
+ * reinforced-bamboo long-range mortar barrel (`body`), golden giant-acorn shells +
+ * brass collar bands & twin side rails (`trim`).
  */
 export function buildBioArtilleryWagonGeometries(): CargoWagonGeometrySet {
   const bodyParts: StaticGeoPart[] = [
-    // Carved timber breech gunhouse & giant acorn shells racked at rear (+Z)
-    box(3.05, 1.48, 4.45, 0, 1.78, 0.75),
-    sph(0.88, 10, 8, -0.82, 1.82, 4.45, 0.92, 0.92, 1.25),
-    sph(0.88, 10, 8, 0.82, 1.82, 4.45, 0.92, 0.92, 1.25),
-    // Reinforced bamboo mortar cannon barrel angled skyward toward -Z (thick breech, tapered muzzle)
+    // Reinforced bamboo mortar cannon barrel angled skyward toward -Z (only barrel uses bamboo green!)
     cyl(0.62, 0.44, 6.85, 12, 0, 2.95, -2.95, Math.PI * 0.5 + 0.24, 0, 0),
+    cyl(0.68, 0.68, 0.28, 12, 0, 2.68, -1.85, Math.PI * 0.5 + 0.24, 0, 0),
+    cyl(0.58, 0.58, 0.28, 12, 0, 3.19, -3.95, Math.PI * 0.5 + 0.24, 0, 0),
   ];
   const darkParts: StaticGeoPart[] = [
     // Oak flatbed carriage, end beams & couplers
@@ -491,20 +535,26 @@ export function buildBioArtilleryWagonGeometries(): CargoWagonGeometrySet {
     box(3.48, 0.42, 0.42, 0, 0.66, 6.85),
     box(0.52, 0.32, 0.68, 0, 0.56, -7.18),
     box(0.52, 0.32, 0.68, 0, 0.56, 7.18),
-    // Acorn caps on the rear ammo shells + mortar cradle stanchions
+    // Carved ironwood breech gunhouse & mortar cradle stanchions
+    box(3.05, 1.48, 4.45, 0, 1.78, 0.75),
     box(0.42, 1.35, 1.65, -1.25, 1.65, -1.25),
     box(0.42, 1.35, 1.65, 1.25, 1.65, -1.25),
+    // Textured dark acorn caps on the rear ammo shells
     sph(0.94, 10, 7, -0.82, 1.82, 4.92, 0.96, 0.96, 0.65),
     sph(0.94, 10, 7, 0.82, 1.82, 4.92, 0.96, 0.96, 0.65),
   ];
   pushBioTimberBogies(darkParts, [-5.1, -3.7, 3.7, 5.1]);
   const trimParts: StaticGeoPart[] = [
+    // Warm golden-amber giant acorn ammo bodies racked at rear (+Z)
+    sph(0.88, 10, 8, -0.82, 1.82, 4.45, 0.92, 0.92, 1.25),
+    sph(0.88, 10, 8, 0.82, 1.82, 4.45, 0.92, 0.92, 1.25),
     // Golden brass barrel collar bands hugging the skyward-elevated bamboo mortar
     { geo: new THREE.TorusGeometry(0.58, 0.095, 7, 14), x: 0, y: 2.61, z: -1.55, rx: 0.24 },
     { geo: new THREE.TorusGeometry(0.52, 0.095, 7, 14), x: 0, y: 3.12, z: -3.65, rx: 0.24 },
     { geo: new THREE.TorusGeometry(0.47, 0.095, 7, 14), x: 0, y: 3.59, z: -5.65, rx: 0.24 },
-    // Brass carriage side rails
-    box(3.72, 0.16, 12.6, 0, 1.05, 0),
+    // Split left & right brass carriage side rails
+    box(0.16, 0.16, 12.6, -1.78, 1.05, 0),
+    box(0.16, 0.16, 12.6, 1.78, 1.05, 0),
   ];
   return {
     body: mergeStaticParts(bodyParts),
@@ -677,8 +727,10 @@ export function buildBioCapytronGeometries(): CapytronGeometrySet {
   const bodyDarkParts: StaticGeoPart[] = [
     // Carved ironwood underbelly ring
     cyl(1.68, 1.32, 0.42, 10, 0, -0.32, 0),
-    // Cute dark button nose pad on snoot (-Z)
+    // Cute dark button nose pad & glossy dark eyes on snoot (-Z)
     sph(0.32, 8, 6, 0, 0.34, -2.28, 1.25, 0.78, 0.65),
+    sph(0.22, 10, 8, -0.48, 0.58, -2.05),
+    sph(0.22, 10, 8, 0.48, 0.58, -2.05),
     // 4-tube dorsal bamboo pinecone-pod launcher rack
     box(1.32, 0.48, 1.12, 0, 1.04, 0.52, 0.12, 0, 0),
     cyl(0.14, 0.16, 0.52, 8, -0.38, 1.14, -0.14, Math.PI * 0.5, 0, 0),
@@ -699,10 +751,8 @@ export function buildBioCapytronGeometries(): CapytronGeometrySet {
   }
 
   const cockpitDomeParts: StaticGeoPart[] = [
-    // Luminous dewdrop conservatory cockpit dome + twin glowing firefly eyes on snoot
+    // Luminous dewdrop conservatory cockpit dome
     sph(0.92, 12, 8, 0, 0.82, -0.36, 1.0, 0.72, 1.08),
-    sph(0.24, 10, 8, -0.48, 0.58, -2.05),
-    sph(0.24, 10, 8, 0.48, 0.58, -2.05),
   ];
 
   return {

@@ -37,6 +37,12 @@ import { dir16ToYaw, getRailPieceTemplate } from './CapytorioRailGeometry';
 import {
   buildCarGeometries,
   buildCargoWagonGeometries,
+  buildClassicChainSignalLampGeometry,
+  buildClassicChainSignalPostGeometry,
+  buildClassicRailRampGeometry,
+  buildClassicRailSupportGeometry,
+  buildClassicSignalLampGeometry,
+  buildClassicSignalPostGeometry,
   buildFluidWagonGeometries,
   buildLocomotiveGeometries,
   buildCapytronGeometries,
@@ -55,6 +61,8 @@ import {
   buildBioCapytronGeometries,
   buildBioCarGeometries,
   buildBioCargoWagonGeometries,
+  buildBioChainSignalCapGeometry,
+  buildBioChainSignalStemGeometry,
   buildBioFluidWagonGeometries,
   buildBioLocomotiveGeometries,
   buildBioMultiSleeperGeometry,
@@ -240,6 +248,8 @@ export class CapytorioRailRenderer implements CapytorioRailRendererHandle {
   private readonly stopFrameInstanced: THREE.InstancedMesh;
   private readonly signalPostInstanced: THREE.InstancedMesh;
   private readonly signalLampInstanced: THREE.InstancedMesh;
+  private readonly chainSignalPostInstanced: THREE.InstancedMesh;
+  private readonly chainSignalLampInstanced: THREE.InstancedMesh;
 
   // Rolling stock, track infrastructure & vehicle theme-swappable classic/bio geometry & material sets
   private visualTheme: CapytorioVisualTheme = 'classic';
@@ -255,6 +265,10 @@ export class CapytorioRailRenderer implements CapytorioRailRendererHandle {
   private readonly bioSignalPostGeo: THREE.BufferGeometry;
   private readonly classicSignalLampGeo: THREE.BufferGeometry;
   private readonly bioSignalLampGeo: THREE.BufferGeometry;
+  private readonly classicChainSignalPostGeo: THREE.BufferGeometry;
+  private readonly bioChainSignalPostGeo: THREE.BufferGeometry;
+  private readonly classicChainSignalLampGeo: THREE.BufferGeometry;
+  private readonly bioChainSignalLampGeo: THREE.BufferGeometry;
   private readonly classicLocoGeos: LocomotiveGeometrySet;
   private readonly bioLocoGeos: LocomotiveGeometrySet;
   private readonly classicCargoGeos: CargoWagonGeometrySet;
@@ -598,15 +612,16 @@ export class CapytorioRailRenderer implements CapytorioRailRendererHandle {
     const railBarGeo = this.trackGeo(new THREE.BoxGeometry(0.18, 0.16, 1.0));
     const viaductGeo = this.trackGeo(new THREE.BoxGeometry(4.4, 0.55, 1.0));
     const rampGeo = this.trackGeo(
-      new THREE.BoxGeometry(4.8, 0.55, CAPYTORIO_RAIL_RAMP_LENGTH_TILES * CAPYTORIO_TILE_SIZE)
+      buildClassicRailRampGeometry(
+        CAPYTORIO_RAIL_RAMP_LENGTH_TILES * CAPYTORIO_TILE_SIZE,
+        CAPYTORIO_ELEVATED_RAIL_Y
+      )
     );
     this.classicRampGeo = rampGeo;
     this.bioRampGeo = this.trackGeo(
       buildBioRailRampGeometry(CAPYTORIO_RAIL_RAMP_LENGTH_TILES * CAPYTORIO_TILE_SIZE)
     );
-    const supportGeo = this.trackGeo(
-      new THREE.CylinderGeometry(1.15, 1.55, CAPYTORIO_ELEVATED_RAIL_Y, 8)
-    );
+    const supportGeo = this.trackGeo(buildClassicRailSupportGeometry(CAPYTORIO_ELEVATED_RAIL_Y));
     this.classicSupportGeo = supportGeo;
     this.bioSupportGeo = this.trackGeo(buildBioRailSupportGeometry(CAPYTORIO_ELEVATED_RAIL_Y));
     const buildArrowGeo = this.trackGeo(createBuildArrowGeometry());
@@ -628,7 +643,7 @@ export class CapytorioRailRenderer implements CapytorioRailRendererHandle {
     this.trackGeo(this.bioStopGeos.frame);
     this.stopInstanced = this.createPool(this.classicStopGeos.beacon, stopMat, CAP_STOPS, true, true);
     this.stopFrameInstanced = this.createPool(this.classicStopGeos.frame, darkSteelMat, CAP_STOPS, true, true);
-    this.classicSignalPostGeo = new THREE.CylinderGeometry(0.18, 0.22, 1.5, 6);
+    this.classicSignalPostGeo = buildClassicSignalPostGeometry();
     this.bioSignalPostGeo = this.trackGeo(buildBioSignalStemGeometry());
     this.signalPostInstanced = this.createPool(
       this.classicSignalPostGeo,
@@ -637,10 +652,28 @@ export class CapytorioRailRenderer implements CapytorioRailRendererHandle {
       true,
       false
     );
-    this.classicSignalLampGeo = new THREE.SphereGeometry(0.32, 8, 6);
+    this.classicSignalLampGeo = buildClassicSignalLampGeometry();
     this.bioSignalLampGeo = this.trackGeo(buildBioSignalCapGeometry());
     this.signalLampInstanced = this.createPool(
       this.classicSignalLampGeo,
+      signalLampMat,
+      CAP_SIGNALS,
+      false,
+      false
+    );
+    this.classicChainSignalPostGeo = buildClassicChainSignalPostGeometry();
+    this.bioChainSignalPostGeo = this.trackGeo(buildBioChainSignalStemGeometry());
+    this.chainSignalPostInstanced = this.createPool(
+      this.classicChainSignalPostGeo,
+      signalPostMat,
+      CAP_SIGNALS,
+      true,
+      false
+    );
+    this.classicChainSignalLampGeo = buildClassicChainSignalLampGeometry();
+    this.bioChainSignalLampGeo = this.trackGeo(buildBioChainSignalCapGeometry());
+    this.chainSignalLampInstanced = this.createPool(
+      this.classicChainSignalLampGeo,
       signalLampMat,
       CAP_SIGNALS,
       false,
@@ -1091,6 +1124,15 @@ export class CapytorioRailRenderer implements CapytorioRailRendererHandle {
     this.signalPostInstanced.geometry = isBio ? this.bioSignalPostGeo : this.classicSignalPostGeo;
     this.signalPostInstanced.material = isBio ? this.bioSignalStemMat : this.classicSignalPostMat;
     this.signalLampInstanced.geometry = isBio ? this.bioSignalLampGeo : this.classicSignalLampGeo;
+    this.chainSignalPostInstanced.geometry = isBio
+      ? this.bioChainSignalPostGeo
+      : this.classicChainSignalPostGeo;
+    this.chainSignalPostInstanced.material = isBio
+      ? this.bioSignalStemMat
+      : this.classicSignalPostMat;
+    this.chainSignalLampInstanced.geometry = isBio
+      ? this.bioChainSignalLampGeo
+      : this.classicChainSignalLampGeo;
 
     // Rolling stock (locomotive, cargo_wagon, artillery_wagon, fluid_wagon)
     const locoGeos = isBio ? this.bioLocoGeos : this.classicLocoGeos;
@@ -1138,7 +1180,7 @@ export class CapytorioRailRenderer implements CapytorioRailRendererHandle {
     this.carGlassInstanced.geometry = carGeos.glass;
     this.carGlassInstanced.material = isBio ? this.bioGlassMat : this.classicGlassMat;
     this.carTrimInstanced.geometry = carGeos.trim;
-    this.carTrimInstanced.material = isBio ? this.bioGlowMat : this.classicTrimMat;
+    this.carTrimInstanced.material = isBio ? this.bioGoldTrimMat : this.classicTrimMat;
 
     const tankGeos = isBio ? this.bioTankGeos : this.classicTankGeos;
     this.tankHullInstanced.geometry = tankGeos.hullArmor;
@@ -1449,6 +1491,7 @@ export class CapytorioRailRenderer implements CapytorioRailRendererHandle {
     }
 
     let signalCount = 0;
+    let chainSignalCount = 0;
     let locoCount = 0;
     let cargoCount = 0;
     let artilleryCount = 0;
@@ -1456,9 +1499,9 @@ export class CapytorioRailRenderer implements CapytorioRailRendererHandle {
     let couplerCount = 0;
 
     if (railNetwork) {
-      // 5. Rail Signals & Chain Signals (always draw across full factory, emissive lamp color)
+      // 5. Rail Signals & Chain Signals (distinct geometries for regular vs chain signals)
       const signals = railNetwork.getAllSignals();
-      for (let i = 0; i < signals.length && signalCount < CAP_SIGNALS; i++) {
+      for (let i = 0; i < signals.length; i++) {
         const sig = signals[i];
         const lx = sig.gx * CAPYTORIO_TILE_SIZE;
         const lz = sig.gz * CAPYTORIO_TILE_SIZE;
@@ -1466,19 +1509,35 @@ export class CapytorioRailRenderer implements CapytorioRailRendererHandle {
         const baseY = sig.elevated ? CAPYTORIO_ELEVATED_RAIL_Y : CAPYTORIO_GROUND_RAIL_Y;
         const yaw = dir16ToYaw(sig.dir16);
 
-        _dummy.position.set(lx, baseY + 0.75, lz);
-        _dummy.rotation.set(0, yaw, 0);
-        _dummy.scale.set(1, 1, 1);
-        _dummy.updateMatrix();
-        this.signalPostInstanced.setMatrixAt(signalCount, _dummy.matrix);
+        if (sig.isChain) {
+          if (chainSignalCount >= CAP_SIGNALS) continue;
+          _dummy.position.set(lx, baseY + 0.75, lz);
+          _dummy.rotation.set(0, yaw, 0);
+          _dummy.scale.set(1, 1, 1);
+          _dummy.updateMatrix();
+          this.chainSignalPostInstanced.setMatrixAt(chainSignalCount, _dummy.matrix);
 
-        _dummy.position.set(lx, baseY + 1.65, lz);
-        _dummy.scale.set(sig.isChain ? 1.15 : 1.0, sig.isChain ? 1.15 : 1.0, sig.isChain ? 1.15 : 1.0);
-        _dummy.updateMatrix();
-        this.signalLampInstanced.setMatrixAt(signalCount, _dummy.matrix);
-        _color.setHex(signalColorHex(sig.color));
-        this.signalLampInstanced.setColorAt(signalCount, _color);
-        signalCount++;
+          _dummy.position.set(lx, baseY + 1.65, lz);
+          _dummy.updateMatrix();
+          this.chainSignalLampInstanced.setMatrixAt(chainSignalCount, _dummy.matrix);
+          _color.setHex(signalColorHex(sig.color));
+          this.chainSignalLampInstanced.setColorAt(chainSignalCount, _color);
+          chainSignalCount++;
+        } else {
+          if (signalCount >= CAP_SIGNALS) continue;
+          _dummy.position.set(lx, baseY + 0.75, lz);
+          _dummy.rotation.set(0, yaw, 0);
+          _dummy.scale.set(1, 1, 1);
+          _dummy.updateMatrix();
+          this.signalPostInstanced.setMatrixAt(signalCount, _dummy.matrix);
+
+          _dummy.position.set(lx, baseY + 1.65, lz);
+          _dummy.updateMatrix();
+          this.signalLampInstanced.setMatrixAt(signalCount, _dummy.matrix);
+          _color.setHex(signalColorHex(sig.color));
+          this.signalLampInstanced.setColorAt(signalCount, _color);
+          signalCount++;
+        }
       }
 
       // 6. Articulated Rolling Stock (always draw across full factory, detailed multi-layer models)
@@ -1569,6 +1628,8 @@ export class CapytorioRailRenderer implements CapytorioRailRendererHandle {
 
     this.commitInstancedCount(this.signalPostInstanced, signalCount);
     this.commitInstancedCount(this.signalLampInstanced, signalCount, true);
+    this.commitInstancedCount(this.chainSignalPostInstanced, chainSignalCount);
+    this.commitInstancedCount(this.chainSignalLampInstanced, chainSignalCount, true);
     this.commitInstancedCount(this.locoInstanced, locoCount);
     this.commitInstancedCount(this.locoDarkInstanced, locoCount);
     this.commitInstancedCount(this.locoTrimInstanced, locoCount);
