@@ -616,7 +616,7 @@ interface DirectSmelterArrayCandidate {
   existingSmelting?: ExistingSmeltingLine | null;
 }
 
-interface ScalableIronMiningArrayCandidate {
+export interface ScalableIronMiningArrayCandidate {
   drills: IronMiningDrillPlan[];
   oreBelt: GridCoord[];
   /** Parallel auxiliary mining-column belts that side-load cleanly onto the primary `oreBelt` */
@@ -2589,10 +2589,10 @@ export function orientMiningArrayTowardTarget(
   };
 }
 
-function findScalableMiningArrayCandidates(
+export function findScalableMiningArrayCandidates(
   engine: CapytorioFactoryEngine,
   oreTiles: readonly GridCoord[],
-  targetResource: 'iron_ore' | 'copper_ore',
+  targetResource: 'iron_ore' | 'copper_ore' | 'coal',
   reserved: ReadonlySet<string>,
   targetDrills: number,
   minDrills: number,
@@ -2767,7 +2767,7 @@ interface ContiguousMiningColumnRun {
 
 function extractBestContiguousMiningColumn(
   engine: CapytorioFactoryEngine,
-  targetResource: 'iron_ore' | 'copper_ore',
+  targetResource: 'iron_ore' | 'copper_ore' | 'coal',
   reserved: ReadonlySet<string>,
   isVert: boolean,
   fwd: 1 | -1,
@@ -2947,7 +2947,7 @@ function expandMiningArrayToFullBelt(
   engine: CapytorioFactoryEngine,
   base: ScalableIronMiningArrayCandidate,
   oreTiles: readonly GridCoord[],
-  targetResource: 'iron_ore' | 'copper_ore',
+  targetResource: 'iron_ore' | 'copper_ore' | 'coal',
   reserved: ReadonlySet<string>,
   targetDrills: number
 ): ScalableIronMiningArrayCandidate {

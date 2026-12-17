@@ -14,6 +14,7 @@ import {
   type CapytorioFluidId,
 } from '../core/CapytorioData';
 import type { CapytorioFactoryEngine } from '../sim/CapytorioFactoryEngine';
+import type { BehindModuleExclusionStrip } from './CapytorioTutorialZonePlanner';
 import { isCapytorioMachineSolid } from '../../engine/SurfaceCollisionMath';
 import {
   computePoleSupplyBounds,
@@ -209,14 +210,20 @@ export function routeBeltWithTunnels(
   allowedOreTiles?: ReadonlySet<string>,
   landfillOptions?: TutorialLandfillOptions,
   goalTunnelExitDir?: CapytorioDirection,
-  longitudinalAvoidDir?: CapytorioDirection
+  longitudinalAvoidDir?: CapytorioDirection,
+  behindModuleStrips?: readonly BehindModuleExclusionStrip[],
+  behindModuleMode: 'hard' | 'graded_soft' = 'hard'
 ): BeltRouteWithTunnelsResult | null {
   if (start.gx === goal.gx && start.gz === goal.gz) {
     return { path: [{ gx: start.gx, gz: start.gz }], tunnels: [] };
   }
 
+  const hasRawBehindStrips = Boolean(behindModuleStrips && behindModuleStrips.length > 0);
   const spanHint = Math.abs(start.gx - goal.gx) + Math.abs(start.gz - goal.gz);
-  const pad = spanHint > 200 ? 64 : 48;
+  const basePad = spanHint > 200 ? 64 : 48;
+  const pad = hasRawBehindStrips
+    ? Math.max(basePad, behindModuleMode === 'hard' ? 96 : 64)
+    : basePad;
   const hWeight = spanHint > 180 ? 1.08 : 1.0;
   const minGx = Math.min(start.gx, goal.gx) - pad;
   const maxGx = Math.max(start.gx, goal.gx) + pad;
@@ -225,6 +232,41 @@ export function routeBeltWithTunnels(
   const spanX = maxGx - minGx + 1;
   const spanZ = maxGz - minGz + 1;
   const totalCells = spanX * spanZ;
+
+  const activeBehindStrips: BehindModuleExclusionStrip[] = [];
+  if (behindModuleStrips && behindModuleStrips.length > 0) {
+    for (let i = 0; i < behindModuleStrips.length; i++) {
+      const s = behindModuleStrips[i];
+      const r = s.rect;
+      if (r.gx + r.width - 1 < minGx || r.gx > maxGx || r.gz + r.height - 1 < minGz || r.gz > maxGz) {
+        continue;
+      }
+      activeBehindStrips.push(s);
+    }
+  }
+  const hasBehindStrips = activeBehindStrips.length > 0;
+  const hardBehindMode = hasBehindStrips && behindModuleMode === 'hard';
+  const softBehindMode = hasBehindStrips && behindModuleMode === 'graded_soft';
+
+  const getBehindModuleDist = (gx: number, gz: number): number => {
+    if (!hasBehindStrips) return -1;
+    if (
+      Math.abs(gx - start.gx) + Math.abs(gz - start.gz) <= 2 ||
+      Math.abs(gx - goal.gx) + Math.abs(gz - goal.gz) <= 2
+    ) {
+      return -1;
+    }
+    let minD = -1;
+    for (let i = 0; i < activeBehindStrips.length; i++) {
+      const s = activeBehindStrips[i];
+      const r = s.rect;
+      if (gx >= r.gx && gx < r.gx + r.width && gz >= r.gz && gz < r.gz + r.height) {
+        const d = Math.max(0, gx * s.outwardDx + gz * s.outwardDz - s.originOutwardCoord);
+        if (minD < 0 || d < minD) minD = d;
+      }
+    }
+    return minD;
+  };
 
   const stamp = acquireBeltAStarPool(totalCells);
   const bestG = _beltBestG;
@@ -472,10 +514,11 @@ export function routeBeltWithTunnels(
   };
 
   // `blocked` in-bounds coordinates are already pre-marked in `clearVal` as 2,
-  // so cache misses only need the cheap apron + solid-ore + footprint check (zero string keys).
+  // so cache misses only need the cheap apron + solid-ore + behind-module + footprint check (zero string keys).
   const isClearCached = (gx: number, gz: number, idx: number): boolean => {
     if (clearStamp[idx] === stamp) return clearVal[idx] === 1;
     const ok =
+      !(hardBehindMode && getBehindModuleDist(gx, gz) >= 0) &&
       !isLandingPadApron(gx, gz) &&
       !isSolidOreBlockedCached(gx, gz, idx) &&
       engine.canFootprintFit(gx, gz, 1, 1, undefined, false, false);
@@ -490,6 +533,7 @@ export function routeBeltWithTunnels(
     const ok =
       hardBlockedStamp[idx] !== stamp &&
       waterProtStamp[idx] !== stamp &&
+      !(hardBehindMode && getBehindModuleDist(gx, gz) >= 0) &&
       !isLandingPadApron(gx, gz) &&
       !isSolidOreBlockedCached(gx, gz, idx) &&
       isWaterTile(gx, gz) &&
@@ -588,9 +632,36 @@ export function routeBeltWithTunnels(
       for (let i = 0; i < reversedNodes.length; i++) {
         const node = reversedNodes[i];
         if (node.tunnelFrom) {
-          tunnels.push(node.tunnelFrom);
-          if (node.tunnelFrom.exit.gx !== node.gx || node.tunnelFrom.exit.gz !== node.gz) {
-            path.push({ gx: node.tunnelFrom.exit.gx, gz: node.tunnelFrom.exit.gz });
+          // Verify tunnel span genuinely crosses at least one real obstacle/blocked tile
+          // (never leave an unnecessary underground jump over completely clear empty grass).
+          const tf = node.tunnelFrom;
+          const tdx = CAPYTORIO_DIR_DX[tf.dir];
+          const tdz = CAPYTORIO_DIR_DZ[tf.dir];
+          const spanLen =
+            Math.abs(tf.exit.gx - tf.entry.gx) + Math.abs(tf.exit.gz - tf.entry.gz);
+          let needsTunnel = false;
+          for (let step = 1; step < spanLen; step++) {
+            const sx = tf.entry.gx + tdx * step;
+            const sz = tf.entry.gz + tdz * step;
+            const sIdx = (sz - minGz) * spanX + (sx - minGx);
+            if (!isClearCached(sx, sz, sIdx) || (hasSoftAvoid && avoidStamp[sIdx] === stamp)) {
+              needsTunnel = true;
+              break;
+            }
+          }
+          if (needsTunnel) {
+            tunnels.push(tf);
+            if (tf.exit.gx !== node.gx || tf.exit.gz !== node.gz) {
+              path.push({ gx: tf.exit.gx, gz: tf.exit.gz });
+            }
+          } else {
+            for (let step = 1; step <= spanLen; step++) {
+              const sx = tf.entry.gx + tdx * step;
+              const sz = tf.entry.gz + tdz * step;
+              if (sx !== node.gx || sz !== node.gz) {
+                path.push({ gx: sx, gz: sz });
+              }
+            }
           }
         }
         path.push({ gx: node.gx, gz: node.gz });
@@ -629,7 +700,20 @@ export function routeBeltWithTunnels(
         canFillWaterCached(nx, nz, nIdx);
 
       if (canSurfaceDry || canSurfaceLandfill) {
-        const turnCost = cur.dir !== -1 && cur.dir !== d ? 0.35 : 0;
+        let turnCost = cur.dir !== -1 && cur.dir !== d ? 0.35 : 0;
+        // Discourage tight 1-3 tile hairpin U-turns when a straighter path exists
+        if (turnCost > 0 && cur.parent) {
+          const revDir = (d + 2) & 3;
+          let anc: AStarNode | null = cur.parent;
+          for (let back = 0; back < 3 && anc; back++) {
+            if (anc.dir === revDir) {
+              turnCost += 2.2;
+              break;
+            }
+            if (anc.dir !== cur.dir) break;
+            anc = anc.parent;
+          }
+        }
         const isLongitudinalStep =
           longitudinalAvoidDir !== undefined &&
           (d === longitudinalAvoidDir || d === ((longitudinalAvoidDir + 2) & 3));
@@ -637,13 +721,19 @@ export function routeBeltWithTunnels(
           hasSoftAvoid &&
           ((nIdx !== goalIdx && avoidStamp[nIdx] === stamp) ||
             (isLongitudinalStep && avoidStamp[curIdx] === stamp));
-        const avoidCost = touchesSoftAvoid
+        let avoidCost = touchesSoftAvoid
           ? longitudinalAvoidDir !== undefined
             ? isLongitudinalStep
               ? Math.max(28, softAvoidPenalty)
               : 0.25
             : softAvoidPenalty
           : 0;
+        if (softBehindMode && nIdx !== goalIdx) {
+          const bmDist = getBehindModuleDist(nx, nz);
+          if (bmDist >= 0) {
+            avoidCost += Math.max(40, 420 - bmDist * 3);
+          }
+        }
         const fillCost = canSurfaceLandfill ? landfillTileCost : 0;
         const ng = cur.g + 1 + turnCost + avoidCost + fillCost;
         const nState = nIdx * 5 + (d + 1);
@@ -672,7 +762,7 @@ export function routeBeltWithTunnels(
         }
       }
 
-      // 2. Underground belt jump over 1..maxTunnelGap blocked/water tiles (NEVER over solid ore!)
+      // 2. Underground belt jump over 1..maxTunnelGap blocked/water tiles (NEVER over solid ore or hard behind-module runways!)
       if (canTryTunnelFromCur && !canSurfaceDry) {
         const dBit = 1 << d;
         // Entry checks independent of gap: reject collinear interleaving at cur
@@ -725,6 +815,10 @@ export function routeBeltWithTunnels(
               const sx = cur.gx + dx * step;
               const sz = cur.gz + dz * step;
               if ((sx === goal.gx && sz === goal.gz) || isLandingPadCenter(sx, sz)) {
+                spanValid = false;
+                break;
+              }
+              if (hardBehindMode && getBehindModuleDist(sx, sz) >= 0) {
                 spanValid = false;
                 break;
               }

@@ -47,6 +47,7 @@ import {
   DEFAULT_ORE_MINER_BUFFER_TILES,
   isRectClearOfOrePatches,
   planDualSidedSpineLayout,
+  reserveCorridorExpansionAndSetbackLanes,
   reserveCorridorFluidChase,
 } from './CapytorioTutorialSpinePlanner';
 import {
@@ -641,6 +642,7 @@ export function planSpaceScienceSurfaceStageForEngine(
     if (rootSegment && rootSegment.corridorWidth >= 12) {
       const chaseMaxS = Math.max(rootSegment.nextSA, rootSegment.nextSB) + 48;
       reserveCorridorFluidChase(rootSegment, -16, chaseMaxS, spaceSoftAvoid);
+      reserveCorridorExpansionAndSetbackLanes(rootSegment, -16, chaseMaxS, spaceSoftAvoid);
     }
     let labRouted = routeBeltToLabHead(
       engine,

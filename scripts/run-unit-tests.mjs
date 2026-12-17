@@ -217,7 +217,7 @@ export const HEAVY_TEST_WEIGHT_HINTS = {
     'Smart Coal Power headroom audit detects constrained grids and Science runner lazily invokes Coal Power expansion before building Red & Green Labs': 1.5,
     'Science Stage 2 detects Lab Military input port across rotated Lab arrays when re-run without Stage 1 override': 1.2,
     'Science in-place scaling: re-running completed 4-color factory enters expand_in_place and splices +2 Labs and wing extensions along runways': 0.8,
-    'Seed 190201735 Full (Red -> Blue) enforces 16-tile spine, Main Bus, zero Fluid Chase belts, zero non-mining ore overlaps, underground pipes, and low belt ratio': 35.0,
+    'Seed 190201735 Full (Red -> Blue) enforces 30-tile spine, Main Bus, zero Fluid Chase belts, zero non-mining ore overlaps, underground pipes, and low belt ratio': 35.0,
     'Seed 190201735 Sequential (Red -> Green -> Military -> Blue) matches Full spine geometry and enforces all zero-ore, Fluid Chase, and underground-pipe invariants': 31.0,
     'Main Bus head apron protection: buildBeltDragAction(..., allowReleaseInlineApproach=false) never overwrites reserved tiles and Seed 2497431678 isolates Iron & Copper Main Bus trunks with an underground crossing': 5.2,
     'All 23 Science & Labs declarative stamps (Stages 1-3 + corridor-head spine stamps + repeatable extension slices) have valid footprints, inserter reach, and full pole coverage across all rotations and allowed mirrors': 0.4,
@@ -337,7 +337,7 @@ export const HEAVY_TEST_AFFINITY_GROUPS = {
       'Full Science (all, Red -> Green) achieves exact architectural parity with running individual Red then Green tutorials sequentially on the 16-tile Main Bus Spine',
     ],
     [
-      'Seed 190201735 Full (Red -> Blue) enforces 16-tile spine, Main Bus, zero Fluid Chase belts, zero non-mining ore overlaps, underground pipes, and low belt ratio',
+      'Seed 190201735 Full (Red -> Blue) enforces 30-tile spine, Main Bus, zero Fluid Chase belts, zero non-mining ore overlaps, underground pipes, and low belt ratio',
       'Seed 190201735 Sequential (Red -> Green -> Military -> Blue) matches Full spine geometry and enforces all zero-ore, Fluid Chase, and underground-pipe invariants',
     ],
   ],

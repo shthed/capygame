@@ -26,6 +26,7 @@ import {
   FLUID_CHASE_LANE_BY_FLUID,
   getFluidChaseRangeT,
   getMainBusLaneTForItem,
+  getSpineCorridorLayout,
   SPINE_CORRIDOR_LANES,
   spineLocalToWorld,
   worldToSpineLocal,
@@ -235,17 +236,11 @@ export function assignCorridorBeltTracks(
   let availableTracks: number[];
   if (options?.allowedTracks && options.allowedTracks.length > 0) {
     availableTracks = [...options.allowedTracks];
-  } else if (segment.corridorWidth >= 14) {
-    availableTracks = [
-      SPINE_CORRIDOR_LANES.SCIENCE_RETURN_1_T,
-      SPINE_CORRIDOR_LANES.SCIENCE_RETURN_2_T,
-      SPINE_CORRIDOR_LANES.BUS_GAP_1_START_T,
-      SPINE_CORRIDOR_LANES.BUS_GAP_1_END_T,
-      SPINE_CORRIDOR_LANES.BUS_GAP_2_START_T,
-      SPINE_CORRIDOR_LANES.BUS_GAP_2_END_T,
-    ].filter((t) => t >= 1 && t <= segment.corridorWidth - 2);
   } else if (segment.corridorWidth >= 12) {
-    availableTracks = [10, 3].filter((t) => t >= 1 && t <= segment.corridorWidth - 2);
+    const layout = getSpineCorridorLayout(segment.corridorWidth);
+    availableTracks = [...layout.scienceReturnTracks, ...layout.intermediateTracks].filter(
+      (t) => t >= 1 && t <= segment.corridorWidth - 2
+    );
   } else {
     // Reserve t=0 (Side B tap margin) and t=corridorWidth-1 (Side A tap margin) when corridorWidth >= 4
     const minTrackT = segment.corridorWidth >= 4 ? 1 : 0;
@@ -659,18 +654,14 @@ export function routeSlimCorridorStreams(
     options
   );
 
+  const layoutForFallback = getSpineCorridorLayout(segment.corridorWidth);
   const fallbackTrackPool: number[] =
     options?.allowedTracks && options.allowedTracks.length > 0
       ? [...options.allowedTracks]
       : segment.corridorWidth >= 14
-        ? [
-            SPINE_CORRIDOR_LANES.SCIENCE_RETURN_1_T,
-            SPINE_CORRIDOR_LANES.SCIENCE_RETURN_2_T,
-            SPINE_CORRIDOR_LANES.BUS_GAP_2_END_T,
-            SPINE_CORRIDOR_LANES.BUS_GAP_2_START_T,
-            SPINE_CORRIDOR_LANES.BUS_GAP_1_END_T,
-            SPINE_CORRIDOR_LANES.BUS_GAP_1_START_T,
-          ].filter((t) => t >= 1 && t <= segment.corridorWidth - 2)
+        ? [...layoutForFallback.scienceReturnTracks, ...layoutForFallback.intermediateTracks].filter(
+            (t) => t >= 1 && t <= segment.corridorWidth - 2
+          )
         : [];
 
   // 3. Emit each assigned stream atomically (longitudinal track + entry + target taps), retrying
@@ -862,11 +853,21 @@ export function getMainBusSpillT(
 ): number | null {
   const laneT = getMainBusLaneTForItem(segment, itemId);
   if (laneT === null) return null;
+  if (segment.corridorWidth >= 28) {
+    // 30-tile layout: Iron t=7 -> spill 8, Copper t=10 -> spill 9, Steel t=16 -> spill 15, Circuit t=17 -> spill 18
+    // Zero splitters ever touch Side B/A 4-tile Beeport setbacks (0..3, 26..29) or Iron/Copper expansion (4..6, 11..13)!
+    if (itemId === 'iron_plate') return SPINE_CORRIDOR_LANES.BUS_GAP_1_START_T; // 8
+    if (itemId === 'copper_plate') return SPINE_CORRIDOR_LANES.BUS_GAP_1_END_T; // 9
+    if (itemId === 'steel_plate') return SPINE_CORRIDOR_LANES.BUS_GAP_2_END_T; // 15
+    if (itemId === 'electronic_circuit') return SPINE_CORRIDOR_LANES.BUS_GAP_3_START_T; // 18
+    return null;
+  }
   if (segment.corridorWidth >= 14) {
-    if (itemId === 'iron_plate') return SPINE_CORRIDOR_LANES.SIDE_B_TAP_MARGIN_T; // 0
-    if (itemId === 'copper_plate') return SPINE_CORRIDOR_LANES.BUS_GAP_1_START_T; // 3
-    if (itemId === 'steel_plate') return SPINE_CORRIDOR_LANES.BUS_GAP_1_END_T; // 4
-    if (itemId === 'electronic_circuit') return SPINE_CORRIDOR_LANES.BUS_GAP_2_START_T; // 7
+    // Legacy 16-tile layout: Iron t=1 -> 0, Copper t=2 -> 3, Steel t=5 -> 4, Circuit t=6 -> 7
+    if (itemId === 'iron_plate') return 0;
+    if (itemId === 'copper_plate') return 3;
+    if (itemId === 'steel_plate') return 4;
+    if (itemId === 'electronic_circuit') return 7;
     return null;
   }
   if (segment.corridorWidth >= 12) {
@@ -886,11 +887,13 @@ export interface MainBusTrunkPlanResult {
   headEntryTile: GridCoord;
   headEntryDir: CapytorioDirection;
   drags: PlannedBeltDrag[];
+  /** World tile keys (`gx,gz`) occupied by newly planned underground tunnel entries, exits, and spans along this trunk. */
+  tunnelTileKeys?: string[];
 }
 
 /**
  * Builds or extends a straight longitudinal Main Bus trunk belt along `itemId`'s dedicated lane
- * (`t = 1 Iron, t = 2 Copper, t = 5 Steel, t = 6 Electronic circuit`) flowing along `+s` (`spineDir`).
+ * (`t = 7 Iron, t = 10 Copper, t = 16 Steel, t = 17 Electronic circuit` on 30-tile corridors) flowing along `+s` (`spineDir`).
  * Idempotently adopts any existing live trunk tiles and hops straight under perpendicular crossings.
  */
 export function planCorridorMainBusTrunk(
@@ -912,6 +915,7 @@ export function planCorridorMainBusTrunk(
       headEntryTile: spineLocalToWorld(segment, fromS, 0),
       headEntryDir: segment.spineDir,
       drags: [],
+      tunnelTileKeys: [],
     };
   }
 
@@ -939,14 +943,41 @@ export function planCorridorMainBusTrunk(
       headEntryTile,
       headEntryDir: segment.spineDir,
       drags: [],
+      tunnelTileKeys: [],
     };
   }
 
+  const tunnelTileKeys: string[] = [];
   for (let d = 0; d < res.drags.length; d++) {
     const drag = res.drags[d];
     if (drag.tunnels && drag.tunnels.length > 0) {
       reserveBeltTunnelSpans(tryReserved, drag.tunnels);
+      for (let ti = 0; ti < drag.tunnels.length; ti++) {
+        const tp = drag.tunnels[ti];
+        const tdx = CAPYTORIO_DIR_DX[tp.dir];
+        const tdz = CAPYTORIO_DIR_DZ[tp.dir];
+        const span = Math.abs(tp.exit.gx - tp.entry.gx) + Math.abs(tp.exit.gz - tp.entry.gz);
+        for (let step = 0; step <= span; step++) {
+          tunnelTileKeys.push(tileKey(tp.entry.gx + tdx * step, tp.entry.gz + tdz * step));
+        }
+      }
     }
+  }
+  // When starting a brand-new Main Bus trunk (headEntryTile not already occupied by an upstream
+  // inline bus belt), headEntryTile MUST be a plain open belt tile rather than a tunnel entrance
+  // hood, otherwise a perpendicular feeder belt approaching headEntryTile from the side gets blocked.
+  const headKey = tileKey(headEntryTile.gx, headEntryTile.gz);
+  if (!engine.getMachineAt(headEntryTile.gx, headEntryTile.gz) && tunnelTileKeys.includes(headKey)) {
+    return {
+      ok: false,
+      laneT,
+      fromS,
+      toS,
+      headEntryTile,
+      headEntryDir: segment.spineDir,
+      drags: [],
+      tunnelTileKeys: [],
+    };
   }
   // Protect the 1-tile open mouth ahead of the trunk tail (s = toS + 1) so belts routed later
   // in the same planning pass cannot step onto it and get side-load contaminated by the bus.
@@ -964,6 +995,7 @@ export function planCorridorMainBusTrunk(
     headEntryTile,
     headEntryDir: segment.spineDir,
     drags: res.drags,
+    tunnelTileKeys,
   };
 }
 
@@ -1066,7 +1098,7 @@ export function planCorridorBusTapOff(
     const spillKey = tileKey(spillWorld.gx, spillWorld.gz);
     const exitKey = tileKey(branchExitWorld.gx, branchExitWorld.gz);
 
-    if (usedBusSplitterKeys?.has(laneKey)) continue;
+    if (usedBusSplitterKeys?.has(laneKey) || usedBusSplitterKeys?.has(`tunnel:${laneKey}`)) continue;
     if (isSolidOreTile(laneWorld.gx, laneWorld.gz) || isSolidOreTile(spillWorld.gx, spillWorld.gz)) {
       continue;
     }

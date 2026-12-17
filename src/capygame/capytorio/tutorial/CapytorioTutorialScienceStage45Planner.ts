@@ -64,6 +64,7 @@ import {
   DEFAULT_INTRA_SPINE_BAY_GAP,
   inferLiveSpineFromEngine,
   planDualSidedSpineLayout,
+  reserveCorridorExpansionAndSetbackLanes,
   reserveCorridorFluidChase,
   spineLocalToWorld,
   worldToSpineLocal,
@@ -560,8 +561,11 @@ function extendLiveMainBusForStage(
   const fluidChaseBlocked = new Set<string>();
   const fluidChaseSoftAvoid = new Set<string>();
   reserveCorridorFluidChase(rootSegment, -16, maxS + 48, fluidChaseSoftAvoid);
+  reserveCorridorExpansionAndSetbackLanes(rootSegment, -16, maxS + 48, fluidChaseSoftAvoid);
   const activeBusRanges = new Map<CapytorioItemId, { minS: number; maxS: number }>();
   const busActions: ScienceTutorialAction[] = [];
+
+  const usedBusSplitterKeys = new Set<string>();
 
   for (const itemId of ['iron_plate', 'copper_plate', 'steel_plate', 'electronic_circuit'] as const) {
     const live = inferred.activeBusLanes.get(itemId);
@@ -581,6 +585,7 @@ function extendLiveMainBusForStage(
         if (ext.ok) {
           reserved.clear();
           for (const k of tryRes) reserved.add(k);
+          for (const tk of ext.tunnelTileKeys ?? []) usedBusSplitterKeys.add(`tunnel:${tk}`);
           busActions.push(...ext.drags);
           curMaxS = tryMaxS;
           break;
@@ -596,7 +601,7 @@ function extendLiveMainBusForStage(
       activeBusRanges,
       fluidChaseBlocked,
       fluidChaseSoftAvoid,
-      usedBusSplitterKeys: new Set<string>(),
+      usedBusSplitterKeys,
     },
     busActions,
   };

@@ -50,7 +50,9 @@ import type {
 import {
   DEFAULT_SPINE_CORRIDOR_WIDTH,
   getMainBusLaneTForItem,
+  getSpineCorridorLayout,
   planDualSidedSpineLayout,
+  reserveCorridorExpansionAndSetbackLanes,
   reserveCorridorFluidChase,
   spineLocalToWorld,
   worldToSpineLocal,
@@ -86,7 +88,10 @@ import {
   type ScienceTutorialPhase,
   type ScienceTutorialPlanResult,
 } from './CapytorioTutorialSciencePlanner';
-import { registerStampZone } from './CapytorioTutorialZonePlanner';
+import {
+  attachSpineBehindModuleRunways,
+  registerStampZone,
+} from './CapytorioTutorialZonePlanner';
 
 export type Stage1ScienceScope = 'red_only' | 'green_only' | 'red_and_green';
 
@@ -822,7 +827,7 @@ export function planSpineStage1ScienceForEngine(
     const inLocal = worldToSpineLocal(seg, inP.gx, inP.gz);
     const outSLocal = worldToSpineLocal(seg, outS.gx, outS.gz);
     if (outSLocal.t === 0 && Math.abs(outSLocal.s - inLocal.s) <= 1) {
-      return seg.corridorWidth >= 14 ? 3 : 1;
+      return seg.corridorWidth >= 28 ? 1 : seg.corridorWidth >= 14 ? 3 : 1;
     }
     return 0;
   };
@@ -1001,19 +1006,22 @@ export function planSpineStage1ScienceForEngine(
 
   const fluidChaseBlocked = new Set<string>();
   const corridorAvoidTiles = new Set<string>(zoneMap.runwayLogisticsAvoid);
+  const spineLayout = getSpineCorridorLayout(rootSegment.corridorWidth);
   reserveCorridorFluidChase(rootSegment, -16, busMaxS + 48, corridorAvoidTiles);
-  if (rootSegment.corridorWidth >= 12) {
-    // Softly discourage longitudinal off-bus belts from riding future Main Bus lanes t=5/6 or tap margins
-    const edgeA = rootSegment.corridorWidth - 1;
-    for (let s = -4; s <= busMaxS + 6; s++) {
-      for (const avoidT of [0, 5, 6, edgeA]) {
-        const w = spineLocalToWorld(rootSegment, s, avoidT);
-        corridorAvoidTiles.add(tileKey(w.gx, w.gz));
-      }
-    }
-  }
+  reserveCorridorExpansionAndSetbackLanes(rootSegment, -4, busMaxS + 6, corridorAvoidTiles);
+  attachSpineBehindModuleRunways(
+    engine,
+    zoneMap,
+    spinePlan.bays.map((pb) => {
+      const seg = segById.get(pb.segmentId) ?? rootSegment;
+      return {
+        bounds: pb.instance.bounds,
+        outwardDir: pb.side === 'A' ? seg.sideADir : seg.sideBDir,
+      };
+    })
+  );
 
-  // Feed-Once Main Bus Trunks (`iron_plate` on t=1, `copper_plate` on t=2) on >=12-tile corridors.
+  // Feed-Once Main Bus Trunks (`iron_plate`, `copper_plate`) on >=12-tile corridors.
   // Reuses and extends existing live bus trunks across sequential Red -> Green -> Military -> Blue runs!
   const useMainBus = rootSegment.corridorWidth >= 12;
   const liveBusLanes = libCtx.inferredSpine.activeBusLanes;
@@ -1056,7 +1064,8 @@ export function planSpineStage1ScienceForEngine(
         tryBud,
         preferredTapTiles,
         allowReleaseInlineApproach,
-        rootSegment.spineDir
+        rootSegment.spineDir,
+        zoneMap.behindModuleStrips
       );
       if (strictRes.ok) {
         for (const k of tryRes) {
@@ -1084,7 +1093,8 @@ export function planSpineStage1ScienceForEngine(
       targetPoleBudget,
       preferredTapTiles,
       allowReleaseInlineApproach,
-      rootSegment.spineDir
+      rootSegment.spineDir,
+      zoneMap.behindModuleStrips
     );
   };
 
@@ -1115,6 +1125,7 @@ export function planSpineStage1ScienceForEngine(
         if (extRes.ok) {
           reserved.clear();
           for (const k of tryRes) reserved.add(k);
+          for (const tk of extRes.tunnelTileKeys ?? []) usedBusSplitterKeys.add(`tunnel:${tk}`);
           mainBusSetupActions.push(...extRes.drags);
           return { ok: true, minS: live.minS, maxS: tryMaxS };
         }
@@ -1172,6 +1183,7 @@ export function planSpineStage1ScienceForEngine(
     Object.assign(poleBudget, tryBudget);
     tappedSources.clear();
     for (const tk of tryTapped) tappedSources.add(tk);
+    for (const tk of trunkRes.tunnelTileKeys ?? []) usedBusSplitterKeys.add(`tunnel:${tk}`);
 
     mainBusSetupActions.push(...feedRes.actions, ...trunkRes.drags);
     return { ok: true, minS: desiredMinS, maxS: desiredMaxS };
@@ -1451,7 +1463,8 @@ export function planSpineStage1ScienceForEngine(
         : null;
     if (redStream) {
       const redCorr = routeSlimCorridorStreams(engine, rootSegment, [redStream], [], reserved, {
-        allowedTracks: rootSegment.corridorWidth >= 14 ? [13, 14] : undefined,
+        allowedTracks:
+          rootSegment.corridorWidth >= 14 ? spineLayout.scienceReturnTracks : undefined,
         fluidChaseBlocked,
         virtualDryTiles,
       });
@@ -1628,8 +1641,8 @@ export function planSpineStage1ScienceForEngine(
           const gExitLocal = worldToSpineLocal(rootSegment, gExit.gx, gExit.gz);
           const candidateTs =
             gearPlaced.side === 'B'
-              ? [4, 3, 5, 7, 8]
-              : [rootSegment.corridorWidth - 3, rootSegment.corridorWidth - 4, 8, 7];
+              ? [...spineLayout.intermediateTracks]
+              : [...spineLayout.scienceReturnTracks, ...spineLayout.intermediateTracks];
           const candidateSOffsets = [0, 1, -1, 2, -2];
           for (let ci = 0; ci < candidateTs.length && !placedSplitter; ci++) {
             const targetT = candidateTs[ci];
@@ -1695,7 +1708,8 @@ export function planSpineStage1ScienceForEngine(
             [],
             reserved,
             {
-              allowedTracks: rootSegment.corridorWidth >= 14 ? [7, 8, 4, 3] : undefined,
+              allowedTracks:
+                rootSegment.corridorWidth >= 14 ? spineLayout.intermediateTracks : undefined,
               fluidChaseBlocked,
               virtualDryTiles,
             }
@@ -1916,7 +1930,10 @@ export function planSpineStage1ScienceForEngine(
           [],
           reserved,
           {
-            allowedTracks: rootSegment.corridorWidth >= 14 ? [14, 13] : undefined,
+            allowedTracks:
+              rootSegment.corridorWidth >= 14
+                ? [...spineLayout.scienceReturnTracks].reverse()
+                : undefined,
             fluidChaseBlocked,
             virtualDryTiles,
           }
@@ -1989,7 +2006,10 @@ export function planSpineStage1ScienceForEngine(
           [],
           reserved,
           {
-            allowedTracks: rootSegment.corridorWidth >= 14 ? [7, 8, 4, 3, 13, 14] : undefined,
+            allowedTracks:
+              rootSegment.corridorWidth >= 14
+                ? [...spineLayout.intermediateTracks, ...spineLayout.scienceReturnTracks]
+                : undefined,
             fluidChaseBlocked,
             virtualDryTiles,
           }
@@ -2008,10 +2028,9 @@ export function planSpineStage1ScienceForEngine(
         releasePortCorridor(reserved, fGearGuard);
       }
 
-      // 2b. When `feederPlaced` sits on Side A (across the 4-tile t=9..12 Fluid Chase from the Main Bus),
+      // 2b. When `feederPlaced` sits on Side A (across the 4-tile Fluid Chase from the Main Bus),
       // route its perpendicular `shared_in_0` (Iron) and `shared_in_1` (Gears) taps BEFORE longitudinal
-      // `beltToGreen`/`insToGreen` occupy `t = 13..14` so both taps hop cleanly `t=8 -> t=13 -> t=14 -> t=15`
-      // and `insToGreen` trivially tunnels under them with zero surface belts inside `t = 9..12`!
+      // `beltToGreen`/`insToGreen` occupy Science Return tracks so taps cross cleanly on the surface!
       if (feederPlaced && feederPlaced.side === 'A' && rootSegment.corridorWidth >= 14) {
         const fInst = feederPlaced.instance;
         const fOutAGuard2 = reservePortCorridor(reserved, getPort(fInst, 'out_a'), 2);
@@ -2090,6 +2109,10 @@ export function planSpineStage1ScienceForEngine(
             : [];
         const beltStream = feederStreams.find((s) => s.id === 'stream_belt_to_green') ?? null;
         const insStream = feederStreams.find((s) => s.id === 'stream_ins_to_green') ?? null;
+        const feederAllowedTracks =
+          rootSegment.corridorWidth >= 14
+            ? [...spineLayout.scienceReturnTracks, ...spineLayout.intermediateTracks]
+            : undefined;
         if (beltStream) {
           const guardedBCoords: GridCoord[] = [];
           for (let step = 1; step <= 2; step++) {
@@ -2110,7 +2133,7 @@ export function planSpineStage1ScienceForEngine(
             [],
             reserved,
             {
-              allowedTracks: rootSegment.corridorWidth >= 14 ? [13, 14, 7, 8, 4, 3] : undefined,
+              allowedTracks: feederAllowedTracks,
               fluidChaseBlocked,
               virtualDryTiles,
             }
@@ -2131,7 +2154,7 @@ export function planSpineStage1ScienceForEngine(
             [],
             reserved,
             {
-              allowedTracks: rootSegment.corridorWidth >= 14 ? [13, 14, 7, 8, 4, 3] : undefined,
+              allowedTracks: feederAllowedTracks,
               fluidChaseBlocked,
               virtualDryTiles,
             }

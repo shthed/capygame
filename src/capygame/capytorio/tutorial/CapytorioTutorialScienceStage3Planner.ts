@@ -41,6 +41,7 @@ import {
 import {
   canUseTutorialLandfill,
   isRectAvailable,
+  isSolidOreTile,
   isTileAvailable,
   manhattan,
   reserveRect,
@@ -49,6 +50,7 @@ import {
   type PlannedBeltDrag,
   type PlannedMachineBuild,
   type PlannedPipeDrag,
+  type WorldRect,
 } from './CapytorioTutorialSpatialCore';
 import {
   instantiateTutorialStamp,
@@ -59,6 +61,7 @@ import {
   type TutorialStampSpec,
 } from './CapytorioTutorialStampEngine';
 import {
+  attachSpineBehindModuleRunways,
   DEFAULT_MODULE_CLEARANCE_TILES,
   detectLiveFactoryZones,
   registerStampZone,
@@ -70,8 +73,10 @@ import { createFactoryLibraryContext } from './CapytorioFactoryLibrary';
 import {
   DEFAULT_INTRA_SPINE_BAY_GAP,
   DEFAULT_SPINE_CORRIDOR_WIDTH,
+  getSpineCorridorLayout,
   inferLiveSpineFromEngine,
   planDualSidedSpineLayout,
+  reserveCorridorExpansionAndSetbackLanes,
   reserveCorridorFluidChase,
   spineLocalToWorld,
   worldToSpineLocal,
@@ -101,12 +106,14 @@ import {
   detectLabBluePortFromEngine,
   getPort,
   inspectScienceFactoryReadiness,
+  isTilePoweredByNodes,
   planFallbackCoalDrillAndBelt,
   planPowerLink,
   releasePortCorridor,
   reservePortCorridor,
   reserveStampPortAprons,
   stampBeltMachinesFirstThenBuildings,
+  type PlannedCoalTrunkState,
   type ScienceTutorialAction,
   type ScienceTutorialPhase,
   type ScienceTutorialPlanResult,
@@ -1046,6 +1053,251 @@ function buildPipeDragAction(
   };
 }
 
+const MAX_SAFE_SINGLE_SEGMENT_PIPE_AXIS = 220;
+
+function computeInlinePumpPorts(
+  gx: number,
+  gz: number,
+  dir: CapytorioDirection
+): { width: number; height: number; inPipe: GridCoord; outPipe: GridCoord } {
+  if (dir === 0) {
+    return { width: 1, height: 2, inPipe: { gx, gz: gz + 2 }, outPipe: { gx, gz: gz - 1 } };
+  }
+  if (dir === 1) {
+    return { width: 2, height: 1, inPipe: { gx: gx - 1, gz }, outPipe: { gx: gx + 2, gz } };
+  }
+  if (dir === 2) {
+    return { width: 1, height: 2, inPipe: { gx, gz: gz - 1 }, outPipe: { gx, gz: gz + 2 } };
+  }
+  return { width: 2, height: 1, inPipe: { gx: gx + 2, gz }, outPipe: { gx: gx - 1, gz } };
+}
+
+/**
+ * Routes a compacted underground pipeline from `start` to `goal` of arbitrary distance:
+ * - Within `<= 245` tiles per axis: emits a single compact underground pipe drag.
+ * - Beyond `245` tiles per axis: automatically inserts powered `1x2` inline booster `pump`
+ *   relays every `<= 220` tiles so every fluid segment stays strictly within the `320x320`
+ *   extent cap (`overExtent === false`) while keeping the Oil Refinery factory-adjacent!
+ */
+export function buildPumpedPipeActions(
+  engine: CapytorioFactoryEngine,
+  start: GridCoord,
+  goal: GridCoord,
+  reserved: Set<string>,
+  powerNodes: PlannedPowerNode[],
+  poleBudget: TutorialPoleBudget | undefined,
+  label: string,
+  thought: string,
+  softAvoidRunways?: ReadonlySet<string>,
+  expectedFluidId?: CapytorioFluidId | null
+): ScienceTutorialAction[] | null {
+  const totalDx = goal.gx - start.gx;
+  const totalDz = goal.gz - start.gz;
+  const maxAxis = Math.max(Math.abs(totalDx), Math.abs(totalDz));
+
+  if (maxAxis <= 245) {
+    const single = buildPipeDragAction(
+      engine,
+      start,
+      goal,
+      reserved,
+      label,
+      thought,
+      softAvoidRunways,
+      expectedFluidId
+    );
+    return single ? [single] : null;
+  }
+
+  const segCount = Math.max(2, Math.ceil(maxAxis / MAX_SAFE_SINGLE_SEGMENT_PIPE_AXIS));
+  const tryRes = new Set<string>(reserved);
+  const tryPow = [...powerNodes];
+  const tryBudget = poleBudget ? { ...poleBudget } : undefined;
+  const actions: ScienceTutorialAction[] = [];
+  let curStart: GridCoord = start;
+
+  for (let segIdx = 1; segIdx < segCount; segIdx++) {
+    const t = segIdx / segCount;
+    const idealX = Math.round(start.gx + totalDx * t);
+    const idealZ = Math.round(start.gz + totalDz * t);
+    const remDx = goal.gx - curStart.gx;
+    const remDz = goal.gz - curStart.gz;
+    const primaryDir: CapytorioDirection =
+      Math.abs(remDz) >= Math.abs(remDx) ? (remDz >= 0 ? 2 : 0) : remDx >= 0 ? 1 : 3;
+    const secondaryDir: CapytorioDirection =
+      Math.abs(remDz) >= Math.abs(remDx) ? (remDx >= 0 ? 1 : 3) : remDz >= 0 ? 2 : 0;
+    const candidateDirs: CapytorioDirection[] = [primaryDir, secondaryDir];
+
+    let relayPlaced = false;
+    for (let r = 0; r <= 30 && !relayPlaced; r += 2) {
+      for (let dz = -r; dz <= r && !relayPlaced; dz += 2) {
+        for (let dx = -r; dx <= r && !relayPlaced; dx += 2) {
+          if (r > 0 && Math.abs(dx) !== r && Math.abs(dz) !== r) continue;
+          const px = idealX + dx;
+          const pz = idealZ + dz;
+          for (let di = 0; di < candidateDirs.length && !relayPlaced; di++) {
+            const pDir = candidateDirs[di];
+            const geom = computeInlinePumpPorts(px, pz, pDir);
+
+            // Enforce safe segment extent from `curStart` -> pump inlet
+            if (
+              Math.abs(geom.inPipe.gx - curStart.gx) > 265 ||
+              Math.abs(geom.inPipe.gz - curStart.gz) > 265
+            ) {
+              continue;
+            }
+
+            // Ensure dry, non-ore, unreserved pump footprint & both inlet/outlet pipe tiles
+            if (!isRectAvailable(engine, tryRes, px, pz, geom.width, geom.height)) continue;
+            let onOre = false;
+            for (let oy = 0; oy < geom.height && !onOre; oy++) {
+              for (let ox = 0; ox < geom.width && !onOre; ox++) {
+                if (isSolidOreTile(px + ox, pz + oy)) onOre = true;
+              }
+            }
+            if (onOre) continue;
+            if (
+              isSolidOreTile(geom.inPipe.gx, geom.inPipe.gz) ||
+              isSolidOreTile(geom.outPipe.gx, geom.outPipe.gz) ||
+              !isTileAvailable(engine, tryRes, geom.inPipe.gx, geom.inPipe.gz) ||
+              !isTileAvailable(engine, tryRes, geom.outPipe.gx, geom.outPipe.gz)
+            ) {
+              continue;
+            }
+
+            const segRes = new Set<string>(tryRes);
+            reserveRect(segRes, px, pz, geom.width, geom.height);
+            segRes.add(tileKey(geom.outPipe.gx, geom.outPipe.gz));
+
+            // Find an open pole tile beside the pump if not already covered by existing power grid
+            let alreadyPowered = false;
+            for (let oy = 0; oy < geom.height && !alreadyPowered; oy++) {
+              for (let ox = 0; ox < geom.width && !alreadyPowered; ox++) {
+                if (isTilePoweredByNodes(tryPow, px + ox, pz + oy)) alreadyPowered = true;
+              }
+            }
+            let poleSpot: GridCoord | null = null;
+            if (!alreadyPowered) {
+              const poleCands: GridCoord[] = [
+                { gx: px - 1, gz: pz },
+                { gx: px + geom.width, gz: pz },
+                { gx: px, gz: pz - 1 },
+                { gx: px, gz: pz + geom.height },
+                { gx: px - 1, gz: pz + geom.height - 1 },
+                { gx: px + geom.width, gz: pz + geom.height - 1 },
+              ];
+              for (let pi = 0; pi < poleCands.length; pi++) {
+                const pc = poleCands[pi];
+                if (
+                  (pc.gx === geom.inPipe.gx && pc.gz === geom.inPipe.gz) ||
+                  (pc.gx === geom.outPipe.gx && pc.gz === geom.outPipe.gz)
+                ) {
+                  continue;
+                }
+                if (!isSolidOreTile(pc.gx, pc.gz) && isTileAvailable(engine, segRes, pc.gx, pc.gz)) {
+                  poleSpot = pc;
+                  break;
+                }
+              }
+              if (!poleSpot) continue;
+              segRes.add(tileKey(poleSpot.gx, poleSpot.gz));
+            }
+
+            const segDrag = buildPipeDragAction(
+              engine,
+              curStart,
+              geom.inPipe,
+              segRes,
+              `${label} (Segment ${segIdx}/${segCount})`,
+              thought,
+              softAvoidRunways,
+              expectedFluidId
+            );
+            if (!segDrag) continue;
+
+            const segPow = [...tryPow];
+            const segBudget = tryBudget ? { ...tryBudget } : undefined;
+            const pumpPowActions: ScienceTutorialAction[] = [];
+            if (poleSpot) {
+              const link = planPowerLink(
+                engine,
+                segPow,
+                poleSpot,
+                segRes,
+                'Crude Oil Booster Pump Pole',
+                segBudget
+              );
+              segPow.push(createPlannedPowerNode(poleSpot.gx, poleSpot.gz, 'small_electric_pole'));
+              pumpPowActions.push(
+                {
+                  kind: 'place_machine',
+                  label: 'Place Booster Pump Pole',
+                  machineType: 'chest',
+                  toolId: 'small_electric_pole',
+                  gx: poleSpot.gx,
+                  gz: poleSpot.gz,
+                  dir: 0,
+                },
+                ...link
+              );
+            }
+
+            // Commit this relay segment
+            tryRes.clear();
+            for (const k of segRes) tryRes.add(k);
+            tryPow.length = 0;
+            for (let i = 0; i < segPow.length; i++) tryPow.push(segPow[i]);
+            if (tryBudget && segBudget) Object.assign(tryBudget, segBudget);
+
+            actions.push(
+              segDrag,
+              {
+                kind: 'place_machine',
+                label: `Place Inline Booster Pump ${segIdx}`,
+                machineType: 'chest',
+                toolId: 'pump',
+                gx: px,
+                gz: pz,
+                dir: pDir,
+                thought:
+                  'Boosting pipeline pressure so Crude Oil flows smoothly all the way to the factory-adjacent Oil Refinery.',
+              },
+              ...pumpPowActions
+            );
+            curStart = geom.outPipe;
+            relayPlaced = true;
+          }
+        }
+      }
+    }
+    if (!relayPlaced) return null;
+  }
+
+  // Final segment: last booster pump outlet -> refinery crude_oil_in approach
+  if (Math.abs(goal.gx - curStart.gx) > 275 || Math.abs(goal.gz - curStart.gz) > 275) {
+    return null;
+  }
+  const finalDrag = buildPipeDragAction(
+    engine,
+    curStart,
+    goal,
+    tryRes,
+    `${label} (Segment ${segCount}/${segCount})`,
+    thought,
+    softAvoidRunways,
+    expectedFluidId
+  );
+  if (!finalDrag) return null;
+  actions.push(finalDrag);
+
+  reserved.clear();
+  for (const k of tryRes) reserved.add(k);
+  powerNodes.length = 0;
+  for (let i = 0; i < tryPow.length; i++) powerNodes.push(tryPow[i]);
+  if (poleBudget && tryBudget) Object.assign(poleBudget, tryBudget);
+  return actions;
+}
+
 function getPipePortApproachTile(port: ResolvedStampPort): GridCoord {
   // For pipe input port with dir pointing INTO the machine/stamp, the approach tile is `port - dir`
   return {
@@ -1187,15 +1439,17 @@ function tryPlanSpineChemicalScienceWingForEngine(
   // perpendicular crossings run cleanly on surface without unnecessary underground belts over empty grass.
   const fluidChaseBlocked = new Set<string>();
   const corridorAvoidTiles = new Set<string>(zoneMap.runwayLogisticsAvoid);
+  const spineLayout = getSpineCorridorLayout(rootSegment.corridorWidth);
   reserveCorridorFluidChase(rootSegment, -16, busMaxS + 48, corridorAvoidTiles);
-  if (rootSegment.corridorWidth >= 12) {
-    for (let s = -4; s <= busMaxS + 6; s++) {
-      for (const laneT of [5, 6]) {
-        const w = spineLocalToWorld(rootSegment, s, laneT);
-        corridorAvoidTiles.add(tileKey(w.gx, w.gz));
-      }
-    }
-  }
+  reserveCorridorExpansionAndSetbackLanes(rootSegment, -4, busMaxS + 6, corridorAvoidTiles);
+  attachSpineBehindModuleRunways(
+    engine,
+    zoneMap,
+    spinePlan.bays.map((pb) => ({
+      bounds: pb.instance.bounds,
+      outwardDir: pb.side === 'A' ? rootSegment.sideADir : rootSegment.sideBDir,
+    }))
+  );
 
   // Extend existing Main Bus trunks (t=1 Iron, t=2 Copper, t=5 Steel) and initialize/extend t=6 Circuits!
   // Pre-reserve non-live Steel/Circuit trunk + head aprons so an earlier feeder never walks across a sibling head tile.
@@ -1246,6 +1500,7 @@ function tryPlanSpineChemicalScienceWingForEngine(
           if (ext.ok) {
             reserved.clear();
             for (const k of tryRes) reserved.add(k);
+            for (const tk of ext.tunnelTileKeys ?? []) usedBusSplitterKeys.add(`tunnel:${tk}`);
             mainBusActions.push(...ext.drags);
             curMaxS = tryMaxS;
             break;
@@ -1306,6 +1561,7 @@ function tryPlanSpineChemicalScienceWingForEngine(
           Object.assign(poleBudget, tryBudget);
           tappedSources.clear();
           for (const tk of tryTapped) tappedSources.add(tk);
+          for (const tk of trunk.tunnelTileKeys ?? []) usedBusSplitterKeys.add(`tunnel:${tk}`);
           mainBusActions.push(...feed.actions, ...trunk.drags);
           activeBusRanges.set(itemId, { minS: busFromS, maxS: busMaxS });
           break;
@@ -1417,7 +1673,7 @@ function tryPlanSpineChemicalScienceWingForEngine(
     const stream = makeStream(`blue_${label}`, itemId, prod, outPortId, destPort, destSide);
     if (stream && rootSegment.corridorWidth >= 14) {
       const res = routeSlimCorridorStreams(engine, rootSegment, [stream], [], reserved, {
-        allowedTracks: [13, 14],
+        allowedTracks: spineLayout.scienceReturnTracks,
         fluidChaseBlocked,
         virtualDryTiles: virtualDryTiles.size > 0 ? virtualDryTiles : undefined,
       });
@@ -1544,7 +1800,7 @@ function tryPlanSpineChemicalScienceWingForEngine(
   );
   if (blueReturnStream && rootSegment.corridorWidth >= 14) {
     const res = routeSlimCorridorStreams(engine, rootSegment, [blueReturnStream], [], reserved, {
-      allowedTracks: [14, 13],
+      allowedTracks: [...spineLayout.scienceReturnTracks].reverse(),
       fluidChaseBlocked,
       virtualDryTiles: virtualDryTiles.size > 0 ? virtualDryTiles : undefined,
     });
@@ -1756,25 +2012,15 @@ function tryPlanSpineChemicalScienceWingForEngine(
             gz: Math.round(blueMidpoint.gz * 0.8 + nearbyWaterTarget.gz * 0.2),
           }
         : blueMidpoint;
-      // Keep the Oil Refinery right beside the main factory & nearby water; only pull toward the
-      // pumpjack if needed to stay safely inside the 275-tile Crude Oil fluid-segment extent cap!
-      const rawDx = factoryBiasedTarget.gx - pumpjackCenter.gx;
-      const rawDz = factoryBiasedTarget.gz - pumpjackCenter.gz;
-      const maxAxisSpan = Math.max(Math.abs(rawDx), Math.abs(rawDz));
-      const maxSafePipeAxis = 235;
-      const refineryAnchor: GridCoord =
-        maxAxisSpan <= maxSafePipeAxis
-          ? factoryBiasedTarget
-          : {
-              gx: Math.round(pumpjackCenter.gx + rawDx * (maxSafePipeAxis / maxAxisSpan)),
-              gz: Math.round(pumpjackCenter.gz + rawDz * (maxSafePipeAxis / maxAxisSpan)),
-            };
+      // Always keep the Oil Refinery right beside the main factory & nearby water;
+      // `buildPumpedPipeActions` automatically inserts powered inline booster pumps for >245-tile oil runs!
+      const refineryAnchor: GridCoord = factoryBiasedTarget;
 
       const refSearch = searchSpacedStampPlacements(
         engine,
         BLUE_OIL_REFINERY_CHEM_STAMP,
         refineryAnchor,
-        78,
+        96,
         siteReserved,
         zoneMap,
         {
@@ -1783,43 +2029,37 @@ function tryPlanSpineChemicalScienceWingForEngine(
           anchors: [
             { portId: 'sulfur_out', target: blueSulfurPort, weight: 2.2 },
             { portId: 'plastic_out', target: redPlasticPort, weight: 2.2 },
-            { target: refineryAnchor, weight: 1.4 },
+            { target: refineryAnchor, weight: 1.6 },
             ...(nearbyWaterTarget
-              ? [{ portId: 'water_in', target: nearbyWaterTarget, weight: 1.0 }]
+              ? [{ portId: 'water_in', target: nearbyWaterTarget, weight: 1.2 }]
               : []),
-            { portId: 'crude_oil_in', target: pumpjackCenter, weight: 0.25 },
+            { portId: 'crude_oil_in', target: pumpjackCenter, weight: 0.15 },
           ],
-          maxResults: 5,
+          maxResults: 6,
           preferredClearance: DEFAULT_MODULE_CLEARANCE_TILES,
         }
       );
       const pjToSpine = manhattan(pumpjackCenter, blueMidpoint);
-      const refFallbackAnchor: GridCoord =
-        pjToSpine <= 160
-          ? {
-              gx: Math.round(blueMidpoint.gx * 0.5 + pumpjackCenter.gx * 0.5),
-              gz: Math.round(blueMidpoint.gz * 0.5 + pumpjackCenter.gz * 0.5),
-            }
-          : {
-              gx: Math.round(pumpjackCenter.gx + (blueMidpoint.gx - pumpjackCenter.gx) * (115 / Math.max(1, pjToSpine))),
-              gz: Math.round(pumpjackCenter.gz + (blueMidpoint.gz - pumpjackCenter.gz) * (115 / Math.max(1, pjToSpine))),
-            };
+      const refFallbackAnchor: GridCoord = {
+        gx: Math.round(blueMidpoint.gx * 0.7 + pumpjackCenter.gx * 0.3),
+        gz: Math.round(blueMidpoint.gz * 0.7 + pumpjackCenter.gz * 0.3),
+      };
       const refFallbackSearch =
-        pjToSpine > 90
+        refSearch.candidates.length < 2 && pjToSpine > 90
           ? searchSpacedStampPlacements(
               engine,
               BLUE_OIL_REFINERY_CHEM_STAMP,
               refFallbackAnchor,
-              64,
+              78,
               siteReserved,
               zoneMap,
               {
                 stride: 3,
                 rotations: [0, 1, 2, 3],
                 anchors: [
-                  { portId: 'sulfur_out', target: blueSulfurPort, weight: 1.4 },
-                  { portId: 'plastic_out', target: redPlasticPort, weight: 1.4 },
-                  { portId: 'crude_oil_in', target: pumpjackCenter, weight: 0.9 },
+                  { portId: 'sulfur_out', target: blueSulfurPort, weight: 1.8 },
+                  { portId: 'plastic_out', target: redPlasticPort, weight: 1.8 },
+                  { portId: 'crude_oil_in', target: pumpjackCenter, weight: 0.5 },
                 ],
                 maxResults: 3,
                 preferredClearance: DEFAULT_MODULE_CLEARANCE_TILES,
@@ -1851,12 +2091,6 @@ function tryPlanSpineChemicalScienceWingForEngine(
           gz: waterPort.gz - CAPYTORIO_DIR_DZ[waterPort.dir],
         };
         if (
-          Math.abs(crudePipeStart.gx - crudeApproach.gx) > 275 ||
-          Math.abs(crudePipeStart.gz - crudeApproach.gz) > 275
-        ) {
-          continue;
-        }
-        if (
           !isTileAvailable(engine, siteReserved, crudeApproach.gx, crudeApproach.gz) ||
           !isTileAvailable(engine, siteReserved, waterApproach.gx, waterApproach.gz)
         ) {
@@ -1870,17 +2104,19 @@ function tryPlanSpineChemicalScienceWingForEngine(
         reserveInstantiatedStamp(tryRes, candInst, false);
         reserveStampPortAprons(tryRes, candInst);
 
-        const crudePipe = buildPipeDragAction(
+        const crudePipeActions = buildPumpedPipeActions(
           engine,
           crudePipeStart,
           crudeApproach,
           tryRes,
-          'Pipe Crude Oil to Off-Spine Satellite',
-          'Back-to-back underground pipes bring Crude Oil into the expandable off-spine Oil/Sulfur/Plastic satellite.',
+          tryPow,
+          tryBudget,
+          'Pipe Crude Oil to Factory-Adjacent Refinery',
+          'Underground pipes with inline booster pumps bring Crude Oil straight into the factory-adjacent Oil/Sulfur/Plastic complex.',
           corridorAvoidTiles,
           'crude_oil'
         );
-        if (!crudePipe) continue;
+        if (!crudePipeActions) continue;
 
         let waterActions: ScienceTutorialAction[] = [];
         const existingWaterTaps = findExistingWaterPipeTaps(engine, waterApproach, tryRes, 260);
@@ -1890,7 +2126,7 @@ function tryPlanSpineChemicalScienceWingForEngine(
             existingWaterTaps[wi],
             waterApproach,
             tryRes,
-            'Pipe Water to Off-Spine Sulfur Plant',
+            'Pipe Water to Sulfur Plant',
             'Tapping existing shoreline Water feeds Sulfur synthesis via clean underground pipes.',
             corridorAvoidTiles,
             'water'
@@ -1908,8 +2144,8 @@ function tryPlanSpineChemicalScienceWingForEngine(
               s.outTile,
               waterApproach,
               trialW,
-              'Pipe Shoreline Water to Off-Spine Sulfur Plant',
-              'Dedicated shoreline Water feeds Sulfur synthesis locally at the off-spine Oil satellite.',
+              'Pipe Shoreline Water to Sulfur Plant',
+              'Dedicated shoreline Water feeds Sulfur synthesis locally at the factory-adjacent Oil Refinery.',
               corridorAvoidTiles,
               'water'
             );
@@ -1919,13 +2155,13 @@ function tryPlanSpineChemicalScienceWingForEngine(
               waterActions = [
                 {
                   kind: 'place_machine',
-                  label: 'Place Satellite Offshore Pump',
+                  label: 'Place Refinery Offshore Pump',
                   machineType: 'drill',
                   toolId: 'offshore_pump',
                   gx: s.gx,
                   gz: s.gz,
                   dir: s.dir,
-                  thought: 'Supplying local shoreline Water to the off-spine Oil & Sulfur satellite.',
+                  thought: 'Supplying local shoreline Water to the factory-adjacent Oil & Sulfur complex.',
                 },
                 waterDrag,
               ];
@@ -1934,18 +2170,22 @@ function tryPlanSpineChemicalScienceWingForEngine(
         }
         if (waterActions.length === 0) continue;
 
-        // Local off-bus Coal for Plastic Chemical Plant (never adding Coal to Main Bus!)
+        // Local off-bus Coal for Plastic Chemical Plant (50/50 splitter off unified Coal trunk; never inserter-steal!)
         let coalActions: ScienceTutorialAction[] = [];
-        const coalTap = buildTapAndBeltActions(
+        const coalTap = buildPlateSplitterTapAndBeltActions(
           engine,
           'coal',
-          'Off-Bus Coal (Plastic Satellite)',
+          'Off-Bus Coal (Plastic)',
           coalPort,
           tryRes,
           tryPow,
           tryTapped,
           corridorAvoidTiles,
-          tryBudget
+          tryBudget,
+          undefined,
+          true,
+          rootSegment.spineDir,
+          zoneMap.behindModuleStrips
         );
         if (coalTap.ok) {
           coalActions = coalTap.actions;
@@ -1955,10 +2195,12 @@ function tryPlanSpineChemicalScienceWingForEngine(
             coalPort,
             tryRes,
             tryPow,
-            'Plastic Satellite Coal Drill Pole',
-            'Belt Local Coal to Off-Spine Plastic Plant',
-            'Keeping Coal strictly off-bus by feeding a local Coal drill straight into the Plastic satellite.',
-            tryBudget
+            'Plastic Coal Drill Pole',
+            'Belt Local Coal to Plastic Plant',
+            'Mining Coal with our unified array and belting it cleanly into the Plastic plant.',
+            tryBudget,
+            corridorAvoidTiles,
+            zoneMap.behindModuleStrips
           );
           if (!drillRes.ok) continue;
           coalActions = drillRes.actions;
@@ -1985,7 +2227,8 @@ function tryPlanSpineChemicalScienceWingForEngine(
               true,
               corridorAvoidTiles,
               true,
-              rootSegment.spineDir
+              rootSegment.spineDir,
+              zoneMap.behindModuleStrips
             );
         if (!sulfurAdj && !sulfurBelt) continue;
 
@@ -2019,7 +2262,8 @@ function tryPlanSpineChemicalScienceWingForEngine(
               true,
               plasticAvoid,
               true,
-              rootSegment.spineDir
+              rootSegment.spineDir,
+              zoneMap.behindModuleStrips
             );
         if (!plasticAdj && !plasticBelt) continue;
 
@@ -2028,7 +2272,7 @@ function tryPlanSpineChemicalScienceWingForEngine(
           tryPow,
           { gx: refPowerPort.gx, gz: refPowerPort.gz },
           tryRes,
-          'Oil Satellite Power Pole',
+          'Oil Refinery Power Pole',
           tryBudget
         );
         appendStampPowerNodes(tryPow, candInst);
@@ -2053,7 +2297,7 @@ function tryPlanSpineChemicalScienceWingForEngine(
             ...inlinePumpjackActions,
             ...stampBeltMachinesFirstThenBuildings(candInst),
             ...refPowerBridge,
-            crudePipe,
+            ...crudePipeActions,
             ...waterActions,
             ...coalActions,
           ],
@@ -2289,6 +2533,35 @@ export function planChemicalScienceWingForEngine(
         blockedReason: 'Existing Pumpjack has no accessible fluid output port.',
       };
     }
+  }
+
+  const sharedCoalTrunk: PlannedCoalTrunkState = { beltTiles: [], tappedKeys: new Set() };
+  const fallbackLiveSpine = inferLiveSpineFromEngine(engine);
+  if (fallbackLiveSpine.rootSegment) {
+    const seg = fallbackLiveSpine.rootSegment;
+    attachSpineBehindModuleRunways(
+      engine,
+      zoneMap,
+      fallbackLiveSpine.bays
+        .map((b) => {
+          const c0 = worldToSpineLocal(seg, b.bounds.gx, b.bounds.gz);
+          const c1 = worldToSpineLocal(
+            seg,
+            b.bounds.gx + b.bounds.width - 1,
+            b.bounds.gz + b.bounds.height - 1
+          );
+          const tMin = Math.min(c0.t, c1.t);
+          const tMax = Math.max(c0.t, c1.t);
+          if (tMin >= seg.corridorWidth - 2) {
+            return { bounds: b.bounds, outwardDir: seg.sideADir };
+          }
+          if (tMax <= 1) {
+            return { bounds: b.bounds, outwardDir: seg.sideBDir };
+          }
+          return null;
+        })
+        .filter((x): x is { bounds: WorldRect; outwardDir: CapytorioDirection } => x !== null)
+    );
   }
 
   // 1. Place Blue Science Pack Wing (head-fed, spaced >= 12 tiles, runway reserved) and link -> Lab `blue_in`
@@ -2574,23 +2847,15 @@ export function planChemicalScienceWingForEngine(
           gz: Math.round(factoryFocus.gz * 0.8 + nearbyWaterTarget.gz * 0.2),
         }
       : factoryFocus;
-    const rawDx = factoryBiasedTarget.gx - pumpjackCenter.gx;
-    const rawDz = factoryBiasedTarget.gz - pumpjackCenter.gz;
-    const maxAxisSpan = Math.max(Math.abs(rawDx), Math.abs(rawDz));
-    const maxSafePipeAxis = 235;
-    const refineryAnchor: GridCoord =
-      maxAxisSpan <= maxSafePipeAxis
-        ? factoryBiasedTarget
-        : {
-            gx: Math.round(pumpjackCenter.gx + rawDx * (maxSafePipeAxis / maxAxisSpan)),
-            gz: Math.round(pumpjackCenter.gz + rawDz * (maxSafePipeAxis / maxAxisSpan)),
-          };
+    // Always keep the Oil Refinery right beside the main factory & nearby water;
+    // `buildPumpedPipeActions` inserts powered inline booster pumps automatically for >245-tile Crude Oil runs!
+    const refineryAnchor: GridCoord = factoryBiasedTarget;
 
     const refSearch = searchSpacedStampPlacements(
       engine,
       BLUE_OIL_REFINERY_CHEM_STAMP,
       refineryAnchor,
-      78,
+      96,
       siteReserved,
       zoneMap,
       {
@@ -2600,32 +2865,35 @@ export function planChemicalScienceWingForEngine(
           { portId: 'sulfur_out', target: chosenBluePack.sulfurPort, weight: 2.2 },
           { target: refineryAnchor, weight: 1.6 },
           ...(nearbyWaterTarget
-            ? [{ portId: 'water_in', target: nearbyWaterTarget, weight: 1.0 }]
+            ? [{ portId: 'water_in', target: nearbyWaterTarget, weight: 1.2 }]
             : []),
-          { portId: 'crude_oil_in', target: pumpjackCenter, weight: 0.25 },
+          { portId: 'crude_oil_in', target: pumpjackCenter, weight: 0.15 },
         ],
         maxResults: 10,
         preferredClearance: DEFAULT_MODULE_CLEARANCE_TILES,
       }
     );
-    // Secondary Pumpjack-local fallback candidates guarantee short Crude Oil piping even when lakes divide the midpoint
+    // Secondary factory-side fallback only if primary search finds < 2 sites
     const refFallbackSearch =
-      pjToFactory > 80
+      refSearch.candidates.length < 2 && pjToFactory > 80
         ? searchSpacedStampPlacements(
             engine,
             BLUE_OIL_REFINERY_CHEM_STAMP,
-            pumpjackCenter,
-            78,
+            {
+              gx: Math.round(factoryBiasedTarget.gx * 0.7 + pumpjackCenter.gx * 0.3),
+              gz: Math.round(factoryBiasedTarget.gz * 0.7 + pumpjackCenter.gz * 0.3),
+            },
+            96,
             siteReserved,
             zoneMap,
             {
               stride: 3,
               rotations: [0, 1, 2, 3],
               anchors: [
-                { portId: 'crude_oil_in', target: pumpjackCenter, weight: 2.0 },
-                { portId: 'sulfur_out', target: chosenBluePack.sulfurPort, weight: 0.8 },
+                { portId: 'sulfur_out', target: chosenBluePack.sulfurPort, weight: 1.8 },
+                { portId: 'crude_oil_in', target: pumpjackCenter, weight: 0.5 },
               ],
-              maxResults: 10,
+              maxResults: 6,
               preferredClearance: DEFAULT_MODULE_CLEARANCE_TILES,
             }
           )
@@ -2644,18 +2912,15 @@ export function planChemicalScienceWingForEngine(
       if (!areStampBeltPortApronsOpen(engine, candInst, siteReserved, 5)) continue;
       const crudePort = getPort(candInst, 'crude_oil_in');
       const crudeApproach = getPipePortApproachTile(crudePort);
-      // Enforce Factorio 2.1 320-tile fluid segment extent safety margin
-      const crudeDx = Math.abs(crudePipeStart.gx - crudeApproach.gx);
-      const crudeDz = Math.abs(crudePipeStart.gz - crudeApproach.gz);
-      if (crudeDx > 275 || crudeDz > 275) {
-        refFailReason = 'Oil Refinery candidate exceeded 275-tile Crude Oil pipeline extent safety cap.';
-        continue;
-      }
 
       const tryRes = new Set(siteReserved);
       const tryPow = [...sitePowerNodes];
       const tryTapped = new Set(tappedSources);
       const tryBudget = { ...siteBudget };
+      const tryCoalTrunk: PlannedCoalTrunkState = {
+        beltTiles: [...sharedCoalTrunk.beltTiles],
+        tappedKeys: new Set(sharedCoalTrunk.tappedKeys),
+      };
       reserveInstantiatedStamp(tryRes, candInst, false);
       reserveStampPortAprons(tryRes, candInst);
 
@@ -2673,18 +2938,20 @@ export function planChemicalScienceWingForEngine(
       continue;
     }
 
-    // Route Crude Oil pipe FIRST
-    const crudePipe = buildPipeDragAction(
+    // Route Crude Oil pipe FIRST (with automatic powered inline booster pumps beyond 245 tiles!)
+    const crudePipeActions = buildPumpedPipeActions(
       engine,
       crudePipeStart,
       crudeApproach,
       tryRes,
+      tryPow,
+      tryBudget,
       'Pipe Crude Oil to Refinery',
-      'Underground pipes carry Crude Oil cleanly across open ground while keeping the countryside walkable.',
+      'Underground pipes with inline booster pumps bring Crude Oil straight to our factory-adjacent Oil Refinery.',
       zoneMap.runwayLogisticsAvoid,
       'crude_oil'
     );
-    if (!crudePipe) {
+    if (!crudePipeActions) {
       refFailReason = 'Could not route Crude Oil pipeline from Pumpjack to Oil Refinery.';
       continue;
     }
@@ -2748,9 +3015,9 @@ export function planChemicalScienceWingForEngine(
       continue;
     }
 
-    // Tap Coal for Plastic Chemical Plant
+    // Tap Coal for Plastic Chemical Plant via even 50/50 splitter (never inserter-stealing!)
     let coalActions: ScienceTutorialAction[] = [];
-    const coalTap = buildTapAndBeltActions(
+    const coalTap = buildPlateSplitterTapAndBeltActions(
       engine,
       'coal',
       'Coal (Plastic)',
@@ -2759,7 +3026,11 @@ export function planChemicalScienceWingForEngine(
       tryPow,
       tryTapped,
       zoneMap.runwayLogisticsAvoid,
-      tryBudget
+      tryBudget,
+      undefined,
+      true,
+      undefined,
+      zoneMap.behindModuleStrips
     );
     if (coalTap.ok) {
       coalActions = coalTap.actions;
@@ -2771,8 +3042,11 @@ export function planChemicalScienceWingForEngine(
         tryPow,
         'Plastic Coal Drill Pole',
         'Belt Coal to Plastic Plant',
-        'Supplying Coal to the Plastic Chemical Plant.',
-        tryBudget
+        'Supplying Coal cleanly to the Plastic Chemical Plant.',
+        tryBudget,
+        zoneMap.runwayLogisticsAvoid,
+        zoneMap.behindModuleStrips,
+        tryCoalTrunk
       );
       if (!drillRes.ok) {
         refFailReason = drillRes.reason;
@@ -2801,7 +3075,10 @@ export function planChemicalScienceWingForEngine(
           'Belt Sulfur to Chemical Science',
           'Feeding Sulfur onto Chemical Science’s outer south input belt.',
           true,
-          zoneMap.runwayLogisticsAvoid
+          zoneMap.runwayLogisticsAvoid,
+          true,
+          undefined,
+          zoneMap.behindModuleStrips
         );
     if (!sulfurAdj && !sulfurBelt) {
       refFailReason = 'Could not route Sulfur output belt to Chemical Science wing.';
@@ -2825,6 +3102,8 @@ export function planChemicalScienceWingForEngine(
     tappedSources.clear();
     for (const k of tryTapped) tappedSources.add(k);
     Object.assign(poleBudget, tryBudget);
+    sharedCoalTrunk.beltTiles = tryCoalTrunk.beltTiles;
+    sharedCoalTrunk.tappedKeys = tryCoalTrunk.tappedKeys;
     registerStampZone(zoneMap, candInst, 'oil_refinery', reserved, {
       id: 'science_blue_oil_refinery_planned',
       preferredBufferTiles: 6,
@@ -2836,7 +3115,7 @@ export function planChemicalScienceWingForEngine(
         ...inlinePumpjackActions,
         ...stampBeltMachinesFirstThenBuildings(candInst),
         ...refPowerBridge,
-        crudePipe,
+        ...crudePipeActions,
         ...waterActions,
         ...coalActions,
       ],
@@ -3112,8 +3391,12 @@ export function planChemicalScienceWingForEngine(
       const powPort = getPort(candInst, 'power_in');
 
       // Route Coal first (rarest), then Iron Plates (which feed local Pipe, Gear, and Steel)
+      const tryEngineCoalTrunk: PlannedCoalTrunkState = {
+        beltTiles: [...sharedCoalTrunk.beltTiles],
+        tappedKeys: new Set(sharedCoalTrunk.tappedKeys),
+      };
       let coalActions: ScienceTutorialAction[] = [];
-      const coalTap = buildTapAndBeltActions(
+      const coalTap = buildPlateSplitterTapAndBeltActions(
         engine,
         'coal',
         'Coal (Engine Steel)',
@@ -3122,7 +3405,11 @@ export function planChemicalScienceWingForEngine(
         tryPow,
         tryTapped,
         zoneMap.runwayLogisticsAvoid,
-        tryBudget
+        tryBudget,
+        undefined,
+        true,
+        undefined,
+        zoneMap.behindModuleStrips
       );
       if (coalTap.ok) {
         coalActions = coalTap.actions;
@@ -3135,7 +3422,10 @@ export function planChemicalScienceWingForEngine(
           'Engine Steel Coal Pole',
           'Belt Coal to Engine Steel Furnace',
           'Fueling dedicated Steel smelting for Engine Units.',
-          tryBudget
+          tryBudget,
+          zoneMap.runwayLogisticsAvoid,
+          zoneMap.behindModuleStrips,
+          tryEngineCoalTrunk
         );
         if (!drillRes.ok) {
           engFailReason = drillRes.reason;

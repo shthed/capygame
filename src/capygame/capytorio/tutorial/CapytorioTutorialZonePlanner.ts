@@ -20,6 +20,7 @@ import {
   canPlaceDryRect,
   computeMachineSizeForDir,
   getMachineVariant,
+  isWaterTile,
   reserveRect,
   transformFrameSubRect,
   transformFrameTile,
@@ -67,12 +68,31 @@ export interface ReservedFactoryZone extends StampClearanceZone {
   preferredBufferTiles: number;
 }
 
+export const DEFAULT_BEHIND_MODULE_MAX_RUNWAY_TILES = 160;
+
+/**
+ * Parametric full-length outward expansion runway strip behind a Main Spine module.
+ * Projects outward away from the Spine (`outwardDx, outwardDz`) as far as open land extends
+ * (up to `DEFAULT_BEHIND_MODULE_MAX_RUNWAY_TILES` or the first natural/ore/district barrier)
+ * so belts and standalone complexes stay clear of future module expansion.
+ */
+export interface BehindModuleExclusionStrip {
+  rect: WorldRect;
+  outwardDx: number;
+  outwardDz: number;
+  /** Outward-axis coordinate right behind the module's outer back face (distance = 0). */
+  originOutwardCoord: number;
+  depthTiles: number;
+}
+
 export interface FactoryZoneMap {
   zones: ReservedFactoryZone[];
   /** Hard-reserved tiles for active expansion runways of existing modules */
   hardReservedRunways: Set<string>;
   /** Soft-avoid tiles for belts/pipes/poles so logistics route through corridors instead of runways */
   runwayLogisticsAvoid: Set<string>;
+  /** Full-length parametric behind-module expansion strips for Spine bays (O(1) lookup) */
+  behindModuleStrips: BehindModuleExclusionStrip[];
 }
 
 export interface SpacedStampSearchOptions extends StampSearchOptions {
@@ -881,6 +901,7 @@ export function detectLiveFactoryZones(engine: CapytorioFactoryEngine): FactoryZ
     zones: [],
     hardReservedRunways: new Set<string>(),
     runwayLogisticsAvoid: new Set<string>(),
+    behindModuleStrips: [],
   };
 
   // 0. Always register the parked UFO Landing Pad zone
@@ -980,11 +1001,184 @@ export function registerCustomZone(
 }
 
 /**
+ * Projects a behind-module expansion runway outward from `bayBounds` along `outwardDir`
+ * as far as open buildable land extends (up to `maxDepth`, default `160` tiles), stopping
+ * cleanly at the first natural barrier (water wall, cliff, solid ore patch, or foreign district).
+ */
+export function projectOutwardExpansionStrip(
+  engine: CapytorioFactoryEngine,
+  bayBounds: WorldRect,
+  outwardDir: CapytorioDirection,
+  zoneMap: FactoryZoneMap,
+  maxDepth: number = DEFAULT_BEHIND_MODULE_MAX_RUNWAY_TILES
+): BehindModuleExclusionStrip | null {
+  const odx = CAPYTORIO_DIR_DX[outwardDir];
+  const odz = CAPYTORIO_DIR_DZ[outwardDir];
+  const isHoriz = odx !== 0;
+  const crossStart = isHoriz ? bayBounds.gz : bayBounds.gx;
+  const crossLen = isHoriz ? bayBounds.height : bayBounds.width;
+  const originOutwardCoord =
+    odx > 0
+      ? bayBounds.gx + bayBounds.width
+      : odx < 0
+        ? -(bayBounds.gx - 1)
+        : odz > 0
+          ? bayBounds.gz + bayBounds.height
+          : -(bayBounds.gz - 1);
+
+  // Exclude zones overlapping this bay itself so we don't immediately terminate on self
+  const foreignZones: ReservedFactoryZone[] = [];
+  for (let i = 0; i < zoneMap.zones.length; i++) {
+    const z = zoneMap.zones[i];
+    if (rectsOverlap(z.bounds, bayBounds)) continue;
+    foreignZones.push(z);
+  }
+
+  let achievedDepth = 0;
+  const sliceRect: WorldRect = { gx: 0, gz: 0, width: 1, height: 1 };
+  for (let step = 0; step < maxDepth; step++) {
+    const worldOut =
+      odx > 0
+        ? bayBounds.gx + bayBounds.width + step
+        : odx < 0
+          ? bayBounds.gx - 1 - step
+          : odz > 0
+            ? bayBounds.gz + bayBounds.height + step
+            : bayBounds.gz - 1 - step;
+
+    if (isHoriz) {
+      sliceRect.gx = worldOut;
+      sliceRect.gz = crossStart;
+      sliceRect.width = 1;
+      sliceRect.height = crossLen;
+    } else {
+      sliceRect.gx = crossStart;
+      sliceRect.gz = worldOut;
+      sliceRect.width = crossLen;
+      sliceRect.height = 1;
+    }
+
+    // Stop cleanly when hitting an ore patch edge (leave 2-tile miner apron) or another district
+    let hitZone = false;
+    for (let zi = 0; zi < foreignZones.length; zi++) {
+      const z = foreignZones[zi];
+      const gap = computeRectGap(sliceRect, z.bounds);
+      if (z.kind === 'ore_patch' ? gap <= 2 : gap < 0) {
+        hitZone = true;
+        break;
+      }
+    }
+    if (hitZone) break;
+
+    // Sample cross-span for water wall / cliff barrier (every 2 tiles for speed)
+    let samples = 0;
+    let blockedSamples = 0;
+    for (let c = 0; c < crossLen; c += 2) {
+      const sx = isHoriz ? worldOut : crossStart + c;
+      const sz = isHoriz ? crossStart + c : worldOut;
+      samples++;
+      if (isWaterTile(sx, sz) || engine.hasCliffAt(sx, sz)) {
+        blockedSamples++;
+      } else {
+        const res = sampleCapytorioBaseResource(sx, sz);
+        if (res && !isCapytorioPlanetaryFluidVent(res.resource)) {
+          blockedSamples++;
+        }
+      }
+    }
+    if (samples > 0 && blockedSamples * 2 > samples) {
+      break;
+    }
+    achievedDepth = step + 1;
+  }
+
+  if (achievedDepth < 4) return null;
+
+  let rect: WorldRect;
+  if (odx > 0) {
+    rect = {
+      gx: bayBounds.gx + bayBounds.width,
+      gz: bayBounds.gz,
+      width: achievedDepth,
+      height: bayBounds.height,
+    };
+  } else if (odx < 0) {
+    rect = {
+      gx: bayBounds.gx - achievedDepth,
+      gz: bayBounds.gz,
+      width: achievedDepth,
+      height: bayBounds.height,
+    };
+  } else if (odz > 0) {
+    rect = {
+      gx: bayBounds.gx,
+      gz: bayBounds.gz + bayBounds.height,
+      width: bayBounds.width,
+      height: achievedDepth,
+    };
+  } else {
+    rect = {
+      gx: bayBounds.gx,
+      gz: bayBounds.gz - achievedDepth,
+      width: bayBounds.width,
+      height: achievedDepth,
+    };
+  }
+
+  return {
+    rect,
+    outwardDx: odx,
+    outwardDz: odz,
+    originOutwardCoord,
+    depthTiles: achievedDepth,
+  };
+}
+
+/**
+ * Projects and attaches full-length outward expansion runways behind every Spine bay
+ * (`Side A` along `sideADir`, `Side B` along `sideBDir`) onto `zoneMap.behindModuleStrips`.
+ */
+export function attachSpineBehindModuleRunways(
+  engine: CapytorioFactoryEngine,
+  zoneMap: FactoryZoneMap,
+  bays: ReadonlyArray<{ bounds: WorldRect; outwardDir: CapytorioDirection }>,
+  maxDepth: number = DEFAULT_BEHIND_MODULE_MAX_RUNWAY_TILES
+): void {
+  for (let i = 0; i < bays.length; i++) {
+    const b = bays[i];
+    const strip = projectOutwardExpansionStrip(engine, b.bounds, b.outwardDir, zoneMap, maxDepth);
+    if (!strip) continue;
+    // Deduplicate identical rects across repeated calls
+    const dup = zoneMap.behindModuleStrips.some(
+      (existing) =>
+        existing.rect.gx === strip.rect.gx &&
+        existing.rect.gz === strip.rect.gz &&
+        existing.rect.width === strip.rect.width &&
+        existing.rect.height === strip.rect.height
+    );
+    if (!dup) {
+      zoneMap.behindModuleStrips.push(strip);
+    }
+  }
+}
+
+export function doesRectOverlapBehindModuleStrips(
+  rect: WorldRect,
+  strips: readonly BehindModuleExclusionStrip[]
+): boolean {
+  for (let i = 0; i < strips.length; i++) {
+    if (rectsOverlap(rect, strips[i].rect)) return true;
+  }
+  return false;
+}
+
+/**
  * Adaptive free-form stamp placement search with preferred `>= 12`-tile inter-module clearance.
  * Expands the search radius outward (`baseRadius -> +40 -> +84`) to preserve the full preferred
  * clearance between factory modules before gracefully stepping down the clearance buffer
  * (`12 -> 8 -> 4 -> 2 -> 0`) only on severely water-locked or cliff-crowded seeds.
- * Never places a module inside another module's `hardReservedRunways`.
+ * Never places a module inside another module's `hardReservedRunways` or behind-module expansion strips
+ * unless zero non-overlapping dry sites exist.
  */
 export function searchSpacedStampPlacements(
   engine: CapytorioFactoryEngine,
@@ -1013,8 +1207,11 @@ export function searchSpacedStampPlacements(
       : defaultFallbacks;
 
   const baseStride = Math.max(1, Math.floor(options.stride ?? 2));
+  const strips = zoneMap.behindModuleStrips;
+  const excludeRects: readonly WorldRect[] | undefined =
+    strips.length > 0 ? strips.map((s) => s.rect) : undefined;
 
-  // Pass 1: Expand search radius outward at full preferred clearance first!
+  // Pass 1: Expand search radius outward at full preferred clearance first, excluding behind-module strips!
   for (let ri = 0; ri < radiusSteps.length; ri++) {
     const radius = radiusSteps[ri];
     // Use a slightly coarser stride on wide outer rings (> 90 tiles) to keep planning fast (< 25ms)
@@ -1025,6 +1222,7 @@ export function searchSpacedStampPlacements(
       existingZones: zoneMap.zones,
       minZoneClearance: preferredClearance,
       hardRunwayReserved: zoneMap.hardReservedRunways,
+      excludeRects,
     });
     if (cands.length > 0) {
       return {
@@ -1048,6 +1246,7 @@ export function searchSpacedStampPlacements(
       existingZones: zoneMap.zones,
       minZoneClearance: clearance,
       hardRunwayReserved: zoneMap.hardReservedRunways,
+      excludeRects,
     });
     if (cands.length > 0) {
       return {
@@ -1055,6 +1254,23 @@ export function searchSpacedStampPlacements(
         achievedClearance: clearance,
         usedRadius: searchR,
       };
+    }
+    if (clearance === 0 && excludeRects) {
+      // Last-resort fallback only if the entire island is covered by behind-module strips
+      const fallbackCands = searchBestStampPlacements(engine, stamp, searchCenter, searchR, reserved, {
+        ...options,
+        stride: effectiveStride,
+        existingZones: zoneMap.zones,
+        minZoneClearance: 0,
+        hardRunwayReserved: zoneMap.hardReservedRunways,
+      });
+      if (fallbackCands.length > 0) {
+        return {
+          candidates: fallbackCands,
+          achievedClearance: 0,
+          usedRadius: searchR,
+        };
+      }
     }
   }
 

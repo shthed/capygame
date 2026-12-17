@@ -53,14 +53,19 @@ import {
 import {
   DEFAULT_INTRA_SPINE_BAY_GAP,
   DEFAULT_SPINE_CORRIDOR_WIDTH,
+  LEGACY_16_SPINE_CORRIDOR_LANES,
+  LEGACY_SPINE_CORRIDOR_WIDTH,
   SPINE_CORRIDOR_LANES,
+  SPINE_BEEPORT_SETBACK_TILES,
   createSpineSegment,
   getFluidChaseRangeT,
   getMainBusLaneTForItem,
+  getSpineCorridorLayout,
   inferLiveSpineFromEngine,
   instantiateStampOnSpine,
   isRectClearOfOrePatches,
   planDualSidedSpineLayout,
+  reserveCorridorExpansionAndSetbackLanes,
   reserveCorridorFluidChase,
   resolveOrSelectRootSpineSegment,
   selectOptimalSpineAnchorAndDirection,
@@ -70,9 +75,13 @@ import {
   planSpineStage1ScienceForEngine,
 } from './CapytorioTutorialScienceSpineBridge';
 import {
+  attachSpineBehindModuleRunways,
   detectLiveFactoryZones,
   detectRawOrePatchZones,
+  projectOutwardExpansionStrip,
 } from './CapytorioTutorialZonePlanner';
+import { routeBeltWithTunnels } from './CapytorioTutorialRouters';
+import { buildPumpedPipeActions } from './CapytorioTutorialScienceStage3Planner';
 
 function createEngineForSeed(seed: number): CapytorioFactoryEngine {
   const engine = new CapytorioFactoryEngine(null);
@@ -759,9 +768,11 @@ test('TutorialCatalog splits Starter, Coal Power, Red, Green, Military & Blue Sc
   }
 });
 
-test('16-tile Foundry/EM-ready corridor: 2+2 Main Bus splitters, zero-surface-belt Fluid Chase hops & staggered back-to-back underground chase pipes', () => {
+test('Legacy 16-tile Foundry/EM-ready corridor backward compatibility: 2+2 Main Bus splitters, zero-surface-belt Fluid Chase hops & staggered underground chase pipes', () => {
   try {
-    assert.equal(DEFAULT_SPINE_CORRIDOR_WIDTH, 16, 'Default spine corridor must be 16 tiles wide');
+    assert.equal(LEGACY_SPINE_CORRIDOR_WIDTH, 16, 'Legacy spine corridor width must remain 16 tiles');
+    assert.equal(DEFAULT_SPINE_CORRIDOR_WIDTH, 30, 'Default spine corridor must be 30 tiles wide');
+    assert.equal(SPINE_BEEPORT_SETBACK_TILES, 4, 'Beeport setback must be 4 tiles on each corridor edge');
     assert.equal(DEFAULT_INTRA_SPINE_BAY_GAP, 5, 'Intra-spine bay pitch must leave 5 tiles for Foundries & EM Plants');
 
     const engine = createEngineForSeed(424242);
@@ -772,15 +783,15 @@ test('16-tile Foundry/EM-ready corridor: 2+2 Main Bus splitters, zero-surface-be
       zoneMap.hardReservedRunways,
       { searchCenter: { gx: 0, gz: 0 }, corridorWidth: 16, probeLengthS: 44, probeSideDepthT: 18 }
     );
-    assert.ok(cand, 'Must find a clean 16-tile spine anchor on seed 424242');
+    assert.ok(cand, 'Must find a clean legacy 16-tile spine anchor on seed 424242');
     const seg = cand.segment;
     assert.equal(seg.corridorWidth, 16);
 
-    // Verify canonical 2+2 bus lanes & dedicated non-colliding spill gaps; Coal & Plastic NEVER on Main Bus!
-    assert.equal(getMainBusLaneTForItem(seg, 'iron_plate'), SPINE_CORRIDOR_LANES.MAIN_BUS_IRON_T);
-    assert.equal(getMainBusLaneTForItem(seg, 'copper_plate'), SPINE_CORRIDOR_LANES.MAIN_BUS_COPPER_T);
-    assert.equal(getMainBusLaneTForItem(seg, 'steel_plate'), SPINE_CORRIDOR_LANES.MAIN_BUS_STEEL_T);
-    assert.equal(getMainBusLaneTForItem(seg, 'electronic_circuit'), SPINE_CORRIDOR_LANES.MAIN_BUS_CIRCUIT_T);
+    // Verify canonical legacy 16-tile 2+2 bus lanes & dedicated non-colliding spill gaps; Coal & Plastic NEVER on Main Bus!
+    assert.equal(getMainBusLaneTForItem(seg, 'iron_plate'), LEGACY_16_SPINE_CORRIDOR_LANES.MAIN_BUS_IRON_T);
+    assert.equal(getMainBusLaneTForItem(seg, 'copper_plate'), LEGACY_16_SPINE_CORRIDOR_LANES.MAIN_BUS_COPPER_T);
+    assert.equal(getMainBusLaneTForItem(seg, 'steel_plate'), LEGACY_16_SPINE_CORRIDOR_LANES.MAIN_BUS_STEEL_T);
+    assert.equal(getMainBusLaneTForItem(seg, 'electronic_circuit'), LEGACY_16_SPINE_CORRIDOR_LANES.MAIN_BUS_CIRCUIT_T);
     assert.equal(getMainBusLaneTForItem(seg, 'coal'), null, 'Coal must NEVER receive a Main Bus lane');
     assert.equal(getMainBusLaneTForItem(seg, 'plastic_bar'), null, 'Plastic must NEVER receive a Main Bus lane');
 
@@ -1075,4 +1086,262 @@ test('Conditional spine landfill preserves 3-tile offshore pump water aprons whi
     resetActiveCapytorioMapGenToDefault();
   }
 });
+
+test('30-tile Main Spine layout: 4-tile Beeport setbacks, 4+4 Iron/Copper lanes, zero-collision splitters, and full-length behind-module belt exclusion', () => {
+  try {
+    const engine = createEngineForSeed(424242);
+    const zoneMap = detectLiveFactoryZones(engine);
+    const cand = selectOptimalSpineAnchorAndDirection(
+      engine,
+      zoneMap,
+      zoneMap.hardReservedRunways,
+      { searchCenter: { gx: 0, gz: 0 }, corridorWidth: DEFAULT_SPINE_CORRIDOR_WIDTH, probeLengthS: 44, probeSideDepthT: 18 }
+    );
+    assert.ok(cand, 'Must find a clean 30-tile spine anchor on seed 424242');
+    const seg = cand.segment;
+    assert.equal(seg.corridorWidth, 30);
+
+    const layout = getSpineCorridorLayout(seg.corridorWidth);
+    assert.equal(layout.sideBSetbackStartT, 0);
+    assert.equal(layout.sideBSetbackEndT, 3, 'Side B Beeport setback must span 4 tiles (t=0..3)');
+    assert.equal(layout.sideASetbackStartT, 26);
+    assert.equal(layout.sideASetbackEndT, 29, 'Side A Beeport setback must span 4 tiles (t=26..29)');
+    assert.equal(layout.ironEndT - layout.ironStartT + 1, 4, 'Must reserve 4 full Iron Plate lanes (t=4..7)');
+    assert.equal(layout.copperEndT - layout.copperStartT + 1, 4, 'Must reserve 4 full Copper Plate lanes (t=10..13)');
+    assert.equal(getMainBusLaneTForItem(seg, 'iron_plate'), SPINE_CORRIDOR_LANES.MAIN_BUS_IRON_T);
+    assert.equal(getMainBusLaneTForItem(seg, 'copper_plate'), SPINE_CORRIDOR_LANES.MAIN_BUS_COPPER_T);
+    assert.equal(getMainBusLaneTForItem(seg, 'steel_plate'), SPINE_CORRIDOR_LANES.MAIN_BUS_STEEL_T);
+    assert.equal(getMainBusLaneTForItem(seg, 'electronic_circuit'), SPINE_CORRIDOR_LANES.MAIN_BUS_CIRCUIT_T);
+    assert.equal(getMainBusSpillT(seg, 'iron_plate'), 8);
+    assert.equal(getMainBusSpillT(seg, 'copper_plate'), 9);
+    assert.equal(getMainBusSpillT(seg, 'steel_plate'), 15);
+    assert.equal(getMainBusSpillT(seg, 'electronic_circuit'), 18);
+    assert.deepEqual(getFluidChaseRangeT(seg), { startT: 20, endT: 23 });
+    assert.deepEqual(layout.scienceReturnTracks, [24, 25]);
+
+    const reserved = new Set<string>();
+    const softAvoid = new Set<string>();
+    reserveCorridorFluidChase(seg, 0, 36, softAvoid);
+    reserveCorridorExpansionAndSetbackLanes(seg, 0, 36, softAvoid);
+    assert.equal(softAvoid.has(tileKey(spineLocalToWorld(seg, 10, 1).gx, spineLocalToWorld(seg, 10, 1).gz)), true, 'Setback lane t=1 must be protected');
+    assert.equal(softAvoid.has(tileKey(spineLocalToWorld(seg, 10, 5).gx, spineLocalToWorld(seg, 10, 5).gz)), true, 'Future Iron expansion lane t=5 must be protected');
+    assert.equal(softAvoid.has(tileKey(spineLocalToWorld(seg, 10, 12).gx, spineLocalToWorld(seg, 10, 12).gz)), true, 'Future Copper expansion lane t=12 must be protected');
+    assert.equal(softAvoid.has(tileKey(spineLocalToWorld(seg, 10, 27).gx, spineLocalToWorld(seg, 10, 27).gz)), true, 'Setback lane t=27 must be protected');
+
+    // Verify full-length outward behind-module expansion strip blocks belt routing in hard mode
+    const bayOrigin = spineLocalToWorld(seg, 8, 30);
+    const fakeBay = { gx: bayOrigin.gx, gz: bayOrigin.gz, width: 10, height: 10 };
+    const strip = projectOutwardExpansionStrip(engine, fakeBay, seg.sideADir, zoneMap, 120);
+    assert.ok(strip && strip.depthTiles >= 16, `Expected outward behind-module strip >= 16 tiles deep, got ${strip?.depthTiles}`);
+    attachSpineBehindModuleRunways(engine, zoneMap, [{ bounds: fakeBay, outwardDir: seg.sideADir }], 120);
+    assert.ok(zoneMap.behindModuleStrips.length >= 1, 'attachSpineBehindModuleRunways must register behind-module strip');
+
+    // Route a belt across the strip's lateral edges in graded-soft mode: must avoid the immediate back of the bay!
+    const sRect = strip!.rect;
+    const isVertOut = strip!.outwardDz !== 0;
+    const testStrip = { ...strip!, rect: { ...sRect }, depthTiles: Math.min(strip!.depthTiles, 24) };
+    if (isVertOut) {
+      testStrip.rect.height = testStrip.depthTiles;
+      if (testStrip.outwardDz < 0) testStrip.rect.gz = sRect.gz + sRect.height - testStrip.depthTiles;
+    } else {
+      testStrip.rect.width = testStrip.depthTiles;
+      if (testStrip.outwardDx < 0) testStrip.rect.gx = sRect.gx + sRect.width - testStrip.depthTiles;
+    }
+    const tr = testStrip.rect;
+    let startPt: { gx: number; gz: number } | null = null;
+    let goalPt: { gx: number; gz: number } | null = null;
+    for (let off = 1; off <= Math.min(8, testStrip.depthTiles - 1); off++) {
+      const sp = isVertOut
+        ? { gx: tr.gx - 2, gz: testStrip.outwardDz > 0 ? tr.gz + off : tr.gz + tr.height - 1 - off }
+        : { gx: testStrip.outwardDx > 0 ? tr.gx + off : tr.gx + tr.width - 1 - off, gz: tr.gz - 2 };
+      const gp = isVertOut
+        ? { gx: tr.gx + tr.width + 2, gz: sp.gz }
+        : { gx: sp.gx, gz: tr.gz + tr.height + 2 };
+      if (
+        engine.canFootprintFit(sp.gx, sp.gz, 1, 1, undefined, false, false) &&
+        engine.canFootprintFit(gp.gx, gp.gz, 1, 1, undefined, false, false) &&
+        !isSolidOreTile(sp.gx, sp.gz) &&
+        !isSolidOreTile(gp.gx, gp.gz)
+      ) {
+        startPt = sp;
+        goalPt = gp;
+        break;
+      }
+    }
+    assert.ok(startPt && goalPt, 'Must find dry non-ore endpoints flanking the behind-module strip');
+    const routedSoft = routeBeltWithTunnels(
+      engine,
+      startPt!,
+      goalPt!,
+      new Set<string>(),
+      true,
+      40000,
+      4,
+      undefined,
+      14,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      [testStrip],
+      'graded_soft'
+    );
+    assert.ok(routedSoft && routedSoft.path.length > 0, 'Distance-graded soft mode must still find a valid route');
+    // Confirm inner edge right behind module (dist=0..1) is avoided compared to straight line!
+    let innerEdgeHits = 0;
+    for (const pt of routedSoft!.path) {
+      if (
+        pt.gx >= tr.gx &&
+        pt.gx < tr.gx + tr.width &&
+        pt.gz >= tr.gz &&
+        pt.gz < tr.gz + tr.height
+      ) {
+        const outCoord = testStrip.outwardDx !== 0 ? pt.gx * testStrip.outwardDx : pt.gz * testStrip.outwardDz;
+        if (outCoord - testStrip.originOutwardCoord <= 1) innerEdgeHits++;
+      }
+    }
+    assert.equal(innerEdgeHits, 0, `Graded-soft behind-module routing must stay away from the immediate module back, got ${innerEdgeHits} hits`);
+  } finally {
+    resetActiveCapytorioMapGenToDefault();
+  }
+});
+
+test('buildPumpedPipeActions: inserts powered inline booster pumps on >245-tile Crude Oil pipelines with overExtent === false', () => {
+  try {
+    const engine = createEngineForSeed(424242);
+    engine.freeBuildMode = true;
+    // Find a clean 440-tile dry north-south span on seed 424242
+    const start = { gx: 20, gz: -220 };
+    const goal = { gx: 20, gz: 220 };
+    let sx = start.gx;
+    for (let dx = -40; dx <= 40; dx += 4) {
+      const tx = start.gx + dx;
+      if (
+        !engine.isTileWater(tx, start.gz) &&
+        !engine.isTileWater(tx, goal.gz) &&
+        !engine.isTileWater(tx, 0) &&
+        !isSolidOreTile(tx, start.gz) &&
+        !isSolidOreTile(tx, goal.gz) &&
+        !isSolidOreTile(tx, 0)
+      ) {
+        sx = tx;
+        break;
+      }
+    }
+    const reserved = new Set<string>();
+    const actions = buildPumpedPipeActions(
+      engine,
+      { gx: sx, gz: start.gz },
+      { gx: sx, gz: goal.gz },
+      reserved,
+      [],
+      undefined,
+      'Long Crude Oil Pipeline',
+      'Pipe Crude Oil across 440 tiles with powered inline booster pumps.',
+      undefined,
+      'crude_oil'
+    );
+    assert.ok(actions && actions.length >= 3, '440-tile pipeline must emit multi-segment pipe drags plus inline booster pump(s)');
+    const pumpPlacements = actions!.filter(
+      (a) => a.kind === 'place_machine' && a.toolId === 'pump'
+    );
+    const pipeDrags = actions!.filter((a) => a.kind === 'drag_pipe_line');
+    assert.ok(pumpPlacements.length >= 1, `Expected >= 1 inline booster pump on 440-tile run, got ${pumpPlacements.length}`);
+    assert.equal(pipeDrags.length, pumpPlacements.length + 1, 'Number of pipe segments must equal pumpCount + 1');
+
+    // Materialize every action onto the engine and verify zero fluid segments exceed CAPYTORIO_FLUID_SEGMENT_MAX_EXTENT!
+    for (const act of actions!) {
+      if (act.kind === 'place_machine' && act.toolId) {
+        engine.placeMachine(act.toolId, act.gx, act.gz, act.dir, act.recipeId);
+      } else if (act.kind === 'drag_pipe_line') {
+        const covered = new Set<string>();
+        for (const u of act.tunnels) {
+          const inDir = ((u.dir + 2) & 3) as CapytorioDirection;
+          engine.placeMachine('pipe_to_ground', u.entry.gx, u.entry.gz, inDir);
+          engine.placeMachine('pipe_to_ground', u.exit.gx, u.exit.gz, u.dir);
+          covered.add(tileKey(u.entry.gx, u.entry.gz));
+          covered.add(tileKey(u.exit.gx, u.exit.gz));
+        }
+        for (const pt of act.path) {
+          if (!covered.has(tileKey(pt.gx, pt.gz))) {
+            engine.placeMachine('pipe', pt.gx, pt.gz, 0);
+          }
+        }
+      }
+    }
+    engine.step(0.05);
+    const fn = (engine as unknown as { fluidNetwork?: { segments?: Map<number, { overExtent?: boolean }> } }).fluidNetwork;
+    const segments = fn?.segments ? [...fn.segments.values()] : [];
+    assert.ok(segments.length >= 2, `Expected >= 2 isolated fluid segments split by inline booster pump, got ${segments.length}`);
+    for (const segInfo of segments) {
+      assert.equal(segInfo.overExtent, false, 'Every pumped pipeline segment must have overExtent === false');
+    }
+  } finally {
+    resetActiveCapytorioMapGenToDefault();
+  }
+});
+
+test('planCorridorMainBusTrunk & planCorridorBusTapOff: guards new trunk headEntryTile against tunnel hoods and skips planned tunnel exits when placing splitters', () => {
+  try {
+    const engine = createEngineForSeed(424242);
+    engine.freeBuildMode = true;
+    const zoneMap = detectLiveFactoryZones(engine);
+    const cand = selectOptimalSpineAnchorAndDirection(
+      engine,
+      zoneMap,
+      zoneMap.hardReservedRunways,
+      { searchCenter: { gx: 0, gz: 0 }, corridorWidth: DEFAULT_SPINE_CORRIDOR_WIDTH, probeLengthS: 32, probeSideDepthT: 14 }
+    );
+    assert.ok(cand, 'Must find a clean 30-tile corridor for Main Bus tunnel guard test');
+    const seg = cand.segment;
+    const circuitT = getMainBusLaneTForItem(seg, 'electronic_circuit')!;
+    // Place a perpendicular crossing belt on the circuit lane at s=5 so the trunk must tunnel from s=4 -> s=6
+    const crossAt5 = spineLocalToWorld(seg, 5, circuitT);
+    engine.placeMachine('belt', crossAt5.gx, crossAt5.gz, seg.sideADir);
+
+    // 1. Starting a brand-new trunk at s=4 (where s=4 becomes a tunnel entrance hood) must be rejected
+    const badHead = planCorridorMainBusTrunk(engine, seg, 'electronic_circuit', 4, 14, new Set<string>());
+    assert.equal(badHead.ok, false, 'Brand-new trunk must not start with an underground tunnel entrance on headEntryTile');
+
+    // 2. Starting at s=2 gives a plain belt head at s=2..3, tunnel s=4..6, plain belt s=7..14
+    const reserved = new Set<string>();
+    const trunk = planCorridorMainBusTrunk(engine, seg, 'electronic_circuit', 2, 14, reserved);
+    assert.equal(trunk.ok, true, 'Trunk starting upstream of crossing must succeed');
+    const exitAt6 = spineLocalToWorld(seg, 6, circuitT);
+    const exitKey = tileKey(exitAt6.gx, exitAt6.gz);
+    assert.ok(
+      (trunk.tunnelTileKeys ?? []).includes(exitKey),
+      'tunnelTileKeys must include the newly planned tunnel exit tile'
+    );
+
+    // 3. Registering tunnelTileKeys into usedBusSplitterKeys must force planCorridorBusTapOff away from s=6
+    const usedBusSplitterKeys = new Set<string>();
+    for (const tk of trunk.tunnelTileKeys ?? []) usedBusSplitterKeys.add(`tunnel:${tk}`);
+    const destNear6 = spineLocalToWorld(seg, 6, 30);
+    const tap = planCorridorBusTapOff(
+      engine,
+      seg,
+      'electronic_circuit',
+      2,
+      14,
+      {
+        gx: destNear6.gx,
+        gz: destNear6.gz,
+        dir: seg.sideADir,
+      },
+      reserved,
+      undefined,
+      undefined,
+      usedBusSplitterKeys,
+      'Test Circuit Tap'
+    );
+    assert.equal(tap.ok, true, 'Bus tap-off must still succeed by shifting off the planned tunnel exit');
+    assert.notEqual(tap.tapS, 4, 'Splitter must not land on planned tunnel entrance s=4');
+    assert.notEqual(tap.tapS, 5, 'Splitter must not land on crossing belt s=5');
+    assert.notEqual(tap.tapS, 6, 'Splitter must not land on planned tunnel exit s=6');
+  } finally {
+    resetActiveCapytorioMapGenToDefault();
+  }
+});
+
 
