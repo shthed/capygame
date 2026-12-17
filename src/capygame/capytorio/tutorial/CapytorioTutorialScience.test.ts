@@ -43,6 +43,7 @@ import {
   getMainBusLaneTForItem,
   inferLiveSpineFromEngine,
   spineLocalToWorld,
+  worldToSpineLocal,
 } from './CapytorioTutorialSpinePlanner';
 import { CapytorioStarterTutorialRunner } from './CapytorioStarterTutorialRunner';
 import { CapytorioCoalPowerTutorialRunner } from './CapytorioCoalPowerTutorialRunner';
@@ -169,7 +170,7 @@ function runStarterToCompletion(
   return { ticks, status: runner.getStatus(), hero };
 }
 
-const TUTORIAL_CHECKPOINT_SCHEMA_VERSION = 'capytorio-science-cp-v3';
+const TUTORIAL_CHECKPOINT_SCHEMA_VERSION = 'capytorio-science-cp-v4';
 
 interface SerializedTutorialCheckpoint {
   schemaVersion: string;
@@ -343,7 +344,7 @@ function cloneSeed424242StarterCoalAndScienceStage2(): {
         if (cur.military > 0) sawMil = true;
         return sawRed && sawGreen && sawMil;
       },
-      260
+      620
     );
     const stage2Labs = countLabScienceInventory(engine);
     assert.ok(
@@ -909,7 +910,7 @@ function runScienceAdoptAndMilitaryForSeed(seed: number): void {
           const cur = countLabScienceInventory(engine);
           return cur.red > 0 && cur.green > 0 && cur.military > 0;
         },
-        260
+        620
       );
       const finalLabState = countLabScienceInventory(engine);
       assert.ok(finalLabState.labs >= SCIENCE_LAB_TARGET_COUNT);
@@ -1301,7 +1302,7 @@ test('Starter + Coal Power + Science coexistence: Science respects >= 12-tile sp
         if (cur.military > 0) sawMil = true;
         return sawRed && sawGreen && sawMil;
       },
-      260
+      620
     );
     const coexistLabs = countLabScienceInventory(engine);
     assert.ok(
@@ -1856,10 +1857,10 @@ test('Full Science (all, Red -> Green) achieves exact architectural parity with 
 
       const inferred = inferLiveSpineFromEngine(engine);
       const seg = inferred.rootSegment;
-      assert.ok(seg, `Mode ${mode} must establish a live 16-tile spine`);
-      assert.equal(seg!.corridorWidth, 16, `Mode ${mode} must use 16-tile Foundry-ready corridor`);
-      assert.ok(inferred.activeBusLanes.has('iron_plate'), `Mode ${mode} must have live Iron Main Bus lane (t=1)`);
-      assert.ok(inferred.activeBusLanes.has('copper_plate'), `Mode ${mode} must have live Copper Main Bus lane (t=2)`);
+      assert.ok(seg, `Mode ${mode} must establish a live 30-tile spine`);
+      assert.equal(seg!.corridorWidth, 30, `Mode ${mode} must use 30-tile Main Spine corridor`);
+      assert.ok(inferred.activeBusLanes.has('iron_plate'), `Mode ${mode} must have live Iron Main Bus lane`);
+      assert.ok(inferred.activeBusLanes.has('copper_plate'), `Mode ${mode} must have live Copper Main Bus lane`);
       assert.equal(getMainBusLaneTForItem(seg!, 'coal'), null, 'Coal must never be on the Main Bus');
       assert.equal(getMainBusLaneTForItem(seg!, 'plastic_bar'), null, 'Plastic must never be on the Main Bus');
 
@@ -2139,14 +2140,14 @@ function runSeed190201735ScienceMode(mode: 'full' | 'sequential') {
 
   const inferred = inferLiveSpineFromEngine(engine);
   const seg = inferred.rootSegment;
-  assert.ok(seg, `Seed 190201735 (${mode}) must maintain a live 16-tile spine`);
-  assert.equal(seg!.corridorWidth, 16, `Seed 190201735 (${mode}) must use 16-tile corridor`);
+  assert.ok(seg, `Seed 190201735 (${mode}) must maintain a live 30-tile spine`);
+  assert.equal(seg!.corridorWidth, 30, `Seed 190201735 (${mode}) must use 30-tile corridor`);
   const activeBusList = [...inferred.activeBusLanes.keys()].join(',');
-  assert.ok(inferred.activeBusLanes.has('iron_plate'), `Seed 190201735 (${mode}) must have Iron Main Bus (t=1) [bus=${activeBusList}]`);
-  assert.ok(inferred.activeBusLanes.has('copper_plate'), `Seed 190201735 (${mode}) must have Copper Main Bus (t=2) [bus=${activeBusList}]`);
+  assert.ok(inferred.activeBusLanes.has('iron_plate'), `Seed 190201735 (${mode}) must have Iron Main Bus [bus=${activeBusList}]`);
+  assert.ok(inferred.activeBusLanes.has('copper_plate'), `Seed 190201735 (${mode}) must have Copper Main Bus [bus=${activeBusList}]`);
   assert.ok(
     inferred.activeBusLanes.has('steel_plate'),
-    `Seed 190201735 (${mode}) must have Steel Main Bus (t=5) [steelT=${getMainBusLaneTForItem(seg!, 'steel_plate')} bus=${activeBusList}]`
+    `Seed 190201735 (${mode}) must have Steel Main Bus [steelT=${getMainBusLaneTForItem(seg!, 'steel_plate')} bus=${activeBusList}]`
   );
   assert.equal(getMainBusLaneTForItem(seg!, 'coal'), null, 'Coal must never be on Main Bus');
   assert.equal(getMainBusLaneTForItem(seg!, 'plastic_bar'), null, 'Plastic must never be on Main Bus');
@@ -2220,7 +2221,7 @@ function runSeed190201735ScienceMode(mode: 'full' | 'sequential') {
       if (cur.blue > 0 || engine.getActiveTechDeliveredCount('chemical_science_pack') > 0) sawBlueInLabs = true;
       return sawRedInLabs && sawGreenInLabs && sawMilInLabs && sawBlueInLabs;
     },
-    260
+    420
   );
   const labs = countLabScienceInventory(engine);
   assert.ok(labs.poweredLabs >= SCIENCE_LAB_TARGET_COUNT, `Seed 190201735 (${mode}) must power >= 4 Labs`);
@@ -2242,13 +2243,13 @@ function runSeed190201735ScienceMode(mode: 'full' | 'sequential') {
   };
 }
 
-test('Seed 190201735 Full (Red -> Blue) enforces 16-tile spine, Main Bus, zero Fluid Chase belts, zero non-mining ore overlaps, underground pipes, and low belt ratio', () => {
+test('Seed 190201735 Full (Red -> Blue) enforces 30-tile spine, Main Bus, zero Fluid Chase belts, zero non-mining ore overlaps, underground pipes, and low belt ratio', () => {
   try {
     const full = runSeed190201735ScienceMode('full');
-    assert.equal(full.originGx, 66, 'Seed 190201735 Full spine originGx must match canonical layout');
-    assert.equal(full.originGz, 123, 'Seed 190201735 Full spine originGz must match canonical layout');
+    assert.equal(full.originGx, 54, 'Seed 190201735 Full spine originGx must match canonical 30-tile layout');
+    assert.equal(full.originGz, 141, 'Seed 190201735 Full spine originGz must match canonical 30-tile layout');
     assert.equal(full.spineDir, 2, 'Seed 190201735 Full spineDir must match canonical layout');
-    assert.equal(full.corridorWidth, 16, 'Seed 190201735 Full corridorWidth must be 16');
+    assert.equal(full.corridorWidth, 30, 'Seed 190201735 Full corridorWidth must be 30');
     assert.equal(full.labs, 4, 'Seed 190201735 Full must build 4 Labs');
   } finally {
     resetActiveCapytorioMapGenToDefault();
@@ -2258,10 +2259,10 @@ test('Seed 190201735 Full (Red -> Blue) enforces 16-tile spine, Main Bus, zero F
 test('Seed 190201735 Sequential (Red -> Green -> Military -> Blue) matches Full spine geometry and enforces all zero-ore, Fluid Chase, and underground-pipe invariants', () => {
   try {
     const sequential = runSeed190201735ScienceMode('sequential');
-    assert.equal(sequential.originGx, 66, 'Seed 190201735 Sequential originGx must match Full');
-    assert.equal(sequential.originGz, 123, 'Seed 190201735 Sequential originGz must match Full');
+    assert.equal(sequential.originGx, 54, 'Seed 190201735 Sequential originGx must match Full');
+    assert.equal(sequential.originGz, 141, 'Seed 190201735 Sequential originGz must match Full');
     assert.equal(sequential.spineDir, 2, 'Seed 190201735 Sequential spineDir must match Full');
-    assert.equal(sequential.corridorWidth, 16, 'Seed 190201735 Sequential corridorWidth must match Full');
+    assert.equal(sequential.corridorWidth, 30, 'Seed 190201735 Sequential corridorWidth must match Full');
     assert.equal(sequential.labs, 4, 'Seed 190201735 Sequential Lab count must match Full');
   } finally {
     resetActiveCapytorioMapGenToDefault();
@@ -2401,4 +2402,130 @@ test('Main Bus head apron protection: buildBeltDragAction(..., allowReleaseInlin
     resetActiveCapytorioMapGenToDefault();
   }
 });
+
+test('Seed 421337 full progression: 30-tile Main Spine with 4-tile setbacks, factory-adjacent pumped Oil Refinery, single Coal mine, zero empty-grass tunnels & clear behind-module runway', () => {
+  try {
+    const engine = createEngineForSeed(421337);
+    const hero = {
+      x: capytorioGridToWorldX(0) - CAPYTORIO_WORLD_ORIGIN_X,
+      z: capytorioGridToWorldZ(4) - CAPYTORIO_WORLD_ORIGIN_Z,
+    };
+    const host = {
+      getHeroLocalPos(out: { x: number; z: number }) {
+        out.x = hero.x;
+        out.z = hero.z;
+      },
+    };
+    const drive = (runner: CapytorioStarterTutorialRunner | CapytorioCoalPowerTutorialRunner | CapytorioTutorialScienceRunner): string => {
+      runner.setSpeed(4);
+      runner.start();
+      for (let tick = 0; tick < 6500; tick++) {
+        stepAutopilot(engine, runner, hero, 0.05);
+        const st = runner.getStatus();
+        if (st === 'completed' || st === 'blocked' || st === 'idle') return st;
+      }
+      return runner.getStatus();
+    };
+
+    assert.equal(drive(new CapytorioStarterTutorialRunner(engine, host)), 'completed');
+    assert.equal(drive(new CapytorioCoalPowerTutorialRunner(engine, host)), 'completed');
+    for (const tech of [
+      'automation',
+      'logistics',
+      'logistic_science_pack',
+      ...MILITARY_SCIENCE_PREREQ_TECHS,
+      ...BLUE_SCIENCE_PREREQ_TECHS,
+    ] as const) {
+      engine.unlockedTechs.add(tech);
+    }
+    engine.freeBuildMode = true;
+    assert.equal(
+      drive(new CapytorioTutorialScienceRunner(engine, host, { maxStage: 'chemical' })),
+      'completed'
+    );
+
+    // Step 40s so Crude Oil pumps through inline booster pump into Refinery -> Petroleum Gas
+    for (let i = 0; i < 800; i++) engine.step(0.05);
+
+    const sp = inferLiveSpineFromEngine(engine);
+    const seg = sp.rootSegment;
+    assert.ok(seg, 'Seed 421337 must establish a live Main Spine');
+    assert.equal(seg!.corridorWidth, 30, 'Seed 421337 must use the 30-tile Main Spine');
+    assert.ok(sp.activeBusLanes.has('iron_plate'), 'Seed 421337 must have Iron Main Bus');
+    assert.ok(sp.activeBusLanes.has('copper_plate'), 'Seed 421337 must have Copper Main Bus');
+    assert.ok(sp.activeBusLanes.has('steel_plate'), 'Seed 421337 must have Steel Main Bus');
+    assert.ok(sp.activeBusLanes.has('electronic_circuit'), 'Seed 421337 must have Electronic Circuit Main Bus');
+
+    const machines = [...engine.machines.values()];
+    const refinery = machines.find((m) => m.variantItemId === 'oil_refinery');
+    const blueSci = machines.find((m) => m.recipeId === 'chemical_science_pack');
+    const inlinePumps = machines.filter((m) => m.variantItemId === 'pump');
+    assert.ok(refinery && blueSci, 'Seed 421337 must build Oil Refinery and Chemical Science');
+    const refToBlue = Math.abs(refinery!.gx - blueSci!.gx) + Math.abs(refinery!.gz - blueSci!.gz);
+    assert.ok(
+      refToBlue < 120,
+      `Seed 421337 Oil Refinery must stay factory-adjacent (< 120 tiles from Blue Science), got ${refToBlue}`
+    );
+    assert.ok(
+      inlinePumps.length >= 1,
+      `Seed 421337 long Crude Oil pipeline must place >= 1 inline booster pump, got ${inlinePumps.length}`
+    );
+
+    // Verify zero fluid segments exceed CAPYTORIO_FLUID_SEGMENT_MAX_EXTENT and Petroleum Gas was produced
+    const fn = (engine as unknown as {
+      fluidNetwork?: { segments?: Map<number, { fluidId?: string | null; amount?: number; overExtent?: boolean }> };
+    }).fluidNetwork;
+    const segs = fn?.segments ? [...fn.segments.values()] : [];
+    assert.ok(segs.length > 0, 'Seed 421337 must have live fluid network segments');
+    for (const s of segs) {
+      assert.equal(s.overExtent, false, 'Every Seed 421337 fluid segment must have overExtent === false');
+    }
+    assert.ok(
+      segs.some((s) => s.fluidId === 'petroleum_gas' && (s.amount ?? 0) > 0),
+      'Factory-adjacent Oil Refinery must actively produce Petroleum Gas via pumped Crude Oil'
+    );
+
+    // Verify exactly 1 unified Coal mine cluster (zero duplicate Coal mines)
+    const coalDrills = machines.filter((m) => {
+      if (m.type !== 'drill' || m.variantItemId === 'pumpjack') return false;
+      for (let oz = 0; oz < 3; oz++) {
+        for (let ox = 0; ox < 3; ox++) {
+          if (engine.getResourceAt(m.gx + ox, m.gz + oz)?.resource === 'coal') return true;
+        }
+      }
+      return false;
+    });
+    const coalClusters: Array<typeof coalDrills> = [];
+    for (const d of coalDrills) {
+      const existing = coalClusters.find((cl) =>
+        cl.some((o) => Math.abs(o.gx - d.gx) + Math.abs(o.gz - d.gz) <= 24)
+      );
+      if (existing) existing.push(d);
+      else coalClusters.push([d]);
+    }
+    assert.equal(
+      coalClusters.length,
+      1,
+      `Seed 421337 must maintain exactly 1 unified Coal mine cluster, got ${coalClusters.length}`
+    );
+
+    // Verify zero belts immediately behind Side A Spine bays (Labs/Red/Green end around t=47; keep t=48..60 open)
+    let closeBehindSideABelts = 0;
+    for (const m of machines) {
+      if (m.type !== 'belt') continue;
+      const loc = worldToSpineLocal(seg!, m.gx, m.gz);
+      if (loc.s >= 0 && loc.s <= 40 && loc.t >= 52 && loc.t <= 64) {
+        closeBehindSideABelts++;
+      }
+    }
+    assert.equal(
+      closeBehindSideABelts,
+      0,
+      `Seed 421337 must leave an unobstructed expansion runway immediately behind Side A bays (t=52..64), got ${closeBehindSideABelts} belts`
+    );
+  } finally {
+    resetActiveCapytorioMapGenToDefault();
+  }
+});
+
 

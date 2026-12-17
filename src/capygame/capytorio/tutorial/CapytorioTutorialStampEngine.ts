@@ -145,6 +145,8 @@ export interface StampSearchOptions {
   zoneClearancePenaltyWeight?: number;
   /** Additional hard-reserved runway tiles that footprints must never overlap */
   hardRunwayReserved?: ReadonlySet<string>;
+  /** Optional world-space exclusion rectangles (e.g. behind-module outward expansion strips) rejected before candidate ranking */
+  excludeRects?: readonly WorldRect[];
 }
 
 export interface StampPlacementCandidate {
@@ -675,7 +677,17 @@ export function searchBestStampPlacements(
           candBounds.width = boxW;
           candBounds.height = boxH;
 
-          if (hasExistingZones) {
+          const excludeRects = options.excludeRects;
+          if (excludeRects && excludeRects.length > 0) {
+            for (let ei = 0; ei < excludeRects.length; ei++) {
+              if (computeBoxChebyshevGap(candBounds, excludeRects[ei]) < 0) {
+                ok = false;
+                break;
+              }
+            }
+          }
+
+          if (ok && hasExistingZones) {
             for (let zi = 0; zi < existingZones!.length; zi++) {
               const z = existingZones![zi];
               if (ignoreIds && ignoreIds.has(z.id)) continue;

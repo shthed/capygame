@@ -8,17 +8,19 @@ Canonical engineering guide for Capytorio autopilot tutorial planning, mining si
 
 ## 1. Mining Site Layout Rules
 
-Mining arrays (`CapytorioStarterTutorialPlanner.ts`, `CapytorioCoalPowerTutorialPlanner.ts`) follow strict middle-edge, longest-line-first packing rules so patches look clean, maximize belt saturation early, and never scatter stubby edge rows before filling core lanes:
+Mining arrays (`CapytorioStarterTutorialPlanner.ts`, `CapytorioCoalPowerTutorialPlanner.ts`, `CapytorioTutorialSciencePlanner.ts`) follow strict middle-edge, longest-line-first packing rules across **Iron Ore, Copper Ore, and Coal** so patches look clean, maximize belt saturation early, and never scatter stubby edge rows or duplicate mines:
 
 1. **Exit on the middle edge of the ore patch**:
    - Orient the mining array toward its target consumer (`orientMiningArrayTowardTarget`, `selectBestCoalMiningArrayForTarget`) with the collector exit on the patch's middle edge facing the factory or smelter.
 2. **Build the longest single inward line first (up to belt capacity)**:
-   - Place electric mining drills along the single longest continuous inward column/row first, up to the yellow-belt saturation cap (`STARTER_FULL_BELT_TARGET_DRILLS = 24` drills = `13.2 items/s` for Iron/Copper; Coal fuel budget cap for Coal Power).
+   - Place electric mining drills along the single longest continuous inward column/row first, up to the yellow-belt saturation cap (`STARTER_FULL_BELT_TARGET_DRILLS = 24` drills = `13.2 items/s` for Iron, Copper, and Science Coal arrays; Coal fuel budget cap for Coal Power).
 3. **Only start a second line once full or reaching the far side**:
    - Do not begin a second drill row/column until the primary line reaches the opposite edge of the ore patch or hits the belt-capacity cap.
 4. **Full long lines before patchy edge strips**:
    - Sort and expand candidate lines by contiguous ore length (full long lines first) before falling back to shorter patchy edge rows, and leave zero empty-row gaps between active drill lanes.
-5. **Zero non-mining entities on solid ore tiles**:
+5. **Single unified Coal mining array with 50/50 splitters**:
+   - Reuse one unified Coal trunk across Starter, Coal Power, Military Science (Steel Furnaces + Grenades), and Chemical Science (Plastic + Engines) via even 50/50 splitters (`buildPlateSplitterTapAndBeltActions`, `PlannedCoalTrunkState`) rather than placing 1-drill side mines or inserter taps.
+6. **Zero non-mining entities on solid ore tiles**:
    - Belts, pipes, furnaces, assemblers, and poles placed outside a mining site must never sit on solid ore tiles (`isSolidOreTile`, `isRectClearOfOrePatches`).
 
 ---
@@ -41,10 +43,10 @@ Across Starter, Coal Power, and Science tutorials, always construct each factory
 1. **Never place different factories behind one another on a single serial belt**:
    - Two distinct consumer modules (for example, Steel Furnaces and Firearm Magazine assemblers, or Pipe and Iron Gear assemblers inside an Engine bay) must never share one unbranched serial belt where the upstream consumer can consume 100% of trickle flow and starve downstream consumers to zero.
 2. **Use even 50/50 splitters so every path receives supply**:
-   - Feed distinct producer modules through even splitters (`SPINE_MILITARY_STEEL_AMMO_STAMP`, `MILITARY_STEEL_AMMO_STAMP`, `SPINE_BLUE_ENGINE_UNIT_STAMP`, Main Bus tap splitters).
+   - Feed distinct producer modules through even splitters (`SPINE_MILITARY_STEEL_AMMO_STAMP`, `MILITARY_STEEL_AMMO_STAMP`, `SPINE_BLUE_ENGINE_UNIT_STAMP`, Main Bus tap splitters, and shared Coal trunk splitters).
    - Do not use splitter priority hacks to mask serial starvation; structural even splitting guarantees every downstream branch receives items even under low trickle flow.
 3. **Scale up production when a belt is saturated or starved**:
-   - Match smelting columns to full yellow-belt drill capacity (`computeMatchedSmelterFurnaceCount`), and reserve outward expansion runways on every bay (`expansionRunway`, `DEFAULT_MODULE_CLEARANCE_TILES`) so starter smelters, power plants, labs, and science wings can expand in-place when demand outgrows one full belt.
+   - Match smelting columns to full yellow-belt drill capacity (`computeMatchedSmelterFurnaceCount`), and reserve full-length outward expansion runways behind every Spine bay (`BehindModuleExclusionStrip`, `projectOutwardExpansionStrip`, `attachSpineBehindModuleRunways`) plus `DEFAULT_MODULE_CLEARANCE_TILES` so starter smelters, power plants, labs, and science wings can expand in-place when demand outgrows one full belt.
 4. **Tap live trunk belts rather than starved consumer-bay tails**:
    - `findTapCandidatesOnExistingProducer` must prefer stocked trunk belts (applying empty-belt penalties when live stocked belts exist for that item, plus dead-end and consumer-adjacent penalties) so downstream stages tap primary supply lines instead of empty internal consumer tails.
 5. **Never steal from a single direct-insertion furnace**:
@@ -52,19 +54,33 @@ Across Starter, Coal Power, and Science tutorials, always construct each factory
 
 ---
 
-## 4. Intelligent Belt & Pipe Routing Rules
+## 4. Intelligent Belt, Pipe & 30-Tile Main Spine Routing Rules
 
-1. **No unnecessary underground belts over empty grass**:
-   - Reserve underground belts for real obstacles (crossing belts, pipes, machines, cliffs, or reserved lanes).
-   - Keep the Fluid & Molten Metal Chase (`t = 9..12` in the 16-tile spine) in `softAvoidRunways` paired with `longitudinalAvoidDir = rootSegment.spineDir` so longitudinal belts stay completely out of `t = 9..12`, while perpendicular crossings stay on the surface over empty tiles instead of placing pointless underground jumps over grass.
-2. **Minimal corridor belts & no pointless detours/loops**:
-   - Route straight off from producers toward the target factory module before merging; avoid looping away from the destination only to turn back.
-   - Keep corridor tracks tidy: Main Bus lanes (`t = 1` Iron, `t = 2` Copper, `t = 5` Steel, `t = 6` Electronic Circuits), Fluid Chase (`t = 9..12`), and return/intermediate lanes (`t = 13..14`).
-   - Keep Coal and Plastic strictly off the Main Bus (supply Coal locally/off-bus and run Sulfur/Plastic as a tidy parallel umbilical).
-3. **Factory-adjacent Oil Refinery placement**:
-   - Build the Oil Refinery, Sulfur, and Plastic complex (`BLUE_OIL_REFINERY_CHEM_STAMP`) close to the main factory, Blue Science / Red Circuit bays, and nearby water.
-   - Pump Crude Oil longer distances via back-to-back underground pipes (`maxSafePipeAxis <= 235` within the 275-tile fluid-segment span cap) rather than running long belts for Coal, Sulfur, and Plastic across the map.
-4. **Compact straight pipe runs with underground pipes**:
+1. **30-tile Main Spine with 4-tile Beeport setbacks and 4+4 Iron/Copper capacity**:
+   - Default Main Spine corridor width is `DEFAULT_SPINE_CORRIDOR_WIDTH = 30` (`getSpineCorridorLayout`, with seamless backward compatibility for legacy `16`-tile and `12`-tile saves via `inferLiveSpineFromEngine`):
+     - `t = 0..3`: Side B 4-tile Beeport setback (fits `4x4` Beeports between the bus and module fronts).
+     - `t = 4..7`: 4 reserved Iron Plate lanes (primary live lane `t = 7`, spill `t = 8`).
+     - `t = 8..9`: 2-tile hop and tap-spill gap.
+     - `t = 10..13`: 4 reserved Copper Plate lanes (primary live lane `t = 10`, spill `t = 9`).
+     - `t = 14..15`: 2-tile hop and tap-spill gap.
+     - `t = 16..17`: Steel (`t = 16`, spill `t = 15`) and Electronic Circuits (`t = 17`, spill `t = 18`).
+     - `t = 18..19`: 2-tile hop and tap-spill gap.
+     - `t = 20..23`: 4-lane Fluid & Molten Metal Chase.
+     - `t = 24..25`: Science Return lanes.
+     - `t = 26..29`: Side A 4-tile Beeport setback.
+   - Keep Coal and Plastic strictly off the Main Bus (supply Coal via a single unified off-bus trunk and run Sulfur/Plastic locally from the factory-adjacent Oil Refinery).
+2. **Full-length outward behind-module expansion runways**:
+   - Project an outward `BehindModuleExclusionStrip` behind every Spine bay as far as open dry buildable land extends (up to `DEFAULT_BEHIND_MODULE_MAX_RUNWAY_TILES = 160` tiles, stopping cleanly at deep water, cliffs, ore patch edges, or unrelated districts).
+   - Belt routing (`buildBeltDragAction` / `routeBeltWithTunnels`) runs **Pass 1 hard exclusion** (`behindModuleMode: 'hard'`) so belts detour completely around expansion runways, falling back only when topologically forced to **Pass 2 distance-graded soft avoidance** (`Math.max(40, 420 - dist * 3)`) that pushes unavoidable crossings to the farthest outer edge.
+   - Standalone stamp placement (`searchSpacedStampPlacements` -> `searchBestStampPlacements` `excludeRects`) filters out behind-module strips before ranking candidates.
+3. **No unnecessary underground belts over empty grass & zero tight U-turn hairpins**:
+   - Reserve underground belts for real obstacles (crossing belts, pipes, machines, cliffs, or reserved lanes), and run post-route simplification inside `routeBeltWithTunnels` to flatten any tunnel jump spanning only open dry land into surface belts.
+   - Keep the Fluid Chase, Beeport setbacks, and future Iron/Copper expansion lanes (`reserveCorridorFluidChase`, `reserveCorridorExpansionAndSetbackLanes`) in `softAvoidRunways` paired with `longitudinalAvoidDir = rootSegment.spineDir` so longitudinal belts stay completely out while perpendicular crossings stay on the surface over empty tiles.
+   - Apply a reversal penalty in `routeBeltWithTunnels` so belts avoid tight 180-degree hairpin U-turns within 3 tiles.
+4. **Factory-adjacent Oil Refinery placement with automatic inline booster pumps**:
+   - Always build the Oil Refinery, Sulfur, and Plastic complex (`BLUE_OIL_REFINERY_CHEM_STAMP`) close to the main factory, Blue Science / Red Circuit bays, and nearby water.
+   - When the Pumpjack is farther than `245` tiles along either axis, `buildPumpedPipeActions` automatically splits the Crude Oil underground pipeline into `<= 220`-tile segments joined by powered `1x2` inline booster `pump` relays so every fluid segment stays strictly within `CAPYTORIO_FLUID_SEGMENT_MAX_EXTENT = 320` (`overExtent === false`) instead of pushing the Refinery out to the oilfield.
+5. **Compact straight pipe runs with underground pipes**:
    - Use `compactStraightPipeRunWithUndergrounds` on straight pipe segments (except where Penguin World thermal heating requires surface heat coupling) so hero and vehicle paths stay walkable and visual clutter stays low.
 
 ---

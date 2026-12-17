@@ -44,6 +44,7 @@ import {
   type TutorialStampSpec,
 } from './CapytorioTutorialStampEngine';
 import {
+  attachSpineBehindModuleRunways,
   computeMinZoneClearance,
   computeRectGap,
   DEFAULT_MODULE_CLEARANCE_TILES,
@@ -55,24 +56,61 @@ import {
   type ReservedFactoryZone,
 } from './CapytorioTutorialZonePlanner';
 
-export const DEFAULT_SPINE_CORRIDOR_WIDTH = 16;
+export const DEFAULT_SPINE_CORRIDOR_WIDTH = 30;
+export const LEGACY_SPINE_CORRIDOR_WIDTH = 16;
+export const SPINE_BEEPORT_SETBACK_TILES = 4;
 export const DEFAULT_INTRA_SPINE_BAY_GAP = 5;
 export const DEFAULT_ORE_MINER_BUFFER_TILES = 10;
 
 /**
- * 16-tile Foundry & Electromagnetic Plant ready Central Corridor cross-section (`t = 0 .. 15`):
- * - `t = 0`: Side B tap margin & half-belt T-mergers
- * - `t = 1..2`: Main Bus Group 1 (`Iron plate`, `Copper plate`)
- * - `t = 3..4`: Dedicated 2-tile splitter & hop gap (zero splitter collisions!)
- * - `t = 5..6`: Main Bus Group 2 (`Steel plate`, `Electronic circuit`)
- * - `t = 7..8`: Dedicated 2-tile splitter & hop gap (and underground belt launch before Fluid Chase)
- * - `t = 9..12`: Reserved 4-lane Fluid & Molten Metal Chase (`Molten iron`, `Molten copper`, `Sulfuric acid`, `Lubricant`)
- *   — intentionally 4 tiles wide so even early yellow underground belts (`maxGap = 4`) jump `t=8 -> t=13` cleanly!
- * - `t = 13..14`: Science Return tracks (Red+Green, Military+Blue, Purple+Yellow, Space)
- * - `t = 15`: Side A tap margin & half-belt T-mergers
+ * 30-tile Expandable Main Bus & Beeport-ready Central Corridor cross-section (`t = 0 .. 29`):
+ * - `t = 0..3`: 4-tile Side B Beeport & Tap Setback (fits 4x4 Beeports; zero Main Bus splitters!)
+ * - `t = 4..7`: 4-belt Iron Plate Bus (starts on `t = 7`, reserving `t = 4..6` for 4-belt Iron expansion;
+ *   yellow undergrounds `maxGap = 4` hop `t = 3 -> t = 8` cleanly)
+ * - `t = 8..9`: Dedicated 2-tile Splitter & Hop Gap 1 (`t = 8` Iron spill, `t = 9` Copper spill)
+ * - `t = 10..13`: 4-belt Copper Plate Bus (starts on `t = 10`, reserving `t = 11..13` for 4-belt Copper expansion;
+ *   yellow undergrounds `maxGap = 4` hop `t = 9 -> t = 14` cleanly)
+ * - `t = 14..15`: Dedicated 2-tile Splitter & Hop Gap 2 (`t = 15` Steel spill)
+ * - `t = 16..17`: Main Bus Group 3 (`t = 16` Steel plate, `t = 17` Electronic circuit)
+ * - `t = 18..19`: Dedicated 2-tile Splitter & Hop Gap 3 (`t = 18` Circuit spill, `t = 19` Fluid Chase launch)
+ * - `t = 20..23`: Reserved 4-lane Fluid & Molten Metal Chase (`Molten iron`, `Molten copper`, `Sulfuric acid`, `Lubricant`)
+ *   — 4 tiles wide so early yellow underground belts (`maxGap = 4`) jump `t = 19 -> t = 24` cleanly!
+ * - `t = 24..25`: Science Return tracks (Red+Green, Military+Blue, Purple+Yellow, Space)
+ * - `t = 26..29`: 4-tile Side A Beeport & Tap Setback (fits 4x4 Beeports; zero Main Bus splitters!)
  * Coal and Plastic are intentionally kept OFF the Main Bus (produced locally / in an expandable satellite).
  */
 export const SPINE_CORRIDOR_LANES = {
+  SIDE_B_SETBACK_START_T: 0,
+  SIDE_B_SETBACK_END_T: 3,
+  SIDE_B_TAP_MARGIN_T: 0,
+  MAIN_BUS_IRON_START_T: 4,
+  MAIN_BUS_IRON_T: 7,
+  MAIN_BUS_IRON_END_T: 7,
+  BUS_GAP_1_START_T: 8,
+  BUS_GAP_1_END_T: 9,
+  MAIN_BUS_COPPER_START_T: 10,
+  MAIN_BUS_COPPER_T: 10,
+  MAIN_BUS_COPPER_END_T: 13,
+  BUS_GAP_2_START_T: 14,
+  BUS_GAP_2_END_T: 15,
+  MAIN_BUS_STEEL_T: 16,
+  MAIN_BUS_CIRCUIT_T: 17,
+  BUS_GAP_3_START_T: 18,
+  BUS_GAP_3_END_T: 19,
+  FLUID_CHASE_START_T: 20,
+  FLUID_CHASE_MOLTEN_IRON_T: 20,
+  FLUID_CHASE_MOLTEN_COPPER_T: 21,
+  FLUID_CHASE_SULFURIC_ACID_T: 22,
+  FLUID_CHASE_LUBRICANT_T: 23,
+  FLUID_CHASE_END_T: 23,
+  SCIENCE_RETURN_1_T: 24,
+  SCIENCE_RETURN_2_T: 25,
+  SIDE_A_SETBACK_START_T: 26,
+  SIDE_A_SETBACK_END_T: 29,
+  SIDE_A_TAP_MARGIN_T: 29,
+} as const;
+
+export const LEGACY_16_SPINE_CORRIDOR_LANES = {
   SIDE_B_TAP_MARGIN_T: 0,
   MAIN_BUS_IRON_T: 1,
   MAIN_BUS_COPPER_T: 2,
@@ -93,6 +131,121 @@ export const SPINE_CORRIDOR_LANES = {
   SIDE_A_TAP_MARGIN_T: 15,
 } as const;
 
+export interface SpineCorridorLayout {
+  corridorWidth: number;
+  sideBSetbackStartT: number;
+  sideBSetbackEndT: number;
+  sideASetbackStartT: number;
+  sideASetbackEndT: number;
+  ironStartT: number;
+  ironPrimaryT: number;
+  ironEndT: number;
+  copperStartT: number;
+  copperPrimaryT: number;
+  copperEndT: number;
+  steelT: number | null;
+  circuitT: number | null;
+  fluidChaseRange: { startT: number; endT: number } | null;
+  scienceReturnTracks: readonly number[];
+  intermediateTracks: readonly number[];
+  /** Non-bus lanes that longitudinal belts should avoid (future Iron/Copper expansion, Beeport setbacks, Steel/Circuits). */
+  longitudinalSoftAvoidTs: readonly number[];
+}
+
+const LAYOUT_30: SpineCorridorLayout = {
+  corridorWidth: 30,
+  sideBSetbackStartT: 0,
+  sideBSetbackEndT: 3,
+  sideASetbackStartT: 26,
+  sideASetbackEndT: 29,
+  ironStartT: 4,
+  ironPrimaryT: 7,
+  ironEndT: 7,
+  copperStartT: 10,
+  copperPrimaryT: 10,
+  copperEndT: 13,
+  steelT: 16,
+  circuitT: 17,
+  fluidChaseRange: { startT: 20, endT: 23 },
+  scienceReturnTracks: [24, 25],
+  intermediateTracks: [18, 19, 14, 15, 8, 9],
+  longitudinalSoftAvoidTs: [0, 1, 2, 3, 4, 5, 6, 11, 12, 13, 16, 17, 26, 27, 28, 29],
+};
+
+const LAYOUT_16: SpineCorridorLayout = {
+  corridorWidth: 16,
+  sideBSetbackStartT: 0,
+  sideBSetbackEndT: 0,
+  sideASetbackStartT: 15,
+  sideASetbackEndT: 15,
+  ironStartT: 1,
+  ironPrimaryT: 1,
+  ironEndT: 1,
+  copperStartT: 2,
+  copperPrimaryT: 2,
+  copperEndT: 2,
+  steelT: 5,
+  circuitT: 6,
+  fluidChaseRange: { startT: 9, endT: 12 },
+  scienceReturnTracks: [13, 14],
+  intermediateTracks: [7, 8, 3, 4],
+  longitudinalSoftAvoidTs: [0, 5, 6, 15],
+};
+
+const LAYOUT_12: SpineCorridorLayout = {
+  corridorWidth: 12,
+  sideBSetbackStartT: 0,
+  sideBSetbackEndT: 0,
+  sideASetbackStartT: 11,
+  sideASetbackEndT: 11,
+  ironStartT: 1,
+  ironPrimaryT: 1,
+  ironEndT: 1,
+  copperStartT: 2,
+  copperPrimaryT: 2,
+  copperEndT: 2,
+  steelT: 4,
+  circuitT: 5,
+  fluidChaseRange: { startT: 6, endT: 9 },
+  scienceReturnTracks: [10],
+  intermediateTracks: [3],
+  longitudinalSoftAvoidTs: [0, 4, 5, 11],
+};
+
+/**
+ * Resolves the canonical lane geometry for any Spine corridor width (`30` default, `16` legacy,
+ * `12` water-locked step-down, or narrow fallback).
+ */
+export function getSpineCorridorLayout(corridorWidth: number): SpineCorridorLayout {
+  if (corridorWidth >= 28) return LAYOUT_30;
+  if (corridorWidth >= 14) return LAYOUT_16;
+  if (corridorWidth >= 12) return LAYOUT_12;
+  const maxT = Math.max(0, corridorWidth - 1);
+  const tracks: number[] = [];
+  const lo = corridorWidth >= 4 ? 1 : 0;
+  const hi = corridorWidth >= 4 ? maxT - 1 : maxT;
+  for (let t = lo; t <= hi; t++) tracks.push(t);
+  return {
+    corridorWidth,
+    sideBSetbackStartT: 0,
+    sideBSetbackEndT: 0,
+    sideASetbackStartT: maxT,
+    sideASetbackEndT: maxT,
+    ironStartT: 0,
+    ironPrimaryT: 0,
+    ironEndT: 0,
+    copperStartT: 0,
+    copperPrimaryT: 0,
+    copperEndT: 0,
+    steelT: null,
+    circuitT: null,
+    fluidChaseRange: null,
+    scienceReturnTracks: tracks,
+    intermediateTracks: tracks,
+    longitudinalSoftAvoidTs: corridorWidth >= 4 ? [0, maxT] : [],
+  };
+}
+
 export const MAIN_BUS_LANE_BY_ITEM: Partial<Record<CapytorioItemId, number>> = {
   iron_plate: SPINE_CORRIDOR_LANES.MAIN_BUS_IRON_T,
   copper_plate: SPINE_CORRIDOR_LANES.MAIN_BUS_COPPER_T,
@@ -108,46 +261,33 @@ export const FLUID_CHASE_LANE_BY_FLUID: Readonly<Record<string, number>> = {
 };
 
 /**
- * Resolves the cross-axis lane `t` for a Main Bus item on `segment`, scaling gracefully if a
- * water-locked seed stepped down to a 12-tile corridor. Returns `null` for non-bus items (e.g. Coal/Plastic).
+ * Resolves the cross-axis lane `t` for a Main Bus item on `segment`, adapting cleanly across
+ * `30`-tile (default 4+4 Iron/Copper + 4-tile Beeport setbacks), legacy `16`-tile, and
+ * water-locked `12`-tile corridors. Returns `null` for non-bus items (e.g. Coal/Plastic).
  */
 export function getMainBusLaneTForItem(
   segment: SpineSegment,
   itemId: CapytorioItemId
 ): number | null {
-  const base = MAIN_BUS_LANE_BY_ITEM[itemId];
-  if (typeof base !== 'number') return null;
-  if (segment.corridorWidth >= 14) return base;
-  if (segment.corridorWidth >= 12) {
-    // 12-tile graceful step-down: [1 Iron | 2 Copper], gap 3, [4 Steel | 5 Circuit], chase 6..9, return 10
-    if (itemId === 'iron_plate') return 1;
-    if (itemId === 'copper_plate') return 2;
-    if (itemId === 'steel_plate') return 4;
-    if (itemId === 'electronic_circuit') return 5;
-  }
+  if (segment.corridorWidth < 12) return null;
+  const layout = getSpineCorridorLayout(segment.corridorWidth);
+  if (itemId === 'iron_plate') return layout.ironPrimaryT;
+  if (itemId === 'copper_plate') return layout.copperPrimaryT;
+  if (itemId === 'steel_plate') return layout.steelT;
+  if (itemId === 'electronic_circuit') return layout.circuitT;
   return null;
 }
 
 /**
- * Resolves the cross-axis lane `t` for a Fluid & Molten Metal Chase fluid on `segment`.
+ * Resolves the cross-axis lane `t` range for the Fluid & Molten Metal Chase on `segment`.
  */
 export function getFluidChaseRangeT(segment: SpineSegment): { startT: number; endT: number } | null {
-  if (segment.corridorWidth >= 14) {
-    return {
-      startT: SPINE_CORRIDOR_LANES.FLUID_CHASE_START_T,
-      endT: SPINE_CORRIDOR_LANES.FLUID_CHASE_END_T,
-    };
-  }
-  if (segment.corridorWidth >= 12) {
-    return { startT: 6, endT: 9 };
-  }
-  return null;
+  return getSpineCorridorLayout(segment.corridorWidth).fluidChaseRange;
 }
 
 /**
- * Marks the Reserved Fluid & Molten Metal Chase tiles (`t = 9..12` on 16-tile corridors) into
- * `targetSet` across `[sStart .. sEnd]` so surface belts hop cleanly underneath via underground
- * tunnels rather than occupying future Molten Iron / Molten Copper / Acid / Lubricant lanes.
+ * Marks the Reserved Fluid & Molten Metal Chase tiles into `targetSet` across `[sStart .. sEnd]`
+ * so longitudinal belts stay completely out while perpendicular crossings run cleanly on surface.
  */
 export function reserveCorridorFluidChase(
   segment: SpineSegment,
@@ -162,6 +302,29 @@ export function reserveCorridorFluidChase(
   for (let s = lo; s <= hi; s++) {
     for (let t = range.startT; t <= range.endT; t++) {
       const w = spineLocalToWorld(segment, s, t);
+      targetSet.add(tileKey(w.gx, w.gz));
+    }
+  }
+}
+
+/**
+ * Marks reserved bus expansion lanes (future Iron 2-4, Copper 2-4, Steel/Circuits) and the 4-tile
+ * Side A / Side B Beeport setback strips into `targetSet` across `[sStart .. sEnd]` so
+ * longitudinal off-bus belts stay out while perpendicular module taps cross cleanly on the surface.
+ */
+export function reserveCorridorExpansionAndSetbackLanes(
+  segment: SpineSegment,
+  sStart: number,
+  sEnd: number,
+  targetSet: Set<string>
+): void {
+  if (segment.corridorWidth < 12) return;
+  const layout = getSpineCorridorLayout(segment.corridorWidth);
+  const lo = Math.min(sStart, sEnd);
+  const hi = Math.max(sStart, sEnd);
+  for (let s = lo; s <= hi; s++) {
+    for (let i = 0; i < layout.longitudinalSoftAvoidTs.length; i++) {
+      const w = spineLocalToWorld(segment, s, layout.longitudinalSoftAvoidTs[i]);
       targetSet.add(tileKey(w.gx, w.gz));
     }
   }
@@ -1754,12 +1917,14 @@ export function inferLiveSpineFromEngine(engine: CapytorioFactoryEngine): Inferr
           gap = b.bounds.gz - exactHeadVal - 1;
         }
 
-        if (gap >= 6 && gap <= 20) {
-          // Snap within +/-2 tiles to standard corridor widths (16, 12, 8) since Side B assemblers
+        if (gap >= 6 && gap <= 34) {
+          // Snap within +/-2 tiles to standard corridor widths (30, 16, 12, 8) since Side B assemblers
           // often sit 1-2 tiles behind their lx=0 corridor-edge belts/inserters!
           let snappedGap = gap;
           if (Math.abs(gap - DEFAULT_SPINE_CORRIDOR_WIDTH) <= 2) {
             snappedGap = DEFAULT_SPINE_CORRIDOR_WIDTH;
+          } else if (Math.abs(gap - LEGACY_SPINE_CORRIDOR_WIDTH) <= 2) {
+            snappedGap = LEGACY_SPINE_CORRIDOR_WIDTH;
           } else if (Math.abs(gap - 12) <= 1) {
             snappedGap = 12;
           } else if (Math.abs(gap - 8) <= 1) {
@@ -1787,7 +1952,8 @@ export function inferLiveSpineFromEngine(engine: CapytorioFactoryEngine): Inferr
           if (oppMembers[i].expandDir === oppositeDir) sc += 30;
           if (oppMembers[i].recipeId === 'lab') sc += 80;
         }
-        if (gKey === DEFAULT_SPINE_CORRIDOR_WIDTH) sc += 40;
+        if (gKey === DEFAULT_SPINE_CORRIDOR_WIDTH) sc += 45;
+        else if (gKey === LEGACY_SPINE_CORRIDOR_WIDTH) sc += 35;
         else if (gKey === 12 || gKey === 8) sc += 20;
         if (sc > bestOppScore) {
           bestOppScore = sc;
@@ -2089,6 +2255,25 @@ export function resolveOrSelectRootSpineSegment(
   const zoneMap = detectLiveFactoryZones(engine);
   const inferred = inferLiveSpineFromEngine(engine);
   if (inferred.rootSegment) {
+    const seg = inferred.rootSegment;
+    const spineBayRunwayInputs: Array<{ bounds: WorldRect; outwardDir: CapytorioDirection }> = [];
+    for (let i = 0; i < inferred.bays.length; i++) {
+      const b = inferred.bays[i];
+      const c0 = worldToSpineLocal(seg, b.bounds.gx, b.bounds.gz);
+      const c1 = worldToSpineLocal(
+        seg,
+        b.bounds.gx + b.bounds.width - 1,
+        b.bounds.gz + b.bounds.height - 1
+      );
+      const tMin = Math.min(c0.t, c1.t);
+      const tMax = Math.max(c0.t, c1.t);
+      if (tMin >= seg.corridorWidth - 2) {
+        spineBayRunwayInputs.push({ bounds: b.bounds, outwardDir: seg.sideADir });
+      } else if (tMax <= 1) {
+        spineBayRunwayInputs.push({ bounds: b.bounds, outwardDir: seg.sideBDir });
+      }
+    }
+    attachSpineBehindModuleRunways(engine, zoneMap, spineBayRunwayInputs);
     return { inferred, zoneMap, rootSegment: inferred.rootSegment };
   }
 
@@ -2105,8 +2290,9 @@ export function resolveOrSelectRootSpineSegment(
         }
       : undefined;
 
-  // Ordered width ladder: requested (16) -> 12 -> 8, trying pure dry land before conditional landfill at each tier.
+  // Ordered width ladder: requested (30) -> 16 -> 12 -> 8, trying pure dry land before conditional landfill at each tier.
   const widthsToTry: number[] = [corridorWidth];
+  if (corridorWidth > LEGACY_SPINE_CORRIDOR_WIDTH) widthsToTry.push(LEGACY_SPINE_CORRIDOR_WIDTH);
   if (corridorWidth > 12) widthsToTry.push(12);
   if (corridorWidth > 8) widthsToTry.push(8);
 

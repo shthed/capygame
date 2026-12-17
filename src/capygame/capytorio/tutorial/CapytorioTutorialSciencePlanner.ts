@@ -73,10 +73,12 @@ import {
   type TutorialStampSpec,
 } from './CapytorioTutorialStampEngine';
 import {
+  attachSpineBehindModuleRunways,
   DEFAULT_MODULE_CLEARANCE_TILES,
   detectLiveFactoryZones,
   registerStampZone,
   searchSpacedStampPlacements,
+  type BehindModuleExclusionStrip,
   type FactoryZoneMap,
 } from './CapytorioTutorialZonePlanner';
 import { solveProductionDag } from './CapytorioRecipeDagSolver';
@@ -84,8 +86,10 @@ import { createFactoryLibraryContext } from './CapytorioFactoryLibrary';
 import {
   DEFAULT_INTRA_SPINE_BAY_GAP,
   DEFAULT_SPINE_CORRIDOR_WIDTH,
+  getSpineCorridorLayout,
   inferLiveSpineFromEngine,
   planDualSidedSpineLayout,
+  reserveCorridorExpansionAndSetbackLanes,
   reserveCorridorFluidChase,
   spineLocalToWorld,
   worldToSpineLocal,
@@ -100,6 +104,11 @@ import {
   type CorridorStreamRequest,
 } from './CapytorioTutorialCorridorRouter';
 import type { SynthesizedBayPlan } from './CapytorioTutorialBayGenerator';
+import {
+  findScalableMiningArrayCandidates,
+  orientMiningArrayTowardTarget,
+  STARTER_FULL_BELT_TARGET_DRILLS,
+} from './CapytorioStarterTutorialPlanner';
 
 /** Tighter intra-wing buffer between sibling Science stamps while foreign districts keep >= 12 tiles. */
 const INTRA_SCIENCE_WING_BUFFER_TILES = 6;
@@ -1871,10 +1880,228 @@ interface CoalDrillCandidate {
   score: number;
 }
 
+export interface PlannedCoalTrunkState {
+  /** Straight off-ore Coal trunk belt tiles already scheduled in the current planning pass. */
+  beltTiles: Array<{ gx: number; gz: number; dir: CapytorioDirection }>;
+  /** Keys of trunk tiles already tapped by a splitter in this planning pass. */
+  tappedKeys: Set<string>;
+}
+
 /**
- * Fallback coal extractor if no existing Coal mine/chest tap is found on the map:
- * ranks open Electric Mining Drill placements on Coal patches near `nearTarget` and returns
- * the first candidate whose Coal belt actually routes cleanly to `targetPort`.
+ * Collects the full contiguous Coal patch tiles around the nearest Coal tile to `nearTarget`
+ * so `findScalableMiningArrayCandidates` packs Coal identically to Iron and Copper patches.
+ */
+function collectNearestCoalPatchTiles(
+  nearTarget: GridCoord,
+  maxRadius: number = 360
+): GridCoord[] {
+  let seeds = findNearestCapytorioResourceTiles('coal', nearTarget.gx, nearTarget.gz, maxRadius, 12);
+  if (seeds.length === 0) {
+    seeds = findNearestCapytorioResourceTiles(
+      'coal',
+      CAPYTORIO_LANDING_PAD_GX,
+      CAPYTORIO_LANDING_PAD_GZ,
+      maxRadius,
+      12
+    );
+  }
+  if (seeds.length === 0) return [];
+
+  const anchor = seeds[0];
+  const patch: GridCoord[] = [];
+  const visited = new Set<string>();
+  const queue: GridCoord[] = [anchor];
+  visited.add(tileKey(anchor.gx, anchor.gz));
+  let head = 0;
+  const maxPatchTiles = 1600;
+  while (head < queue.length && patch.length < maxPatchTiles) {
+    const cur = queue[head++];
+    patch.push(cur);
+    for (let dz = -2; dz <= 2; dz++) {
+      for (let dx = -2; dx <= 2; dx++) {
+        if (dx === 0 && dz === 0) continue;
+        const nx = cur.gx + dx;
+        const nz = cur.gz + dz;
+        const k = tileKey(nx, nz);
+        if (visited.has(k)) continue;
+        if (sampleCapytorioBaseResource(nx, nz)?.resource === 'coal') {
+          visited.add(k);
+          queue.push({ gx: nx, gz: nz });
+        }
+      }
+    }
+  }
+  return patch;
+}
+
+/**
+ * Records straight, off-ore, non-tunnel belt segments from a planned belt drag into `trunk`
+ * so subsequent Coal consumers in the same tutorial stage can branch off via even 50/50 splitters.
+ */
+function recordStraightTrunkTiles(
+  drag: PlannedBeltDrag,
+  trunk: PlannedCoalTrunkState | undefined
+): void {
+  if (!trunk || drag.path.length < 3) return;
+  const tunnelKeys = new Set<string>();
+  if (drag.tunnels) {
+    for (let i = 0; i < drag.tunnels.length; i++) {
+      const t = drag.tunnels[i];
+      const dx = CAPYTORIO_DIR_DX[t.dir];
+      const dz = CAPYTORIO_DIR_DZ[t.dir];
+      const span = Math.abs(t.exit.gx - t.entry.gx) + Math.abs(t.exit.gz - t.entry.gz);
+      for (let s = 0; s <= span; s++) {
+        tunnelKeys.add(tileKey(t.entry.gx + dx * s, t.entry.gz + dz * s));
+      }
+    }
+  }
+  const existing = new Set<string>(trunk.beltTiles.map((b) => tileKey(b.gx, b.gz)));
+  for (let i = 1; i < drag.path.length - 1; i++) {
+    const prev = drag.path[i - 1];
+    const cur = drag.path[i];
+    const next = drag.path[i + 1];
+    const dx1 = cur.gx - prev.gx;
+    const dz1 = cur.gz - prev.gz;
+    const dx2 = next.gx - cur.gx;
+    const dz2 = next.gz - cur.gz;
+    if (Math.abs(dx1) + Math.abs(dz1) !== 1 || dx1 !== dx2 || dz1 !== dz2) continue;
+    const k = tileKey(cur.gx, cur.gz);
+    if (existing.has(k) || tunnelKeys.has(k) || isSolidOreTile(cur.gx, cur.gz)) continue;
+    const dir: CapytorioDirection = dx1 === 1 ? 1 : dx1 === -1 ? 3 : dz1 === 1 ? 2 : 0;
+    existing.add(k);
+    trunk.beltTiles.push({ gx: cur.gx, gz: cur.gz, dir });
+  }
+}
+
+/**
+ * Splits a second/downstream Coal consumer cleanly 50/50 off a Coal trunk planned earlier
+ * in the same planning pass — eliminating duplicate Coal mines!
+ */
+function trySplitFromPlannedCoalTrunk(
+  engine: CapytorioFactoryEngine,
+  sharedCoalTrunk: PlannedCoalTrunkState,
+  targetPort: ResolvedStampPort,
+  reserved: Set<string>,
+  beltLabel: string,
+  beltThought: string,
+  softAvoidRunways?: ReadonlySet<string>,
+  behindModuleStrips?: readonly BehindModuleExclusionStrip[]
+): { ok: true; actions: ScienceTutorialAction[] } | null {
+  if (sharedCoalTrunk.beltTiles.length < 3) return null;
+
+  interface PlannedSplitCand {
+    splitterGx: number;
+    splitterGz: number;
+    dir: CapytorioDirection;
+    trunkKey: string;
+    adjGx: number;
+    adjGz: number;
+    branchExitGx: number;
+    branchExitGz: number;
+    score: number;
+  }
+
+  const cands: PlannedSplitCand[] = [];
+  for (let i = 0; i < sharedCoalTrunk.beltTiles.length; i++) {
+    const b = sharedCoalTrunk.beltTiles[i];
+    const bKey = tileKey(b.gx, b.gz);
+    const dx = CAPYTORIO_DIR_DX[b.dir];
+    const dz = CAPYTORIO_DIR_DZ[b.dir];
+    const prevKey = tileKey(b.gx - dx, b.gz - dz);
+    const nextKey = tileKey(b.gx + dx, b.gz + dz);
+    if (
+      sharedCoalTrunk.tappedKeys.has(bKey) ||
+      sharedCoalTrunk.tappedKeys.has(prevKey) ||
+      sharedCoalTrunk.tappedKeys.has(nextKey)
+    ) {
+      continue;
+    }
+    const isVert = b.dir === 0 || b.dir === 2;
+    const offsets = isVert
+      ? [
+          { sGx: b.gx, sGz: b.gz, adjGx: b.gx + 1, adjGz: b.gz },
+          { sGx: b.gx - 1, sGz: b.gz, adjGx: b.gx - 1, adjGz: b.gz },
+        ]
+      : [
+          { sGx: b.gx, sGz: b.gz, adjGx: b.gx, adjGz: b.gz + 1 },
+          { sGx: b.gx, sGz: b.gz - 1, adjGx: b.gx, adjGz: b.gz - 1 },
+        ];
+    for (let oi = 0; oi < offsets.length; oi++) {
+      const o = offsets[oi];
+      if (isSolidOreTile(o.adjGx, o.adjGz) || !isTileAvailable(engine, reserved, o.adjGx, o.adjGz)) {
+        continue;
+      }
+      const exitGx = o.adjGx + dx;
+      const exitGz = o.adjGz + dz;
+      if (isSolidOreTile(exitGx, exitGz) || !isTileAvailable(engine, reserved, exitGx, exitGz)) {
+        continue;
+      }
+      cands.push({
+        splitterGx: o.sGx,
+        splitterGz: o.sGz,
+        dir: b.dir,
+        trunkKey: bKey,
+        adjGx: o.adjGx,
+        adjGz: o.adjGz,
+        branchExitGx: exitGx,
+        branchExitGz: exitGz,
+        score: manhattan({ gx: exitGx, gz: exitGz }, targetPort),
+      });
+    }
+  }
+
+  cands.sort((a, b) => a.score - b.score);
+  const limit = Math.min(10, cands.length);
+  for (let i = 0; i < limit; i++) {
+    const c = cands[i];
+    const tryRes = new Set(reserved);
+    tryRes.add(tileKey(c.adjGx, c.adjGz));
+    tryRes.add(tileKey(c.branchExitGx, c.branchExitGz));
+    const drag = buildBeltDragAction(
+      engine,
+      { gx: c.branchExitGx, gz: c.branchExitGz },
+      { gx: targetPort.gx, gz: targetPort.gz },
+      targetPort.dir,
+      tryRes,
+      beltLabel,
+      beltThought,
+      true,
+      softAvoidRunways,
+      true,
+      undefined,
+      behindModuleStrips
+    );
+    if (!drag) continue;
+    for (const k of tryRes) reserved.add(k);
+    sharedCoalTrunk.tappedKeys.add(c.trunkKey);
+    sharedCoalTrunk.tappedKeys.add(tileKey(c.adjGx, c.adjGz));
+    recordStraightTrunkTiles(drag, sharedCoalTrunk);
+    return {
+      ok: true,
+      actions: [
+        {
+          kind: 'place_machine',
+          label: 'Split Shared Coal Trunk 50/50',
+          machineType: 'splitter',
+          toolId: 'splitter',
+          gx: c.splitterGx,
+          gz: c.splitterGz,
+          dir: c.dir,
+          thought: 'Splitting our unified Coal mining trunk evenly 50/50 avoids building a duplicate Coal mine.',
+        },
+        drag,
+      ],
+    };
+  }
+  return null;
+}
+
+/**
+ * Unified Iron/Copper-style Coal mining array builder (middle-edge exit, longest single inward line
+ * first up to full yellow-belt capacity of 24 drills, zero empty-row gaps).
+ * - If `sharedCoalTrunk` already has a Coal trunk planned earlier in this same stage, branches off
+ *   it with an even 50/50 splitter instead of building a second Coal mine.
+ * - Falls back cleanly to a single drill only on tiny/cramped custom test patches where < 2 drills fit.
  */
 export function planFallbackCoalDrillAndBelt(
   engine: CapytorioFactoryEngine,
@@ -1884,11 +2111,207 @@ export function planFallbackCoalDrillAndBelt(
   poleLabelPrefix: string,
   beltLabel: string,
   beltThought: string,
-  poleBudget?: TutorialPoleBudget
+  poleBudget?: TutorialPoleBudget,
+  softAvoidRunways?: ReadonlySet<string>,
+  behindModuleStrips?: readonly BehindModuleExclusionStrip[],
+  sharedCoalTrunk?: PlannedCoalTrunkState
 ): { ok: true; actions: ScienceTutorialAction[] } | { ok: false; reason: string } {
-  const candidates: CoalDrillCandidate[] = [];
+  // 1. Reuse an already-planned Coal trunk in this same stage via an even 50/50 splitter!
+  if (sharedCoalTrunk && sharedCoalTrunk.beltTiles.length >= 3) {
+    const splitRes = trySplitFromPlannedCoalTrunk(
+      engine,
+      sharedCoalTrunk,
+      targetPort,
+      reserved,
+      beltLabel,
+      beltThought,
+      softAvoidRunways,
+      behindModuleStrips
+    );
+    if (splitRes) return splitRes;
+  }
+
   const nearTarget: GridCoord = { gx: targetPort.gx, gz: targetPort.gz };
 
+  // 2. Unified Iron/Copper-style full-belt Coal mining array (middle-edge, longest-line-first, up to 24 drills)
+  const patchTiles = collectNearestCoalPatchTiles(nearTarget, 360);
+  if (patchTiles.length >= 6) {
+    const rawArrays = findScalableMiningArrayCandidates(
+      engine,
+      patchTiles,
+      'coal',
+      reserved,
+      STARTER_FULL_BELT_TARGET_DRILLS,
+      2,
+      12
+    );
+    const orientedArrays = rawArrays.map((arr) =>
+      orientMiningArrayTowardTarget(engine, arr, reserved, nearTarget)
+    );
+    orientedArrays.sort((a, b) => {
+      // Strongly prefer full long arrays whose collector exit faces toward the factory
+      const distA = manhattan(a.exitTile, nearTarget);
+      const distB = manhattan(b.exitTile, nearTarget);
+      return b.drills.length * 140 - distB - (a.drills.length * 140 - distA);
+    });
+
+    for (let ai = 0; ai < Math.min(6, orientedArrays.length); ai++) {
+      const arr = orientedArrays[ai];
+      const trialReserved = new Set<string>(reserved);
+      const trialPower = [...powerNodes];
+      const trialBudget = poleBudget ? { ...poleBudget } : undefined;
+
+      // Reserve all drills + collector belts + aux belts
+      for (let di = 0; di < arr.drills.length; di++) {
+        reserveRect(trialReserved, arr.drills[di].gx, arr.drills[di].gz, 3, 3);
+      }
+      for (let bi = 0; bi < arr.oreBelt.length; bi++) {
+        trialReserved.add(tileKey(arr.oreBelt[bi].gx, arr.oreBelt[bi].gz));
+      }
+      if (arr.auxBelts) {
+        for (let xi = 0; xi < arr.auxBelts.length; xi++) {
+          const aux = arr.auxBelts[xi];
+          for (let bi = 0; bi < aux.path.length; bi++) {
+            trialReserved.add(tileKey(aux.path[bi].gx, aux.path[bi].gz));
+          }
+        }
+      }
+
+      const routeStart: GridCoord = {
+        gx: arr.exitTile.gx + CAPYTORIO_DIR_DX[arr.beltDir],
+        gz: arr.exitTile.gz + CAPYTORIO_DIR_DZ[arr.beltDir],
+      };
+      if (!isTileAvailable(engine, trialReserved, routeStart.gx, routeStart.gz)) continue;
+      trialReserved.add(tileKey(routeStart.gx, routeStart.gz));
+
+      const trunkBelt = buildBeltDragAction(
+        engine,
+        routeStart,
+        { gx: targetPort.gx, gz: targetPort.gz },
+        targetPort.dir,
+        trialReserved,
+        beltLabel,
+        beltThought,
+        true,
+        softAvoidRunways,
+        true,
+        undefined,
+        behindModuleStrips
+      );
+      if (!trunkBelt) continue;
+
+      // Power every electric mining drill cleanly without blocking collector belts
+      const poleActions: ScienceTutorialAction[] = [];
+      for (let di = 0; di < arr.drills.length; di++) {
+        const d = arr.drills[di];
+        let powered = false;
+        for (let oz = 0; oz < 3 && !powered; oz++) {
+          for (let ox = 0; ox < 3 && !powered; ox++) {
+            if (isTilePoweredByNodes(trialPower, d.gx + ox, d.gz + oz)) powered = true;
+          }
+        }
+        if (powered) continue;
+
+        // Try clean outer flank tiles adjacent to the 3x3 drill
+        const flankCandidates: GridCoord[] = [
+          { gx: d.gx - 1, gz: d.gz + 1 },
+          { gx: d.gx + 3, gz: d.gz + 1 },
+          { gx: d.gx + 1, gz: d.gz - 1 },
+          { gx: d.gx + 1, gz: d.gz + 3 },
+          { gx: d.gx - 1, gz: d.gz },
+          { gx: d.gx + 3, gz: d.gz + 2 },
+          { gx: d.gx, gz: d.gz - 1 },
+          { gx: d.gx + 2, gz: d.gz + 3 },
+        ];
+        let chosenPole: GridCoord | null = null;
+        for (let fi = 0; fi < flankCandidates.length; fi++) {
+          const fc = flankCandidates[fi];
+          if (isTileAvailable(engine, trialReserved, fc.gx, fc.gz)) {
+            chosenPole = fc;
+            break;
+          }
+        }
+        if (!chosenPole) continue;
+        trialReserved.add(tileKey(chosenPole.gx, chosenPole.gz));
+        const link = planPowerLink(
+          engine,
+          trialPower,
+          chosenPole,
+          trialReserved,
+          poleLabelPrefix,
+          trialBudget
+        );
+        trialPower.push(createPlannedPowerNode(chosenPole.gx, chosenPole.gz, 'small_electric_pole'));
+        poleActions.push(
+          {
+            kind: 'place_machine',
+            label: `${poleLabelPrefix}`,
+            machineType: 'chest',
+            toolId: 'small_electric_pole',
+            gx: chosenPole.gx,
+            gz: chosenPole.gz,
+            dir: 0,
+          },
+          ...link
+        );
+      }
+
+      // Commit winning unified Coal mining array
+      reserved.clear();
+      for (const k of trialReserved) reserved.add(k);
+      powerNodes.length = 0;
+      for (let p = 0; p < trialPower.length; p++) powerNodes.push(trialPower[p]);
+      if (poleBudget && trialBudget) Object.assign(poleBudget, trialBudget);
+
+      const actions: ScienceTutorialAction[] = [];
+      // Module-first order: collector belts, then electric mining drills, then power poles, then outgoing trunk
+      if (arr.oreBelt.length > 0) {
+        actions.push({
+          kind: 'drag_belt_line',
+          label: 'Coal Mining Collector Belt',
+          path: arr.oreBelt.map((pt) => ({ gx: pt.gx, gz: pt.gz })),
+          tunnels: [],
+          finalDirOverride: arr.beltDir,
+          thought: 'Collecting our middle-edge Coal mining rows onto one shared yellow belt.',
+        });
+      }
+      if (arr.auxBelts) {
+        for (let xi = 0; xi < arr.auxBelts.length; xi++) {
+          const aux = arr.auxBelts[xi];
+          if (aux.path.length === 0) continue;
+          actions.push({
+            kind: 'drag_belt_line',
+            label: 'Coal Mining Branch Belt',
+            path: aux.path.map((pt) => ({ gx: pt.gx, gz: pt.gz })),
+            tunnels: [],
+            finalDirOverride: aux.finalDir,
+            thought: 'Merging parallel Coal drill rows cleanly into the primary Coal collector belt.',
+          });
+        }
+      }
+      for (let di = 0; di < arr.drills.length; di++) {
+        const d = arr.drills[di];
+        actions.push({
+          kind: 'place_machine',
+          label: `Coal Electric Mining Drill ${di + 1}`,
+          machineType: 'drill',
+          toolId: 'electric_mining_drill',
+          gx: d.gx,
+          gz: d.gz,
+          dir: d.dir,
+          thought: 'Mining Coal with the same full-belt middle-edge array layout used for Iron and Copper.',
+        });
+      }
+      actions.push(...poleActions, trunkBelt);
+
+      // Record trunk belt tiles so sibling consumers in the same planning pass split 50/50 off this trunk
+      recordStraightTrunkTiles(trunkBelt, sharedCoalTrunk);
+      return { ok: true, actions };
+    }
+  }
+
+  // 3. Single-drill fallback ONLY for tiny/cramped patches where < 2 drills fit
+  const candidates: CoalDrillCandidate[] = [];
   const tryDrillAt = (gx: number, gz: number): void => {
     let coalCount = 0;
     for (let ox = 0; ox < 3; ox++) {
@@ -1935,7 +2358,6 @@ export function planFallbackCoalDrillAndBelt(
     }
   };
 
-  // Search around nearTarget first (coarse stride up to 110 tiles)
   const searchRadius = 110;
   for (let dz = -searchRadius; dz <= searchRadius; dz += 2) {
     for (let dx = -searchRadius; dx <= searchRadius; dx += 2) {
@@ -1981,7 +2403,6 @@ export function planFallbackCoalDrillAndBelt(
 
   candidates.sort((a, b) => a.score - b.score);
 
-  // Try up to 24 spatially diverse candidates until belt routing succeeds cleanly
   const triedEjects = new Set<string>();
   const triedDrillCenters: GridCoord[] = [];
   let attempts = 0;
@@ -1989,7 +2410,6 @@ export function planFallbackCoalDrillAndBelt(
     const c = candidates[i];
     const ejKey = tileKey(c.ejectGx, c.ejectGz);
     if (triedEjects.has(ejKey)) continue;
-    // After first 6 closest attempts, require >= 4 tiles spacing from previously failed drill positions so we explore opposite sides of the patch
     if (attempts >= 6) {
       let tooClose = false;
       for (let t = 0; t < triedDrillCenters.length; t++) {
@@ -2016,11 +2436,15 @@ export function planFallbackCoalDrillAndBelt(
       targetPort.dir,
       trialReserved,
       beltLabel,
-      beltThought
+      beltThought,
+      true,
+      softAvoidRunways,
+      true,
+      undefined,
+      behindModuleStrips
     );
     if (!drillBelt) continue;
 
-    // Commit winning drill + pole + power link + belt to the real reserved & powerNodes
     for (const k of trialReserved) reserved.add(k);
     const drillPow = planPowerLink(
       engine,
@@ -2033,20 +2457,21 @@ export function planFallbackCoalDrillAndBelt(
     powerNodes.push(
       createPlannedPowerNode(c.poleGx, c.poleGz, 'small_electric_pole')
     );
+    recordStraightTrunkTiles(drillBelt, sharedCoalTrunk);
     const actions: ScienceTutorialAction[] = [
       {
         kind: 'place_machine',
-        label: 'Military Coal Mining Drill',
+        label: 'Coal Electric Mining Drill',
         machineType: 'drill',
         toolId: 'electric_mining_drill',
         gx: c.gx,
         gz: c.gz,
         dir: c.dir,
-        thought: 'A dedicated Electric Mining Drill on Coal supplies Grenade assembly and our Steel smelting furnace.',
+        thought: 'Mining Coal to feed Grenades, Plastic, and Steel smelting.',
       },
       {
         kind: 'place_machine',
-        label: 'Military Coal Drill Pole',
+        label: 'Coal Drill Pole',
         machineType: 'chest',
         toolId: 'small_electric_pole',
         gx: c.poleGx,
@@ -2308,7 +2733,7 @@ export function areStampBeltPortApronsOpen(
   return true;
 }
 
-function isTilePoweredByNodes(
+export function isTilePoweredByNodes(
   powerNodes: readonly PlannedPowerNode[],
   gx: number,
   gz: number
@@ -2385,7 +2810,8 @@ export function buildBeltDragAction(
   allowGoalOccupied: boolean = true,
   softAvoidRunways?: ReadonlySet<string>,
   allowReleaseInlineApproach: boolean = true,
-  longitudinalAvoidDir?: CapytorioDirection
+  longitudinalAvoidDir?: CapytorioDirection,
+  behindModuleStrips?: readonly BehindModuleExclusionStrip[]
 ): PlannedBeltDrag | null {
   // Approach candidates: prefer inline preGoal (`goal - dir`), then orthogonal side-loading neighbors of `goal`
   const approachCandidates: GridCoord[] = [];
@@ -2413,55 +2839,65 @@ export function buildBeltDragAction(
   if (!engine.canFootprintFit(start.gx, start.gz, 1, 1, undefined, false, false)) return null;
   const startKey = tileKey(start.gx, start.gz);
 
-  for (let c = 0; c < approachCandidates.length; c++) {
-    const cand = approachCandidates[c];
-    if (!engine.canFootprintFit(cand.gx, cand.gz, 1, 1, undefined, false, false)) continue;
-    const candKey = tileKey(cand.gx, cand.gz);
-    // Side-loading approach tiles (c > 0) — and inline tiles when `allowReleaseInlineApproach === false` —
-    // MUST NOT overwrite any already-reserved stamp tile, sibling Main Bus head, or parallel belt!
-    if ((c > 0 || !allowReleaseInlineApproach) && reserved.has(candKey)) continue;
-    // Temporarily release only `start` and (when permitted) the port's own inline apron (`c === 0`) from the blocked set
-    const blocked = new Set(reserved);
-    blocked.delete(startKey);
-    if (c === 0 && allowReleaseInlineApproach) {
-      blocked.delete(candKey);
-    }
-    const spanDist = manhattan(start, cand);
-    const baseBudget =
-      spanDist > 260
-        ? Math.min(180000, spanDist * 350)
-        : spanDist > 140
-          ? 140000
-          : spanDist > 60
-            ? 72000
-            : spanDist > 30
-              ? 48000
-              : 28000;
-    const distBudget = c === 0 ? baseBudget : Math.min(baseBudget, 80000);
-    const res = routeBeltWithTunnels(
-      engine,
-      start,
-      cand,
-      blocked,
-      true,
-      distBudget,
-      4,
-      softAvoidRunways,
-      2.5,
-      undefined,
-      undefined,
-      c === 0 ? goalEntryDir : undefined,
-      longitudinalAvoidDir
-    );
-    if (res) {
-      const routeCost = res.path.length + res.tunnels.length * 4 + (c === 0 ? 0 : 0.5);
-      if (routeCost < bestCost) {
-        bestCost = routeCost;
-        routed = res;
+  const hasBehindStrips = Boolean(behindModuleStrips && behindModuleStrips.length > 0);
+  const behindModes: ReadonlyArray<'hard' | 'graded_soft'> = hasBehindStrips
+    ? ['hard', 'graded_soft']
+    : ['hard'];
+
+  for (let mi = 0; mi < behindModes.length && !routed; mi++) {
+    const mode = behindModes[mi];
+    for (let c = 0; c < approachCandidates.length; c++) {
+      const cand = approachCandidates[c];
+      if (!engine.canFootprintFit(cand.gx, cand.gz, 1, 1, undefined, false, false)) continue;
+      const candKey = tileKey(cand.gx, cand.gz);
+      // Side-loading approach tiles (c > 0) — and inline tiles when `allowReleaseInlineApproach === false` —
+      // MUST NOT overwrite any already-reserved stamp tile, sibling Main Bus head, or parallel belt!
+      if ((c > 0 || !allowReleaseInlineApproach) && reserved.has(candKey)) continue;
+      // Temporarily release only `start` and (when permitted) the port's own inline apron (`c === 0`) from the blocked set
+      const blocked = new Set(reserved);
+      blocked.delete(startKey);
+      if (c === 0 && allowReleaseInlineApproach) {
+        blocked.delete(candKey);
       }
-      // Fast-exit only when inline approach is already near-optimal with zero tunnels!
-      if (c === 0 && res.path.length <= spanDist + 4 && res.tunnels.length === 0) {
-        break;
+      const spanDist = manhattan(start, cand);
+      const baseBudget =
+        spanDist > 260
+          ? Math.min(200000, spanDist * 380)
+          : spanDist > 140
+            ? 150000
+            : spanDist > 60
+              ? 88000
+              : spanDist > 30
+                ? 56000
+                : 32000;
+      const distBudget = c === 0 ? baseBudget : Math.min(baseBudget, 88000);
+      const res = routeBeltWithTunnels(
+        engine,
+        start,
+        cand,
+        blocked,
+        true,
+        distBudget,
+        4,
+        softAvoidRunways,
+        2.5,
+        undefined,
+        undefined,
+        c === 0 ? goalEntryDir : undefined,
+        longitudinalAvoidDir,
+        hasBehindStrips ? behindModuleStrips : undefined,
+        mode
+      );
+      if (res) {
+        const routeCost = res.path.length + res.tunnels.length * 4 + (c === 0 ? 0 : 0.5);
+        if (routeCost < bestCost) {
+          bestCost = routeCost;
+          routed = res;
+        }
+        // Fast-exit only when inline approach is already near-optimal with zero tunnels!
+        if (c === 0 && res.path.length <= spanDist + 4 && res.tunnels.length === 0) {
+          break;
+        }
       }
     }
   }
@@ -2513,7 +2949,8 @@ export function buildTapAndBeltActions(
   tappedSources?: Set<string>,
   softAvoidRunways?: ReadonlySet<string>,
   poleBudget?: TutorialPoleBudget,
-  allowReleaseInlineApproach: boolean = true
+  allowReleaseInlineApproach: boolean = true,
+  behindModuleStrips?: readonly BehindModuleExclusionStrip[]
 ): { actions: ScienceTutorialAction[]; ok: boolean } {
   const tapCands = findTapCandidatesOnExistingProducer(
     engine,
@@ -2552,7 +2989,9 @@ export function buildTapAndBeltActions(
       `Belting ${itemDisplayName} straight into the Science wing with automatic underground tunnels around obstacles.`,
       true,
       softAvoidRunways,
-      allowReleaseInlineApproach
+      allowReleaseInlineApproach,
+      undefined,
+      behindModuleStrips
     );
     if (!drag) continue;
 
@@ -2587,11 +3026,10 @@ export function buildTapAndBeltActions(
 }
 
 /**
- * High-throughput Main-Bus Plate Tap for mass-production Science lines (`iron_plate` / `copper_plate`):
- * Searches for a straight pure `itemId` belt tile on the live factory (preferring smelter output
+ * High-throughput Main-Bus Plate Tap for mass-production Science lines (`iron_plate` / `copper_plate` / `coal`):
+ * Searches for a straight pure `itemId` belt tile on the live factory (preferring smelter/miner trunk
  * belts away from Starter Mall chests/assemblers) where a 2x1 `splitter` can be dropped directly
- * onto the existing belt to peel off a full 50%/100%-overflow belt (`6.6-13.2 plates/s`) without
- * any inserter throughput cap or Starter Mall interference.
+ * onto the existing belt to peel off an even 50/50 branch without any inserter throughput cap.
  * Falls back cleanly to a non-chest producer tap if no open adjacent splitter tile is available.
  */
 export function buildPlateSplitterTapAndBeltActions(
@@ -2606,7 +3044,8 @@ export function buildPlateSplitterTapAndBeltActions(
   poleBudget?: TutorialPoleBudget,
   preferredBeltTiles?: readonly GridCoord[],
   allowReleaseInlineApproach: boolean = true,
-  longitudinalAvoidDir?: CapytorioDirection
+  longitudinalAvoidDir?: CapytorioDirection,
+  behindModuleStrips?: readonly BehindModuleExclusionStrip[]
 ): { actions: ScienceTutorialAction[]; ok: boolean } {
   interface SplitterTapCand {
     splitterGx: number;
@@ -2697,6 +3136,24 @@ export function buildPlateSplitterTapAndBeltActions(
       if (rearAdj && (rearAdj.type === 'belt' || rearAdj.type === 'splitter' || rearAdj.type === 'tunnel')) {
         continue;
       }
+      // Guard against foreign belts/splitters/tunnels/inserters pointing directly into branchExit
+      // (which would side-load foreign items onto the newly tapped branch and contaminate downstream machines).
+      let sideFedIntoExit = false;
+      for (let nd = 0; nd < 4; nd++) {
+        const nx = exitGx - CAPYTORIO_DIR_DX[nd];
+        const nz = exitGz - CAPYTORIO_DIR_DZ[nd];
+        if (nx === o.adjGx && nz === o.adjGz) continue;
+        const nm = engine.getMachineAt(nx, nz);
+        if (!nm) continue;
+        if (
+          ((nm.type === 'belt' || nm.type === 'splitter' || nm.type === 'tunnel' || nm.type === 'inserter') &&
+            nm.dir === nd)
+        ) {
+          sideFedIntoExit = true;
+          break;
+        }
+      }
+      if (sideFedIntoExit) continue;
       // Strongly prefer full/saturated main bus belts over starved downstream sub-branches (prevents cascaded 1/16 splitter starvation)
       const saturationBonus = Math.min(8, m.beltItems.length) * 4;
       const dist = manhattan({ gx: exitGx, gz: exitGz }, destPort) - (isPreferred ? 12 : 0) - saturationBonus;
@@ -2737,11 +3194,12 @@ export function buildPlateSplitterTapAndBeltActions(
       destPort.dir,
       tryReserved,
       `Route ${itemDisplayName} Bus to Science`,
-      `Splitting ${itemDisplayName} directly off the smelting bus delivers full belt throughput to our dedicated Science line without touching the Starter Mall.`,
+      `Splitting ${itemDisplayName} evenly 50/50 off the supply belt delivers clean throughput to our dedicated Science line.`,
       true,
       softAvoidRunways,
       allowReleaseInlineApproach,
-      longitudinalAvoidDir
+      longitudinalAvoidDir,
+      behindModuleStrips
     );
     if (!drag) continue;
 
@@ -2761,7 +3219,7 @@ export function buildPlateSplitterTapAndBeltActions(
           gx: c.splitterGx,
           gz: c.splitterGz,
           dir: c.dir,
-          thought: `Placing a Splitter straight onto the ${itemDisplayName} smelting belt peels off a dedicated high-throughput feed for Science while leaving the Starter Mall untouched.`,
+          thought: `Placing an even 50/50 Splitter straight onto the ${itemDisplayName} trunk peels off a clean feed without starving upstream consumers.`,
         },
         drag,
       ],
@@ -2805,7 +3263,8 @@ export function buildPlateSplitterTapAndBeltActions(
       true,
       softAvoidRunways,
       allowReleaseInlineApproach,
-      longitudinalAvoidDir
+      longitudinalAvoidDir,
+      behindModuleStrips
     );
     if (!drag) continue;
     reserved.clear();
@@ -3224,6 +3683,7 @@ export function planRedGreenScienceForEngine(
       zones: [...zoneMap.zones],
       hardReservedRunways: new Set(zoneMap.hardReservedRunways),
       runwayLogisticsAvoid: new Set(zoneMap.runwayLogisticsAvoid),
+      behindModuleStrips: [...zoneMap.behindModuleStrips],
     };
     registerStampZone(tryZones, redInst, 'science_wing', tryRes, {
       id: 'science_red_wing_try',
@@ -3458,6 +3918,7 @@ export function planRedGreenScienceForEngine(
       zones: [...zoneMap.zones],
       hardReservedRunways: new Set(zoneMap.hardReservedRunways),
       runwayLogisticsAvoid: new Set(zoneMap.runwayLogisticsAvoid),
+      behindModuleStrips: [...zoneMap.behindModuleStrips],
     };
     registerStampZone(tryZones, greenInst, 'science_wing', tryRes, {
       id: 'science_green_wing_try',
@@ -3535,6 +3996,7 @@ export function planRedGreenScienceForEngine(
         zones: [...tryZones.zones],
         hardReservedRunways: new Set(tryZones.hardReservedRunways),
         runwayLogisticsAvoid: new Set(tryZones.runwayLogisticsAvoid),
+        behindModuleStrips: [...tryZones.behindModuleStrips],
       };
       registerStampZone(fZones, fInst, 'science_wing', fRes, {
         id: 'science_green_feeder_try',
@@ -3643,6 +4105,7 @@ export function planRedGreenScienceForEngine(
           zones: [...fZones.zones],
           hardReservedRunways: new Set(fZones.hardReservedRunways),
           runwayLogisticsAvoid: new Set(fZones.runwayLogisticsAvoid),
+          behindModuleStrips: [...fZones.behindModuleStrips],
         };
         registerStampZone(gZones, gInst, 'science_wing', gRes, {
           id: 'science_green_gear_try',
@@ -4343,15 +4806,17 @@ function tryPlanSpineMilitaryScienceWingForEngine(
   // perpendicular crossings run cleanly on surface without unnecessary underground belts over empty grass.
   const fluidChaseBlocked = new Set<string>();
   const corridorAvoidTiles = new Set<string>(zoneMap.runwayLogisticsAvoid);
+  const spineLayout = getSpineCorridorLayout(rootSegment.corridorWidth);
   reserveCorridorFluidChase(rootSegment, -16, busMaxS + 48, corridorAvoidTiles);
-  if (rootSegment.corridorWidth >= 12) {
-    for (let s = -4; s <= busMaxS + 6; s++) {
-      for (const laneT of [5, 6]) {
-        const w = spineLocalToWorld(rootSegment, s, laneT);
-        corridorAvoidTiles.add(tileKey(w.gx, w.gz));
-      }
-    }
-  }
+  reserveCorridorExpansionAndSetbackLanes(rootSegment, -4, busMaxS + 6, corridorAvoidTiles);
+  attachSpineBehindModuleRunways(
+    engine,
+    zoneMap,
+    spinePlan.bays.map((pb) => ({
+      bounds: pb.instance.bounds,
+      outwardDir: pb.side === 'A' ? rootSegment.sideADir : rootSegment.sideBDir,
+    }))
+  );
 
   // Extend existing live Main Bus trunks (iron_plate t=1, copper_plate t=2) down to cover Military bays
   const mainBusActions: ScienceTutorialAction[] = [];
@@ -4376,6 +4841,7 @@ function tryPlanSpineMilitaryScienceWingForEngine(
         if (ext.ok) {
           reserved.clear();
           for (const k of tryRes) reserved.add(k);
+          for (const tk of ext.tunnelTileKeys ?? []) usedBusSplitterKeys.add(`tunnel:${tk}`);
           mainBusActions.push(...ext.drags);
           curMaxS = tryMaxS;
           break;
@@ -4413,17 +4879,36 @@ function tryPlanSpineMilitaryScienceWingForEngine(
     }
     const guardRes = new Set<string>(reserved);
     for (const fk of fluidChaseBlocked) guardRes.add(fk);
-    const fallback = buildTapAndBeltActions(
-      engine,
-      itemId,
-      displayName,
-      destPort,
-      guardRes,
-      powerNodes,
-      tappedSources,
-      corridorAvoidTiles,
-      poleBudget
-    );
+    const fallback =
+      itemId === 'coal' || itemId === 'iron_plate' || itemId === 'copper_plate'
+        ? buildPlateSplitterTapAndBeltActions(
+            engine,
+            itemId,
+            displayName,
+            destPort,
+            guardRes,
+            powerNodes,
+            tappedSources,
+            corridorAvoidTiles,
+            poleBudget,
+            undefined,
+            true,
+            rootSegment.spineDir,
+            zoneMap.behindModuleStrips
+          )
+        : buildTapAndBeltActions(
+            engine,
+            itemId,
+            displayName,
+            destPort,
+            guardRes,
+            powerNodes,
+            tappedSources,
+            corridorAvoidTiles,
+            poleBudget,
+            true,
+            zoneMap.behindModuleStrips
+          );
     if (fallback.ok) {
       for (const k of guardRes) {
         if (!fluidChaseBlocked.has(k)) reserved.add(k);
@@ -4488,7 +4973,7 @@ function tryPlanSpineMilitaryScienceWingForEngine(
     const stream = makeStream(`mil_${label}`, itemId, prod, outPortId, destPort, destSide);
     if (stream && rootSegment.corridorWidth >= 14) {
       const res = routeSlimCorridorStreams(engine, rootSegment, [stream], [], reserved, {
-        allowedTracks: [13, 14],
+        allowedTracks: spineLayout.scienceReturnTracks,
         fluidChaseBlocked,
         virtualDryTiles: virtualDryTiles.size > 0 ? virtualDryTiles : undefined,
       });
@@ -4607,7 +5092,7 @@ function tryPlanSpineMilitaryScienceWingForEngine(
   );
   if (milReturnStream && rootSegment.corridorWidth >= 14) {
     const res = routeSlimCorridorStreams(engine, rootSegment, [milReturnStream], [], reserved, {
-      allowedTracks: [14, 13],
+      allowedTracks: [...spineLayout.scienceReturnTracks].reverse(),
       fluidChaseBlocked,
       virtualDryTiles: virtualDryTiles.size > 0 ? virtualDryTiles : undefined,
     });
@@ -4735,6 +5220,7 @@ function tryPlanSpineMilitaryScienceWingForEngine(
         for (const k of feedRes) {
           if (!fluidChaseBlocked.has(k)) reserved.add(k);
         }
+        for (const tk of steelTrunk.tunnelTileKeys ?? []) usedBusSplitterKeys.add(`tunnel:${tk}`);
         steelBusActions.push(steelFeed, ...steelTrunk.drags);
         break;
       }
@@ -4742,6 +5228,7 @@ function tryPlanSpineMilitaryScienceWingForEngine(
   }
 
   // 3) Feed off-bus Coal & Stone Brick into Ammo and Grenade/Wall bays (Coal never goes on the Main Bus)
+  const sharedCoalTrunk: PlannedCoalTrunkState = { beltTiles: [], tappedKeys: new Set() };
   releaseGuardedPort('ammo_coal');
   let ammoCoalTap = tapMainBusOrLive(
     'coal',
@@ -4759,8 +5246,11 @@ function tryPlanSpineMilitaryScienceWingForEngine(
       powerNodes,
       'Spine Steel Coal Drill Pole',
       'Belt Off-Bus Coal to Steel Furnaces',
-      'Keep Coal off the Main Bus by tapping a dedicated local Coal drill directly into the Steel Furnaces.',
-      poleBudget
+      'Mining Coal with our full-belt array and belting it cleanly into the Steel Furnaces.',
+      poleBudget,
+      corridorAvoidTiles,
+      zoneMap.behindModuleStrips,
+      sharedCoalTrunk
     );
     if (!fb.ok) return null;
     for (const k of guardRes) {
@@ -4795,8 +5285,11 @@ function tryPlanSpineMilitaryScienceWingForEngine(
       powerNodes,
       'Spine Grenade Coal Drill Pole',
       'Belt Off-Bus Coal to Grenade Bay',
-      'Keep Coal off the Main Bus by piping a local Coal line directly to the Grenade assembler.',
-      poleBudget
+      'Splitting our unified Coal trunk 50/50 straight into the Grenade assembler.',
+      poleBudget,
+      corridorAvoidTiles,
+      zoneMap.behindModuleStrips,
+      sharedCoalTrunk
     );
     if (!fb.ok) return null;
     for (const k of guardRes) {
@@ -5017,6 +5510,41 @@ export function planMilitaryScienceWingForEngine(
 
   const phases: ScienceTutorialPhase[] = [];
   const tappedSources = new Set<string>();
+  const sharedCoalTrunk: PlannedCoalTrunkState = { beltTiles: [], tappedKeys: new Set() };
+  const fallbackLiveSpine = inferLiveSpineFromEngine(engine);
+  if (fallbackLiveSpine.rootSegment) {
+    const seg = fallbackLiveSpine.rootSegment;
+    attachSpineBehindModuleRunways(
+      engine,
+      zoneMap,
+      fallbackLiveSpine.bays
+        .map((b) => {
+          const c0 = worldToSpineLocal(seg, b.bounds.gx, b.bounds.gz);
+          const c1 = worldToSpineLocal(
+            seg,
+            b.bounds.gx + b.bounds.width - 1,
+            b.bounds.gz + b.bounds.height - 1
+          );
+          const tMin = Math.min(c0.t, c1.t);
+          const tMax = Math.max(c0.t, c1.t);
+          if (tMin >= seg.corridorWidth - 2) {
+            return { bounds: b.bounds, outwardDir: seg.sideADir };
+          }
+          if (tMax <= 1) {
+            return { bounds: b.bounds, outwardDir: seg.sideBDir };
+          }
+          return null;
+        })
+        .filter(
+          (
+            x
+          ): x is {
+            bounds: { gx: number; gz: number; width: number; height: number };
+            outwardDir: CapytorioDirection;
+          } => x !== null
+        )
+    );
+  }
 
   // 1) Place Military Science Pack Wing spaced >= 12 tiles from existing districts (transactional belt check)
   const milPackSearch = searchSpacedStampPlacements(
@@ -5218,8 +5746,12 @@ export function planMilitaryScienceWingForEngine(
       const gwWallOutCorridor = reservePortCorridor(tryRes, gwWallOutPort, 3);
 
       // Route Coal FIRST (rarest/longest belt) before Iron so adjacent (0,0)/(0,1) ports never pinch Coal!
+      const tryCoalTrunk: PlannedCoalTrunkState = {
+        beltTiles: [...sharedCoalTrunk.beltTiles],
+        tappedKeys: new Set(sharedCoalTrunk.tappedKeys),
+      };
       let gwCoalActions: ScienceTutorialAction[] = [];
-      const gwCoalTap = buildTapAndBeltActions(
+      const gwCoalTap = buildPlateSplitterTapAndBeltActions(
         engine,
         'coal',
         'Coal (Grenade)',
@@ -5228,7 +5760,11 @@ export function planMilitaryScienceWingForEngine(
         tryPow,
         tryTapped,
         zoneMap.runwayLogisticsAvoid,
-        tryBudget
+        tryBudget,
+        undefined,
+        true,
+        undefined,
+        zoneMap.behindModuleStrips
       );
       if (gwCoalTap.ok) {
         gwCoalActions = gwCoalTap.actions;
@@ -5241,7 +5777,10 @@ export function planMilitaryScienceWingForEngine(
           'Grenade Coal Pole',
           'Belt Coal to Grenade Assembler',
           'Supplying Coal straight into the Grenade assembler for Military Science.',
-          tryBudget
+          tryBudget,
+          zoneMap.runwayLogisticsAvoid,
+          zoneMap.behindModuleStrips,
+          tryCoalTrunk
         );
         if (!drillRes.ok) {
           gwFailReason = drillRes.reason;
@@ -5353,6 +5892,8 @@ export function planMilitaryScienceWingForEngine(
       tappedSources.clear();
       for (const k of tryTapped) tappedSources.add(k);
       Object.assign(poleBudget, tryBudget);
+      sharedCoalTrunk.beltTiles = tryCoalTrunk.beltTiles;
+      sharedCoalTrunk.tappedKeys = tryCoalTrunk.tappedKeys;
       chosenGwInst = candInst;
       chosenGw = {
         actions: [
@@ -5467,7 +6008,7 @@ export function planMilitaryScienceWingForEngine(
       }
       releasePortCorridor(tryRes, ammoCoalCorridor);
       let ammoCoalActions: ScienceTutorialAction[] = [];
-      const ammoCoalTap = buildTapAndBeltActions(
+      const ammoCoalTap = buildPlateSplitterTapAndBeltActions(
         engine,
         'coal',
         'Coal (Steel Furnace)',
@@ -5476,11 +6017,19 @@ export function planMilitaryScienceWingForEngine(
         tryPow,
         tryTapped,
         zoneMap.runwayLogisticsAvoid,
-        tryBudget
+        tryBudget,
+        undefined,
+        true,
+        undefined,
+        zoneMap.behindModuleStrips
       );
       if (ammoCoalTap.ok) {
         ammoCoalActions = ammoCoalTap.actions;
       } else {
+        const tryCoalTrunk: PlannedCoalTrunkState = {
+          beltTiles: [...sharedCoalTrunk.beltTiles],
+          tappedKeys: new Set(sharedCoalTrunk.tappedKeys),
+        };
         const drillRes = planFallbackCoalDrillAndBelt(
           engine,
           ammoCoalPort,
@@ -5488,8 +6037,11 @@ export function planMilitaryScienceWingForEngine(
           tryPow,
           'Coal Drill Grid Pole',
           'Belt Coal to Steel Furnace',
-          'Feeding Coal directly from a fresh Electric Mining Drill into our Steel Furnace.',
-          tryBudget
+          'Splitting our unified Coal trunk 50/50 into the Steel Furnace.',
+          tryBudget,
+          zoneMap.runwayLogisticsAvoid,
+          zoneMap.behindModuleStrips,
+          tryCoalTrunk
         );
         if (!drillRes.ok) {
           ammoFailReason = drillRes.reason;
