@@ -178,6 +178,11 @@ export interface ScienceTutorialRunnerOptions {
     engine: CapytorioFactoryEngine,
     host: StarterTutorialHost
   ) => CapytorioAutopilotRunner;
+  /** Optional synchronous Nuclear Power runner factory (used by tests when exercising late-game power audit escalation). */
+  createNuclearPowerRunner?: (
+    engine: CapytorioFactoryEngine,
+    host: StarterTutorialHost
+  ) => CapytorioAutopilotRunner;
   /** Optional stage cap: `'red_green'`, `'military'`, `'chemical'` (default Red..Blue), or `'space'` (full Red..Space). */
   maxStage?: 'red_green' | 'military' | 'chemical' | 'space';
   /** Optional focused single-science tutorial mode. */
@@ -649,52 +654,121 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
     nextTarget: PowerAuditNextTarget,
     projectedAddedMw: number
   ): boolean {
-    if (this.powerAuditAttempts >= 3) return false;
+    if (this.powerAuditAttempts >= 5) return false;
     const audit = evaluateSciencePowerHeadroom(this.engine, projectedAddedMw);
     if (!audit.needsPowerExpansion) return false;
 
     this.powerAuditAttempts++;
     this.powerAuditNextTarget = nextTarget;
     this.stage = 'bootstrap_power';
-    this.actionDetail = 'Auditing electric grid — expanding Coal Power before continuing Science...';
     this.actionThought = audit.reason;
 
     const loadSeq = this.bootstrapLoadSeq;
-    const subHost = this.createSubRunnerHost('Coal Power');
-    const startPowerRunner = (sub: CapytorioAutopilotRunner): void => {
-      sub.setSpeed(this.speed);
-      const subSnap = sub.start();
-      if (subSnap.status === 'blocked' || subSnap.status === 'completed') {
-        // If Coal Power is already healthy or cannot expand on this terrain, proceed cleanly to Science
-        this.powerBootstrapRunner = null;
-        this.resumeAfterPowerAudit();
+    const isLateGameStage =
+      nextTarget === 'purple_science_wing' ||
+      nextTarget === 'yellow_science_wing' ||
+      nextTarget === 'space_science_wing' ||
+      projectedAddedMw >= 2.4;
+    const coalNearCeiling = audit.maxCapacityMw >= 34;
+    const nuclearUnlocked = this.engine.unlockedTechs.has('nuclear_power');
+    const preferNuclear =
+      Boolean(this.options.createNuclearPowerRunner) ||
+      (nuclearUnlocked && (isLateGameStage || coalNearCeiling));
+
+    const launchCoal = (allowNuclearFallback: boolean): void => {
+      this.actionDetail = 'Auditing electric grid — expanding Coal Power before continuing Science...';
+      const coalHost = this.createSubRunnerHost('Coal Power');
+      const startCoal = (sub: CapytorioAutopilotRunner): void => {
+        sub.setSpeed(this.speed);
+        const subSnap = sub.start();
+        if (subSnap.status === 'blocked' || subSnap.status === 'completed') {
+          if (subSnap.status === 'blocked' && allowNuclearFallback && nuclearUnlocked) {
+            launchNuclear(false);
+            return;
+          }
+          this.powerBootstrapRunner = null;
+          this.resumeAfterPowerAudit();
+          this.emitSnapshot();
+          return;
+        }
+        this.powerBootstrapRunner = sub;
         this.emitSnapshot();
+      };
+      if (this.options.createCoalPowerRunner) {
+        startCoal(this.options.createCoalPowerRunner(this.engine, coalHost));
         return;
       }
-      this.powerBootstrapRunner = sub;
-      this.emitSnapshot();
+      this.powerBootstrapLoading = true;
+      void import('./CapytorioCoalPowerTutorialRunner')
+        .then((mod) => {
+          if (loadSeq !== this.bootstrapLoadSeq) return;
+          this.powerBootstrapLoading = false;
+          if (this.stage !== 'bootstrap_power' || this.status === 'idle') return;
+          startCoal(new mod.CapytorioCoalPowerTutorialRunner(this.engine, coalHost));
+        })
+        .catch(() => {
+          if (loadSeq !== this.bootstrapLoadSeq) return;
+          this.powerBootstrapLoading = false;
+          if (this.stage !== 'bootstrap_power') return;
+          this.resumeAfterPowerAudit();
+          this.emitSnapshot();
+        });
     };
 
-    if (this.options.createCoalPowerRunner) {
-      startPowerRunner(this.options.createCoalPowerRunner(this.engine, subHost));
-      return true;
-    }
-
-    this.powerBootstrapLoading = true;
-    void import('./CapytorioCoalPowerTutorialRunner')
-      .then((mod) => {
-        if (loadSeq !== this.bootstrapLoadSeq) return;
-        this.powerBootstrapLoading = false;
-        if (this.stage !== 'bootstrap_power' || this.status === 'idle') return;
-        startPowerRunner(new mod.CapytorioCoalPowerTutorialRunner(this.engine, subHost));
-      })
-      .catch(() => {
-        if (loadSeq !== this.bootstrapLoadSeq) return;
-        this.powerBootstrapLoading = false;
-        if (this.stage !== 'bootstrap_power') return;
-        this.resumeAfterPowerAudit();
+    const launchNuclear = (allowCoalFallback: boolean): void => {
+      this.actionDetail =
+        'Auditing electric grid — escalating to Nuclear Power for high-demand Science...';
+      const nuclearHost = this.createSubRunnerHost('Nuclear Power');
+      const startNuclear = (sub: CapytorioAutopilotRunner): void => {
+        sub.setSpeed(this.speed);
+        const subSnap = sub.start();
+        if (subSnap.status === 'blocked' || subSnap.status === 'completed') {
+          if (subSnap.status === 'blocked' && allowCoalFallback) {
+            launchCoal(false);
+            return;
+          }
+          this.powerBootstrapRunner = null;
+          this.resumeAfterPowerAudit();
+          this.emitSnapshot();
+          return;
+        }
+        this.powerBootstrapRunner = sub;
         this.emitSnapshot();
-      });
+      };
+      if (this.options.createNuclearPowerRunner) {
+        startNuclear(this.options.createNuclearPowerRunner(this.engine, nuclearHost));
+        return;
+      }
+      this.powerBootstrapLoading = true;
+      void import('./systems/CapytorioSystemsTutorialRunner')
+        .then((mod) => {
+          if (loadSeq !== this.bootstrapLoadSeq) return;
+          this.powerBootstrapLoading = false;
+          if (this.stage !== 'bootstrap_power' || this.status === 'idle') return;
+          startNuclear(
+            new mod.CapytorioSystemsTutorialRunner(this.engine, nuclearHost, {
+              kind: 'nuclear_power',
+            })
+          );
+        })
+        .catch(() => {
+          if (loadSeq !== this.bootstrapLoadSeq) return;
+          this.powerBootstrapLoading = false;
+          if (this.stage !== 'bootstrap_power') return;
+          if (allowCoalFallback) {
+            launchCoal(false);
+          } else {
+            this.resumeAfterPowerAudit();
+            this.emitSnapshot();
+          }
+        });
+    };
+
+    if (preferNuclear) {
+      launchNuclear(true);
+    } else {
+      launchCoal(true);
+    }
     return true;
   }
 

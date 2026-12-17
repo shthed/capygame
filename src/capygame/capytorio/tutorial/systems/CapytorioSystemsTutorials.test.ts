@@ -30,6 +30,7 @@ import {
   LOGISTICS_BEEPORT_LOGISTIC_RADIUS,
   LOGISTICS_TUTORIAL_REQUEST_ITEM,
   LOGISTICS_TUTORIAL_REQUIRED_TECHS,
+  planCapytorioLogisticsTutorial,
 } from './CapytorioLogisticsTutorialPlanner';
 import {
   RAIL_TUTORIAL_LOAD_STOP_NAME,
@@ -42,6 +43,20 @@ import {
   CapytorioSystemsTutorialRunner,
   type SystemsTutorialKindInput,
 } from './CapytorioSystemsTutorialRunner';
+import { CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE } from '../../core/CapytorioData';
+import {
+  resolveBayGenerationPolicy,
+  synthesizeDualRowMirroredBay,
+  synthesizeLabArrayBay,
+} from '../CapytorioTutorialBayGenerator';
+import {
+  DEFAULT_SPINE_CORRIDOR_WIDTH,
+  getSpineCorridorLayout,
+  instantiateStampOnSpine,
+  selectOptimalSpineAnchorAndDirection,
+  worldToSpineLocal,
+} from '../CapytorioTutorialSpinePlanner';
+import { detectLiveFactoryZones } from '../CapytorioTutorialZonePlanner';
 
 before(async () => {
   await ensureCapytorioCatalogLoaded();
@@ -1006,3 +1021,128 @@ test('C2-01 Regression: Trigger-gated technologies (uranium_processing, oil_proc
     resetActiveCapytorioMapGenToDefault();
   }
 });
+
+test('Wave 2 Spine-Integrated Beeport Setback: Beeport Logistics snaps entire Beeport + Substation + Solar + 5 Chests flush inside a live 30-tile Main Spine 4-tile Beeport setback and delivers bees', () => {
+  try {
+    const { engine } = createSystemsEngine(424242);
+    // Stage a live 30-tile Main Spine with a Lab array on Side A so inferLiveSpineFromEngine finds it
+    const zoneMap = detectLiveFactoryZones(engine);
+    const cand = selectOptimalSpineAnchorAndDirection(
+      engine,
+      zoneMap,
+      zoneMap.hardReservedRunways,
+      {
+        searchCenter: { gx: 0, gz: 0 },
+        corridorWidth: DEFAULT_SPINE_CORRIDOR_WIDTH,
+        probeLengthS: 44,
+        probeSideDepthT: 18,
+      }
+    );
+    assert.ok(cand, 'Must find an open 30-tile spine anchor on seed 424242');
+    const seg = cand.segment;
+    const layout = getSpineCorridorLayout(seg.corridorWidth);
+    assert.ok(
+      layout.sideASetbackEndT >= layout.sideASetbackStartT &&
+        layout.sideBSetbackEndT >= layout.sideBSetbackStartT,
+      '30-tile spine must define both 4-tile Beeport setbacks'
+    );
+
+    const policy = resolveBayGenerationPolicy(engine);
+    const labInst = instantiateStampOnSpine(synthesizeLabArrayBay(4, policy).baseStamp, seg, 'A', 0, 0);
+    const gearBay = synthesizeDualRowMirroredBay({
+      recipeId: 'iron_gear_wheel',
+      outputItemId: 'iron_gear_wheel',
+      solidInputs: [{ itemId: 'iron_plate', ratePerSec: 12 }],
+      outputRatePerSec: 6,
+      machineCount: 4,
+      policy,
+    });
+    const gearInst = instantiateStampOnSpine(gearBay.baseStamp, seg, 'B', 0, 0);
+    const stagedCoords = new Set<string>();
+    for (const m of [...labInst.machines, ...gearInst.machines]) {
+      const tool = m.toolId ?? CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE[m.machineType];
+      const placed = engine.placeMachine(tool, m.gx, m.gz, m.dir, m.recipeId);
+      assert.equal(placed.ok, true, `Failed staging Spine piece ${m.label}: ${placed.reason}`);
+      stagedCoords.add(`${m.gx},${m.gz}`);
+    }
+    // Power the Spine Labs so an unpowered adjacent Lab bay does not drain the Beeport's 180 kW solar microgrid
+    const labPowerPort = labInst.ports.find((p) => p.id === 'power_in');
+    if (labPowerPort) {
+      let addedSolar = 0;
+      for (let dz = -10; dz <= 10 && addedSolar < 8; dz += 3) {
+        for (let dx = -10; dx <= 10 && addedSolar < 8; dx += 3) {
+          const sx = labPowerPort.gx + dx;
+          const sz = labPowerPort.gz + dz;
+          const loc = worldToSpineLocal(seg, sx, sz);
+          if (loc.t >= 0 && loc.t < seg.corridorWidth) continue; // Keep entire 30-tile corridor untouched
+          const sRes = engine.placeMachine('solar_panel', sx, sz, 0);
+          if (sRes.ok) {
+            stagedCoords.add(`${sx},${sz}`);
+            addedSolar++;
+            const pRes = engine.placeMachine('medium_electric_pole', sx + 3, sz, 0);
+            if (pRes.ok) stagedCoords.add(`${sx + 3},${sz}`);
+          }
+        }
+      }
+    }
+
+    // Plan must snap flush inside one of the 4-tile Beeport setbacks
+    const plan = planCapytorioLogisticsTutorial(engine);
+    if (!plan.ok) {
+      assert.fail(`Logistics plan on live 30-tile spine must succeed: ${plan.blockedReason}`);
+    }
+    assert.equal(
+      plan.snappedToSpineSetback,
+      true,
+      'Logistics planner must snap directly inside the 30-tile Main Spine 4-tile Beeport setback'
+    );
+
+    // Run tutorial to completion and verify every newly placed logistics machine sits inside the 4-tile setback
+    const { snap } = runSystemToCompletion('logistics_network', engine, 400, 0.1);
+    assert.equal(snap.status, 'completed', `Spine-snapped Logistics tutorial must complete: ${snap.actionDetail}`);
+
+    const newMachines = Array.from(engine.getMachineListReadonly()).filter(
+      (m) => !stagedCoords.has(`${m.gx},${m.gz}`)
+    );
+    assert.ok(newMachines.length >= 10, `Expected >= 10 logistics machines placed, got ${newMachines.length}`);
+
+    for (const m of newMachines) {
+      const fp = engine.getMachineFootprint(m);
+      for (let dz = 0; dz < fp.height; dz++) {
+        for (let dx = 0; dx < fp.width; dx++) {
+          const loc = worldToSpineLocal(seg, m.gx + dx, m.gz + dz);
+          const inSetbackA = loc.t >= layout.sideASetbackStartT && loc.t <= layout.sideASetbackEndT;
+          const inSetbackB = loc.t >= layout.sideBSetbackStartT && loc.t <= layout.sideBSetbackEndT;
+          assert.equal(
+            inSetbackA || inSetbackB,
+            true,
+            `Machine ${m.variantItemId} tile (${m.gx + dx},${m.gz + dz}) -> t=${loc.t} must stay inside 4-tile Beeport setback (${layout.sideBSetbackStartT}..${layout.sideBSetbackEndT} or ${layout.sideASetbackStartT}..${layout.sideASetbackEndT})`
+          );
+        }
+      }
+    }
+
+    // Verify Beeport power satisfaction >= 0.8 and live Forager Bee delivery into Requester Chest
+    const bp = newMachines.find((m) => m.variantItemId === 'beeport')!;
+    const req = newMachines.find((m) => m.variantItemId === 'requester_chest')!;
+    assert.ok(bp && req, 'Must place Beeport and Requester Chest inside setback');
+    simulateEngineUntil(
+      engine,
+      () => (req.outputBuffer[LOGISTICS_TUTORIAL_REQUEST_ITEM] ?? 0) > 0,
+      30
+    );
+    assert.ok(
+      (req.outputBuffer[LOGISTICS_TUTORIAL_REQUEST_ITEM] ?? 0) > 0,
+      'Spine-snapped Forager Bees must physically deliver requested iron_plate into Requester Chest'
+    );
+    engine.step(0.1);
+    assert.ok(
+      (bp.powerSatisfaction01 ?? 0) >= 0.8,
+      `Spine-snapped Beeport powerSatisfaction01 must stay >= 0.8, got ${bp.powerSatisfaction01}`
+    );
+  } finally {
+    setActiveCapytorioPlanet('capys_world');
+    resetActiveCapytorioMapGenToDefault();
+  }
+});
+

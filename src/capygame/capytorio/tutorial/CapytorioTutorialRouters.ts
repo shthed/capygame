@@ -30,6 +30,7 @@ import { CAPYTORIO_DIR_DX, CAPYTORIO_DIR_DZ } from '../core/CapytorioLogisticsMa
 import { ObjectMinHeap } from '../core/CapytorioMinHeap';
 import { isCapytorioWaterTerrain, sampleCapytorioTerrain } from '../mapgen/CapytorioTerrainGen';
 import {
+  createPlannedPowerNode,
   createTutorialPoleBudget,
   formatTutorialPoleDisplayName,
   getTutorialPoleCenter,
@@ -46,11 +47,16 @@ import {
   isDryTile,
   isLandingPadApron,
   isLandingPadCenter,
+  isRectAvailable,
   isSolidOreTile,
+  isTileAvailable,
   isWaterTile,
   manhattan,
+  reserveRect,
   tileKey,
   type GridCoord,
+  type PlannedMachineBuild,
+  type PlannedPipeDrag,
   type PlannedTunnelPair,
   type TutorialLandfillOptions,
 } from './CapytorioTutorialSpatialCore';
@@ -2649,4 +2655,390 @@ export function findExistingWaterPipeTaps(
   }
   taps.sort((a, b) => a.dist - b.dist);
   return taps.slice(0, 12).map((t) => t.tile);
+}
+
+const MAX_SAFE_SINGLE_SEGMENT_PIPE_AXIS = 220;
+
+function formatFluidDisplayName(fluidId?: CapytorioFluidId | null): string {
+  switch (fluidId) {
+    case 'water':
+      return 'Water';
+    case 'crude_oil':
+      return 'Crude Oil';
+    case 'heavy_oil':
+      return 'Heavy Oil';
+    case 'light_oil':
+      return 'Light Oil';
+    case 'petroleum_gas':
+      return 'Petroleum Gas';
+    case 'lubricant':
+      return 'Lubricant';
+    case 'sulfuric_acid':
+      return 'Sulfuric Acid';
+    case 'steam':
+      return 'Steam';
+    default:
+      return 'Fluid';
+  }
+}
+
+function isTilePoweredByNodes(
+  powerNodes: readonly PlannedPowerNode[],
+  gx: number,
+  gz: number
+): boolean {
+  for (let i = 0; i < powerNodes.length; i++) {
+    const n = powerNodes[i];
+    if (doesFootprintOverlapSupplyBounds(gx, gz, 1, 1, n.minGx, n.maxGx, n.minGz, n.maxGz)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function planRouterPowerLink(
+  engine: CapytorioFactoryEngine,
+  powerNodes: PlannedPowerNode[],
+  target: GridCoord,
+  reserved: Set<string>,
+  labelPrefix: string,
+  poleBudget?: TutorialPoleBudget
+): PlannedMachineBuild[] {
+  if (isTilePoweredByNodes(powerNodes, target.gx, target.gz)) {
+    return [];
+  }
+  const smallReach = CAPYTORIO_ELECTRIC_POLE_SPECS.small_electric_pole.maxWireDistance;
+  const effectiveBudget = poleBudget ?? createTutorialPoleBudget(engine);
+  const bridge = planMultiTierPoleBridge(
+    engine,
+    powerNodes,
+    target.gx,
+    target.gz,
+    smallReach,
+    reserved,
+    effectiveBudget
+  );
+  if (!bridge || bridge.length === 0) return [];
+  const actions: PlannedMachineBuild[] = [];
+  for (let i = 0; i < bridge.length; i++) {
+    const p = bridge[i];
+    reservePoleFootprint(reserved, p.gx, p.gz, p.toolId);
+    powerNodes.push(createPlannedPowerNode(p.gx, p.gz, p.toolId));
+    actions.push({
+      kind: 'place_machine',
+      label: `${labelPrefix} (${formatTutorialPoleDisplayName(p.toolId)})`,
+      machineType: 'chest',
+      toolId: p.toolId,
+      gx: p.gx,
+      gz: p.gz,
+      dir: 0,
+    });
+  }
+  return actions;
+}
+
+export function computeInlinePumpPorts(
+  gx: number,
+  gz: number,
+  dir: CapytorioDirection
+): { width: number; height: number; inPipe: GridCoord; outPipe: GridCoord } {
+  if (dir === 0) {
+    return { width: 1, height: 2, inPipe: { gx, gz: gz + 2 }, outPipe: { gx, gz: gz - 1 } };
+  }
+  if (dir === 1) {
+    return { width: 2, height: 1, inPipe: { gx: gx - 1, gz }, outPipe: { gx: gx + 2, gz } };
+  }
+  if (dir === 2) {
+    return { width: 1, height: 2, inPipe: { gx, gz: gz - 1 }, outPipe: { gx, gz: gz + 2 } };
+  }
+  return { width: 2, height: 1, inPipe: { gx: gx + 2, gz }, outPipe: { gx: gx - 1, gz } };
+}
+
+function buildSinglePipeDragAction(
+  engine: CapytorioFactoryEngine,
+  start: GridCoord,
+  goal: GridCoord,
+  reserved: Set<string>,
+  label: string,
+  thought: string,
+  softAvoidRunways?: ReadonlySet<string>,
+  expectedFluidId?: CapytorioFluidId | null
+): PlannedPipeDrag | null {
+  const dist = manhattan(start, goal);
+  const maxSteps = dist > 180 ? 180000 : dist > 100 ? 110000 : dist > 50 ? 56000 : 24000;
+  const blocked = new Set(reserved);
+  blocked.delete(tileKey(start.gx, start.gz));
+  blocked.delete(tileKey(goal.gx, goal.gz));
+
+  let routed = routePipeWithUndergrounds(
+    engine,
+    start,
+    goal,
+    blocked,
+    maxSteps,
+    CAPYTORIO_UNDERGROUND_PIPE_MAX_SPAN,
+    softAvoidRunways,
+    14,
+    true,
+    expectedFluidId
+  );
+  if (!routed && softAvoidRunways && softAvoidRunways.size > 0 && dist > 140) {
+    routed = routePipeWithUndergrounds(
+      engine,
+      start,
+      goal,
+      blocked,
+      maxSteps,
+      CAPYTORIO_UNDERGROUND_PIPE_MAX_SPAN,
+      undefined,
+      0,
+      true,
+      expectedFluidId
+    );
+  }
+  if (!routed) return null;
+
+  for (let i = 0; i < routed.path.length; i++) {
+    reserved.add(tileKey(routed.path[i].gx, routed.path[i].gz));
+  }
+  for (let i = 0; i < routed.tunnels.length; i++) {
+    const t = routed.tunnels[i];
+    reserved.add(tileKey(t.entry.gx, t.entry.gz));
+    reserved.add(tileKey(t.exit.gx, t.exit.gz));
+  }
+  reservePipeTunnelSpans(reserved, routed.tunnels);
+
+  return {
+    kind: 'drag_pipe_line',
+    label,
+    path: routed.path,
+    tunnels: routed.tunnels,
+    thought,
+  };
+}
+
+/**
+ * Routes a compacted underground pipeline from `start` to `goal` of arbitrary distance:
+ * - Within `<= 245` tiles per axis: emits a single compact underground pipe drag.
+ * - Beyond `245` tiles per axis: automatically inserts powered `1x2` inline booster `pump`
+ *   relays every `<= 220` tiles so every fluid segment stays strictly within the `320x320`
+ *   extent cap (`overExtent === false`) across Oil, Water, Acid, Heavy Oil, and Planet lines.
+ */
+export function buildPumpedPipeActions(
+  engine: CapytorioFactoryEngine,
+  start: GridCoord,
+  goal: GridCoord,
+  reserved: Set<string>,
+  powerNodes: PlannedPowerNode[],
+  poleBudget: TutorialPoleBudget | undefined,
+  label: string,
+  thought: string,
+  softAvoidRunways?: ReadonlySet<string>,
+  expectedFluidId?: CapytorioFluidId | null
+): Array<PlannedPipeDrag | PlannedMachineBuild> | null {
+  const totalDx = goal.gx - start.gx;
+  const totalDz = goal.gz - start.gz;
+  const maxAxis = Math.max(Math.abs(totalDx), Math.abs(totalDz));
+
+  if (maxAxis <= 245) {
+    const single = buildSinglePipeDragAction(
+      engine,
+      start,
+      goal,
+      reserved,
+      label,
+      thought,
+      softAvoidRunways,
+      expectedFluidId
+    );
+    return single ? [single] : null;
+  }
+
+  const fluidName = formatFluidDisplayName(expectedFluidId);
+  const segCount = Math.max(2, Math.ceil(maxAxis / MAX_SAFE_SINGLE_SEGMENT_PIPE_AXIS));
+  const tryRes = new Set<string>(reserved);
+  const tryPow = [...powerNodes];
+  const tryBudget = poleBudget ? { ...poleBudget } : undefined;
+  const actions: Array<PlannedPipeDrag | PlannedMachineBuild> = [];
+  let curStart: GridCoord = start;
+
+  for (let segIdx = 1; segIdx < segCount; segIdx++) {
+    const t = segIdx / segCount;
+    const idealX = Math.round(start.gx + totalDx * t);
+    const idealZ = Math.round(start.gz + totalDz * t);
+    const remDx = goal.gx - curStart.gx;
+    const remDz = goal.gz - curStart.gz;
+    const primaryDir: CapytorioDirection =
+      Math.abs(remDz) >= Math.abs(remDx) ? (remDz >= 0 ? 2 : 0) : remDx >= 0 ? 1 : 3;
+    const secondaryDir: CapytorioDirection =
+      Math.abs(remDz) >= Math.abs(remDx) ? (remDx >= 0 ? 1 : 3) : remDz >= 0 ? 2 : 0;
+    const candidateDirs: CapytorioDirection[] = [primaryDir, secondaryDir];
+
+    let relayPlaced = false;
+    for (let r = 0; r <= 30 && !relayPlaced; r += 2) {
+      for (let dz = -r; dz <= r && !relayPlaced; dz += 2) {
+        for (let dx = -r; dx <= r && !relayPlaced; dx += 2) {
+          if (r > 0 && Math.abs(dx) !== r && Math.abs(dz) !== r) continue;
+          const px = idealX + dx;
+          const pz = idealZ + dz;
+          for (let di = 0; di < candidateDirs.length && !relayPlaced; di++) {
+            const pDir = candidateDirs[di];
+            const geom = computeInlinePumpPorts(px, pz, pDir);
+
+            // Enforce safe segment extent from `curStart` -> pump inlet
+            if (
+              Math.abs(geom.inPipe.gx - curStart.gx) > 265 ||
+              Math.abs(geom.inPipe.gz - curStart.gz) > 265
+            ) {
+              continue;
+            }
+
+            // Ensure dry, non-ore, unreserved pump footprint & both inlet/outlet pipe tiles
+            if (!isRectAvailable(engine, tryRes, px, pz, geom.width, geom.height)) continue;
+            let onOre = false;
+            for (let oy = 0; oy < geom.height && !onOre; oy++) {
+              for (let ox = 0; ox < geom.width && !onOre; ox++) {
+                if (isSolidOreTile(px + ox, pz + oy)) onOre = true;
+              }
+            }
+            if (onOre) continue;
+            if (
+              isSolidOreTile(geom.inPipe.gx, geom.inPipe.gz) ||
+              isSolidOreTile(geom.outPipe.gx, geom.outPipe.gz) ||
+              !isTileAvailable(engine, tryRes, geom.inPipe.gx, geom.inPipe.gz) ||
+              !isTileAvailable(engine, tryRes, geom.outPipe.gx, geom.outPipe.gz)
+            ) {
+              continue;
+            }
+
+            const segRes = new Set<string>(tryRes);
+            reserveRect(segRes, px, pz, geom.width, geom.height);
+            segRes.add(tileKey(geom.outPipe.gx, geom.outPipe.gz));
+
+            // Find an open pole tile beside the pump if not already covered by existing power grid
+            let alreadyPowered = false;
+            for (let oy = 0; oy < geom.height && !alreadyPowered; oy++) {
+              for (let ox = 0; ox < geom.width && !alreadyPowered; ox++) {
+                if (isTilePoweredByNodes(tryPow, px + ox, pz + oy)) alreadyPowered = true;
+              }
+            }
+            let poleSpot: GridCoord | null = null;
+            if (!alreadyPowered) {
+              const poleCands: GridCoord[] = [
+                { gx: px - 1, gz: pz },
+                { gx: px + geom.width, gz: pz },
+                { gx: px, gz: pz - 1 },
+                { gx: px, gz: pz + geom.height },
+                { gx: px - 1, gz: pz + geom.height - 1 },
+                { gx: px + geom.width, gz: pz + geom.height - 1 },
+              ];
+              for (let pi = 0; pi < poleCands.length; pi++) {
+                const pc = poleCands[pi];
+                if (
+                  (pc.gx === geom.inPipe.gx && pc.gz === geom.inPipe.gz) ||
+                  (pc.gx === geom.outPipe.gx && pc.gz === geom.outPipe.gz)
+                ) {
+                  continue;
+                }
+                if (!isSolidOreTile(pc.gx, pc.gz) && isTileAvailable(engine, segRes, pc.gx, pc.gz)) {
+                  poleSpot = pc;
+                  break;
+                }
+              }
+              if (!poleSpot) continue;
+              segRes.add(tileKey(poleSpot.gx, poleSpot.gz));
+            }
+
+            const segDrag = buildSinglePipeDragAction(
+              engine,
+              curStart,
+              geom.inPipe,
+              segRes,
+              `${label} (Segment ${segIdx}/${segCount})`,
+              thought,
+              softAvoidRunways,
+              expectedFluidId
+            );
+            if (!segDrag) continue;
+
+            const segPow = [...tryPow];
+            const segBudget = tryBudget ? { ...tryBudget } : undefined;
+            const pumpPowActions: PlannedMachineBuild[] = [];
+            if (poleSpot) {
+              const link = planRouterPowerLink(
+                engine,
+                segPow,
+                poleSpot,
+                segRes,
+                `${fluidName} Booster Pump Pole`,
+                segBudget
+              );
+              segPow.push(createPlannedPowerNode(poleSpot.gx, poleSpot.gz, 'small_electric_pole'));
+              pumpPowActions.push(
+                {
+                  kind: 'place_machine',
+                  label: `Place ${fluidName} Booster Pump Pole`,
+                  machineType: 'chest',
+                  toolId: 'small_electric_pole',
+                  gx: poleSpot.gx,
+                  gz: poleSpot.gz,
+                  dir: 0,
+                },
+                ...link
+              );
+            }
+
+            // Commit this relay segment
+            tryRes.clear();
+            for (const k of segRes) tryRes.add(k);
+            tryPow.length = 0;
+            for (let i = 0; i < segPow.length; i++) tryPow.push(segPow[i]);
+            if (tryBudget && segBudget) Object.assign(tryBudget, segBudget);
+
+            actions.push(
+              segDrag,
+              {
+                kind: 'place_machine',
+                label: `Place Inline Booster Pump ${segIdx}`,
+                machineType: 'chest',
+                toolId: 'pump',
+                gx: px,
+                gz: pz,
+                dir: pDir,
+                thought: `Boosting pipeline pressure so ${fluidName} flows smoothly across long distances without hitting the pipe extent cap.`,
+              },
+              ...pumpPowActions
+            );
+            curStart = geom.outPipe;
+            relayPlaced = true;
+          }
+        }
+      }
+    }
+    if (!relayPlaced) return null;
+  }
+
+  // Final segment: last booster pump outlet -> destination approach
+  if (Math.abs(goal.gx - curStart.gx) > 275 || Math.abs(goal.gz - curStart.gz) > 275) {
+    return null;
+  }
+  const finalDrag = buildSinglePipeDragAction(
+    engine,
+    curStart,
+    goal,
+    tryRes,
+    `${label} (Segment ${segCount}/${segCount})`,
+    thought,
+    softAvoidRunways,
+    expectedFluidId
+  );
+  if (!finalDrag) return null;
+  actions.push(finalDrag);
+
+  reserved.clear();
+  for (const k of tryRes) reserved.add(k);
+  powerNodes.length = 0;
+  for (let i = 0; i < tryPow.length; i++) powerNodes.push(tryPow[i]);
+  if (poleBudget && tryBudget) Object.assign(poleBudget, tryBudget);
+  return actions;
 }

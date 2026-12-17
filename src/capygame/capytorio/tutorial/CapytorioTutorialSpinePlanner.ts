@@ -11,6 +11,7 @@
 import {
   CAPYTORIO_LANDING_PAD_GX,
   CAPYTORIO_LANDING_PAD_GZ,
+  RECIPE_BY_ID,
   type CapytorioDirection,
   type CapytorioItemId,
   type CapytorioRecipeId,
@@ -260,22 +261,83 @@ export const FLUID_CHASE_LANE_BY_FLUID: Readonly<Record<string, number>> = {
   lubricant: SPINE_CORRIDOR_LANES.FLUID_CHASE_LUBRICANT_T,
 };
 
+/** Nominal full yellow-belt throughput (items/s) used as the auto-expansion threshold per Main Bus lane. */
+export const MAIN_BUS_SINGLE_BELT_CAPACITY_PER_SEC = 13.2;
+
 /**
- * Resolves the cross-axis lane `t` for a Main Bus item on `segment`, adapting cleanly across
- * `30`-tile (default 4+4 Iron/Copper + 4-tile Beeport setbacks), legacy `16`-tile, and
- * water-locked `12`-tile corridors. Returns `null` for non-bus items (e.g. Coal/Plastic).
+ * Returns how many parallel Main Bus lanes are reserved for `itemId` on `segment`:
+ * - `4` for `iron_plate` (`t=7,6,5,4`) and `copper_plate` (`t=10,11,12,13`) on 30-tile corridors.
+ * - `1` for `steel_plate`, `electronic_circuit`, and legacy 12/16-tile corridors.
+ */
+export function getMainBusLaneCapacityCount(
+  segment: SpineSegment,
+  itemId: CapytorioItemId
+): number {
+  if (segment.corridorWidth < 12) return 0;
+  const layout = getSpineCorridorLayout(segment.corridorWidth);
+  if (itemId === 'iron_plate') {
+    return Math.max(1, layout.ironEndT - layout.ironStartT + 1);
+  }
+  if (itemId === 'copper_plate') {
+    return Math.max(1, layout.copperEndT - layout.copperStartT + 1);
+  }
+  if (itemId === 'steel_plate') return layout.steelT !== null ? 1 : 0;
+  if (itemId === 'electronic_circuit') return layout.circuitT !== null ? 1 : 0;
+  return 0;
+}
+
+/**
+ * Resolves the cross-axis lane `t` for a Main Bus item on `segment` (optional 0-based `laneIndex`),
+ * adapting cleanly across `30`-tile (default 4+4 Iron/Copper + 4-tile Beeport setbacks), legacy
+ * `16`-tile, and water-locked `12`-tile corridors.
+ * - Iron grows outward toward `-t` (`laneIndex 0..3 -> t = 7, 6, 5, 4`).
+ * - Copper grows outward toward `+t` (`laneIndex 0..3 -> t = 10, 11, 12, 13`).
  */
 export function getMainBusLaneTForItem(
   segment: SpineSegment,
-  itemId: CapytorioItemId
+  itemId: CapytorioItemId,
+  laneIndex: number = 0
 ): number | null {
-  if (segment.corridorWidth < 12) return null;
+  if (segment.corridorWidth < 12 || laneIndex < 0) return null;
   const layout = getSpineCorridorLayout(segment.corridorWidth);
-  if (itemId === 'iron_plate') return layout.ironPrimaryT;
-  if (itemId === 'copper_plate') return layout.copperPrimaryT;
+  if (itemId === 'iron_plate') {
+    const t = layout.ironPrimaryT - laneIndex;
+    return t >= layout.ironStartT ? t : null;
+  }
+  if (itemId === 'copper_plate') {
+    const t = layout.copperPrimaryT + laneIndex;
+    return t <= layout.copperEndT ? t : null;
+  }
+  if (laneIndex > 0) return null;
   if (itemId === 'steel_plate') return layout.steelT;
   if (itemId === 'electronic_circuit') return layout.circuitT;
   return null;
+}
+
+/**
+ * Estimates total nominal live consumption (items/s) of `itemId` across all active assemblers
+ * and furnaces on the current surface so Main Bus planners know when demand crosses a single
+ * belt's capacity (`13.2 items/s`) and should open Iron/Copper Lane 2+.
+ */
+export function estimateLiveMainBusDemandPerSec(
+  engine: CapytorioFactoryEngine,
+  itemId: CapytorioItemId
+): number {
+  let demand = 0;
+  for (const m of engine.machines.values()) {
+    if (!m.recipeId) continue;
+    if (m.type !== 'assembler' && m.type !== 'furnace') continue;
+    const rec = RECIPE_BY_ID.get(m.recipeId);
+    if (!rec || !rec.ingredients || rec.craftTimeSec <= 0) continue;
+    let req = 0;
+    for (let i = 0; i < rec.ingredients.length; i++) {
+      if (rec.ingredients[i].item === itemId) req += rec.ingredients[i].count;
+    }
+    if (req <= 0) continue;
+    const speed = m.tierMult && m.tierMult > 0 ? m.tierMult : 0.5;
+    demand += (req / rec.craftTimeSec) * speed;
+  }
+  return demand;
 }
 
 /**
@@ -409,6 +471,8 @@ export interface InferredLiveBusLane {
   trackT: number;
   minS: number;
   maxS: number;
+  /** 0-based parallel lane index (e.g. Iron 0..3 -> t=7,6,5,4; Copper 0..3 -> t=10,11,12,13 on 30-tile spine). */
+  laneIndex?: number;
 }
 
 export interface InferredLiveSpine {
@@ -422,8 +486,10 @@ export interface InferredLiveSpine {
   liveLabCount: number;
   /** Existing belt tiles carrying surplus intermediates (e.g. gears, circuits) tappable near the corridor. */
   intermediateBeltTaps: Map<CapytorioItemId, GridCoord[]>;
-  /** Detected active Main Bus trunk belts already running along the inferred spine corridor (`t = 1, 2, 5, 6`). */
+  /** Primary (lane 0) detected active Main Bus trunk belt per item along the inferred spine corridor. */
   activeBusLanes: Map<CapytorioItemId, InferredLiveBusLane>;
+  /** All active parallel Main Bus lanes detected per item (supports 4+4 Iron/Copper auto-expansion). */
+  activeBusLanesByItem: Map<CapytorioItemId, InferredLiveBusLane[]>;
 }
 
 // ---------------------------------------------------------------------------
@@ -2098,6 +2164,7 @@ export function inferLiveSpineFromEngine(engine: CapytorioFactoryEngine): Inferr
   // pure runs (allowing gaps <= 6 for underground belt crossings) so unrelated distant belts past
   // the bus end never invalidate a live Main Bus lane.
   const activeBusLanes = new Map<CapytorioItemId, InferredLiveBusLane>();
+  const activeBusLanesByItem = new Map<CapytorioItemId, InferredLiveBusLane[]>();
   if (rootSegment && rootSegment.corridorWidth >= 12) {
     const busProducerPresent = new Set<CapytorioItemId>();
     for (const m of engine.machines.values()) {
@@ -2142,86 +2209,100 @@ export function inferLiveSpineFromEngine(engine: CapytorioFactoryEngine): Inferr
     const scanMaxS = maxCorridorS + 24;
     for (let bi = 0; bi < busItems.length; bi++) {
       const itemId = busItems[bi];
-      const laneT = getMainBusLaneTForItem(rootSegment, itemId);
-      if (laneT === null) continue;
+      const laneCap = getMainBusLaneCapacityCount(rootSegment, itemId);
       const hasLiveProducer = busProducerPresent.has(itemId);
+      const detectedLanes: InferredLiveBusLane[] = [];
 
-      let bestMinS = Infinity;
-      let bestMaxS = -Infinity;
-      let bestCount = 0;
+      for (let laneIdx = 0; laneIdx < laneCap; laneIdx++) {
+        const laneT = getMainBusLaneTForItem(rootSegment, itemId, laneIdx);
+        if (laneT === null) continue;
 
-      let runMinS = Infinity;
-      let runMaxS = -Infinity;
-      let runCount = 0;
-      let runMatchedItems = 0;
+        let bestMinS = Infinity;
+        let bestMaxS = -Infinity;
+        let bestCount = 0;
 
-      const flushRun = (): void => {
-        const isConfirmedRun =
-          runMatchedItems >= 1 ? runCount >= 3 : hasLiveProducer && runCount >= 5;
-        if (isConfirmedRun && runCount > bestCount) {
-          bestCount = runCount;
-          bestMinS = runMinS;
-          bestMaxS = runMaxS;
-        }
-        runMinS = Infinity;
-        runMaxS = -Infinity;
-        runCount = 0;
-        runMatchedItems = 0;
-      };
+        let runMinS = Infinity;
+        let runMaxS = -Infinity;
+        let runCount = 0;
+        let runMatchedItems = 0;
 
-      for (let s = -4; s <= scanMaxS; s++) {
-        const w = spineLocalToWorld(rootSegment, s, laneT);
-        const m = engine.getMachineAt(w.gx, w.gz);
-        if (
-          !m ||
-          (m.type !== 'belt' && m.type !== 'tunnel' && m.type !== 'splitter') ||
-          m.dir !== rootSegment.spineDir
-        ) {
-          if (runCount > 0 && s - runMaxS > 6) {
-            flushRun();
+        const flushRun = (): void => {
+          const isConfirmedRun =
+            runMatchedItems >= 1 ? runCount >= 3 : hasLiveProducer && runCount >= 5;
+          if (isConfirmedRun && runCount > bestCount) {
+            bestCount = runCount;
+            bestMinS = runMinS;
+            bestMaxS = runMaxS;
           }
-          continue;
-        }
-        let hasForeignItem = false;
-        let matchedOnTile = 0;
-        if (m.beltItems.length > 0) {
-          for (let k = 0; k < m.beltItems.length; k++) {
-            if (m.beltItems[k].item !== itemId) {
-              hasForeignItem = true;
-              break;
+          runMinS = Infinity;
+          runMaxS = -Infinity;
+          runCount = 0;
+          runMatchedItems = 0;
+        };
+
+        for (let s = -4; s <= scanMaxS; s++) {
+          const w = spineLocalToWorld(rootSegment, s, laneT);
+          const m = engine.getMachineAt(w.gx, w.gz);
+          if (
+            !m ||
+            (m.type !== 'belt' && m.type !== 'tunnel' && m.type !== 'splitter') ||
+            m.dir !== rootSegment.spineDir
+          ) {
+            if (runCount > 0 && s - runMaxS > 6) {
+              flushRun();
             }
-            matchedOnTile++;
+            continue;
           }
-        } else {
-          const inf = staticTopo.beltItemsByTile.get(tileKey(w.gx, w.gz));
-          if (inf && inf.size > 0) {
-            if (inf.has(itemId) && inf.size === 1) {
+          let hasForeignItem = false;
+          let matchedOnTile = 0;
+          if (m.beltItems.length > 0) {
+            for (let k = 0; k < m.beltItems.length; k++) {
+              if (m.beltItems[k].item !== itemId) {
+                hasForeignItem = true;
+                break;
+              }
               matchedOnTile++;
-            } else if (!inf.has(itemId)) {
-              hasForeignItem = true;
+            }
+          } else {
+            const inf = staticTopo.beltItemsByTile.get(tileKey(w.gx, w.gz));
+            if (inf && inf.size > 0) {
+              if (inf.has(itemId) && inf.size === 1) {
+                matchedOnTile++;
+              } else if (!inf.has(itemId)) {
+                hasForeignItem = true;
+              }
             }
           }
+          if (hasForeignItem) {
+            flushRun();
+            continue;
+          }
+          if (runCount === 0) {
+            runMinS = s;
+          }
+          runMaxS = s;
+          runCount++;
+          runMatchedItems += matchedOnTile;
         }
-        if (hasForeignItem) {
-          flushRun();
-          continue;
-        }
-        if (runCount === 0) {
-          runMinS = s;
-        }
-        runMaxS = s;
-        runCount++;
-        runMatchedItems += matchedOnTile;
-      }
-      flushRun();
+        flushRun();
 
-      if (bestCount >= 3 && Number.isFinite(bestMinS) && Number.isFinite(bestMaxS)) {
-        activeBusLanes.set(itemId, {
-          itemId,
-          trackT: laneT,
-          minS: bestMinS,
-          maxS: bestMaxS,
-        });
+        if (bestCount >= 3 && Number.isFinite(bestMinS) && Number.isFinite(bestMaxS)) {
+          const laneEntry: InferredLiveBusLane = {
+            itemId,
+            trackT: laneT,
+            minS: bestMinS,
+            maxS: bestMaxS,
+            laneIndex: laneIdx,
+          };
+          detectedLanes.push(laneEntry);
+          if (!activeBusLanes.has(itemId)) {
+            activeBusLanes.set(itemId, laneEntry);
+          }
+        }
+      }
+
+      if (detectedLanes.length > 0) {
+        activeBusLanesByItem.set(itemId, detectedLanes);
       }
     }
   }
@@ -2233,6 +2314,7 @@ export function inferLiveSpineFromEngine(engine: CapytorioFactoryEngine): Inferr
     liveLabCount,
     intermediateBeltTaps,
     activeBusLanes,
+    activeBusLanesByItem,
   };
 }
 

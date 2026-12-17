@@ -46,7 +46,9 @@ Across Starter, Coal Power, and Science tutorials, always construct each factory
    - Feed distinct producer modules through even splitters (`SPINE_MILITARY_STEEL_AMMO_STAMP`, `MILITARY_STEEL_AMMO_STAMP`, `SPINE_BLUE_ENGINE_UNIT_STAMP`, Main Bus tap splitters, and shared Coal trunk splitters).
    - Do not use splitter priority hacks to mask serial starvation; structural even splitting guarantees every downstream branch receives items even under low trickle flow.
 3. **Scale up production when a belt is saturated or starved**:
-   - Match smelting columns to full yellow-belt drill capacity (`computeMatchedSmelterFurnaceCount`), and reserve full-length outward expansion runways behind every Spine bay (`BehindModuleExclusionStrip`, `projectOutwardExpansionStrip`, `attachSpineBehindModuleRunways`) plus `DEFAULT_MODULE_CLEARANCE_TILES` so starter smelters, power plants, labs, and science wings can expand in-place when demand outgrows one full belt.
+   - Match smelting columns to full yellow-belt drill capacity (`computeMatchedSmelterFurnaceCount`), drive Stage 4--5 bay sizing from `solveProductionDag` (`solveStageDagSizing`), and reserve full-length outward expansion runways behind every Spine bay (`BehindModuleExclusionStrip`, `projectOutwardExpansionStrip`, `attachSpineBehindModuleRunways`) plus `DEFAULT_MODULE_CLEARANCE_TILES` so starter smelters, power plants, labs, and science wings can expand in-place when demand outgrows one full belt.
+   - When live plus stage-added Iron or Copper demand exceeds `MAIN_BUS_SINGLE_BELT_CAPACITY_PER_SEC` (`13.2 items/s`), `planMainBusExpansionLaneIfNeeded` automatically opens the next reserved Iron (`t = 6, 5, 4`) or Copper (`t = 11, 12, 13`) lane with a `2x1` head balancer splitter and taps downstream consumers from the newest active lane first (`activeBusLanesByItem`).
+   - When late-game power headroom runs low on Stage 4--6 (or Coal capacity approaches its `36 MW` ceiling) and `nuclear_power` is unlocked, `CapytorioTutorialScienceRunner` lazily escalates to the twin-reactor Nuclear Power autopilot (`CapytorioSystemsTutorialRunner`, `{ kind: 'nuclear_power' }`) with automatic Coal fallback.
 4. **Tap live trunk belts rather than starved consumer-bay tails**:
    - `findTapCandidatesOnExistingProducer` must prefer stocked trunk belts (applying empty-belt penalties when live stocked belts exist for that item, plus dead-end and consumer-adjacent penalties) so downstream stages tap primary supply lines instead of empty internal consumer tails.
 5. **Never steal from a single direct-insertion furnace**:
@@ -59,15 +61,16 @@ Across Starter, Coal Power, and Science tutorials, always construct each factory
 1. **30-tile Main Spine with 4-tile Beeport setbacks and 4+4 Iron/Copper capacity**:
    - Default Main Spine corridor width is `DEFAULT_SPINE_CORRIDOR_WIDTH = 30` (`getSpineCorridorLayout`, with seamless backward compatibility for legacy `16`-tile and `12`-tile saves via `inferLiveSpineFromEngine`):
      - `t = 0..3`: Side B 4-tile Beeport setback (fits `4x4` Beeports between the bus and module fronts).
-     - `t = 4..7`: 4 reserved Iron Plate lanes (primary live lane `t = 7`, spill `t = 8`).
+     - `t = 4..7`: 4 reserved Iron Plate lanes (primary live lane `t = 7`, spill `t = 8`; auto-expands outward through `t = 6, 5, 4`).
      - `t = 8..9`: 2-tile hop and tap-spill gap.
-     - `t = 10..13`: 4 reserved Copper Plate lanes (primary live lane `t = 10`, spill `t = 9`).
+     - `t = 10..13`: 4 reserved Copper Plate lanes (primary live lane `t = 10`, spill `t = 9`; auto-expands outward through `t = 11, 12, 13`).
      - `t = 14..15`: 2-tile hop and tap-spill gap.
      - `t = 16..17`: Steel (`t = 16`, spill `t = 15`) and Electronic Circuits (`t = 17`, spill `t = 18`).
      - `t = 18..19`: 2-tile hop and tap-spill gap.
      - `t = 20..23`: 4-lane Fluid & Molten Metal Chase.
      - `t = 24..25`: Science Return lanes.
      - `t = 26..29`: Side A 4-tile Beeport setback.
+   - `CapytorioLogisticsTutorialPlanner.ts` detects live `>= 28`-tile Main Spines and snaps the entire 17x4 Beeport + Substation + 3 Solar Panels + Accumulator + 5 Logistic Chests district flush inside either 4-tile Beeport setback (`tryFindSpineSetbackLogisticsLayout`), while penalizing behind-module expansion runways on standalone fallback.
    - Keep Coal and Plastic strictly off the Main Bus (supply Coal via a single unified off-bus trunk and run Sulfur/Plastic locally from the factory-adjacent Oil Refinery).
 2. **Full-length outward behind-module expansion runways**:
    - Project an outward `BehindModuleExclusionStrip` behind every Spine bay as far as open dry buildable land extends (up to `DEFAULT_BEHIND_MODULE_MAX_RUNWAY_TILES = 160` tiles, stopping cleanly at deep water, cliffs, ore patch edges, or unrelated districts).
@@ -77,9 +80,10 @@ Across Starter, Coal Power, and Science tutorials, always construct each factory
    - Reserve underground belts for real obstacles (crossing belts, pipes, machines, cliffs, or reserved lanes), and run post-route simplification inside `routeBeltWithTunnels` to flatten any tunnel jump spanning only open dry land into surface belts.
    - Keep the Fluid Chase, Beeport setbacks, and future Iron/Copper expansion lanes (`reserveCorridorFluidChase`, `reserveCorridorExpansionAndSetbackLanes`) in `softAvoidRunways` paired with `longitudinalAvoidDir = rootSegment.spineDir` so longitudinal belts stay completely out while perpendicular crossings stay on the surface over empty tiles.
    - Apply a reversal penalty in `routeBeltWithTunnels` so belts avoid tight 180-degree hairpin U-turns within 3 tiles.
-4. **Factory-adjacent Oil Refinery placement with automatic inline booster pumps**:
+4. **Factory-adjacent Oil Refinery placement & shared automatic inline booster pumps**:
    - Always build the Oil Refinery, Sulfur, and Plastic complex (`BLUE_OIL_REFINERY_CHEM_STAMP`) close to the main factory, Blue Science / Red Circuit bays, and nearby water.
-   - When the Pumpjack is farther than `245` tiles along either axis, `buildPumpedPipeActions` automatically splits the Crude Oil underground pipeline into `<= 220`-tile segments joined by powered `1x2` inline booster `pump` relays so every fluid segment stays strictly within `CAPYTORIO_FLUID_SEGMENT_MAX_EXTENT = 320` (`overExtent === false`) instead of pushing the Refinery out to the oilfield.
+   - Shared `buildPumpedPipeActions` (`CapytorioTutorialRouters.ts`) automatically splits any `> 245`-tile pipeline (Stage 3 Crude Oil, Stage 4--5 Water/Heavy Oil taps, and Stage 6 Light Oil -> Rocket Fuel) into `<= 220`-tile segments joined by powered `1x2` inline booster `pump` relays so every fluid segment stays strictly within `CAPYTORIO_FLUID_SEGMENT_MAX_EXTENT = 320` (`overExtent === false`).
+   - Space Science wires `rocket_fuel` (from live `light_oil` + `solid_fuel`), `low_density_structure`, and `processing_unit` directly into powered West-flank `fast_inserter`s feeding the `9x9` Rocket Silo.
 5. **Compact straight pipe runs with underground pipes**:
    - Use `compactStraightPipeRunWithUndergrounds` on straight pipe segments (except where Penguin World thermal heating requires surface heat coupling) so hero and vehicle paths stay walkable and visual clutter stays low.
 
