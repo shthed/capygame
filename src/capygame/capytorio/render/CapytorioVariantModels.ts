@@ -53,9 +53,11 @@ export const DEDICATED_CAPYTORIO_VARIANT_MODELS = new Set<string>([
   'accumulator',
   'nuclear_reactor',
   'boiler',
+  'steam_engine',
   'steam_turbine',
   // Special buildings
   'burner_mining_drill',
+  'pumpjack',
   'offshore_pump',
   'beacon',
   'radar',
@@ -71,6 +73,7 @@ export const DEDICATED_CAPYTORIO_VARIANT_MODELS = new Set<string>([
   'storage_tank',
   'oil_refinery',
   'chemical_plant',
+  'centrifuge',
   // Rail & Trains
   'rail',
   'rail_ramp',
@@ -131,7 +134,10 @@ export function variantSkipsDefaultPlinth(variantItemId?: string): boolean {
     variantItemId === 'pipe' ||
     variantItemId === 'pipe_to_ground' ||
     variantItemId === 'pump' ||
+    variantItemId === 'pumpjack' ||
     variantItemId === 'boiler' ||
+    variantItemId === 'steam_engine' ||
+    variantItemId === 'centrifuge' ||
     variantItemId === 'heat_pipe' ||
     variantItemId === 'heat_exchanger' ||
     variantItemId === 'heating_tower' ||
@@ -3161,17 +3167,23 @@ export function buildDedicatedVariantModel(
   }
 
   if (variantItemId === 'fluid_wagon') {
+    // Native 2x6 (5.0m x 15.0m) fluid tank wagon ghost matching live buildFluidWagonGeometries()
     const frame = addCastReceive(
       new THREE.Mesh(
-        getCachedGeo('var_fluid_wagon_frame_1x2', () => {
+        getCachedGeo('var_fluid_wagon_frame_2x6', () => {
           const parts: THREE.BufferGeometry[] = [];
-          const chassis = chamferedBox(1.86, 0.24, 4.38, 0.05);
-          chassis.translate(0, 0.42, 0);
+          const chassis = chamferedBox(3.56, 0.36, 13.4, 0.06);
+          chassis.translate(0, 0.68, 0);
           parts.push(chassis);
-          for (const bz of [-1.45, 1.45]) {
-            const bogie = chamferedBox(1.56, 0.28, 0.92, 0.04);
-            bogie.translate(0, 0.18, bz);
+          for (const bz of [-4.2, 4.2]) {
+            const bogie = chamferedBox(2.96, 0.42, 2.7, 0.05);
+            bogie.translate(0, 0.28, bz);
             parts.push(bogie);
+          }
+          for (const sz of [-4.0, 0, 4.0]) {
+            const saddle = chamferedBox(2.85, 0.44, 0.72, 0.05);
+            saddle.translate(0, 1.06, sz);
+            parts.push(saddle);
           }
           return mergeGeos(parts);
         }),
@@ -3182,140 +3194,49 @@ export function buildDedicatedVariantModel(
 
     const tanks = addCastReceive(
       new THREE.Mesh(
-        getCachedGeo('var_fluid_wagon_tanks_1x2', () => {
+        getCachedGeo('var_fluid_wagon_tanks_2x6', () => {
           const parts: THREE.BufferGeometry[] = [];
-          for (const tz of [-1.34, 0, 1.34]) {
-            const sphere = new THREE.SphereGeometry(0.68, 12, 10);
-            sphere.translate(0, 1.12, tz);
-            parts.push(sphere);
-          }
-          const manifold = new THREE.CylinderGeometry(0.14, 0.14, 3.1, 8);
-          manifold.rotateX(Math.PI * 0.5);
-          manifold.translate(0, 1.82, 0);
-          parts.push(manifold);
-          return mergeGeos(parts);
-        }),
-        accentMat
-      )
-    );
-    g.add(tanks);
-    accentMeshes.push(tanks);
-    return true;
-  }
-
-  if (variantItemId === 'rail_ramp') {
-    const deck = addCastReceive(
-      new THREE.Mesh(
-        getCachedGeo('var_rail_ramp_4x16', () => {
-          const parts: THREE.BufferGeometry[] = [];
-          // 6.8m wide x 36.0m long sloped viaduct deck (fits inside 10x40m 4x16 footprint)
-          const steps = 8;
-          const totalLen = 36.0;
-          const stepLen = totalLen / steps;
-          for (let i = 0; i < steps; i++) {
-            const h = 0.35 + ((i + 0.5) / steps) * 3.85;
-            const seg = chamferedBox(6.6, h, stepLen + 0.1, 0.08);
-            seg.translate(0, h * 0.5, -totalLen * 0.5 + (i + 0.5) * stepLen);
-            parts.push(seg);
-          }
-          return mergeGeos(parts);
-        }),
-        mats.concrete
-      )
-    );
-    g.add(deck);
-
-    const rails = addCastReceive(
-      new THREE.Mesh(
-        getCachedGeo('var_rail_ramp_rails_4x16', () => {
-          const parts: THREE.BufferGeometry[] = [];
-          const slopeLen = Math.hypot(36.0, 4.0);
-          const slopeAng = Math.atan2(4.0, 36.0);
-          for (const rx of [-1.1, 1.1]) {
-            const bar = new THREE.BoxGeometry(0.18, 0.16, slopeLen);
-            bar.rotateX(-slopeAng);
-            bar.translate(rx, 2.25, 0);
-            parts.push(bar);
+          for (const tz of [-4.0, 0, 4.0]) {
+            const cyl = new THREE.CylinderGeometry(1.38, 1.38, 2.55, 14);
+            cyl.rotateX(Math.PI * 0.5);
+            cyl.translate(0, 2.15, tz);
+            parts.push(cyl);
+            const capA = new THREE.SphereGeometry(1.38, 12, 8);
+            capA.scale(1, 1, 0.55);
+            capA.translate(0, 2.15, tz - 1.25);
+            parts.push(capA);
+            const capB = new THREE.SphereGeometry(1.38, 12, 8);
+            capB.scale(1, 1, 0.55);
+            capB.translate(0, 2.15, tz + 1.25);
+            parts.push(capB);
           }
           return mergeGeos(parts);
         }),
         mats.steelLight
       )
     );
-    g.add(rails);
-    return true;
-  }
+    g.add(tanks);
 
-  if (variantItemId === 'rail_support') {
-    const pier = addCastReceive(
+    const manifold = addCastReceive(
       new THREE.Mesh(
-        getCachedGeo('var_rail_support_3x3', () => {
+        getCachedGeo('var_fluid_wagon_manifold_2x6', () => {
           const parts: THREE.BufferGeometry[] = [];
-          const footing = chamferedBox(4.8, 0.55, 4.8, 0.12);
-          footing.translate(0, 0.28, 0);
-          parts.push(footing);
-          const shaft = chamferedBox(2.3, 3.3, 2.3, 0.15);
-          shaft.translate(0, 2.1, 0);
-          parts.push(shaft);
-          const cap = chamferedBox(5.8, 0.65, 3.1, 0.12);
-          cap.translate(0, 3.92, 0);
-          parts.push(cap);
-          return mergeGeos(parts);
-        }),
-        mats.concrete
-      )
-    );
-    g.add(pier);
-
-    const bearings = addCastReceive(
-      new THREE.Mesh(
-        getCachedGeo('var_rail_support_bearings_3x3', () => {
-          const parts: THREE.BufferGeometry[] = [];
-          for (const bx of [-1.6, 1.6]) {
-            const pad = chamferedBox(1.1, 0.24, 1.9, 0.04);
-            pad.translate(bx, 4.32, 0);
-            parts.push(pad);
+          const pipe = new THREE.CylinderGeometry(0.18, 0.18, 8.8, 10);
+          pipe.rotateX(Math.PI * 0.5);
+          pipe.translate(0, 3.68, 0);
+          parts.push(pipe);
+          for (const tz of [-4.0, 0, 4.0]) {
+            const dome = new THREE.CylinderGeometry(0.42, 0.48, 0.34, 10);
+            dome.translate(0, 3.55, tz);
+            parts.push(dome);
           }
           return mergeGeos(parts);
         }),
-        mats.steelDark
+        accentMat
       )
     );
-    g.add(bearings);
-    return true;
-  }
-
-  if (variantItemId === 'rail_signal' || variantItemId === 'rail_chain_signal') {
-    const isChain = variantItemId === 'rail_chain_signal';
-    const base = addCastReceive(
-      new THREE.Mesh(
-        getCachedGeo(isChain ? 'var_rail_chain_signal_base' : 'var_rail_signal_base', () => {
-          const parts: THREE.BufferGeometry[] = [];
-          const pad = chamferedBox(0.95, 0.22, 0.95, 0.04);
-          pad.translate(0, 0.11, 0);
-          parts.push(pad);
-          const mast = new THREE.CylinderGeometry(0.11, 0.14, 1.35, 8);
-          mast.translate(0, 0.85, 0);
-          parts.push(mast);
-          const hood = chamferedBox(isChain ? 0.62 : 0.44, isChain ? 0.62 : 0.78, 0.44, 0.05);
-          hood.translate(0, 1.62, 0);
-          parts.push(hood);
-          return mergeGeos(parts);
-        }),
-        mats.steelDark
-      )
-    );
-    g.add(base);
-
-    const lamp = new THREE.Mesh(
-      getCachedGeo(isChain ? 'var_rail_chain_lamp' : 'var_rail_sig_lamp', () => {
-        const s = new THREE.SphereGeometry(0.18, 10, 8);
-        s.translate(0, 1.64, 0.22);
-        return s;
-      }),
-      isChain ? mats.cyanGlow : mats.emeraldGlow
-    );
-    g.add(lamp);
+    g.add(manifold);
+    accentMeshes.push(manifold);
     return true;
   }
 
@@ -4279,6 +4200,486 @@ export function buildDedicatedVariantModel(
     lamp.position.set(0, 2.52, -0.58);
     g.add(lamp);
     g.userData.statusLamp = lamp;
+    return true;
+  }
+
+  if (variantItemId === 'pumpjack') {
+    // Native 3x3 (7.5m x 7.5m) Classic mechanical nodding horsehead oil pumpjack
+    const base = addCastReceive(
+      new THREE.Mesh(
+        getCachedGeo('var_pumpjack_base_3x3', () => {
+          const parts: THREE.BufferGeometry[] = [];
+          const pad = chamferedBox(6.4, 0.36, 6.4, 0.14);
+          pad.translate(0, 0.18, 0);
+          parts.push(pad);
+          const wellRing = new THREE.CylinderGeometry(1.05, 1.22, 0.34, 12);
+          wellRing.translate(0, 0.44, -1.75);
+          parts.push(wellRing);
+          const motorBox = chamferedBox(2.2, 1.35, 1.85, 0.08);
+          motorBox.translate(0, 1.02, 1.95);
+          parts.push(motorBox);
+          // Twin counterweight crank discs flanking rear gearbox
+          for (const sx of [-1.26, 1.26]) {
+            const crank = new THREE.CylinderGeometry(0.88, 0.88, 0.22, 12);
+            crank.rotateZ(Math.PI * 0.5);
+            crank.translate(sx, 1.15, 1.95);
+            parts.push(crank);
+          }
+          return mergeGeos(parts);
+        }),
+        mats.steelDark
+      )
+    );
+    g.add(base);
+
+    const frame = addCastReceive(
+      new THREE.Mesh(
+        getCachedGeo('var_pumpjack_frame_3x3', () => {
+          const parts: THREE.BufferGeometry[] = [];
+          // A-frame Samson post legs converging at saddle pivot (y=3.55, z=0)
+          for (const sx of [-1.25, 1.25]) {
+            const frontLeg = new THREE.CylinderGeometry(0.18, 0.26, 3.55, 8);
+            frontLeg.rotateX(0.32);
+            frontLeg.rotateZ(sx > 0 ? 0.18 : -0.18);
+            frontLeg.translate(sx * 0.78, 1.92, -0.58);
+            parts.push(frontLeg);
+
+            const rearLeg = new THREE.CylinderGeometry(0.18, 0.26, 3.55, 8);
+            rearLeg.rotateX(-0.32);
+            rearLeg.rotateZ(sx > 0 ? 0.18 : -0.18);
+            rearLeg.translate(sx * 0.78, 1.92, 0.58);
+            parts.push(rearLeg);
+          }
+          const saddle = chamferedBox(1.5, 0.36, 0.86, 0.06);
+          saddle.translate(0, 3.45, 0);
+          parts.push(saddle);
+          // Wellhead Christmas-tree valve casing
+          const wellHead = new THREE.CylinderGeometry(0.42, 0.56, 1.25, 10);
+          wellHead.translate(0, 0.92, -1.75);
+          parts.push(wellHead);
+          return mergeGeos(parts);
+        }),
+        mats.steelLight
+      )
+    );
+    g.add(frame);
+
+    const crudePipe = addCastReceive(
+      new THREE.Mesh(
+        getCachedGeo('var_pumpjack_pipe_3x3', () => {
+          const parts: THREE.BufferGeometry[] = [];
+          const riser = new THREE.CylinderGeometry(0.24, 0.24, 1.4, 10);
+          riser.translate(1.85, 0.85, -1.75);
+          parts.push(riser);
+          const feed = new THREE.CylinderGeometry(0.22, 0.22, 2.0, 10);
+          feed.rotateZ(Math.PI * 0.5);
+          feed.translate(0.95, 1.25, -1.75);
+          parts.push(feed);
+          const outRun = new THREE.CylinderGeometry(0.24, 0.24, 4.4, 10);
+          outRun.rotateX(Math.PI * 0.5);
+          outRun.translate(1.85, 0.62, 0.45);
+          parts.push(outRun);
+          const flange = new THREE.CylinderGeometry(0.42, 0.42, 0.22, 10);
+          flange.rotateX(Math.PI * 0.5);
+          flange.translate(1.85, 0.62, 2.72);
+          parts.push(flange);
+          return mergeGeos(parts);
+        }),
+        mats.copper
+      )
+    );
+    g.add(crudePipe);
+
+    const trim = addCastReceive(
+      new THREE.Mesh(
+        getCachedGeo('var_pumpjack_trim_3x3', () => {
+          const parts: THREE.BufferGeometry[] = [];
+          const apron = chamferedBox(2.8, 0.16, 0.72, 0.04);
+          apron.translate(0, 0.42, -2.92);
+          parts.push(apron);
+          const oilPool = new THREE.CylinderGeometry(0.84, 0.84, 0.08, 12);
+          oilPool.translate(0, 0.62, -1.75);
+          parts.push(oilPool);
+          return mergeGeos(parts);
+        }),
+        mats.hazardYellow
+      )
+    );
+    g.add(trim);
+
+    // Animated nodding walking beam & iconic curved horsehead
+    const beamGroup = new THREE.Group();
+    beamGroup.position.set(0, 3.65, 0);
+
+    const beamMetal = addCastReceive(
+      new THREE.Mesh(
+        getCachedGeo('var_pumpjack_beam_3x3', () => {
+          const parts: THREE.BufferGeometry[] = [];
+          const girder = chamferedBox(0.62, 0.44, 4.35, 0.05);
+          girder.translate(0, 0.16, -0.05);
+          parts.push(girder);
+          // Vertical sucker rod hanging from horsehead into wellhead
+          const rod = new THREE.CylinderGeometry(0.08, 0.08, 2.35, 8);
+          rod.translate(0, -1.25, -1.75);
+          parts.push(rod);
+          // Rear counterweight hammer
+          const weight = chamferedBox(1.35, 0.72, 0.92, 0.08);
+          weight.translate(0, 0.06, 1.98);
+          parts.push(weight);
+          // Twin pitman connecting arms down toward rear crank
+          for (const sx of [-0.62, 0.62]) {
+            const pitman = new THREE.CylinderGeometry(0.09, 0.09, 2.1, 8);
+            pitman.translate(sx, -1.05, 1.92);
+            parts.push(pitman);
+          }
+          return mergeGeos(parts);
+        }),
+        mats.steelLight
+      )
+    );
+    beamGroup.add(beamMetal);
+
+    const horsehead = addCastReceive(
+      new THREE.Mesh(
+        getCachedGeo('var_pumpjack_horsehead_3x3', () => {
+          const parts: THREE.BufferGeometry[] = [];
+          // Iconic curved pumpjack horsehead arc curving forward (-Z) over the wellhead
+          const arc = new THREE.CylinderGeometry(
+            1.12,
+            1.12,
+            0.76,
+            12,
+            1,
+            false,
+            Math.PI - Math.PI * 0.36,
+            Math.PI * 0.72
+          );
+          arc.rotateZ(Math.PI * 0.5);
+          arc.translate(0, 0.02, -1.3);
+          parts.push(arc);
+          const cap = chamferedBox(0.86, 0.24, 0.85, 0.05);
+          cap.translate(0, 0.48, -1.98);
+          parts.push(cap);
+          return mergeGeos(parts);
+        }),
+        mats.hazardYellow
+      )
+    );
+    beamGroup.add(horsehead);
+
+    g.add(beamGroup);
+    g.userData.spinPart = beamGroup;
+    g.userData.spinBaseY = 3.65;
+    g.userData.isPumpjackBeam = true;
+
+    const lamp = new THREE.Mesh(
+      getCachedGeo('var_pumpjack_lamp_3x3', () => new THREE.SphereGeometry(0.24, 8, 6)),
+      mats.statusLampIdle
+    );
+    lamp.position.set(0, 4.25, 0);
+    g.add(lamp);
+    g.userData.statusLamp = lamp;
+    return true;
+  }
+
+  if (variantItemId === 'centrifuge') {
+    // Native 3x3 (7.5m x 7.5m) Classic Uranium Centrifuge: twin glowing spinning glass-shrouded rotor drums
+    const base = addCastReceive(
+      new THREE.Mesh(
+        getCachedGeo('var_centrifuge_base_3x3', () => {
+          const parts: THREE.BufferGeometry[] = [];
+          const slab = chamferedBox(6.7, 0.44, 6.7, 0.14);
+          slab.translate(0, 0.22, 0);
+          parts.push(slab);
+          for (const sx of [-1.62, 1.62]) {
+            const lowFlange = new THREE.CylinderGeometry(1.48, 1.56, 0.36, 14);
+            lowFlange.translate(sx, 0.6, 0.15);
+            parts.push(lowFlange);
+            const topFlange = new THREE.CylinderGeometry(1.42, 1.48, 0.24, 14);
+            topFlange.translate(sx, 3.05, 0.15);
+            parts.push(topFlange);
+          }
+          const consoleRear = chamferedBox(5.6, 1.65, 1.35, 0.1);
+          consoleRear.translate(0, 1.22, -2.25);
+          parts.push(consoleRear);
+          return mergeGeos(parts);
+        }),
+        mats.steelDark
+      )
+    );
+    g.add(base);
+
+    const frame = addCastReceive(
+      new THREE.Mesh(
+        getCachedGeo('var_centrifuge_frame_3x3', () => {
+          const parts: THREE.BufferGeometry[] = [];
+          // Structural cage struts around both drums
+          for (const sx of [-1.62, 1.62]) {
+            for (let i = 0; i < 4; i++) {
+              const ang = (i * Math.PI) / 2 + Math.PI / 4;
+              const strut = new THREE.CylinderGeometry(0.11, 0.11, 2.42, 6);
+              strut.translate(sx + Math.cos(ang) * 1.38, 1.85, 0.15 + Math.sin(ang) * 1.38);
+              parts.push(strut);
+            }
+          }
+          const bridge = chamferedBox(4.1, 0.34, 1.15, 0.06);
+          bridge.translate(0, 3.16, 0.15);
+          parts.push(bridge);
+          const consoleTop = chamferedBox(4.8, 0.45, 0.95, 0.06);
+          consoleTop.translate(0, 2.24, -2.22);
+          parts.push(consoleTop);
+          return mergeGeos(parts);
+        }),
+        mats.steelLight
+      )
+    );
+    g.add(frame);
+
+    const piping = addCastReceive(
+      new THREE.Mesh(
+        getCachedGeo('var_centrifuge_pipes_3x3', () => {
+          const parts: THREE.BufferGeometry[] = [];
+          const cross = new THREE.CylinderGeometry(0.22, 0.22, 3.3, 10);
+          cross.rotateZ(Math.PI * 0.5);
+          cross.translate(0, 3.55, 0.15);
+          parts.push(cross);
+          for (const sx of [-1.62, 1.62]) {
+            const riser = new THREE.CylinderGeometry(0.2, 0.2, 0.55, 8);
+            riser.translate(sx, 3.35, 0.15);
+            parts.push(riser);
+            const feed = new THREE.CylinderGeometry(0.16, 0.16, 1.55, 8);
+            feed.rotateX(Math.PI * 0.5);
+            feed.translate(sx, 2.35, -1.15);
+            parts.push(feed);
+          }
+          return mergeGeos(parts);
+        }),
+        mats.copper
+      )
+    );
+    g.add(piping);
+
+    const hazard = addCastReceive(
+      new THREE.Mesh(
+        getCachedGeo('var_centrifuge_hazard_3x3', () => {
+          const parts: THREE.BufferGeometry[] = [];
+          for (const sx of [-2.85, 2.85]) {
+            for (const sz of [-2.85, 2.85]) {
+              const bumper = chamferedBox(0.75, 0.52, 0.75, 0.06);
+              bumper.translate(sx, 0.48, sz);
+              parts.push(bumper);
+            }
+          }
+          const apron = chamferedBox(3.4, 0.18, 0.65, 0.04);
+          apron.translate(0, 0.48, 2.95);
+          parts.push(apron);
+          return mergeGeos(parts);
+        }),
+        mats.hazardYellow
+      )
+    );
+    g.add(hazard);
+
+    // Translucent glass shrouds surrounding both spinning uranium drums
+    const glass = new THREE.Mesh(
+      getCachedGeo('var_centrifuge_glass_3x3', () => {
+        const parts: THREE.BufferGeometry[] = [];
+        for (const sx of [-1.62, 1.62]) {
+          const cyl = new THREE.CylinderGeometry(1.26, 1.26, 2.24, 14);
+          cyl.translate(sx, 1.84, 0.15);
+          parts.push(cyl);
+        }
+        return mergeGeos(parts);
+      }),
+      mats.labGlass
+    );
+    g.add(glass);
+
+    // Twin high-speed counter-rotating glowing uranium rotor drums (animated via gearA / gearB)
+    const rotorGeo = getCachedGeo('var_centrifuge_rotor_3x3', () => {
+      const parts: THREE.BufferGeometry[] = [];
+      const core = new THREE.CylinderGeometry(0.74, 0.74, 2.1, 10);
+      parts.push(core);
+      for (let i = 0; i < 6; i++) {
+        const ang = (i * Math.PI) / 3;
+        const fin = new THREE.BoxGeometry(0.18, 1.92, 0.42);
+        fin.rotateY(ang);
+        fin.translate(Math.sin(ang) * 0.82, 0, Math.cos(ang) * 0.82);
+        parts.push(fin);
+      }
+      const capRing = new THREE.TorusGeometry(0.88, 0.14, 7, 14);
+      capRing.rotateX(Math.PI * 0.5);
+      capRing.translate(0, 1.05, 0);
+      parts.push(capRing);
+      return mergeGeos(parts);
+    });
+    const rotorL = new THREE.Mesh(rotorGeo, mats.emeraldGlow);
+    rotorL.position.set(-1.62, 1.84, 0.15);
+    g.add(rotorL);
+    const rotorR = new THREE.Mesh(rotorGeo, mats.emeraldGlow);
+    rotorR.position.set(1.62, 1.84, 0.15);
+    g.add(rotorR);
+    g.userData.gearA = rotorL;
+    g.userData.gearB = rotorR;
+
+    const lamp = new THREE.Mesh(
+      getCachedGeo('var_centrifuge_lamp_3x3', () => new THREE.SphereGeometry(0.24, 8, 6)),
+      mats.statusLampIdle
+    );
+    lamp.position.set(0, 3.85, 0.15);
+    g.add(lamp);
+    g.userData.statusLamp = lamp;
+    return true;
+  }
+
+  if (variantItemId === 'steam_engine') {
+    // Native 3x5 (7.5m x 12.5m) Classic horizontal reciprocating Steam Engine + un-squashed flywheel + dynamo
+    const skid = addCastReceive(
+      new THREE.Mesh(
+        getCachedGeo('var_steam_eng_skid_3x5', () => {
+          const parts: THREE.BufferGeometry[] = [];
+          const deck = chamferedBox(6.1, 0.44, 11.4, 0.14);
+          deck.translate(0, 0.22, 0);
+          parts.push(deck);
+          // Front & rear steam-chamber saddles and crankcase
+          for (const sz of [-4.2, -1.6, 1.6, 4.1]) {
+            const saddle = chamferedBox(5.2, 0.65, 0.72, 0.06);
+            saddle.translate(0, 0.72, sz);
+            parts.push(saddle);
+          }
+          // Twin exposed piston guide rails between cylinders and flywheel
+          for (const sx of [-1.45, 1.45]) {
+            const rail = chamferedBox(0.42, 0.34, 3.4, 0.04);
+            rail.translate(sx, 1.55, 0.55);
+            parts.push(rail);
+          }
+          return mergeGeos(parts);
+        }),
+        mats.steelDark
+      )
+    );
+    g.add(skid);
+
+    // Painted horizontal dual-piston steam expansion chest (no coal firebox, no smokestack!)
+    const chest = addCastReceive(
+      new THREE.Mesh(
+        getCachedGeo('var_steam_eng_chest_3x5', () => {
+          const parts: THREE.BufferGeometry[] = [];
+          for (const sx of [-1.35, 1.35]) {
+            const cyl = new THREE.CylinderGeometry(1.15, 1.15, 4.15, 14);
+            cyl.rotateX(Math.PI * 0.5);
+            cyl.translate(sx, 1.85, -2.85);
+            parts.push(cyl);
+            const cap = new THREE.SphereGeometry(1.15, 12, 8);
+            cap.scale(1, 1, 0.42);
+            cap.translate(sx, 1.85, -4.92);
+            parts.push(cap);
+          }
+          const topChest = chamferedBox(3.4, 0.72, 3.2, 0.08);
+          topChest.translate(0, 2.88, -2.85);
+          parts.push(topChest);
+          return mergeGeos(parts);
+        }),
+        accentMat
+      )
+    );
+    g.add(chest);
+    accentMeshes.push(chest);
+
+    // Bright steelLight dynamo housing, crank bridge & end steam flanges
+    const dynamo = addCastReceive(
+      new THREE.Mesh(
+        getCachedGeo('var_steam_eng_dynamo_3x5', () => {
+          const parts: THREE.BufferGeometry[] = [];
+          const housing = new THREE.CylinderGeometry(1.55, 1.62, 3.25, 14);
+          housing.rotateX(Math.PI * 0.5);
+          housing.translate(-0.25, 1.95, 3.45);
+          parts.push(housing);
+          // Crank axle housing & bearing caps
+          const axleBox = chamferedBox(4.4, 1.05, 1.25, 0.08);
+          axleBox.translate(0, 1.65, 1.55);
+          parts.push(axleBox);
+          // Front & rear cooling ribs on steam cylinders
+          for (const sz of [-4.2, -2.85, -1.5]) {
+            const band = chamferedBox(5.15, 0.24, 0.34, 0.04);
+            band.translate(0, 1.85, sz);
+            parts.push(band);
+          }
+          return mergeGeos(parts);
+        }),
+        mats.steelLight
+      )
+    );
+    g.add(dynamo);
+
+    // Copper steam inlet/outlet pipe ports (exact 3x5 +/-Z ends) & dynamo stator coils
+    const copperParts = addCastReceive(
+      new THREE.Mesh(
+        getCachedGeo('var_steam_eng_copper_3x5', () => {
+          const parts: THREE.BufferGeometry[] = [];
+          // Front (-Z) & rear (+Z) steam passthrough pipe flanges
+          for (const sz of [-5.72, 5.72]) {
+            const stub = new THREE.CylinderGeometry(0.46, 0.46, 0.72, 10);
+            stub.rotateX(Math.PI * 0.5);
+            stub.translate(0, 0.85, sz);
+            parts.push(stub);
+            const collar = new THREE.CylinderGeometry(0.64, 0.64, 0.22, 10);
+            collar.rotateX(Math.PI * 0.5);
+            collar.translate(0, 0.85, sz + (sz < 0 ? -0.22 : 0.22));
+            parts.push(collar);
+          }
+          // Overhead copper steam header pipes & pressure dome
+          const header = new THREE.CylinderGeometry(0.28, 0.28, 4.4, 10);
+          header.rotateX(Math.PI * 0.5);
+          header.translate(0, 3.42, -2.65);
+          parts.push(header);
+          const valveDome = new THREE.CylinderGeometry(0.54, 0.64, 0.52, 10);
+          valveDome.translate(0, 3.55, -2.85);
+          parts.push(valveDome);
+          // Exposed copper dynamo winding bands
+          for (const sz of [2.55, 3.45, 4.35]) {
+            const coil = new THREE.TorusGeometry(1.62, 0.14, 7, 16);
+            coil.translate(-0.25, 1.95, sz);
+            parts.push(coil);
+          }
+          // Exposed reciprocating connecting rods
+          for (const sx of [-1.35, 1.35]) {
+            const rod = new THREE.CylinderGeometry(0.16, 0.16, 2.35, 8);
+            rod.rotateX(Math.PI * 0.5);
+            rod.translate(sx, 1.85, 0.25);
+            parts.push(rod);
+          }
+          return mergeGeos(parts);
+        }),
+        mats.copper
+      )
+    );
+    g.add(copperParts);
+
+    // True circular un-squashed spoked brass flywheel spinning cleanly around X
+    const flywheel = addCastReceive(
+      new THREE.Mesh(
+        getCachedGeo('var_steam_eng_flywheel_3x5', () => {
+          const parts: THREE.BufferGeometry[] = [];
+          const rim = new THREE.TorusGeometry(1.68, 0.2, 9, 20);
+          rim.rotateY(Math.PI * 0.5);
+          parts.push(rim);
+          const hub = new THREE.CylinderGeometry(0.46, 0.46, 0.52, 10);
+          hub.rotateZ(Math.PI * 0.5);
+          parts.push(hub);
+          for (let s = 0; s < 6; s++) {
+            const spoke = new THREE.CylinderGeometry(0.11, 0.11, 3.16, 6);
+            spoke.rotateX((s * Math.PI) / 6);
+            parts.push(spoke);
+          }
+          return mergeGeos(parts);
+        }),
+        mats.brass
+      )
+    );
+    flywheel.position.set(2.38, 2.02, 1.55);
+    g.add(flywheel);
+    g.userData.flywheel = flywheel;
     return true;
   }
 

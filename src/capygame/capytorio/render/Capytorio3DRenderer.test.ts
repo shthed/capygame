@@ -411,8 +411,8 @@ test('Capytorio3DRenderer constructs distinct procedural 3D meshes & ghosts for 
       itemGeosByShape: Record<string, THREE.BufferGeometry>;
     };
 
-    // 1. All 64 dedicated building variants produce distinct meshKey groups & transparent ghosts
-    assert.equal(DEDICATED_CAPYTORIO_VARIANT_MODELS.size, 64);
+    // 1. All 67 dedicated building variants produce distinct meshKey groups & transparent ghosts
+    assert.equal(DEDICATED_CAPYTORIO_VARIANT_MODELS.size, 67);
     const seenGeoSignatures = new Set<string>();
     for (const variantId of DEDICATED_CAPYTORIO_VARIANT_MODELS) {
       const mapping = CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE[variantId];
@@ -1650,6 +1650,149 @@ test('Capytorio3DRenderer: Auto Ultra 1024px hardware gating, close-range opaque
     assert.equal(rProps.cliffInstanced.visible, false, '3D cliffs hand off to directional Ring 0-2 above 680 m');
     assert.equal(rProps.treeCanopyInstanced.visible, false, '3D trees hand off to Ring 0-2 above 660 m');
   } finally {
+    renderer.dispose();
+  }
+});
+
+test('Capytorio3DRenderer Wave 1 visual fixes: Classic pumpjack/centrifuge/steam_engine, 4-tier Turbo belts, articulated stack_inserter, 2x6 fluid_wagon, distinct rail chain signals & Bio scale/orientation parity', async () => {
+  const { CapytorioRailRenderer } = await import('../rail/CapytorioRailRenderer');
+  const renderer = new Capytorio3DRenderer();
+  const railRenderer = new CapytorioRailRenderer();
+  try {
+    const internal = renderer as unknown as {
+      createCompositeMachineMesh: (type: string, variantItemId?: string, quality?: string) => THREE.Group;
+      createGhostMachineGroup: (type: string, variantItemId?: string) => THREE.Group;
+      beltDeckInstancedByTier: THREE.InstancedMesh[];
+      beltDeckCurveLeftByTier: THREE.InstancedMesh[];
+      beltDeckCurveRightByTier: THREE.InstancedMesh[];
+    };
+    const railInternal = railRenderer as unknown as {
+      chainSignalPostInstanced: THREE.InstancedMesh;
+      chainSignalLampInstanced: THREE.InstancedMesh;
+      signalPostInstanced: THREE.InstancedMesh;
+      carTrimInstanced: THREE.InstancedMesh;
+    };
+
+    // 1. Classic Mechanical theme checks
+    renderer.setVisualTheme('classic');
+    railRenderer.setVisualTheme('classic');
+
+    // Tier-4 Turbo belt pools exist (4 tiers: Yellow, Red, Blue, Green Turbo)
+    assert.equal(internal.beltDeckInstancedByTier.length, 4, 'Straight belt decks must cover all 4 speed tiers');
+    assert.equal(internal.beltDeckCurveLeftByTier.length, 4, 'Left curved belt decks must cover all 4 speed tiers');
+    assert.equal(internal.beltDeckCurveRightByTier.length, 4, 'Right curved belt decks must cover all 4 speed tiers');
+
+    // Dedicated Classic archetypes: pumpjack, centrifuge, steam_engine
+    const pumpjack = internal.createCompositeMachineMesh('drill', 'pumpjack');
+    assert.equal(pumpjack.userData.meshKey, 'pumpjack');
+    assert.equal(pumpjack.userData.isPumpjackBeam, true);
+    assert.ok(pumpjack.userData.spinPart, 'Classic pumpjack must expose nodding beam spinPart');
+    const pjBeam = pumpjack.userData.spinPart as THREE.Object3D;
+    pjBeam.updateMatrixWorld(true);
+    const pjHorsehead = pjBeam.children[1] as THREE.Mesh;
+    const pjHorseBox = new THREE.Box3().setFromObject(pjHorsehead);
+    assert.ok(
+      pjHorseBox.min.z < -2.2 && pjHorseBox.max.z < -1.1,
+      `Classic pumpjack horsehead must curve forward over wellhead (-Z), got z=[${pjHorseBox.min.z.toFixed(2)}, ${pjHorseBox.max.z.toFixed(2)}]`
+    );
+
+    const centrifuge = internal.createCompositeMachineMesh('assembler', 'centrifuge');
+    assert.equal(centrifuge.userData.meshKey, 'centrifuge');
+    assert.ok(centrifuge.userData.gearA && centrifuge.userData.gearB, 'Classic centrifuge must expose twin spinning rotors');
+
+    const steamEngine = internal.createCompositeMachineMesh('generator', 'steam_engine');
+    assert.equal(steamEngine.userData.meshKey, 'steam_engine');
+    assert.ok(steamEngine.userData.flywheel, 'Classic steam_engine must expose spinning flywheel');
+    assert.equal(steamEngine.userData.fireboxMesh, undefined, 'Classic steam_engine must not have a coal firebox');
+
+    // Articulated 2-bone IK stack_inserter (no longer a 4-box static stub)
+    const stackIns = internal.createCompositeMachineMesh('inserter', 'stack_inserter');
+    assert.ok(stackIns.userData.turret, 'stack_inserter must expose turret');
+    assert.ok(stackIns.userData.shoulderPivot, 'stack_inserter must expose shoulderPivot');
+    assert.ok(stackIns.userData.elbowPivot, 'stack_inserter must expose elbowPivot');
+    assert.ok(stackIns.userData.wristPivot, 'stack_inserter must expose wristPivot');
+    assert.ok(stackIns.userData.jawL && stackIns.userData.jawR, 'stack_inserter must expose pincer jaws');
+    assert.ok(stackIns.userData.heldMount, 'stack_inserter must expose heldMount');
+
+    // Turbo underground & splitter no longer use the 2-box Lava stub
+    const turboTunnel = internal.createCompositeMachineMesh('tunnel', 'turbo_underground_belt');
+    assert.ok(turboTunnel.userData.tunnelInputRoot && turboTunnel.userData.tunnelOutputRoot, 'turbo_underground_belt must use animated input/output tunnel hoods');
+
+    // Fluid wagon placement ghost fits native 2x6 footprint (not 1x1 box)
+    const fluidGhost = internal.createGhostMachineGroup('chest', 'fluid_wagon');
+    fluidGhost.updateMatrixWorld(true);
+    const fluidSize = new THREE.Vector3();
+    new THREE.Box3().setFromObject(fluidGhost).getSize(fluidSize);
+    assert.ok(fluidSize.z > 10 && fluidSize.z < 16, `fluid_wagon ghost must be 6 tiles long (~14m), got ${fluidSize.z.toFixed(2)}`);
+    assert.ok(fluidSize.x > 2.5 && fluidSize.x < 5.5, `fluid_wagon ghost must be 2 tiles wide (~4.3m), got ${fluidSize.x.toFixed(2)}`);
+
+    // Distinct rail chain signal pool (separate geometry from regular rail signal)
+    assert.notEqual(
+      railInternal.chainSignalPostInstanced.geometry,
+      railInternal.signalPostInstanced.geometry,
+      'Classic rail_chain_signal must use distinct twin-arm gantry geometry from rail_signal'
+    );
+
+    // 2. Living Bio-World theme checks
+    renderer.setVisualTheme('bio');
+    railRenderer.setVisualTheme('bio');
+    const bioTrimMat = railInternal.carTrimInstanced.material as THREE.MeshStandardMaterial;
+    assert.equal(bioTrimMat.emissive.getHex(), 0x000000, 'Bio rail carTrimInstanced must use non-emissive brass/gold material');
+    assert.notEqual(
+      railInternal.chainSignalPostInstanced.geometry,
+      railInternal.signalPostInstanced.geometry,
+      'Bio rail_chain_signal must use distinct twin-toadstool geometry from rail_signal'
+    );
+
+    // Decoupled Bio meshKeys preserve tier colors on assemblers, inserters & storage snails
+    const bioAm1 = internal.createCompositeMachineMesh('assembler', 'assembling_machine_1');
+    const bioAm3 = internal.createCompositeMachineMesh('assembler', 'assembling_machine_3');
+    assert.equal(bioAm1.userData.meshKey, 'assembling_machine_1');
+    assert.equal(bioAm3.userData.meshKey, 'assembling_machine_3');
+    assert.equal((bioAm1.userData.accentMeshes as unknown[] | undefined)?.length ?? 0, 0, 'Bio assembler must not overwrite tier color via accentMeshes');
+
+    const bioFastIns = internal.createCompositeMachineMesh('inserter', 'fast_inserter');
+    assert.equal(bioFastIns.userData.meshKey, 'fast_inserter');
+    assert.equal((bioFastIns.userData.accentMeshes as unknown[] | undefined)?.length ?? 0, 0, 'Bio inserter must not overwrite frog tier skin via accentMeshes');
+
+    // Bio electric_mining_drill preserves dig-pit Z offset and all augerGroup children in instanced batcher
+    const bioDrillEng = new CapytorioFactoryEngine();
+    bioDrillEng.freeBuildMode = true;
+    bioDrillEng.bioInstantBuildBypass = true;
+    assert.equal(bioDrillEng.placeMachine('electric_mining_drill', 8, 0, 0).ok, true);
+    renderer.sync(bioDrillEng, capytorioGridToWorldX(8), capytorioGridToWorldZ(0), 0.016, 1.0, true, 30);
+    const drillTemplates = (renderer.instancedMachineBatcher as unknown as {
+      templates: Map<string, { mode: string; augerPools?: unknown[]; augerLocalPos?: THREE.Vector3 }>;
+    }).templates;
+    const bioDrillTpl = drillTemplates.get('drill');
+    assert.ok(bioDrillTpl && bioDrillTpl.mode === 'drill', 'Bio electric_mining_drill must use drill instanced template');
+    assert.ok((bioDrillTpl.augerPools?.length ?? 0) >= 2, 'Bio drill batcher must preserve both swirl ring and dig clod');
+    assert.ok(
+      (bioDrillTpl.augerLocalPos?.z ?? 0) > 0.7,
+      `Bio drill batcher must preserve dig-pit Z offset (~0.79), got ${bioDrillTpl.augerLocalPos?.z}`
+    );
+
+    // Bio lab gyro rings sit inside normalized inner group (no elliptical scale shear)
+    const bioLab = internal.createCompositeMachineMesh('lab', 'lab');
+    const bioLabRingA = bioLab.userData.labRingA as THREE.Object3D;
+    assert.ok(bioLabRingA && bioLabRingA.parent !== bioLab, 'Bio labRingA must reside inside normalized inner group to avoid elliptical shear');
+
+    // Bio Legendary beacon gets taller + extra spore crown ornaments without exceeding 3x3 footprint
+    const normalBeacon = internal.createCompositeMachineMesh('beacon', 'beacon', 'normal');
+    const legBeacon = internal.createCompositeMachineMesh('beacon', 'beacon', 'legendary');
+    assert.equal(legBeacon.userData.meshKey, 'beacon@legendary');
+    let normalMeshCount = 0;
+    let legMeshCount = 0;
+    normalBeacon.traverse((n) => { if (n instanceof THREE.Mesh) normalMeshCount++; });
+    legBeacon.traverse((n) => { if (n instanceof THREE.Mesh) legMeshCount++; });
+    assert.ok(legMeshCount > normalMeshCount, 'Legendary Bio beacon must add crown spore ornaments');
+
+    // Theme round-trip back to classic stays clean
+    renderer.setVisualTheme('classic');
+    railRenderer.setVisualTheme('classic');
+    assert.equal((renderer as unknown as { visualTheme: string }).visualTheme, 'classic');
+  } finally {
+    railRenderer.dispose();
     renderer.dispose();
   }
 });

@@ -19,6 +19,7 @@ import {
   type CapytorioItemShape,
   type CapytorioMachineType,
 } from '../core/CapytorioData';
+import type { CapytorioQualityId } from '../networks/CapytorioQualitySystem';
 import {
   resolveCapytorioPlaceableSpec,
   type CapytorioFactoryEngine,
@@ -59,7 +60,11 @@ export interface CapytorioInstancedBatchMaterials {
 export interface CapytorioInstancedBatchHost {
   readonly root: THREE.Group;
   readonly materials: CapytorioInstancedBatchMaterials;
-  createTemplate: (type: CapytorioMachineType, variantItemId?: string) => THREE.Group;
+  createTemplate: (
+    type: CapytorioMachineType,
+    variantItemId?: string,
+    quality?: CapytorioQualityId
+  ) => THREE.Group;
   disposeTemplate?: (template: THREE.Group) => void;
   emitHeldItem: (
     shape: CapytorioItemShape,
@@ -153,7 +158,8 @@ interface DrillTemplateEntry {
   readonly mode: 'drill';
   readonly staticParts: InstancedPartPool[];
   readonly augerPool: InstancedPartPool;
-  readonly augerBaseY: number;
+  readonly augerPools: InstancedPartPool[];
+  readonly augerLocalPos: THREE.Vector3;
   readonly lampOnPool: InstancedPartPool;
   readonly lampIdlePool: InstancedPartPool;
   readonly lampLocalPos: THREE.Vector3;
@@ -990,12 +996,13 @@ export class CapytorioInstancedMachineBatcher {
   private getOrBuildTemplate(
     meshKey: string,
     type: CapytorioMachineType,
-    variantItemId?: string
+    variantItemId?: string,
+    quality?: CapytorioQualityId
   ): BatchTemplateEntry {
     const cached = this.templates.get(meshKey);
     if (cached) return cached;
 
-    const template = this.host.createTemplate(type, variantItemId);
+    const template = this.host.createTemplate(type, variantItemId, quality);
     template.updateMatrixWorld(true);
     const accentSet = new Set<THREE.Mesh>(
       (template.userData.accentMeshes as THREE.Mesh[] | undefined) ?? []
@@ -1411,27 +1418,45 @@ export class CapytorioInstancedMachineBatcher {
     if (type === 'drill' && meshKey === 'drill' && ud.spinPart && ud.statusLamp) {
       const augerGroup = ud.spinPart as THREE.Object3D;
       const statusLamp = ud.statusLamp as THREE.Mesh;
-      const augerMesh = augerGroup.children.find((c) => (c as THREE.Mesh).isMesh) as
-        | THREE.Mesh
-        | undefined;
-      if (augerMesh && !Array.isArray(augerMesh.material)) {
+      const augerMeshes: THREE.Mesh[] = [];
+      augerGroup.traverse((n) => {
+        if ((n as THREE.Mesh).isMesh && !Array.isArray((n as THREE.Mesh).material)) {
+          augerMeshes.push(n as THREE.Mesh);
+        }
+      });
+      if (augerMeshes.length > 0) {
         const excl = new Set<THREE.Object3D>([augerGroup, statusLamp]);
         const staticParts = this.collectSubtreeMeshPools(template, accentSet, excl);
         if (staticParts) {
+          augerGroup.updateMatrixWorld(true);
+          const invAuger = new THREE.Matrix4().copy(augerGroup.matrixWorld).invert();
+          const augerPools: InstancedPartPool[] = [];
+          for (const am of augerMeshes) {
+            const localMat = new THREE.Matrix4().multiplyMatrices(invAuger, am.matrixWorld);
+            augerPools.push(
+              this.createPool(
+                am.geometry,
+                am.material as THREE.Material,
+                localMat,
+                false,
+                am.castShadow,
+                am.receiveShadow,
+                am.renderOrder,
+                false
+              )
+            );
+          }
           const identity = new THREE.Matrix4();
           return {
             mode: 'drill',
             staticParts,
-            augerPool: this.createPool(
-              augerMesh.geometry,
-              augerMesh.material,
-              identity,
-              false,
-              augerMesh.castShadow,
-              augerMesh.receiveShadow,
-              augerMesh.renderOrder
+            augerPool: augerPools[0],
+            augerPools,
+            augerLocalPos: new THREE.Vector3(
+              augerGroup.position.x,
+              (ud.spinBaseY as number | undefined) ?? augerGroup.position.y,
+              augerGroup.position.z
             ),
-            augerBaseY: (ud.spinBaseY as number | undefined) ?? augerGroup.position.y,
             lampOnPool: this.createPool(
               statusLamp.geometry,
               this.host.materials.statusLampOn,
@@ -1745,7 +1770,7 @@ export class CapytorioInstancedMachineBatcher {
       return false;
     }
 
-    const entry = this.getOrBuildTemplate(meshKey, m.type, m.variantItemId);
+    const entry = this.getOrBuildTemplate(meshKey, m.type, m.variantItemId, m.quality);
     if (entry.mode === 'fallback') {
       return false;
     }
@@ -1856,7 +1881,7 @@ export class CapytorioInstancedMachineBatcher {
       if (!this.skipStaticEmit) {
         this.emitStaticParts(entry.staticParts, _mBase, rgb);
         const tierMult = m.tierMult ?? 1.0;
-        const tierIdx = tierMult >= 2.8 ? 2 : tierMult >= 1.8 ? 1 : 0;
+        const tierIdx = tierMult >= 3.8 ? 3 : tierMult >= 2.8 ? 2 : tierMult >= 1.8 ? 1 : 0;
         const deckPool =
           entry.beltDeckPools[tierIdx] ?? entry.beltDeckPools[0];
         if (deckPool) {
@@ -1904,7 +1929,7 @@ export class CapytorioInstancedMachineBatcher {
     const roleParts = role === 'output' ? entry.output : entry.input;
     this.emitStaticParts(roleParts.staticParts, _mBase, rgb);
     const tierMult = m.tierMult ?? 1.0;
-    const tierIdx = tierMult >= 2.8 ? 2 : tierMult >= 1.8 ? 1 : 0;
+    const tierIdx = tierMult >= 3.8 ? 3 : tierMult >= 2.8 ? 2 : tierMult >= 1.8 ? 1 : 0;
     const deckTierPools =
       roleParts.deckPartsByTier[tierIdx] ?? roleParts.deckPartsByTier[0];
     if (deckTierPools) {
@@ -2234,16 +2259,30 @@ export class CapytorioInstancedMachineBatcher {
     st.seenFrame = this.frameCounter;
     st.isWorking = drillWorking;
 
-    let augerY = entry.augerBaseY;
+    let augerY = entry.augerLocalPos.y;
     if (drillWorking) {
       const safeTimeSec = Number.isFinite(timeSec) ? timeSec : 0;
       st.augerAngle += animDt * 5.8 * drillEnergy;
-      augerY = entry.augerBaseY + Math.sin(safeTimeSec * 14.0) * 0.045 * drillEnergy;
+      augerY = entry.augerLocalPos.y + Math.sin(safeTimeSec * 14.0) * 0.045 * drillEnergy;
     }
 
-    setBaseTRS_Y(0, augerY, 0, st.augerAngle, 1, 1, 1, _mLocal);
+    setBaseTRS_Y(
+      entry.augerLocalPos.x,
+      augerY,
+      entry.augerLocalPos.z,
+      st.augerAngle,
+      1,
+      1,
+      1,
+      _mLocal
+    );
     _mPart.multiplyMatrices(baseMatrix, _mLocal);
-    this.emitPart(entry.augerPool, _mPart, rgb);
+    const augerPools = entry.augerPools;
+    for (let i = 0; i < augerPools.length; i++) {
+      const pool = augerPools[i];
+      _mLocal.multiplyMatrices(_mPart, pool.localMatrix);
+      this.emitPart(pool, _mLocal, rgb);
+    }
 
     setLocalTS(entry.lampLocalPos.x, entry.lampLocalPos.y, entry.lampLocalPos.z, 1, _mLocal);
     _mPart.multiplyMatrices(baseMatrix, _mLocal);

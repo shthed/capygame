@@ -684,3 +684,117 @@ export function buildTrainStopGeometries(): TrainStopGeometrySet {
     frame: mergeStaticParts(frameParts),
   };
 }
+
+/**
+ * Classic multi-part Concrete Viaduct Rail Ramp (`rail_ramp`, `4x16`):
+ * sloped bridge deck with raised concrete side parapet curbs, stepped abutment piers,
+ * transverse sleepers, and embedded twin steel rails along the incline.
+ */
+export function buildClassicRailRampGeometry(
+  rampLength: number,
+  elevatedHeight: number
+): THREE.BufferGeometry {
+  const len = rampLength;
+  const parts: StaticGeoPart[] = [
+    // Main inclined concrete deck slab
+    box(4.8, 0.52, len, 0, -0.02, 0),
+    // Raised concrete side parapet guard-curbs
+    box(0.38, 0.84, len, -2.38, 0.16, 0),
+    box(0.38, 0.84, len, 2.38, 0.16, 0),
+    // Embedded twin steel rails running along the ramp incline
+    box(0.18, 0.18, len, -0.88, 0.34, 0),
+    box(0.18, 0.18, len, 0.88, 0.34, 0),
+  ];
+  // Embedded sleepers along the ramp surface
+  const sleeperCount = 14;
+  for (let i = 0; i < sleeperCount; i++) {
+    const z = -len * 0.46 + (i / (sleeperCount - 1)) * (len * 0.92);
+    parts.push(box(2.35, 0.1, 0.36, 0, 0.26, z));
+  }
+  // Stepped underside concrete piers descending from deck toward ground along the rising half
+  for (let i = 0; i < 4; i++) {
+    const frac = 0.22 + i * 0.22; // 0.22..0.88 from low end (+Z) toward high end (-Z)
+    const z = (0.5 - frac) * len;
+    const pierH = Math.max(0.55, frac * elevatedHeight * 0.92);
+    parts.push(box(3.8, pierH, 1.05, 0, -pierH * 0.5 - 0.18, z));
+  }
+  return mergeStaticParts(parts);
+}
+
+/**
+ * Classic Industrial Concrete Viaduct Pillar (`rail_support`, `3x3`):
+ * stepped footing pad, flared twin-ribbed concrete pier, and T-beam bridge cap girder.
+ */
+export function buildClassicRailSupportGeometry(elevatedHeight: number): THREE.BufferGeometry {
+  const h = elevatedHeight;
+  const halfH = h * 0.5;
+  const parts: StaticGeoPart[] = [
+    // Wide concrete foundation footing seated at bottom (-halfH)
+    box(4.4, 0.62, 4.4, 0, -halfH + 0.31, 0),
+    // Central octagonal structural pier column
+    cyl(1.12, 1.38, h - 0.5, 8, 0, -0.05, 0),
+    // Twin flared structural vertical side ribs
+    box(3.1, h - 1.1, 0.72, 0, -0.1, 0),
+    box(0.72, h - 1.1, 3.1, 0, -0.1, 0),
+    // Wide cantilevered T-beam bridge cap girder & bearing pads at top (+halfH)
+    box(5.4, 0.72, 2.85, 0, halfH - 0.36, 0),
+    box(1.1, 0.24, 2.1, -1.65, halfH + 0.08, 0),
+    box(1.1, 0.24, 2.1, 1.65, halfH + 0.08, 0),
+  ];
+  return mergeStaticParts(parts);
+}
+
+/**
+ * Classic Block Rail Signal post (`rail_signal`, centered at y=0, height 1.5m):
+ * concrete footing, steel mast, and vertical hooded 3-lens semaphore visor.
+ */
+export function buildClassicSignalPostGeometry(): THREE.BufferGeometry {
+  return mergeStaticParts([
+    box(0.88, 0.22, 0.88, 0, -0.64, 0),
+    cyl(0.14, 0.2, 1.44, 8, 0, 0.02, 0),
+    // Vertical semaphore hood housing
+    box(0.56, 0.78, 0.42, 0, 0.88, -0.04),
+    // Top weather visor overhang
+    box(0.62, 0.08, 0.54, 0, 1.28, 0.06),
+  ]);
+}
+
+/**
+ * Classic Block Rail Signal lamp (`rail_signal`, centered at baseY + 1.65).
+ */
+export function buildClassicSignalLampGeometry(): THREE.BufferGeometry {
+  return mergeStaticParts([
+    sph(0.3, 10, 8, 0, 0, 0.12),
+    cyl(0.24, 0.24, 0.14, 10, 0, 0.32, 0),
+  ]);
+}
+
+/**
+ * Classic Chain Rail Signal post (`rail_chain_signal`, centered at y=0):
+ * distinct wider twin-arm T-gantry mast with twin visors so Chain Signals are unmistakable
+ * from regular Block Rail Signals at a glance.
+ */
+export function buildClassicChainSignalPostGeometry(): THREE.BufferGeometry {
+  return mergeStaticParts([
+    box(1.06, 0.24, 0.92, 0, -0.63, 0),
+    cyl(0.15, 0.22, 1.62, 8, 0, 0.1, 0),
+    // Horizontal T-crossbar gantry holding twin signal heads
+    box(1.38, 0.18, 0.26, 0, 0.82, 0),
+    box(0.46, 0.58, 0.4, -0.52, 0.92, -0.04),
+    box(0.46, 0.58, 0.4, 0.52, 0.92, -0.04),
+    // Elevated top crown dome pedestal
+    cyl(0.16, 0.2, 0.36, 8, 0, 1.06, 0),
+  ]);
+}
+
+/**
+ * Classic Chain Rail Signal twin-lens + top beacon dome (`rail_chain_signal`).
+ */
+export function buildClassicChainSignalLampGeometry(): THREE.BufferGeometry {
+  return mergeStaticParts([
+    sph(0.24, 10, 8, -0.52, 0.04, 0.12),
+    sph(0.24, 10, 8, 0.52, 0.04, 0.12),
+    sph(0.26, 10, 8, 0, 0.44, 0),
+  ]);
+}
+

@@ -408,24 +408,25 @@ export function createBioIndustryMachineModel(variantItemId: string): THREE.Grou
     addPart(root, cachedGeo('ind_pj_flask', () => new THREE.SphereGeometry(0.76, 12, 9)), amberGlowMat, 0, 0.88, 1.95, 0, 0, 0, 1.0, 1.15, 0.92);
     addPart(root, cachedGeo('ind_pj_flask_cap', () => new THREE.CylinderGeometry(0.42, 0.52, 0.24, 10)), darkBarkMat, 0, 1.78, 1.95);
 
-    normalizeIndBioModel(root, 2.86, 1.72, 2.86);
-    const inner = root.children[0] as THREE.Group;
-
-    // Animated bobbing & spinning Tapir-Siphon walking beam (`spinPart` + `pressHead`)
+    // Native [1,1,1] world meters: animated nodding Tapir-Siphon walking beam (`spinPart`)
     const beamPivot = new THREE.Group();
     beamPivot.position.set(0, 3.35, 0.35);
     // Main carved timber walking beam
     addPart(beamPivot, cachedGeo('ind_pj_beam', () => new THREE.BoxGeometry(0.46, 0.44, 4.65)), timberMat, 0, 0.14, -0.15);
     // Charming sculpted curved tapir-snout siphon head dipping over the oil well (-Z)
     addPart(beamPivot, cachedGeo('ind_pj_head', () => new THREE.SphereGeometry(0.68, 10, 8)), darkBarkMat, 0, 0.16, -2.05, 0, 0, 0, 0.85, 1.12, 1.25);
+    for (const ex of [-0.42, 0.42]) {
+      addPart(beamPivot, cachedGeo('ind_pj_ear', () => new THREE.SphereGeometry(0.22, 8, 6)), darkBarkMat, ex, 0.78, -1.78, 0, 0, ex > 0 ? -0.35 : 0.35, 0.72, 1.15, 0.65);
+      addPart(beamPivot, cachedGeo('ind_pj_eye', () => new THREE.SphereGeometry(0.11, 7, 6)), tapirCreamMat, ex * 1.12, 0.32, -2.42);
+    }
     addPart(beamPivot, cachedGeo('ind_pj_snout', () => new THREE.CylinderGeometry(0.18, 0.34, 1.55, 8)), tapirCreamMat, 0, -0.78, -2.25, 0.18, 0, 0);
     // Plunger rod dipping straight down into the oil spring
     addPart(beamPivot, cachedGeo('ind_pj_rod', () => new THREE.CylinderGeometry(0.1, 0.1, 2.55, 8)), bambooMat, 0, -1.85, -1.85);
     // Rear mossy river-stone counterweight saddle (+Z)
     addPart(beamPivot, cachedGeo('ind_pj_counter', () => new THREE.DodecahedronGeometry(0.72, 0)), stoneMat, 0, 0.15, 2.02, 0, 0.5, 0, 0.95, 0.82, 0.85);
-    inner.add(beamPivot);
+    root.add(beamPivot);
 
-    const statusLamp = addPart(inner, cachedGeo('ind_pj_lamp', () => new THREE.SphereGeometry(0.24, 8, 6)), amberGlowMat, 0, 3.88, 0.35);
+    const statusLamp = addPart(root, cachedGeo('ind_pj_lamp', () => new THREE.SphereGeometry(0.24, 8, 6)), amberGlowMat, 0, 3.88, 0.35);
     statusLamp.castShadow = false;
     root.userData.spinPart = beamPivot;
     root.userData.spinBaseY = 3.35;
@@ -583,8 +584,18 @@ export function createBioIndustryMachineModel(variantItemId: string): THREE.Grou
       addPart(root, cachedGeo('ind_chem_neck', () => new THREE.CylinderGeometry(0.24, 0.32, 0.78, 8)), fMat, fx, 2.48, fz);
       // Spotted toadstool canopy cap sheltering each flask
       addPart(root, cachedGeo('ind_chem_mcap', () => new THREE.SphereGeometry(0.72, 10, 7, 0, Math.PI * 2, 0, Math.PI * 0.55)), capMat, fx, 2.86, fz, 0, 0, 0, 1.1, 0.65, 1.1);
-      // Curved vine tube connecting flask to central cauldron
-      addPart(root, cachedGeo('ind_chem_tube', () => new THREE.CylinderGeometry(0.14, 0.14, 1.85, 8)), mossMat, fx * 0.52, 2.42, fz * 0.52, fz * 0.18, 0, -fx * 0.18);
+      // Curved vine tube bridging radially from flask neck into central cauldron
+      const radialYaw = Math.atan2(fx, fz);
+      const tube = addPart(
+        root,
+        cachedGeo('ind_chem_tube', () => new THREE.CylinderGeometry(0.13, 0.13, 1.48, 8)),
+        mossMat,
+        fx * 0.62,
+        2.36,
+        fz * 0.62
+      );
+      tube.rotation.order = 'YXZ';
+      tube.rotation.set(Math.PI * 0.5 - 0.16, radialYaw, 0);
     }
 
     normalizeIndBioModel(root, 2.86, 1.72, 2.86);
@@ -607,7 +618,7 @@ export function createBioIndustryMachineModel(variantItemId: string): THREE.Grou
   }
 
   // =========================================================================
-  // 4. WHIRLING NAUTILUS SPORE-SPINNER (`centrifuge`, 3x3 scaled 2.86x1.72x2.86)
+  // 4. WHIRLING NAUTILUS SPORE-SPINNER (`centrifuge`, 3x3 native [1,1,1])
   // =========================================================================
   if (variantItemId === 'centrifuge') {
     const shellMat = cachedMat('ind_cent_shell', { color: 0xd9f99d, roughness: 0.44 });
@@ -641,10 +652,7 @@ export function createBioIndustryMachineModel(variantItemId: string): THREE.Grou
     core.castShadow = false;
     addPart(root, cachedGeo('ind_cent_collar', () => new THREE.TorusGeometry(1.18, 0.16, 7, 14)), barkMat, 0, 0.72, 0, Math.PI * 0.5, 0, 0);
 
-    normalizeIndBioModel(root, 2.86, 1.72, 2.86);
-    const inner = root.children[0] as THREE.Group;
-
-    // Fast-spinning spiral spore-vane rotor (`spinPart`)
+    // Fast-spinning spiral spore-vane rotor (`spinPart`) in native world meters
     const rotor = new THREE.Group();
     rotor.position.set(0, 3.15, 0);
     addPart(rotor, cachedGeo('ind_cent_hub', () => new THREE.CylinderGeometry(0.45, 0.52, 0.4, 10)), shellMat, 0, 0, 0);
@@ -652,9 +660,9 @@ export function createBioIndustryMachineModel(variantItemId: string): THREE.Grou
       const a = (i * Math.PI) / 2;
       addPart(rotor, cachedGeo('ind_cent_vane', () => new THREE.SphereGeometry(0.68, 8, 6)), sporeCoreMat, Math.cos(a) * 1.15, 0, Math.sin(a) * 1.15, 0, -a, 0.25, 1.45, 0.26, 0.55);
     }
-    inner.add(rotor);
+    root.add(rotor);
 
-    const statusLamp = addPart(inner, cachedGeo('ind_cent_lamp', () => new THREE.SphereGeometry(0.32, 8, 6)), sporeCoreMat, 0, 3.68, 0);
+    const statusLamp = addPart(root, cachedGeo('ind_cent_lamp', () => new THREE.SphereGeometry(0.32, 8, 6)), sporeCoreMat, 0, 3.68, 0);
     statusLamp.castShadow = false;
     root.userData.spinPart = rotor;
     root.userData.statusLamp = statusLamp;
@@ -1152,7 +1160,7 @@ export function createBioIndustryMachineModel(variantItemId: string): THREE.Grou
       [0.62, 0.78],
     ];
     for (const [tx, ty] of tubeCoords) {
-      addPart(turret, cachedGeo('ind_rt_tube', () => new THREE.CylinderGeometry(0.32, 0.36, 2.45, 10)), barkMat, tx, ty, -0.58, Math.PI * 0.5 - 0.22, 0, 0);
+      addPart(turret, cachedGeo('ind_rt_tube', () => new THREE.CylinderGeometry(0.32, 0.36, 2.45, 10)), barkMat, tx, ty, -0.58, -Math.PI * 0.5 + 0.22, 0, 0);
       addPart(turret, cachedGeo('ind_rt_pine', () => new THREE.ConeGeometry(0.28, 0.78, 8)), pineconeMat, tx, ty + 0.3, -1.88, -Math.PI * 0.5 + 0.22, 0, 0);
       const glow = addPart(turret, cachedGeo('ind_rt_glow', () => new THREE.SphereGeometry(0.16, 7, 5)), tipMat, tx, ty + 0.38, -2.25);
       glow.castShadow = false;
@@ -1241,11 +1249,11 @@ export function createBioIndustryMachineModel(variantItemId: string): THREE.Grou
     // Rear giant-acorn ammo cradle (+Z)
     addPart(turret, cachedGeo('ind_at_acorn_g', () => new THREE.SphereGeometry(0.76, 10, 8)), acornMat, 0, 1.88, 1.15, 0, 0, 0, 0.92, 0.92, 1.25);
     addPart(turret, cachedGeo('ind_at_acorn_cap', () => new THREE.SphereGeometry(0.84, 10, 7, 0, Math.PI * 2, 0, Math.PI * 0.5)), ironwoodMat, 0, 1.88, 1.55, Math.PI * 0.5, 0, 0);
-    // Long-range elevated reinforced bamboo cannon barrel pointing -Z
-    addPart(turret, cachedGeo('ind_at_barrel', () => new THREE.CylinderGeometry(0.42, 0.58, 5.25, 12)), bambooMat, 0, 1.95, -2.35, Math.PI * 0.5 - 0.28, 0, 0);
+    // Long-range elevated reinforced bamboo cannon barrel pointing up and forward (-Z)
+    addPart(turret, cachedGeo('ind_at_barrel', () => new THREE.CylinderGeometry(0.42, 0.58, 5.25, 12)), bambooMat, 0, 1.95, -2.35, -Math.PI * 0.5 + 0.28, 0, 0);
     for (const bz of [-1.05, -2.55, -4.05]) {
       const by = 1.95 + (-bz - 2.35) * 0.28;
-      addPart(turret, cachedGeo('ind_at_band', () => new THREE.TorusGeometry(0.5, 0.09, 7, 14)), brassBandMat, 0, by, bz, -0.28, 0, 0);
+      addPart(turret, cachedGeo('ind_at_band', () => new THREE.TorusGeometry(0.5, 0.09, 7, 14)), brassBandMat, 0, by, bz, 0.28, 0, 0);
     }
     root.add(turret);
     root.userData.turret = turret;
@@ -1314,6 +1322,7 @@ export function createBioIndustryMachineModel(variantItemId: string): THREE.Grou
       side: THREE.DoubleSide,
     });
     const owlMat = cachedMat('ind_rad_owl', { color: 0xd6b88d, roughness: 0.72 });
+    const owlBeakMat = cachedMat('ind_rad_beak', { color: 0xd97706, roughness: 0.45 });
     const owlEyeMat = cachedMat('ind_rad_eye', {
       color: 0xfef08a,
       emissive: 0xf59e0b,
@@ -1334,13 +1343,15 @@ export function createBioIndustryMachineModel(variantItemId: string): THREE.Grou
       addPart(root, cachedGeo('ind_rad_root', () => new THREE.CylinderGeometry(0.28, 0.52, 1.95, 8)), oakMat, Math.cos(a) * 1.85, 0.92, Math.sin(a) * 1.85, Math.sin(a) * 0.54, 0, -Math.cos(a) * 0.54);
       addPart(root, cachedGeo('ind_rad_moss', () => new THREE.SphereGeometry(0.65, 7, 5, 0, Math.PI * 2, 0, Math.PI * 0.55)), mossMat, Math.cos(a) * 2.48, 0.02, Math.sin(a) * 2.48, 0, 0, 0, 1.15, 0.68, 1.15);
     }
-    // Side lookout branch + cozy perched owl figurine!
+    // Side lookout branch + cozy perched owl figurine with ear tufts and beak!
     addPart(root, cachedGeo('ind_rad_branch', () => new THREE.CylinderGeometry(0.18, 0.28, 1.95, 8)), oakMat, 1.68, 2.35, -0.35, 0, 0, -1.25);
     addPart(root, cachedGeo('ind_rad_owl_b', () => new THREE.SphereGeometry(0.46, 10, 8)), owlMat, 2.25, 2.86, -0.35, 0, 0, 0, 0.88, 1.18, 0.85);
     addPart(root, cachedGeo('ind_rad_owl_h', () => new THREE.SphereGeometry(0.36, 9, 7)), owlMat, 2.25, 3.45, -0.35);
+    addPart(root, cachedGeo('ind_rad_owl_beak', () => new THREE.ConeGeometry(0.08, 0.22, 5)), owlBeakMat, 2.25, 3.36, -0.74, -Math.PI * 0.5, 0, 0);
     for (const ex of [-0.14, 0.14]) {
       const eye = addPart(root, cachedGeo('ind_rad_eye_g', () => new THREE.SphereGeometry(0.09, 6, 5)), owlEyeMat, 2.25 + ex, 3.48, -0.66);
       eye.castShadow = false;
+      addPart(root, cachedGeo('ind_rad_owl_tuft', () => new THREE.ConeGeometry(0.08, 0.24, 5)), owlMat, 2.25 + ex * 1.4, 3.78, -0.35, 0, 0, ex > 0 ? -0.35 : 0.35);
     }
 
     normalizeIndBioModel(root, 2.86, 1.72, 2.86);
@@ -1350,8 +1361,8 @@ export function createBioIndustryMachineModel(variantItemId: string): THREE.Grou
     const dishGroup = new THREE.Group();
     dishGroup.position.set(0, 3.55, 0);
     addPart(dishGroup, cachedGeo('ind_rad_neck', () => new THREE.CylinderGeometry(0.42, 0.54, 1.15, 8)), oakMat, 0, 0.45, 0);
-    // Concave double-sided botanical parabolic listening frond tilted forward (-Z)
-    addPart(dishGroup, cachedGeo('ind_rad_dish', () => new THREE.SphereGeometry(2.05, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.45)), frondMat, 0, 1.62, 0.35, -Math.PI * 0.44, 0, 0, 1.12, 0.56, 1.0);
+    // Concave double-sided botanical parabolic listening frond opening forward (-Z) flush with rim
+    addPart(dishGroup, cachedGeo('ind_rad_dish', () => new THREE.SphereGeometry(2.05, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.45)), frondMat, 0, 1.51, -0.36, Math.PI * 0.5 + 0.16, 0, 0, 1.12, 0.56, 1.0);
     // Structural rim & oak rib backing so the listening frond has crisp depth from every angle
     addPart(dishGroup, cachedGeo('ind_rad_rim', () => new THREE.TorusGeometry(2.05, 0.14, 7, 18)), mossMat, 0, 1.48, -0.18, 0.16, 0, 0, 1.1, 0.92, 1.0);
     addPart(dishGroup, cachedGeo('ind_rad_feed', () => new THREE.CylinderGeometry(0.12, 0.16, 1.65, 8)), oakMat, 0, 1.55, -0.78, Math.PI * 0.5, 0, 0);

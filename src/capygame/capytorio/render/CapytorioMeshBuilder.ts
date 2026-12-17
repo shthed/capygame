@@ -2,7 +2,6 @@ import * as THREE from 'three';
 import { profCount, profGauge, profSubEnd, profSubStart } from '../../engine/gpu/ProfilerHooks';
 import type { CapytorioVisualTheme } from '../../types';
 import {
-  getCapytorioBioQualityScale,
   getCapytorioQueenBeeStats,
 } from '../bio/CapytorioBioContracts';
 import { computeTreeBloomPhase } from '../bio/CapytorioBioHoneySystem';
@@ -16,14 +15,6 @@ import {
 } from '../bio/render/CapytorioSausageDogBeltRenderer';
 
 const BIO_BOT_QUALITY_IDS = ['normal', 'uncommon', 'rare', 'epic', 'legendary'] as const;
-const BIO_QUALITY_SCALED_VARIANTS = new Set<string>([
-  'small_electric_pole',
-  'medium_electric_pole',
-  'big_electric_pole',
-  'substation',
-  'beacon',
-  'beeport',
-]);
 import {
   CAPYTORIO_ITEM_SHAPES,
   CAPYTORIO_MACHINE_SPECS,
@@ -41,6 +32,7 @@ import {
   type CapytorioItemShape,
   type CapytorioMachineType,
 } from '../core/CapytorioData';
+import type { CapytorioQualityId } from '../networks/CapytorioQualitySystem';
 import { computeInserterDropOffsetInto } from '../core/CapytorioLogisticsMath';
 import {
   BELT_LANE_OFFSET_M,
@@ -515,9 +507,9 @@ const _blueprintPlannedTilesScratch = new Set<string>();
 const _ghostBeltLookup = new Map<string, CapytorioBlueprintEntry>();
 const _ghostFluidPortLookup = new Set<string>();
 const _ghostUsedCountsByKey = new Map<string, number>();
-const _beltTierCounts: [number, number, number] = [0, 0, 0];
-const _curvedLeftTierCounts: [number, number, number] = [0, 0, 0];
-const _curvedRightTierCounts: [number, number, number] = [0, 0, 0];
+const _beltTierCounts: [number, number, number, number] = [0, 0, 0, 0];
+const _curvedLeftTierCounts: [number, number, number, number] = [0, 0, 0, 0];
+const _curvedRightTierCounts: [number, number, number, number] = [0, 0, 0, 0];
 const _itemPoseScratch: [number, number, number] = [0, 0, 0];
 const _tunnelRampScratch: [number, number] = [0, 0];
 type CapytorioBeltCurveShape = 'straight' | 'curve_from_left' | 'curve_from_right';
@@ -772,13 +764,28 @@ export class Capytorio3DRenderer {
   private beltChassisInstanced: THREE.InstancedMesh;
   private beltRailSideInstanced: THREE.InstancedMesh;
   private beltSideBridgeInstanced: THREE.InstancedMesh;
-  private beltDeckInstancedByTier: [THREE.InstancedMesh, THREE.InstancedMesh, THREE.InstancedMesh];
+  private beltDeckInstancedByTier: [
+    THREE.InstancedMesh,
+    THREE.InstancedMesh,
+    THREE.InstancedMesh,
+    THREE.InstancedMesh,
+  ];
   private beltChassisCurveLeftInstanced: THREE.InstancedMesh;
   private beltChassisCurveRightInstanced: THREE.InstancedMesh;
   private beltRailCurveLeftInstanced: THREE.InstancedMesh;
   private beltRailCurveRightInstanced: THREE.InstancedMesh;
-  private beltDeckCurveLeftByTier: [THREE.InstancedMesh, THREE.InstancedMesh, THREE.InstancedMesh];
-  private beltDeckCurveRightByTier: [THREE.InstancedMesh, THREE.InstancedMesh, THREE.InstancedMesh];
+  private beltDeckCurveLeftByTier: [
+    THREE.InstancedMesh,
+    THREE.InstancedMesh,
+    THREE.InstancedMesh,
+    THREE.InstancedMesh,
+  ];
+  private beltDeckCurveRightByTier: [
+    THREE.InstancedMesh,
+    THREE.InstancedMesh,
+    THREE.InstancedMesh,
+    THREE.InstancedMesh,
+  ];
   private beltBucketInstanced: THREE.InstancedMesh;
   private beltRampSkirtInstanced: THREE.InstancedMesh;
   private beltTrackTextures: Array<THREE.CanvasTexture | null> = [];
@@ -1726,7 +1733,7 @@ export class Capytorio3DRenderer {
     this.sharedGeometries.push(beltBucketGeo, beltRampSkirtGeo);
     this.sharedMaterials.push(beltBucketMat, beltRampSkirtMat);
 
-    // Animated procedural belt deck surface per speed tier (T1 Yellow, T2 Red, T3 Cyan)
+    // Animated procedural belt deck surface per speed tier (T1 Yellow, T2 Red, T3 Cyan, T4 Emerald Turbo)
     const beltDeckGeo = new THREE.PlaneGeometry(beltWidth - 0.18, seamlessBeltLen);
     beltDeckGeo.rotateX(-Math.PI * 0.5);
     beltDeckGeo.translate(0, 0.138, 0); // Safely 1.3cm above chassis top (0.125) to avoid Z-fighting
@@ -1734,6 +1741,7 @@ export class Capytorio3DRenderer {
       ['#facc15', '#fef08a'],
       ['#ef4444', '#fca5a5'],
       ['#06b6d4', '#a5f3fc'],
+      ['#22c55e', '#bbf7d0'],
     ];
     const deckMeshes: THREE.InstancedMesh[] = [];
     const curvedLeftDeckMeshes: THREE.InstancedMesh[] = [];
@@ -1801,7 +1809,7 @@ export class Capytorio3DRenderer {
     const beltBumpTex = createFactorioBeltBumpTexture();
     if (beltBumpTex) this.sharedTextures.push(beltBumpTex);
 
-    for (let t = 0; t < 3; t++) {
+    for (let t = 0; t < 4; t++) {
       const tex = createFactorioBeltSurfaceTexture(tierStyles[t][0], tierStyles[t][1]);
       this.beltTrackTextures.push(tex);
       if (tex) this.sharedTextures.push(tex);
@@ -1850,9 +1858,19 @@ export class Capytorio3DRenderer {
     this.curvedRailRightGeo = curvedRailRightGeo;
     this.curvedDeckLeftGeo = curvedDeckLeftGeo;
     this.curvedDeckRightGeo = curvedDeckRightGeo;
-    this.beltDeckInstancedByTier = [deckMeshes[0], deckMeshes[1], deckMeshes[2]];
-    this.beltDeckCurveLeftByTier = [curvedLeftDeckMeshes[0], curvedLeftDeckMeshes[1], curvedLeftDeckMeshes[2]];
-    this.beltDeckCurveRightByTier = [curvedRightDeckMeshes[0], curvedRightDeckMeshes[1], curvedRightDeckMeshes[2]];
+    this.beltDeckInstancedByTier = [deckMeshes[0], deckMeshes[1], deckMeshes[2], deckMeshes[3]];
+    this.beltDeckCurveLeftByTier = [
+      curvedLeftDeckMeshes[0],
+      curvedLeftDeckMeshes[1],
+      curvedLeftDeckMeshes[2],
+      curvedLeftDeckMeshes[3],
+    ];
+    this.beltDeckCurveRightByTier = [
+      curvedRightDeckMeshes[0],
+      curvedRightDeckMeshes[1],
+      curvedRightDeckMeshes[2],
+      curvedRightDeckMeshes[3],
+    ];
     this.sharedGeometries.push(
       beltChassisGeo,
       beltSideRailGeo,
@@ -2836,7 +2854,8 @@ export class Capytorio3DRenderer {
         furnaceHearthIdle: this.matFurnaceHearthIdle,
         beltDeckMats: this.beltDeckMats,
       },
-      createTemplate: (type, variantItemId) => this.createCompositeMachineMesh(type, variantItemId),
+      createTemplate: (type, variantItemId, quality) =>
+        this.createCompositeMachineMesh(type, variantItemId, quality),
       disposeTemplate: (template) => this.disposeMachineGroupPerInstanceMaterials(template),
       emitHeldItem: (shape, worldMatrix, colorHex) => {
         const idx = _shapeCounts[shape];
@@ -3495,8 +3514,12 @@ export class Capytorio3DRenderer {
     }
   }
 
-  private acquireMachineGroup(type: CapytorioMachineType, variantItemId?: string): THREE.Group {
-    const meshKey = resolveMachineMeshKey(type, variantItemId, this.visualTheme);
+  private acquireMachineGroup(
+    type: CapytorioMachineType,
+    variantItemId?: string,
+    quality?: CapytorioQualityId
+  ): THREE.Group {
+    const meshKey = resolveMachineMeshKey(type, variantItemId, this.visualTheme, quality);
     const pool = this.inactivePoolByType.get(meshKey);
     if (pool && pool.length > 0) {
       const g = pool.pop()!;
@@ -3507,7 +3530,7 @@ export class Capytorio3DRenderer {
       g.userData.lastIkPhase = Number.NaN;
       return g;
     }
-    const created = this.createCompositeMachineMesh(type, variantItemId);
+    const created = this.createCompositeMachineMesh(type, variantItemId, quality);
     freezeStaticMachineGroupMatrices(created);
     return created;
   }
@@ -3558,9 +3581,10 @@ export class Capytorio3DRenderer {
 
   private createCompositeMachineMesh(
     type: CapytorioMachineType,
-    variantItemId?: string
+    variantItemId?: string,
+    quality?: CapytorioQualityId
   ): THREE.Group {
-    return this.buildingMeshFactory.createCompositeMachineMesh(type, variantItemId);
+    return this.buildingMeshFactory.createCompositeMachineMesh(type, variantItemId, quality);
   }
 
   private createGhostMachineGroup(
@@ -3865,7 +3889,7 @@ export class Capytorio3DRenderer {
           cullRadius,
           fwdDx: DIR_DX[m.dir],
           fwdDz: DIR_DZ[m.dir],
-          meshKey: resolveMachineMeshKey(m.type, v, this.visualTheme),
+          meshKey: resolveMachineMeshKey(m.type, v, this.visualTheme, m.quality),
           baseSxAbs: _scaleScratch[0],
           baseSy: _scaleScratch[1],
           baseSz: _scaleScratch[2],
@@ -4478,7 +4502,7 @@ export class Capytorio3DRenderer {
     this.beltChassisCurveRightInstanced.visible = showClassicBeltMeshes;
     this.beltRailCurveLeftInstanced.visible = showClassicBeltMeshes;
     this.beltRailCurveRightInstanced.visible = showClassicBeltMeshes;
-    for (let t = 0; t < 3; t++) {
+    for (let t = 0; t < 4; t++) {
       this.beltDeckInstancedByTier[t].visible = showClassicBeltMeshes;
       this.beltDeckCurveLeftByTier[t].visible = showClassicBeltMeshes;
       this.beltDeckCurveRightByTier[t].visible = showClassicBeltMeshes;
@@ -5721,7 +5745,7 @@ export class Capytorio3DRenderer {
     for (let t = 0; t < this.beltTrackTextures.length; t++) {
       const tex = this.beltTrackTextures[t];
       if (tex) {
-        const tierMult = t === 0 ? 1.0 : t === 1 ? 2.0 : 3.0;
+        const tierMult = t === 0 ? 1.0 : t === 1 ? 2.0 : t === 2 ? 3.0 : 4.0;
         // Decreasing offset.y scrolls canvas texture forward along -Z / curved tangent at exact item rate
         tex.offset.y = -((this.lastBeltScrollPhase * tierMult) % 1.0);
       }
@@ -5737,12 +5761,15 @@ export class Capytorio3DRenderer {
     _beltTierCounts[0] = 0;
     _beltTierCounts[1] = 0;
     _beltTierCounts[2] = 0;
+    _beltTierCounts[3] = 0;
     _curvedLeftTierCounts[0] = 0;
     _curvedLeftTierCounts[1] = 0;
     _curvedLeftTierCounts[2] = 0;
+    _curvedLeftTierCounts[3] = 0;
     _curvedRightTierCounts[0] = 0;
     _curvedRightTierCounts[1] = 0;
     _curvedRightTierCounts[2] = 0;
+    _curvedRightTierCounts[3] = 0;
     for (let sIdx = 0; sIdx < CAPYTORIO_ITEM_SHAPES.length; sIdx++) {
       _shapeCounts[CAPYTORIO_ITEM_SHAPES[sIdx]] = 0;
     }
@@ -6131,13 +6158,22 @@ export class Capytorio3DRenderer {
         }
 
         if (useDetailedBelts && beltsDirty) {
-          const tierIdx: 0 | 1 | 2 =
-            m.variantItemId === 'express_transport_belt' || tierMult >= 2.8
-              ? 2
-              : m.variantItemId === 'fast_transport_belt' || tierMult >= 1.8
-                ? 1
-                : 0;
-          const railTint = tierIdx === 2 ? 0x38bdf8 : tierIdx === 1 ? 0xf87171 : 0x717d8e;
+          const tierIdx: 0 | 1 | 2 | 3 =
+            m.variantItemId === 'turbo_transport_belt' || tierMult >= 3.8
+              ? 3
+              : m.variantItemId === 'express_transport_belt' || tierMult >= 2.8
+                ? 2
+                : m.variantItemId === 'fast_transport_belt' || tierMult >= 1.8
+                  ? 1
+                  : 0;
+          const railTint =
+            tierIdx === 3
+              ? 0x4ade80
+              : tierIdx === 2
+                ? 0x38bdf8
+                : tierIdx === 1
+                  ? 0xf87171
+                  : 0x717d8e;
           _color.setHex(railTint);
 
           if (curveShape === 'curve_from_left') {
@@ -6443,20 +6479,11 @@ export class Capytorio3DRenderer {
             machineGroundY = cachedY;
             hasMachineGroundY = true;
 
-            const bioQScale =
-              isBioTheme &&
-              m.variantItemId &&
-              m.quality &&
-              m.quality !== 'normal' &&
-              BIO_QUALITY_SCALED_VARIANTS.has(m.variantItemId)
-                ? getCapytorioBioQualityScale(m.quality)
-                : 1.0;
             const sx =
               (m.flipped && ne.canMirrorFluidX ? -ne.baseSxAbs : ne.baseSxAbs) *
-              subPixelShrink *
-              bioQScale;
-            const sy = ne.baseSy * subPixelShrink * bioQScale;
-            const sz = ne.baseSz * subPixelShrink * bioQScale;
+              subPixelShrink;
+            const sy = ne.baseSy * subPixelShrink;
+            const sz = ne.baseSz * subPixelShrink;
 
             const handledByBatcher = this.instancedMachineBatcher.pushMachine(
               k,
@@ -6486,7 +6513,7 @@ export class Capytorio3DRenderer {
                   group
                 );
               }
-              group = this.acquireMachineGroup(m.type, m.variantItemId);
+              group = this.acquireMachineGroup(m.type, m.variantItemId, m.quality);
               group.userData.meshKey = meshKey;
               group.userData.machineType = m.type;
               this.activeMachineGroups.set(k, group);
@@ -6776,6 +6803,11 @@ export class Capytorio3DRenderer {
               fireboxMesh.material = desiredMat;
             }
           }
+          const genLamp = group.userData.statusLamp as THREE.Mesh | undefined;
+          if (genLamp) {
+            const desiredLamp = genActive ? this.matStatusLampOn : this.matStatusLampIdle;
+            if (genLamp.material !== desiredLamp) genLamp.material = desiredLamp;
+          }
         } else if (m.type === 'lab' && group.userData.spinPart) {
           const labActive = m.craftProgress > 0.01;
           const core = group.userData.spinPart as THREE.Object3D;
@@ -6809,7 +6841,7 @@ export class Capytorio3DRenderer {
           const beltDeckMeshes = group.userData.beltDeckMeshes as THREE.Mesh[] | undefined;
           if (beltDeckMeshes && this.beltDeckMats.length > 0) {
             const tierMult = m.tierMult ?? 1.0;
-            const tierIdx = tierMult >= 2.8 ? 2 : tierMult >= 1.8 ? 1 : 0;
+            const tierIdx = tierMult >= 3.8 ? 3 : tierMult >= 2.8 ? 2 : tierMult >= 1.8 ? 1 : 0;
             const targetMat = this.beltDeckMats[tierIdx] ?? this.beltDeckMats[0];
             if (group.userData.appliedBeltDeckTier !== tierIdx) {
               for (let di = 0; di < beltDeckMeshes.length; di++) {
@@ -6831,7 +6863,7 @@ export class Capytorio3DRenderer {
           const beltDeckMeshes = group.userData.beltDeckMeshes as THREE.Mesh[] | undefined;
           if (beltDeckMeshes && this.beltDeckMats.length > 0) {
             const tierMult = m.tierMult ?? 1.0;
-            const tierIdx = tierMult >= 2.8 ? 2 : tierMult >= 1.8 ? 1 : 0;
+            const tierIdx = tierMult >= 3.8 ? 3 : tierMult >= 2.8 ? 2 : tierMult >= 1.8 ? 1 : 0;
             const targetMat = this.beltDeckMats[tierIdx] ?? this.beltDeckMats[0];
             if (group.userData.appliedBeltDeckTier !== tierIdx) {
               for (let di = 0; di < beltDeckMeshes.length; di++) {
@@ -7017,12 +7049,25 @@ export class Capytorio3DRenderer {
               jawR.updateMatrix();
             }
           }
-        } else if (m.type === 'furnace' && group.userData.hearthMesh) {
-          const hearthMesh = group.userData.hearthMesh as THREE.Mesh;
-          const desiredMat =
-            m.craftProgress > 0.01 ? this.matFurnaceHearthActive : this.matFurnaceHearthIdle;
-          if (hearthMesh.material !== desiredMat) {
-            hearthMesh.material = desiredMat;
+        } else if (m.type === 'furnace' && (group.userData.hearthMesh || group.userData.spinPart)) {
+          const furnaceActive = m.craftProgress > 0.01;
+          const hearthMesh = group.userData.hearthMesh as THREE.Mesh | undefined;
+          if (hearthMesh) {
+            const desiredMat = furnaceActive
+              ? this.matFurnaceHearthActive
+              : this.matFurnaceHearthIdle;
+            if (hearthMesh.material !== desiredMat) {
+              hearthMesh.material = desiredMat;
+            }
+          }
+          if (group.userData.spinPart) {
+            const animDt = Math.min(0.1, Math.max(0, dt));
+            const roller = group.userData.spinPart as THREE.Object3D;
+            if (furnaceActive) {
+              const spinAngle = ((group.userData.furnaceSpinAngle as number) || 0) + animDt * 6.4;
+              group.userData.furnaceSpinAngle = spinAngle;
+              roller.rotation.x = spinAngle;
+            }
           }
         } else if (m.type === 'chest') {
           // Locomotive roof radiator fans (zero allocation)
@@ -7264,7 +7309,7 @@ export class Capytorio3DRenderer {
         this.beltRailCurveRightInstanced.instanceColor.needsUpdate = true;
       }
 
-      for (let t = 0; t < 3; t++) {
+      for (let t = 0; t < 4; t++) {
         const dm = this.beltDeckInstancedByTier[t];
         dm.count = _beltTierCounts[t];
         dm.instanceMatrix.needsUpdate = true;
@@ -7290,7 +7335,7 @@ export class Capytorio3DRenderer {
     this.beltChassisCurveRightInstanced.visible = showClassicBeltMeshes;
     this.beltRailCurveLeftInstanced.visible = showClassicBeltMeshes;
     this.beltRailCurveRightInstanced.visible = showClassicBeltMeshes;
-    for (let t = 0; t < 3; t++) {
+    for (let t = 0; t < 4; t++) {
       this.beltDeckInstancedByTier[t].visible = showClassicBeltMeshes;
       this.beltDeckCurveLeftByTier[t].visible = showClassicBeltMeshes;
       this.beltDeckCurveRightByTier[t].visible = showClassicBeltMeshes;
@@ -8509,7 +8554,7 @@ export class Capytorio3DRenderer {
       this.beltChassisCurveRightInstanced.visible = false;
       this.beltRailCurveLeftInstanced.visible = false;
       this.beltRailCurveRightInstanced.visible = false;
-      for (let t = 0; t < 3; t++) {
+      for (let t = 0; t < 4; t++) {
         this.beltDeckInstancedByTier[t].visible = false;
         this.beltDeckCurveLeftByTier[t].visible = false;
         this.beltDeckCurveRightByTier[t].visible = false;
