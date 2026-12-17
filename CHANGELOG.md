@@ -1,6 +1,6 @@
 # Changelog
 
-## [1.143.0] - 2026-12-17 ([#TBD](https://github.com/shthed/capygame/pull/TBD))
+## [1.143.0] - 2026-12-17 ([#245](https://github.com/shthed/capygame/pull/245))
 
 - **Automatic Multi-Lane Iron & Copper Main Bus Expansion:** Late-game Science autopilots now track total Iron and Copper plate demand across your factory and automatically open parallel bus lanes—complete with a head balancer splitter—whenever demand outgrows a single belt's throughput, putting the 4+4 reserved Iron and Copper bus lanes to active use (see the [Capytorio Reference](./CAPYTORIO.md)). *(Est. ~2d by hand / ~45m AI)*
 - **Spine-Integrated Beeport Setbacks:** When you run the Beeport Logistics autopilot on a factory with a modern 30-tile Main Spine, the entire Beeport, Substation, Solar Panels, Accumulator, and Logistic Chest cluster now snaps cleanly right inside the dedicated 4-tile setback alongside your Main Bus instead of building out in a separate field—while standalone fallbacks continue to keep behind-module expansion runways clear. *(Est. ~1.5d by hand / ~35m AI)*
