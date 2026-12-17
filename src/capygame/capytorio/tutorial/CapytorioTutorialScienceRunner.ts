@@ -53,7 +53,9 @@ import {
   type StarterTutorialTargetBeacon,
   type StarterTutorialWalkTarget,
   type TutorialBuildFootprint,
+  type TutorialZoneOverlayRect,
 } from './CapytorioTutorialRunnerCore';
+import { buildTutorialArchitecturalZoneOverlay } from './CapytorioTutorialSpinePlanner';
 import {
   BLUE_OIL_GATHERING_PREREQ_TECHS,
   BLUE_SCIENCE_PREREQ_TECHS,
@@ -258,6 +260,9 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
   private orbitalLaunchFinished: boolean = false;
   private orbitalLaunchError: string | null = null;
   private orbitalLaunchSeq: number = 0;
+  private pausedAtTopologyRevision: number | null = null;
+  private cachedZoneOverlayRev: number = -1;
+  private cachedZoneOverlay: readonly TutorialZoneOverlayRect[] | null = null;
 
   // All phase titles for the Director Bar checklist
   private readonly sciencePhaseTitles: string[] = [
@@ -364,6 +369,9 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
     this.orbitalLaunchFinished = false;
     this.orbitalLaunchError = null;
     this.orbitalLaunchSeq++;
+    this.pausedAtTopologyRevision = null;
+    this.cachedZoneOverlayRev = -1;
+    this.cachedZoneOverlay = null;
     this.clearWalk();
 
     this.host.setSelectedTool?.('inspect');
@@ -1134,6 +1142,9 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
   public pause(): void {
     this.getActiveSubRunner()?.pause();
     if (this.status === 'running' || this.status === 'paused_by_distance') {
+      if (this.pausedAtTopologyRevision === null) {
+        this.pausedAtTopologyRevision = this.engine.topologyRevision;
+      }
       this.setStatus('paused');
       this.clearWalk();
       this.emitSnapshot();
@@ -1143,6 +1154,9 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
   public pauseByManualInput(): void {
     this.getActiveSubRunner()?.pauseByManualInput();
     if (this.status === 'running' || this.status === 'paused_by_distance') {
+      if (this.pausedAtTopologyRevision === null) {
+        this.pausedAtTopologyRevision = this.engine.topologyRevision;
+      }
       this.setStatus('paused_by_input');
       this.clearWalk();
       this.emitSnapshot();
@@ -1152,6 +1166,9 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
   public pauseByDistance(): void {
     this.getActiveSubRunner()?.pauseByDistance();
     if (this.status === 'running') {
+      if (this.pausedAtTopologyRevision === null) {
+        this.pausedAtTopologyRevision = this.engine.topologyRevision;
+      }
       this.setStatus('paused_by_distance');
       this.clearWalk();
       this.emitSnapshot();
@@ -1159,15 +1176,95 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
   }
 
   public resume(): void {
-    this.getActiveSubRunner()?.resume();
+    const sub = this.getActiveSubRunner();
+    if (sub) {
+      sub.resume();
+      this.pausedAtTopologyRevision = null;
+      if (
+        this.status === 'paused' ||
+        this.status === 'paused_by_input' ||
+        this.status === 'paused_by_distance'
+      ) {
+        this.setStatus(sub.getStatus() === 'blocked' ? 'blocked' : 'running');
+        this.emitSnapshot();
+      }
+      return;
+    }
     if (
       this.status === 'paused' ||
       this.status === 'paused_by_input' ||
       this.status === 'paused_by_distance'
     ) {
+      const editDetected =
+        this.pausedAtTopologyRevision !== null &&
+        this.engine.topologyRevision !== this.pausedAtTopologyRevision;
+      this.pausedAtTopologyRevision = null;
+      if (editDetected) {
+        this.replanActiveStageAfterManualEdit();
+        return;
+      }
       this.setStatus('running');
       this.emitSnapshot();
     }
+  }
+
+  private replanActiveStageAfterManualEdit(): void {
+    this.beltExecutor.reset();
+    this.pipeExecutor.reset();
+    this.resetCopyPasteState();
+    this.beltOrangeCleaner.reset();
+    this.clearWalk();
+    this.verifyElapsed = 0;
+    this.actionCooldown = 0;
+    this.readHoldSec = 0;
+    this.cachedZoneOverlayRev = -1;
+    this.setStatus('running');
+    switch (this.stage) {
+      case 'red_green_labs':
+        this.beginStage1SubStage(this.stage1SubStage);
+        break;
+      case 'military_wing':
+        this.beginMilitaryStage();
+        break;
+      case 'oil_gathering_pumpjack':
+        this.beginOilGatheringStage();
+        break;
+      case 'blue_science_wing':
+        this.beginBlueScienceStage();
+        break;
+      case 'purple_science_wing':
+        this.beginPurpleScienceStage();
+        break;
+      case 'yellow_science_wing':
+        this.beginYellowScienceStage();
+        break;
+      case 'space_science_wing':
+        this.beginSpaceScienceStage();
+        break;
+      case 'expand_in_place':
+        this.beginInPlaceExpansionStage();
+        break;
+      default:
+        break;
+    }
+    if (this.status === 'running') {
+      this.actionDetail = 'Factory edited while paused — replanned remaining Science stage steps.';
+    }
+    this.emitSnapshot();
+  }
+
+  public getArchitecturalZoneOverlay(): readonly TutorialZoneOverlayRect[] | null {
+    if (this.status === 'idle' || this.status === 'completed') return null;
+    const sub = this.getActiveSubRunner();
+    if (sub && typeof sub.getArchitecturalZoneOverlay === 'function') {
+      return sub.getArchitecturalZoneOverlay();
+    }
+    const rev = this.engine.topologyRevision;
+    if (rev !== this.cachedZoneOverlayRev) {
+      this.cachedZoneOverlayRev = rev;
+      this.cachedZoneOverlay = buildTutorialArchitecturalZoneOverlay(this.engine);
+    }
+    return this.cachedZoneOverlay;
   }
 
   public setSpeed(speed: StarterTutorialSpeed): void {
@@ -1193,6 +1290,9 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
     this.beltOrangeCleaner.reset();
     this.setStatus('idle');
     this.stage = 'idle';
+    this.pausedAtTopologyRevision = null;
+    this.cachedZoneOverlayRev = -1;
+    this.cachedZoneOverlay = null;
     this.autoQueuePrereqsRequested = false;
     this.lastQueuedPrereqId = null;
     this.orbitalLaunchInFlight = false;
@@ -1275,6 +1375,7 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
     const sub = this.getActiveSubRunner();
     if (sub) {
       const r = sub.undoLastStep();
+      this.pausedAtTopologyRevision = this.engine.topologyRevision;
       this.emitSnapshot();
       return r;
     }
@@ -1295,6 +1396,7 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
     this.phaseIndex = res.restorePhaseIndex;
     this.actionIndex = res.restoreActionIndex;
     this.setStatus('paused');
+    this.pausedAtTopologyRevision = this.engine.topologyRevision;
     this.prepareCurrentAction(false);
     this.emitSnapshot();
     return { ok: true, label: res.label, changedCount: res.changedCount };

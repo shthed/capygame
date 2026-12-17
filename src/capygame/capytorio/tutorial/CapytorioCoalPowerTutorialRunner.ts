@@ -84,7 +84,9 @@ import {
   type StarterTutorialTargetBeacon,
   type StarterTutorialWalkTarget,
   type TutorialBuildFootprint,
+  type TutorialZoneOverlayRect,
 } from './CapytorioTutorialRunnerCore';
+import { buildTutorialArchitecturalZoneOverlay } from './CapytorioTutorialSpinePlanner';
 
 const PLACE_REACH_TILES = 7.5;
 
@@ -156,6 +158,9 @@ export class CapytorioCoalPowerTutorialRunner implements CapytorioAutopilotRunne
   private tunnelExitSet = new Set<string>();
 
   private extraGridRelayAttempted: boolean = false;
+  private pausedAtTopologyRevision: number | null = null;
+  private cachedZoneOverlayRev = -1;
+  private cachedZoneOverlay: readonly TutorialZoneOverlayRect[] | null = null;
 
   // Reusable zero-allocation scratch structs & shared belt orange hygiene
   private readonly heroPosScratch = { x: 0, z: 0 };
@@ -210,6 +215,9 @@ export class CapytorioCoalPowerTutorialRunner implements CapytorioAutopilotRunne
     this.phaseIndex = 0;
     this.actionIndex = 0;
     this.blockedReason = null;
+    this.pausedAtTopologyRevision = null;
+    this.cachedZoneOverlayRev = -1;
+    this.cachedZoneOverlay = null;
     this.prepareCurrentAction(true);
     const snap = this.getSnapshot();
     this.host.onPhaseAdvanced?.(0, this.plan.phases[0]?.title ?? 'Coal Power Plant');
@@ -220,6 +228,9 @@ export class CapytorioCoalPowerTutorialRunner implements CapytorioAutopilotRunne
   public pause(): void {
     this.engine.commitHistoryBatch();
     if (this.status === 'running') {
+      if (this.pausedAtTopologyRevision === null) {
+        this.pausedAtTopologyRevision = this.engine.topologyRevision;
+      }
       this.setStatus('paused');
       this.clearWalk();
       this.host.onSnapshotChanged?.(this.getSnapshot());
@@ -229,6 +240,9 @@ export class CapytorioCoalPowerTutorialRunner implements CapytorioAutopilotRunne
   public pauseByManualInput(): void {
     this.engine.commitHistoryBatch();
     if (this.status === 'running' || this.status === 'paused_by_distance') {
+      if (this.pausedAtTopologyRevision === null) {
+        this.pausedAtTopologyRevision = this.engine.topologyRevision;
+      }
       this.setStatus('paused_by_input');
       this.clearWalk();
       this.host.onSnapshotChanged?.(this.getSnapshot());
@@ -238,6 +252,9 @@ export class CapytorioCoalPowerTutorialRunner implements CapytorioAutopilotRunne
   public pauseByDistance(): void {
     this.engine.commitHistoryBatch();
     if (this.status === 'running') {
+      if (this.pausedAtTopologyRevision === null) {
+        this.pausedAtTopologyRevision = this.engine.topologyRevision;
+      }
       this.setStatus('paused_by_distance');
       this.clearWalk();
       this.host.onSnapshotChanged?.(this.getSnapshot());
@@ -250,10 +267,62 @@ export class CapytorioCoalPowerTutorialRunner implements CapytorioAutopilotRunne
       this.status === 'paused_by_input' ||
       this.status === 'paused_by_distance'
     ) {
+      const editDetected =
+        this.pausedAtTopologyRevision !== null &&
+        this.engine.topologyRevision !== this.pausedAtTopologyRevision;
+      this.pausedAtTopologyRevision = null;
+      if (editDetected) {
+        this.replanAfterManualEdit();
+        return;
+      }
       this.setStatus('running');
       this.clearWalk();
       this.host.onSnapshotChanged?.(this.getSnapshot());
     }
+  }
+
+  private replanAfterManualEdit(): void {
+    this.clearWalk();
+    this.beltOrangeCleaner.reset();
+    this.undoSteps = [];
+    this.activePipeSession = null;
+    this.activeBeltSession = null;
+    this.dragCursorIdx = 0;
+    this.tunnelEntryMap.clear();
+    this.tunnelExitSet.clear();
+    this.handMineDone = 0;
+    this.actionCooldown = 0;
+    this.readHoldSec = 0;
+    this.verifyElapsed = 0;
+    this.cachedZoneOverlayRev = -1;
+    const planned = planCoalPowerTutorialForEngine(this.engine);
+    if (!planned.ok) {
+      this.plan = null;
+      this.setStatus('blocked');
+      this.blockedReason = planned.reason;
+      this.actionDetail = planned.reason;
+      this.targetBeacon = null;
+      this.host.onSnapshotChanged?.(this.getSnapshot());
+      return;
+    }
+    this.plan = planned.plan;
+    this.phaseIndex = 0;
+    this.actionIndex = 0;
+    this.blockedReason = null;
+    this.setStatus('running');
+    this.prepareCurrentAction(true);
+    this.actionDetail = 'Factory edited while paused — replanned remaining Coal Power steps.';
+    this.host.onSnapshotChanged?.(this.getSnapshot());
+  }
+
+  public getArchitecturalZoneOverlay(): readonly TutorialZoneOverlayRect[] | null {
+    if (this.status === 'idle' || this.status === 'completed') return null;
+    const rev = this.engine.topologyRevision;
+    if (rev !== this.cachedZoneOverlayRev) {
+      this.cachedZoneOverlayRev = rev;
+      this.cachedZoneOverlay = buildTutorialArchitecturalZoneOverlay(this.engine);
+    }
+    return this.cachedZoneOverlay;
   }
 
   public setSpeed(speed: StarterTutorialSpeed): void {
@@ -271,6 +340,9 @@ export class CapytorioCoalPowerTutorialRunner implements CapytorioAutopilotRunne
     this.plan = null;
     this.targetBeacon = null;
     this.undoSteps = [];
+    this.pausedAtTopologyRevision = null;
+    this.cachedZoneOverlayRev = -1;
+    this.cachedZoneOverlay = null;
     this.clearWalk();
     this.host.onSnapshotChanged?.(this.getSnapshot());
   }
@@ -308,6 +380,7 @@ export class CapytorioCoalPowerTutorialRunner implements CapytorioAutopilotRunne
       this.actionCooldown = 0;
       this.readHoldSec = 0;
       this.setStatus('paused');
+      this.pausedAtTopologyRevision = this.engine.topologyRevision;
       this.prepareCurrentAction(false);
       const label = cur?.label ?? 'Current Coal Power Step';
       this.actionDetail = `Undid: ${label} · Press Resume to replay or Undo again.`;
@@ -336,6 +409,7 @@ export class CapytorioCoalPowerTutorialRunner implements CapytorioAutopilotRunne
     this.actionCooldown = 0;
     this.readHoldSec = 0;
     this.setStatus('paused');
+    this.pausedAtTopologyRevision = this.engine.topologyRevision;
     this.prepareCurrentAction(false);
     this.currentActionHistoryStart = Math.min(rec.historyCountBefore, this.engine.getUndoCount());
     this.actionDetail = `Undid: ${rec.actionLabel} · Press Resume to replay or Undo again.`;

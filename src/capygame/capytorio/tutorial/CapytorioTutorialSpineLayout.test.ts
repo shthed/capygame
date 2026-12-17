@@ -33,6 +33,7 @@ import {
 } from './CapytorioTutorialBayGenerator';
 import {
   assignCorridorBeltTracks,
+  ensureAndExtendMainBus,
   getMainBusSpillT,
   planCorridorBusTapOff,
   planCorridorFluidChasePipe,
@@ -41,6 +42,10 @@ import {
   planMainBusExpansionLaneIfNeeded,
   type CorridorStreamRequest,
 } from './CapytorioTutorialCorridorRouter';
+import {
+  collectContiguousResourcePatchTiles,
+  pickDirectionallyDiverseCandidates,
+} from './CapytorioMiningArrayPlanner';
 import {
   collectProtectedShorelineWaterTiles,
   computeMachineSizeForDir,
@@ -59,6 +64,7 @@ import {
   MAIN_BUS_SINGLE_BELT_CAPACITY_PER_SEC,
   SPINE_CORRIDOR_LANES,
   SPINE_BEEPORT_SETBACK_TILES,
+  buildTutorialArchitecturalZoneOverlay,
   createSpineSegment,
   estimateLiveMainBusDemandPerSec,
   getFluidChaseRangeT,
@@ -1478,6 +1484,94 @@ test('Wave 2 Multi-Lane Main Bus: maps Iron (t=7,6,5,4) & Copper (t=10,11,12,13)
       ironLanesAfter.map((l) => l.trackT),
       [7, 6]
     );
+  } finally {
+    resetActiveCapytorioMapGenToDefault();
+  }
+});
+
+test('Wave 3: ensureAndExtendMainBus, CapytorioMiningArrayPlanner, and buildTutorialArchitecturalZoneOverlay derive live 30-tile spine architectural bands', () => {
+  try {
+    const engine = createEngineForSeed(424242);
+    // 1. Shared CapytorioMiningArrayPlanner contiguous BFS + directional diversity
+    const ironPatch = collectContiguousResourcePatchTiles('iron_ore', { gx: 0, gz: 0 }, 96);
+    assert.ok(ironPatch.length >= 12, `Expected >= 12 contiguous iron_ore tiles, got ${ironPatch.length}`);
+    const diverse = pickDirectionallyDiverseCandidates(
+      [
+        { item: { beltDir: 0 as CapytorioDirection, id: 'n1' }, score: 100 },
+        { item: { beltDir: 0 as CapytorioDirection, id: 'n2' }, score: 90 },
+        { item: { beltDir: 1 as CapytorioDirection, id: 'e1' }, score: 85 },
+        { item: { beltDir: 2 as CapytorioDirection, id: 's1' }, score: 80 },
+        { item: { beltDir: 3 as CapytorioDirection, id: 'w1' }, score: 75 },
+      ],
+      4
+    );
+    assert.deepEqual(
+      diverse.map((c) => c.beltDir).sort((a, b) => a - b),
+      [0, 1, 2, 3],
+      'pickDirectionallyDiverseCandidates must cover all 4 cardinal directions before duplicating'
+    );
+
+    // 2. Stage a minimal 30-tile Main Spine (Side A Labs + Side B Gear bay) and verify ensureAndExtendMainBus + 3D Zone Overlay
+    const zoneMap = detectLiveFactoryZones(engine);
+    const cand = selectOptimalSpineAnchorAndDirection(
+      engine,
+      zoneMap,
+      zoneMap.hardReservedRunways,
+      { searchCenter: { gx: 0, gz: 0 }, corridorWidth: 30, probeLengthS: 44, probeSideDepthT: 18 }
+    );
+    assert.ok(cand, 'Must find a 30-tile spine anchor on seed 424242');
+    const seg = cand.segment;
+
+    // Place Side A Labs + Side B Gear assemblers so inferLiveSpineFromEngine detects the 30-tile spine
+    const sideALab = spineLocalToWorld(seg, 6, 30);
+    const sideALab2 = spineLocalToWorld(seg, 10, 30);
+    const sideBGear = spineLocalToWorld(seg, 6, -3);
+    const sideBGear2 = spineLocalToWorld(seg, 10, -3);
+    engine.placeMachine('lab', sideALab.gx, sideALab.gz, seg.spineDir);
+    engine.placeMachine('lab', sideALab2.gx, sideALab2.gz, seg.spineDir);
+    engine.placeMachine('assembling_machine_1', sideBGear.gx, sideBGear.gz, seg.spineDir, 'iron_gear_wheel');
+    engine.placeMachine('assembling_machine_1', sideBGear2.gx, sideBGear2.gz, seg.spineDir, 'iron_gear_wheel');
+
+    // Place an initial live Iron Main Bus segment s=0..12, then extend via ensureAndExtendMainBus to s=28
+    const ironLaneT = getMainBusLaneTForItem(seg, 'iron_plate');
+    assert.ok(ironLaneT !== null, 'Iron lane track must exist on 30-tile spine');
+    for (let s = 0; s <= 12; s++) {
+      const w = spineLocalToWorld(seg, s, ironLaneT!);
+      const r = engine.placeMachine('transport_belt', w.gx, w.gz, seg.spineDir);
+      if (r.ok && r.machine) {
+        r.machine.beltItems = [{ item: 'iron_plate', lane: 0, progress: 0.5 }];
+      }
+    }
+    const reserved = new Set<string>();
+    const noOp = ensureAndExtendMainBus(
+      engine,
+      seg,
+      'iron_plate',
+      { minS: 0, maxS: 12, laneIndex: 0 },
+      { desiredMaxS: 10, reserved }
+    );
+    assert.equal(noOp.extended, false, 'ensureAndExtendMainBus must no-op when desiredMaxS <= maxS');
+
+    const extBus = ensureAndExtendMainBus(
+      engine,
+      seg,
+      'iron_plate',
+      { minS: 0, maxS: 12, laneIndex: 0 },
+      { desiredMaxS: 28, reserved }
+    );
+    assert.equal(extBus.extended, true, 'ensureAndExtendMainBus must extend trunk when desiredMaxS > maxS');
+    assert.ok(extBus.maxS >= 28 && extBus.drags.length >= 1, 'Extension must emit belt drags reaching s>=28');
+
+    // 3. Verify buildTutorialArchitecturalZoneOverlay derives Main Bus, Beeport Setback, and Fluid Chase bands
+    const overlay = buildTutorialArchitecturalZoneOverlay(engine);
+    assert.ok(overlay && overlay.length >= 4, `Expected >= 4 architectural zone overlay bands, got ${overlay?.length}`);
+    const kinds = new Set(overlay!.map((r) => r.kind));
+    assert.equal(kinds.has('main_bus'), true, 'Zone overlay must include main_bus bands');
+    assert.equal(kinds.has('beeport_setback'), true, 'Zone overlay must include 4-tile beeport_setback bands');
+    assert.equal(kinds.has('fluid_chase'), true, 'Zone overlay must include fluid_chase band');
+    for (const r of overlay!) {
+      assert.ok(r.maxGx >= r.minGx && r.maxGz >= r.minGz, 'Overlay rect bounds must be normalized');
+    }
   } finally {
     resetActiveCapytorioMapGenToDefault();
   }

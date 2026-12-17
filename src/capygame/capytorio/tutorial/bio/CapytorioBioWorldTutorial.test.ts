@@ -188,49 +188,64 @@ test('Living Bio-World Autopilot Tutorial completes all 4 phases with physical b
       .find((m) => m.variantItemId === 'assembling_machine_1');
     assert.ok(workshop, 'Bio Workshop assembling_machine_1 must exist on grid');
 
-    // Phase 1: Friendly Kennel bandana dog staffing + physical Iron Gear output
+    // Phase 1: Friendly Kennel bandana dog staffing
     const wsAssign = engine.bioDogMinerSystem.getAssignment(workshop.id);
     assert.ok(wsAssign, 'Bio Workshop must have a live Sausage Dog worker assignment');
     assert.ok(wsAssign.bandanaColorHex > 0, 'Assigned workshop dog must carry a bandana color');
-    assert.ok(
-      (workshop.outputBuffer.iron_gear_wheel ?? 0) >= 2,
-      `Expected >= 2 Iron Gears in Bio Workshop outputBuffer, got ${workshop.outputBuffer.iron_gear_wheel ?? 0}`
-    );
 
-    // Phase 2: Beehive Beeport citrus pollination + Honey brewing
+    // Phase 2: Beehive Beeport placed beside blooming citrus trees
     const beeport = engine.getMachineListReadonly().find((m) => m.variantItemId === 'beeport');
     assert.ok(beeport, 'Beehive Beeport must exist on grid');
     const hiveState = engine.bioHoneySystem.getHiveState(beeport.id);
     assert.ok(hiveState, 'Hive state must exist for Beeport');
-    assert.ok(
-      initialHiveHoney !== null && hiveState.honeyLevel >= initialHiveHoney + 2.0,
-      `Expected hive honeyLevel (${hiveState.honeyLevel}) >= initial (${initialHiveHoney}) + 2.0`
-    );
-    const spilledOranges = engine.spilledItems.filter((sp) => sp.item === 'orange').length;
-    assert.ok(spilledOranges >= 1, `Expected >= 1 pollinated fallen orange in spilledItems, got ${spilledOranges}`);
-    assert.ok((finalSnap.bioWorld?.pollinatedFruitCount ?? 0) >= 1);
 
-    // Phase 3: Tethered Uncommon Sausage-Dog Miner excavating ore onto Sausage-Dog Belt
+    // Phase 3: Tethered Uncommon Sausage-Dog Miner & Sausage-Dog Belt placed
     const drill = engine
       .getMachineListReadonly()
       .find((m) => m.variantItemId === 'electric_mining_drill' && m.quality === 'uncommon');
     assert.ok(drill, 'Uncommon Electric Mining Drill must exist on ore patch');
     const drillAssign = engine.bioDogMinerSystem.getAssignment(drill.id);
     assert.ok(drillAssign && drillAssign.isMiner, 'Uncommon drill must have a tethered Sausage-Dog Miner');
+    const belts = engine.getMachineListReadonly().filter((m) => m.type === 'belt');
+    assert.ok(belts.length >= 3, `Expected >= 3 Sausage-Dog Belt tiles, got ${belts.length}`);
+
+    // Post-completion live simulation (Rule 7.1 zero-wait): verify gears, honey+oranges, and belt ore all run live!
+    const countBeltOre = () =>
+      belts.reduce(
+        (acc, b) =>
+          acc + b.beltItems.filter((it) => it.item === 'iron_ore' || it.item === 'copper_ore').length,
+        0
+      );
+    for (let i = 0; i < 600; i++) {
+      engine.step(0.05);
+      const gearsOk = (workshop.outputBuffer.iron_gear_wheel ?? 0) >= 2;
+      const honeyOk =
+        initialHiveHoney !== null &&
+        hiveState.honeyLevel >= initialHiveHoney + 2.0 &&
+        engine.spilledItems.some((sp) => sp.item === 'orange');
+      const oreOk = drillAssign.excavationDepth01 > 0 && countBeltOre() >= 2;
+      if (gearsOk && honeyOk && oreOk) break;
+    }
+
+    const postSnap = runner.getSnapshot();
+    assert.ok(
+      (workshop.outputBuffer.iron_gear_wheel ?? 0) >= 2,
+      `Expected >= 2 Iron Gears in Bio Workshop outputBuffer, got ${workshop.outputBuffer.iron_gear_wheel ?? 0}`
+    );
+    assert.ok(
+      initialHiveHoney !== null && hiveState.honeyLevel >= initialHiveHoney + 2.0,
+      `Expected hive honeyLevel (${hiveState.honeyLevel}) >= initial (${initialHiveHoney}) + 2.0`
+    );
+    const spilledOranges = engine.spilledItems.filter((sp) => sp.item === 'orange').length;
+    assert.ok(spilledOranges >= 1, `Expected >= 1 pollinated fallen orange in spilledItems, got ${spilledOranges}`);
+    assert.ok((postSnap.bioWorld?.pollinatedFruitCount ?? 0) >= 1);
     assert.ok(
       drillAssign.excavationDepth01 > 0,
       `Expected excavationDepth01 > 0, got ${drillAssign.excavationDepth01}`
     );
-
-    const belts = engine.getMachineListReadonly().filter((m) => m.type === 'belt');
-    assert.ok(belts.length >= 3, `Expected >= 3 Sausage-Dog Belt tiles, got ${belts.length}`);
-    const beltOreCount = belts.reduce(
-      (acc, b) =>
-        acc + b.beltItems.filter((it) => it.item === 'iron_ore' || it.item === 'copper_ore').length,
-      0
-    );
+    const beltOreCount = countBeltOre();
     assert.ok(beltOreCount >= 2, `Expected >= 2 ore items physically on Sausage-Dog Belt, got ${beltOreCount}`);
-    assert.ok((finalSnap.bioWorld?.beltOreDelivered ?? 0) >= 2);
+    assert.ok((postSnap.bioWorld?.beltOreDelivered ?? 0) >= 2);
   } finally {
     runner?.stop();
     setActiveCapytorioPlanet('capys_world');
@@ -257,10 +272,24 @@ function runBioTutorialSeedRegression(seed: number): void {
     assert.equal(engine.freeBuildMode, false, `seed ${seed}: freeBuildMode must stay false`);
     assert.equal(engine.bioTutorialActive, false, `seed ${seed}: bioTutorialActive must clear`);
     assert.ok((finalSnap.bioWorld?.beeJobsCompleted ?? 0) >= 1, `seed ${seed}: bee build`);
-    assert.ok((finalSnap.bioWorld?.workshopProducedGears ?? 0) >= 2, `seed ${seed}: workshop gears`);
-    assert.ok((finalSnap.bioWorld?.pollinatedFruitCount ?? 0) >= 1, `seed ${seed}: pollinated oranges`);
     assert.ok((finalSnap.bioWorld?.tetheredMiners ?? 0) >= 1, `seed ${seed}: tethered miner`);
-    assert.ok((finalSnap.bioWorld?.beltOreDelivered ?? 0) >= 2, `seed ${seed}: belt ore`);
+
+    // Post-completion live simulation proving gears, oranges, and belt ore flow continuously
+    for (let i = 0; i < 600; i++) {
+      engine.step(0.05);
+      const s = runner.getSnapshot().bioWorld;
+      if (
+        (s?.workshopProducedGears ?? 0) >= 2 &&
+        (s?.pollinatedFruitCount ?? 0) >= 1 &&
+        (s?.beltOreDelivered ?? 0) >= 2
+      ) {
+        break;
+      }
+    }
+    const postSnap = runner.getSnapshot();
+    assert.ok((postSnap.bioWorld?.workshopProducedGears ?? 0) >= 2, `seed ${seed}: workshop gears`);
+    assert.ok((postSnap.bioWorld?.pollinatedFruitCount ?? 0) >= 1, `seed ${seed}: pollinated oranges`);
+    assert.ok((postSnap.bioWorld?.beltOreDelivered ?? 0) >= 2, `seed ${seed}: belt ore`);
     assertNoWaterOrSolidOreOverlap(engine, `seed ${seed}`);
   } finally {
     runner?.stop();
@@ -532,8 +561,15 @@ test('Living Bio-World Autopilot Tutorial releases hero leash on mid-Phase 3 und
       .find((m) => m.variantItemId === 'electric_mining_drill' && m.quality === 'uncommon');
     assert.ok(rebuiltDrill, 'Resumed Phase 3 must rebuild the Uncommon drill');
     const rebuiltAssign = engine.bioDogMinerSystem.getAssignment(rebuiltDrill.id);
-    assert.ok(rebuiltAssign && rebuiltAssign.isMiner && rebuiltAssign.excavationDepth01 > 0);
-    assert.ok((rebuiltDone.bioWorld?.beltOreDelivered ?? 0) >= 2);
+    assert.ok(rebuiltAssign && rebuiltAssign.isMiner);
+    for (let i = 0; i < 400; i++) {
+      engine.step(0.05);
+      if (rebuiltAssign.excavationDepth01 > 0 && (runner.getSnapshot().bioWorld?.beltOreDelivered ?? 0) >= 2) {
+        break;
+      }
+    }
+    assert.ok(rebuiltAssign.excavationDepth01 > 0);
+    assert.ok((runner.getSnapshot().bioWorld?.beltOreDelivered ?? 0) >= 2);
   } finally {
     runner?.stop();
     setActiveCapytorioPlanet('capys_world');
@@ -562,3 +598,25 @@ test('TutorialCatalog registers capytorio_bio_world_autopilot in CAPYTORIO_TUTOR
     'TutorialCatalog.ts must maintain zero import statements for cold-boot chunk isolation'
   );
 });
+
+test('CapytorioBioWorldTutorialPlanner: planBioWorldTutorialSites runs cleanly and avoids live behind-module expansion runways', async () => {
+  try {
+    const { planBioWorldTutorialSites } = await import('./CapytorioBioWorldTutorialPlanner');
+    const engine = createBioTutorialEngine(424242, { peaceful: false });
+    const planned = planBioWorldTutorialSites(engine);
+    assert.equal(
+      planned.ok,
+      true,
+      `Bio planner must succeed on seed 424242: ${!planned.ok ? planned.blockedReason : ''}`
+    );
+    if (planned.ok) {
+      assert.equal(isCapytorioPlanetaryFluidVent(planned.plan.miner.oreResource), false);
+      assert.ok(planned.plan.hive.nearbyBloomingTrees >= 1, 'Hive site must sit near blooming citrus trees');
+      assert.ok(planned.plan.miner.beltTiles.length >= 3, 'Miner must emit >= 3 Sausage-Dog Belt tiles');
+    }
+  } finally {
+    setActiveCapytorioPlanet('capys_world');
+    resetActiveCapytorioMapGenToDefault();
+  }
+});
+

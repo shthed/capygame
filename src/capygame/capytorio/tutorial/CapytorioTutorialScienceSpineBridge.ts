@@ -28,6 +28,7 @@ import {
   type SynthesizedBayPlan,
 } from './CapytorioTutorialBayGenerator';
 import {
+  ensureAndExtendMainBus,
   planCorridorBusTapOff,
   planCorridorHalfBeltMerge,
   planCorridorMainBusTrunk,
@@ -1004,7 +1005,6 @@ export function planSpineStage1ScienceForEngine(
   const busMinS = 0;
   const busMaxS = Math.max(20, maxBayS + 2);
 
-  const fluidChaseBlocked = new Set<string>();
   const corridorAvoidTiles = new Set<string>(zoneMap.runwayLogisticsAvoid);
   const spineLayout = getSpineCorridorLayout(rootSegment.corridorWidth);
   reserveCorridorFluidChase(rootSegment, -16, busMaxS + 48, corridorAvoidTiles);
@@ -1032,7 +1032,7 @@ export function planSpineStage1ScienceForEngine(
   let ironBusRange = { minS: busMinS, maxS: busMaxS };
   let copperBusRange = { minS: busMinS, maxS: busMaxS };
 
-  const tapBeltWithFluidChaseGuard = (
+  const tapBeltWithCorridorAvoid = (
     itemId: CapytorioItemId,
     displayName: string,
     destPort: ResolvedStampPort,
@@ -1042,46 +1042,8 @@ export function planSpineStage1ScienceForEngine(
     targetPoleBudget: typeof poleBudget,
     preferredTapTiles?: readonly GridCoord[],
     allowReleaseInlineApproach: boolean = true
-  ): ReturnType<typeof buildPlateSplitterTapAndBeltActions> => {
-    if (fluidChaseBlocked.size > 0) {
-      const destKey = tileKey(destPort.gx, destPort.gz);
-      const tryRes = new Set<string>(targetReserved);
-      for (const fk of fluidChaseBlocked) {
-        if (fk !== destKey) tryRes.add(fk);
-      }
-      const tryPow = [...targetPowerNodes];
-      const tryTap = new Set<string>(targetTappedSources);
-      const tryBud = { ...targetPoleBudget };
-      const strictRes = buildPlateSplitterTapAndBeltActions(
-        engine,
-        itemId,
-        displayName,
-        destPort,
-        tryRes,
-        tryPow,
-        tryTap,
-        corridorAvoidTiles,
-        tryBud,
-        preferredTapTiles,
-        allowReleaseInlineApproach,
-        rootSegment.spineDir,
-        zoneMap.behindModuleStrips
-      );
-      if (strictRes.ok) {
-        for (const k of tryRes) {
-          if (!fluidChaseBlocked.has(k) || targetReserved.has(k)) {
-            targetReserved.add(k);
-          }
-        }
-        targetPowerNodes.length = 0;
-        for (let i = 0; i < tryPow.length; i++) targetPowerNodes.push(tryPow[i]);
-        targetTappedSources.clear();
-        for (const tk of tryTap) targetTappedSources.add(tk);
-        Object.assign(targetPoleBudget, tryBud);
-        return strictRes;
-      }
-    }
-    return buildPlateSplitterTapAndBeltActions(
+  ): ReturnType<typeof buildPlateSplitterTapAndBeltActions> =>
+    buildPlateSplitterTapAndBeltActions(
       engine,
       itemId,
       displayName,
@@ -1096,7 +1058,6 @@ export function planSpineStage1ScienceForEngine(
       rootSegment.spineDir,
       zoneMap.behindModuleStrips
     );
-  };
 
   const ensureMainBusLane = (
     itemId: 'iron_plate' | 'copper_plate',
@@ -1108,29 +1069,16 @@ export function planSpineStage1ScienceForEngine(
     const desiredMaxS = live ? Math.max(busMaxS, live.maxS) : busMaxS;
 
     if (live) {
-      if (desiredMaxS <= live.maxS) {
-        return { ok: true, minS: live.minS, maxS: live.maxS };
+      const ext = ensureAndExtendMainBus(engine, rootSegment, itemId, live, {
+        desiredMaxS,
+        reserved,
+        usedBusSplitterKeys,
+        virtualDryTiles,
+      });
+      if (ext.extended) {
+        mainBusSetupActions.push(...ext.drags);
       }
-      for (let tryMaxS = desiredMaxS; tryMaxS > live.maxS; tryMaxS -= 8) {
-        const tryRes = new Set<string>(reserved);
-        const extRes = planCorridorMainBusTrunk(
-          engine,
-          rootSegment,
-          itemId,
-          live.maxS,
-          tryMaxS,
-          tryRes,
-          virtualDryTiles
-        );
-        if (extRes.ok) {
-          reserved.clear();
-          for (const k of tryRes) reserved.add(k);
-          for (const tk of extRes.tunnelTileKeys ?? []) usedBusSplitterKeys.add(`tunnel:${tk}`);
-          mainBusSetupActions.push(...extRes.drags);
-          return { ok: true, minS: live.minS, maxS: tryMaxS };
-        }
-      }
-      return { ok: true, minS: live.minS, maxS: live.maxS };
+      return { ok: true, minS: ext.minS, maxS: ext.maxS };
     }
 
     const tryRes = new Set<string>(reserved);
@@ -1160,7 +1108,7 @@ export function planSpineStage1ScienceForEngine(
       dir: trunkRes.headEntryDir,
       resourceTag: itemId,
     };
-    const feedRes = tapBeltWithFluidChaseGuard(
+    const feedRes = tapBeltWithCorridorAvoid(
       itemId,
       displayName,
       headPort,
@@ -1254,7 +1202,7 @@ export function planSpineStage1ScienceForEngine(
         destPort,
         reserved,
         corridorAvoidTiles,
-        fluidChaseBlocked,
+        undefined,
         usedBusSplitterKeys,
         bayLabel,
         virtualDryTiles
@@ -1263,7 +1211,7 @@ export function planSpineStage1ScienceForEngine(
         return { ok: true, actions: tap.actions };
       }
     }
-    return tapBeltWithFluidChaseGuard(
+    return tapBeltWithCorridorAvoid(
       itemId,
       displayName,
       destPort,
@@ -1386,7 +1334,7 @@ export function planSpineStage1ScienceForEngine(
       corridorAvoidTiles,
       label,
       thought,
-      fluidChaseBlocked,
+      undefined,
       rootSegment.spineDir
     );
   };
@@ -1465,7 +1413,6 @@ export function planSpineStage1ScienceForEngine(
       const redCorr = routeSlimCorridorStreams(engine, rootSegment, [redStream], [], reserved, {
         allowedTracks:
           rootSegment.corridorWidth >= 14 ? spineLayout.scienceReturnTracks : undefined,
-        fluidChaseBlocked,
         virtualDryTiles,
       });
       const redDrags = redCorr.dragsByStreamId.get('stream_red_to_labs');
@@ -1595,7 +1542,7 @@ export function planSpineStage1ScienceForEngine(
               corridorAvoidTiles,
               'Shared Gears -> Red Science',
               'Deliver Iron Gears directly into the Red Science assemblers.',
-              fluidChaseBlocked,
+              undefined,
               rootSegment.spineDir
             );
             if (!redGearLeg.ok) continue;
@@ -1610,7 +1557,7 @@ export function planSpineStage1ScienceForEngine(
               corridorAvoidTiles,
               'Shared Gears -> Belt & Inserter Bay',
               'Second half of the Iron Gear splitter feeds the Belt & Inserter assemblers.',
-              fluidChaseBlocked,
+              undefined,
               rootSegment.spineDir
             );
             if (!feederGearLeg.ok) continue;
@@ -1710,7 +1657,6 @@ export function planSpineStage1ScienceForEngine(
             {
               allowedTracks:
                 rootSegment.corridorWidth >= 14 ? spineLayout.intermediateTracks : undefined,
-              fluidChaseBlocked,
               virtualDryTiles,
             }
           );
@@ -1749,7 +1695,7 @@ export function planSpineStage1ScienceForEngine(
         dir: redInputMerge.entryB.dir,
         resourceTag: 'iron_gear_wheel',
       };
-      const redGearTap = tapBeltWithFluidChaseGuard(
+      const redGearTap = tapBeltWithCorridorAvoid(
         'iron_gear_wheel',
         'Iron gear wheel',
         redGearDestPort,
@@ -1934,7 +1880,6 @@ export function planSpineStage1ScienceForEngine(
               rootSegment.corridorWidth >= 14
                 ? [...spineLayout.scienceReturnTracks].reverse()
                 : undefined,
-            fluidChaseBlocked,
             virtualDryTiles,
           }
         );
@@ -2010,7 +1955,6 @@ export function planSpineStage1ScienceForEngine(
               rootSegment.corridorWidth >= 14
                 ? [...spineLayout.intermediateTracks, ...spineLayout.scienceReturnTracks]
                 : undefined,
-            fluidChaseBlocked,
             virtualDryTiles,
           }
         );
@@ -2049,7 +1993,7 @@ export function planSpineStage1ScienceForEngine(
         if (tryIronRes.ok) {
           preRoutedFeederIronActions.push(...tryIronRes.actions);
           if (!gearPlaced) {
-            const tryGearRes = tapBeltWithFluidChaseGuard(
+            const tryGearRes = tapBeltWithCorridorAvoid(
               'iron_gear_wheel',
               'Iron gear wheel',
               getPort(fInst, 'shared_in_1'),
@@ -2134,7 +2078,6 @@ export function planSpineStage1ScienceForEngine(
             reserved,
             {
               allowedTracks: feederAllowedTracks,
-              fluidChaseBlocked,
               virtualDryTiles,
             }
           );
@@ -2155,7 +2098,6 @@ export function planSpineStage1ScienceForEngine(
             reserved,
             {
               allowedTracks: feederAllowedTracks,
-              fluidChaseBlocked,
               virtualDryTiles,
             }
           );
@@ -2228,7 +2170,7 @@ export function planSpineStage1ScienceForEngine(
             corridorAvoidTiles,
             label,
             thought,
-            fluidChaseBlocked,
+            undefined,
             rootSegment.spineDir
           );
         };
@@ -2453,7 +2395,7 @@ export function planSpineStage1ScienceForEngine(
         adoptedGearTapActions.push(...preRoutedFeederGearActions);
       } else if (!gearPlaced) {
         const fGearPort = getPort(fInst, 'shared_in_1');
-        const fGearTap = tapBeltWithFluidChaseGuard(
+        const fGearTap = tapBeltWithCorridorAvoid(
           'iron_gear_wheel',
           'Iron gear wheel',
           fGearPort,
@@ -2496,7 +2438,7 @@ export function planSpineStage1ScienceForEngine(
           );
         }
         const fCircPort = getPort(fInst, 'unique_b_in');
-        const fCircTap = tapBeltWithFluidChaseGuard(
+        const fCircTap = tapBeltWithCorridorAvoid(
           'electronic_circuit',
           'Electronic circuit',
           fCircPort,
@@ -2557,7 +2499,7 @@ export function planSpineStage1ScienceForEngine(
         dir: greenInputMerge.entryB.dir,
         resourceTag: 'inserter',
       };
-      const liveBeltTap = tapBeltWithFluidChaseGuard(
+      const liveBeltTap = tapBeltWithCorridorAvoid(
         'transport_belt',
         'Transport belt',
         beltDestPort,
@@ -2567,7 +2509,7 @@ export function planSpineStage1ScienceForEngine(
         poleBudget,
         beltRes?.adoptedBay?.beltTapTiles
       );
-      const liveInsTap = tapBeltWithFluidChaseGuard(
+      const liveInsTap = tapBeltWithCorridorAvoid(
         'inserter',
         'Inserter',
         insDestPort,

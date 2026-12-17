@@ -919,6 +919,9 @@ export class Capytorio3DRenderer {
   private tutorialBeaconRing: THREE.Mesh;
   private tutorialBeaconPillar: THREE.Mesh;
   private tutorialBeaconMat: THREE.MeshBasicMaterial;
+  private tutorialZoneOverlayMat: THREE.MeshBasicMaterial;
+  private tutorialZoneOverlayInstanced: THREE.InstancedMesh;
+  private lastTutorialZoneOverlayKey = '';
   private bpTileMat: THREE.MeshBasicMaterial;
   private blueprintTileInstanced: THREE.InstancedMesh;
   private lastBlueprintTileCount = 0;
@@ -2569,6 +2572,27 @@ export class Capytorio3DRenderer {
     this.sharedGeometries.push(beaconRingGeo, beaconPillarGeo);
     this.sharedMaterials.push(this.tutorialBeaconMat);
 
+    // 3D Tutorial Architectural Zone Overlay (Main Bus, Beeport Setbacks, Fluid Chase, Behind-Module Runways)
+    const tutorialZoneGeo = new THREE.BoxGeometry(1, 0.04, 1);
+    this.tutorialZoneOverlayMat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.2,
+      depthWrite: false,
+    });
+    this.tutorialZoneOverlayInstanced = new THREE.InstancedMesh(
+      tutorialZoneGeo,
+      this.tutorialZoneOverlayMat,
+      64
+    );
+    this.tutorialZoneOverlayInstanced.frustumCulled = false;
+    this.tutorialZoneOverlayInstanced.count = 0;
+    this.tutorialZoneOverlayInstanced.visible = false;
+    this.tutorialZoneOverlayInstanced.userData.ignoreCameraFade = true;
+    this.root.add(this.tutorialZoneOverlayInstanced);
+    this.sharedGeometries.push(tutorialZoneGeo);
+    this.sharedMaterials.push(this.tutorialZoneOverlayMat);
+
     // 6. Pooled Cut/Copy Selection Highlight & Multi-Building 3D Transparent Ghost Items
     const bpTileGeo = new THREE.BoxGeometry(
       CAPYTORIO_TILE_SIZE * 0.94,
@@ -3651,6 +3675,66 @@ export class Capytorio3DRenderer {
             : 0xf59e0b;
     this.tutorialBeaconMat.color.setHex(hex);
     this.tutorialBeaconMat.opacity = 0.36 + 0.16 * (0.5 + 0.5 * Math.sin(elapsedSec * 5.2));
+  }
+
+  public setTutorialArchitecturalZones(
+    revisionKey: string,
+    rects:
+      | readonly {
+          minGx: number;
+          maxGx: number;
+          minGz: number;
+          maxGz: number;
+          kind: 'main_bus' | 'beeport_setback' | 'fluid_chase' | 'behind_module_runway';
+        }[]
+      | null
+  ): void {
+    if (revisionKey === this.lastTutorialZoneOverlayKey) return;
+    this.lastTutorialZoneOverlayKey = revisionKey;
+    if (!rects || rects.length === 0) {
+      this.tutorialZoneOverlayInstanced.count = 0;
+      this.tutorialZoneOverlayInstanced.visible = false;
+      return;
+    }
+    const limit = Math.min(rects.length, 64);
+    let count = 0;
+    for (let i = 0; i < limit; i++) {
+      const r = rects[i];
+      const wTiles = Math.max(1, r.maxGx - r.minGx + 1);
+      const hTiles = Math.max(1, r.maxGz - r.minGz + 1);
+      const centerGx = (r.minGx + r.maxGx) * 0.5;
+      const centerGz = (r.minGz + r.maxGz) * 0.5;
+      _dummy.position.set(
+        capytorioGridToWorldX(centerGx),
+        0.035,
+        capytorioGridToWorldZ(centerGz)
+      );
+      _dummy.rotation.set(0, 0, 0);
+      _dummy.scale.set(
+        wTiles * CAPYTORIO_TILE_SIZE,
+        1,
+        hTiles * CAPYTORIO_TILE_SIZE
+      );
+      _dummy.updateMatrix();
+      this.tutorialZoneOverlayInstanced.setMatrixAt(count, _dummy.matrix);
+      const hex =
+        r.kind === 'main_bus'
+          ? 0xf59e0b
+          : r.kind === 'beeport_setback'
+            ? 0x34d399
+            : r.kind === 'fluid_chase'
+              ? 0x38bdf8
+              : 0xa78bfa;
+      _color.setHex(hex);
+      this.tutorialZoneOverlayInstanced.setColorAt(count, _color);
+      count++;
+    }
+    this.tutorialZoneOverlayInstanced.count = count;
+    this.tutorialZoneOverlayInstanced.visible = count > 0;
+    this.tutorialZoneOverlayInstanced.instanceMatrix.needsUpdate = true;
+    if (this.tutorialZoneOverlayInstanced.instanceColor) {
+      this.tutorialZoneOverlayInstanced.instanceColor.needsUpdate = true;
+    }
   }
 
   private lastSyncedEngineRef: CapytorioFactoryEngine | null = null;

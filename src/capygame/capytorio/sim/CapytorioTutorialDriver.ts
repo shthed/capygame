@@ -1076,6 +1076,7 @@ export class CapytorioTutorialDriver {
     }
     this.ctrl.host.capytorioEngine?.sausageDogSystem?.setAutopilotTutorialActive(false);
     this.ctrl.host.capytorioRenderer?.setAutopilotTargetBeacon(null, null, 'build', 0);
+    this.ctrl.host.capytorioRenderer?.setTutorialArchitecturalZones?.('off', null);
     if (hadActive) {
       if (this.ctrl.host.capytorioAutoSaveDirty) {
         this.ctrl.host.flushCapytorioAutosave();

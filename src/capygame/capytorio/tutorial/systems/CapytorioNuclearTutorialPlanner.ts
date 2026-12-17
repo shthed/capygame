@@ -27,7 +27,11 @@ import {
   planMultiTierPoleRelayOrNull,
   routePipeWithUndergrounds,
 } from '../CapytorioTutorialRouters';
-import { detectLiveFactoryZones, detectRawOrePatchZones } from '../CapytorioTutorialZonePlanner';
+import {
+  detectLiveFactoryZones,
+  detectRawOrePatchZones,
+  doesRectOverlapBehindModuleStrips,
+} from '../CapytorioTutorialZonePlanner';
 import { isRectClearOfOrePatches } from '../CapytorioTutorialSpinePlanner';
 
 export const NUCLEAR_TUTORIAL_REQUIRED_TECHS = [
@@ -216,7 +220,13 @@ export function planCapytorioNuclearTutorial(
             ox + PLANT_W * 0.5 - CAPYTORIO_LANDING_PAD_GX,
             oz + PLANT_H * 0.5 - CAPYTORIO_LANDING_PAD_GZ
           );
-          padCandidates.push({ ox, oz, dist: pipeDist * 1.4 + originDist * 0.4 });
+          const behindPenalty = doesRectOverlapBehindModuleStrips(
+            { gx: ox, gz: oz, width: PLANT_W, height: PLANT_H },
+            liveZones.behindModuleStrips
+          )
+            ? 80
+            : 0;
+          padCandidates.push({ ox, oz, dist: pipeDist * 1.4 + originDist * 0.4 + behindPenalty });
         }
       }
 

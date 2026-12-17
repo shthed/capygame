@@ -307,6 +307,9 @@ export class CapytorioPlayController {
   private readonly perSurfaceRemoteCam = new Map<string, { x: number; z: number }>();
   private lastRemoteAwayFromHero: boolean = false;
   private readonly orbitVisualsScratch: CapytorioSpacePlatformOrbitVisual[] = [];
+  private lastTutorialZoneOverlayTutorialRef: unknown = null;
+  private lastTutorialZoneOverlayRev = -1;
+  private lastTutorialZoneOverlayActive = false;
   private readonly speakerEventsScratch: SpeakerAlertEvent[] = [];
 
   // Zero-allocation hierarchical A* path-and-run & Walk-Home navigation state
@@ -7259,13 +7262,39 @@ export class CapytorioPlayController {
       );
     }
     if (!simLabActive) {
-      const tutorialBeacon = this.host.capytorioStarterTutorial?.getTargetBeacon() ?? null;
+      const activeTutorial = this.host.capytorioStarterTutorial;
+      const tutorialBeacon = activeTutorial?.getTargetBeacon() ?? null;
       capyRenderer?.setAutopilotTargetBeacon(
         tutorialBeacon ? tutorialBeacon.gx : null,
         tutorialBeacon ? tutorialBeacon.gz : null,
         tutorialBeacon ? tutorialBeacon.kind : 'build',
         capyElapsedSec
       );
+      if (capyRenderer?.setTutorialArchitecturalZones) {
+        const tutStatus = activeTutorial ? activeTutorial.getStatus() : 'idle';
+        const overlayActive =
+          activeTutorial !== null &&
+          tutStatus !== 'idle' &&
+          tutStatus !== 'completed' &&
+          typeof activeTutorial.getArchitecturalZoneOverlay === 'function';
+        const topoRev = this.host.capytorioEngine ? this.host.capytorioEngine.topologyRevision : -1;
+        if (
+          overlayActive !== this.lastTutorialZoneOverlayActive ||
+          (overlayActive &&
+            (activeTutorial !== this.lastTutorialZoneOverlayTutorialRef ||
+              topoRev !== this.lastTutorialZoneOverlayRev))
+        ) {
+          this.lastTutorialZoneOverlayActive = overlayActive;
+          this.lastTutorialZoneOverlayTutorialRef = overlayActive ? activeTutorial : null;
+          this.lastTutorialZoneOverlayRev = overlayActive ? topoRev : -1;
+          if (!overlayActive) {
+            capyRenderer.setTutorialArchitecturalZones('off', null);
+          } else {
+            const rects = activeTutorial!.getArchitecturalZoneOverlay!();
+            capyRenderer.setTutorialArchitecturalZones(`${tutStatus}:${topoRev}`, rects);
+          }
+        }
+      }
     }
     profSubEnd('capy_render_sync');
 
