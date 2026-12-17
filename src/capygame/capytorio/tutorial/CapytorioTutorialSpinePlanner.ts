@@ -2428,3 +2428,128 @@ export function resolveOrSelectRootSpineSegment(
   };
 }
 
+export interface SpineArchitecturalZoneOverlayRect {
+  minGx: number;
+  maxGx: number;
+  minGz: number;
+  maxGz: number;
+  kind: 'main_bus' | 'beeport_setback' | 'fluid_chase' | 'behind_module_runway';
+}
+
+const MAX_TUTORIAL_ZONE_OVERLAY_RECTS = 64;
+
+function pushSpineCorridorOverlayBand(
+  out: SpineArchitecturalZoneOverlayRect[],
+  seg: SpineSegment,
+  sMin: number,
+  sMax: number,
+  tMin: number,
+  tMax: number,
+  kind: SpineArchitecturalZoneOverlayRect['kind']
+): void {
+  if (out.length >= MAX_TUTORIAL_ZONE_OVERLAY_RECTS) return;
+  if (sMax < sMin || tMax < tMin) return;
+  const c0 = spineLocalToWorld(seg, sMin, tMin);
+  const c1 = spineLocalToWorld(seg, sMax, tMax);
+  out.push({
+    minGx: Math.min(c0.gx, c1.gx),
+    maxGx: Math.max(c0.gx, c1.gx),
+    minGz: Math.min(c0.gz, c1.gz),
+    maxGz: Math.max(c0.gz, c1.gz),
+    kind,
+  });
+}
+
+/**
+ * Pure builder deriving 3D Tutorial Architectural Zone Overlay rectangles from live factory
+ * state: Main Bus plate/steel/circuit lanes, 4-tile Beeport setbacks, Fluid Chase, and
+ * behind-module expansion runways (`behindModuleStrips`). Cached by callers per `topologyRevision`.
+ */
+export function buildTutorialArchitecturalZoneOverlay(
+  engine: CapytorioFactoryEngine
+): SpineArchitecturalZoneOverlayRect[] | null {
+  const rects: SpineArchitecturalZoneOverlayRect[] = [];
+  const liveSpine = inferLiveSpineFromEngine(engine);
+  const seg = liveSpine.rootSegment;
+  if (seg) {
+    const layout = getSpineCorridorLayout(seg.corridorWidth);
+    const sMax = Math.min(120, Math.max(24, seg.nextSA, seg.nextSB));
+    // Main Bus bands (Iron, Copper, Steel+Circuits)
+    pushSpineCorridorOverlayBand(rects, seg, 0, sMax, layout.ironStartT, layout.ironEndT, 'main_bus');
+    if (layout.copperStartT !== layout.ironStartT || layout.copperEndT !== layout.ironEndT) {
+      pushSpineCorridorOverlayBand(
+        rects,
+        seg,
+        0,
+        sMax,
+        layout.copperStartT,
+        layout.copperEndT,
+        'main_bus'
+      );
+    }
+    if (layout.steelT !== null && layout.circuitT !== null) {
+      pushSpineCorridorOverlayBand(
+        rects,
+        seg,
+        0,
+        sMax,
+        Math.min(layout.steelT, layout.circuitT),
+        Math.max(layout.steelT, layout.circuitT),
+        'main_bus'
+      );
+    }
+    // 4-tile Beeport Setback strips on both sides of 30-tile Main Spine
+    if (layout.sideBSetbackEndT > layout.sideBSetbackStartT) {
+      pushSpineCorridorOverlayBand(
+        rects,
+        seg,
+        0,
+        sMax,
+        layout.sideBSetbackStartT,
+        layout.sideBSetbackEndT,
+        'beeport_setback'
+      );
+    }
+    if (layout.sideASetbackEndT > layout.sideASetbackStartT) {
+      pushSpineCorridorOverlayBand(
+        rects,
+        seg,
+        0,
+        sMax,
+        layout.sideASetbackStartT,
+        layout.sideASetbackEndT,
+        'beeport_setback'
+      );
+    }
+    // Dedicated Fluid Chase
+    if (layout.fluidChaseRange) {
+      pushSpineCorridorOverlayBand(
+        rects,
+        seg,
+        0,
+        sMax,
+        layout.fluidChaseRange.startT,
+        layout.fluidChaseRange.endT,
+        'fluid_chase'
+      );
+    }
+  }
+
+  // Protected behind-module expansion runways (full-length outward strips behind Spine bays)
+  const zones = detectLiveFactoryZones(engine);
+  for (let i = 0; i < zones.behindModuleStrips.length; i++) {
+    if (rects.length >= MAX_TUTORIAL_ZONE_OVERLAY_RECTS) break;
+    const r = zones.behindModuleStrips[i].rect;
+    if (r.width <= 0 || r.height <= 0) continue;
+    rects.push({
+      minGx: r.gx,
+      maxGx: r.gx + r.width - 1,
+      minGz: r.gz,
+      maxGz: r.gz + r.height - 1,
+      kind: 'behind_module_runway',
+    });
+  }
+
+  return rects.length > 0 ? rects : null;
+}
+

@@ -102,7 +102,9 @@ import {
   type TutorialInteractiveProximityState,
   type TutorialInteractiveStepAction,
   type TutorialTravelZoomResult,
+  type TutorialZoneOverlayRect,
 } from './CapytorioTutorialRunnerCore';
+import { buildTutorialArchitecturalZoneOverlay } from './CapytorioTutorialSpinePlanner';
 
 export {
   STARTER_TUTORIAL_SPEEDS,
@@ -286,6 +288,9 @@ export class CapytorioStarterTutorialRunner {
   private settledBuildGoalGx = Number.NaN;
   private settledBuildGoalGz = Number.NaN;
   private currentTickDt = 0.05;
+  private pausedAtTopologyRevision: number | null = null;
+  private cachedZoneOverlayRev = -1;
+  private cachedZoneOverlay: readonly TutorialZoneOverlayRect[] | null = null;
   private readonly beltOrangeCleaner: TutorialBeltOrangeCleaner;
   private readonly beltOrangeCleanerCallbacks: {
     ensureHeroNear(gx: number, gz: number, reachTiles: number): boolean;
@@ -346,6 +351,9 @@ export class CapytorioStarterTutorialRunner {
       firstAction?.thought ??
       res.plan.phases[0]?.summary ??
       'We will build each station step by step so you can follow along and learn every layout pattern.';
+    this.pausedAtTopologyRevision = null;
+    this.cachedZoneOverlayRev = -1;
+    this.cachedZoneOverlay = null;
     this.host.onPhaseAdvanced?.(0, res.plan.phases[0]?.title ?? 'Starter Factory');
     this.emitSnapshotNow();
     return this.getSnapshot();
@@ -354,6 +362,9 @@ export class CapytorioStarterTutorialRunner {
   public pause(): void {
     this.engine.commitHistoryBatch();
     if (this.status === 'running') {
+      if (this.pausedAtTopologyRevision === null) {
+        this.pausedAtTopologyRevision = this.engine.topologyRevision;
+      }
       this.setStatus('paused');
       this.hasWalkTarget = false;
       this.emitSnapshotNow();
@@ -363,6 +374,9 @@ export class CapytorioStarterTutorialRunner {
   public pauseByManualInput(): void {
     this.engine.commitHistoryBatch();
     if (this.status === 'running' || this.status === 'paused_by_distance') {
+      if (this.pausedAtTopologyRevision === null) {
+        this.pausedAtTopologyRevision = this.engine.topologyRevision;
+      }
       this.setStatus('paused_by_input');
       this.hasWalkTarget = false;
       this.emitSnapshotNow();
@@ -372,6 +386,9 @@ export class CapytorioStarterTutorialRunner {
   public pauseByDistance(): void {
     this.engine.commitHistoryBatch();
     if (this.status === 'running') {
+      if (this.pausedAtTopologyRevision === null) {
+        this.pausedAtTopologyRevision = this.engine.topologyRevision;
+      }
       this.setStatus('paused_by_distance');
       this.hasWalkTarget = false;
       this.emitSnapshotNow();
@@ -384,9 +401,71 @@ export class CapytorioStarterTutorialRunner {
       this.status === 'paused_by_input' ||
       this.status === 'paused_by_distance'
     ) {
+      const editDetected =
+        this.pausedAtTopologyRevision !== null &&
+        this.engine.topologyRevision !== this.pausedAtTopologyRevision;
+      this.pausedAtTopologyRevision = null;
+      if (editDetected) {
+        this.replanAfterManualEdit();
+        return;
+      }
       this.setStatus('running');
       this.emitSnapshotNow();
     }
+  }
+
+  private replanAfterManualEdit(): void {
+    this.beltDragSession = null;
+    this.beltDragStepIndex = 0;
+    this.activeBeltActionRef = null;
+    this.activeBeltPath = [];
+    this.activeBeltTunnels = [];
+    this.activeTunnelByTile.clear();
+    this.resetCopyPasteState();
+    this.beltOrangeCleaner.reset();
+    this.undoSteps = [];
+    this.reactiveQueue = [];
+    this.handMineRemaining = 0;
+    this.actionCooldownSec = 0;
+    this.readHoldSec = 0;
+    this.verifyElapsedSec = 0;
+    this.hasWalkTarget = false;
+    this.settledBuildGoalGx = Number.NaN;
+    this.settledBuildGoalGz = Number.NaN;
+    this.cachedZoneOverlayRev = -1;
+    const res = planStarterFactoryForEngine(this.engine);
+    if (!res.ok || !res.plan) {
+      this.setStatus('blocked');
+      this.blockedReason =
+        res.reason ?? 'Unable to replan Starter Factory after manual edits.';
+      this.actionDetail = this.blockedReason;
+      this.targetBeacon = null;
+      this.emitSnapshotNow();
+      return;
+    }
+    this.plan = res.plan;
+    this.totalActionCount = Math.max(
+      1,
+      res.plan.phases.reduce((sum, p) => sum + p.actions.length, 0)
+    );
+    this.phaseIndex = 0;
+    this.actionIndex = 0;
+    this.completedActionCount = 0;
+    this.currentActionHistoryStart = this.engine.getUndoCount();
+    this.blockedReason = null;
+    this.setStatus('running');
+    this.actionDetail = 'Factory edited while paused — replanned remaining Starter Factory steps.';
+    this.emitSnapshotNow();
+  }
+
+  public getArchitecturalZoneOverlay(): readonly TutorialZoneOverlayRect[] | null {
+    if (this.status === 'idle' || this.status === 'completed') return null;
+    const rev = this.engine.topologyRevision;
+    if (rev !== this.cachedZoneOverlayRev) {
+      this.cachedZoneOverlayRev = rev;
+      this.cachedZoneOverlay = buildTutorialArchitecturalZoneOverlay(this.engine);
+    }
+    return this.cachedZoneOverlay;
   }
 
   public setSpeed(speed: StarterTutorialSpeed): void {
@@ -403,6 +482,9 @@ export class CapytorioStarterTutorialRunner {
   public stop(): void {
     this.engine.commitHistoryBatch();
     this.resetInternalState();
+    this.pausedAtTopologyRevision = null;
+    this.cachedZoneOverlayRev = -1;
+    this.cachedZoneOverlay = null;
     this.setStatus('idle');
     this.emitSnapshotNow();
   }
@@ -452,6 +534,7 @@ export class CapytorioStarterTutorialRunner {
       this.settledBuildGoalGx = Number.NaN;
       this.settledBuildGoalGz = Number.NaN;
       this.setStatus('paused');
+      this.pausedAtTopologyRevision = this.engine.topologyRevision;
       const label = curAction?.label ?? 'Current Tutorial Step';
       this.actionDetail = `Undid: ${label} · Press Resume to replay or Undo again.`;
       this.actionThought =
@@ -493,6 +576,7 @@ export class CapytorioStarterTutorialRunner {
     this.settledBuildGoalGx = Number.NaN;
     this.settledBuildGoalGz = Number.NaN;
     this.setStatus('paused');
+    this.pausedAtTopologyRevision = this.engine.topologyRevision;
     this.actionDetail = `Undid: ${rec.actionLabel} · Press Resume to replay or Undo again.`;
     const rewoundAction = this.getCurrentAction();
     this.actionThought =

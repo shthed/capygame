@@ -765,6 +765,20 @@ export interface StarterTutorialHost {
   onCompleted?(snapshot: StarterTutorialSnapshot): void;
 }
 
+export type TutorialZoneOverlayKind =
+  | 'main_bus'
+  | 'beeport_setback'
+  | 'fluid_chase'
+  | 'behind_module_runway';
+
+export interface TutorialZoneOverlayRect {
+  minGx: number;
+  maxGx: number;
+  minGz: number;
+  maxGz: number;
+  kind: TutorialZoneOverlayKind;
+}
+
 export interface CapytorioAutopilotRunner {
   start(): StarterTutorialSnapshot;
   tick(dtSeconds: number): StarterTutorialSnapshot | void;
@@ -779,6 +793,7 @@ export interface CapytorioAutopilotRunner {
   isRunning(): boolean;
   getSpeed(): StarterTutorialSpeed;
   getTargetBeacon(): StarterTutorialTargetBeacon | null;
+  getArchitecturalZoneOverlay?(): readonly TutorialZoneOverlayRect[] | null;
   getSnapshot(): StarterTutorialSnapshot;
   getWalkTarget(): StarterTutorialWalkTarget | null;
   canUndoStep(): boolean;

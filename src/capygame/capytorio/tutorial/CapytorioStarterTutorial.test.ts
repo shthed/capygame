@@ -2393,6 +2393,90 @@ test('CapytorioStarterTutorialPlanner: orientMiningArrayTowardTarget flips miner
   }
 });
 
+test('CapytorioStarterTutorialRunner: Pause -> Manual Edit -> Resume detects topologyRevision delta and replans cleanly while unchanged Pause/Undo -> Resume preserves cursor', () => {
+  try {
+    const engine = createEngineForSeed(424242, 'default');
+    const hero = { x: 0, z: 4.35 };
+    const runner = new CapytorioStarterTutorialRunner(engine, {
+      getHeroLocalPos(out) {
+        out.x = hero.x;
+        out.z = hero.z;
+      },
+    });
+    runner.start();
+    runner.setSpeed(4);
+
+    // Step until at least 3 machines are placed
+    const startMachines = engine.machines.size;
+    for (let i = 0; i < 1200 && engine.machines.size < startMachines + 3; i++) {
+      stepRunnerSim(engine, runner, hero, 0.05);
+    }
+    assert.ok(engine.machines.size >= startMachines + 3, 'Must place at least 3 machines before pausing');
+
+    // 1. Plain Pause -> Resume without editing must NOT replan
+    const planRefBeforePause = runner.getPlan();
+    runner.pause();
+    assert.equal(runner.getStatus(), 'paused');
+    runner.resume();
+    assert.equal(runner.getStatus(), 'running');
+    assert.equal(runner.getPlan(), planRefBeforePause, 'Pause -> Resume without manual edit must keep existing plan');
+
+    // 2. Undo -> Resume without editing must NOT replan
+    const undoRes = runner.undoLastStep();
+    assert.equal(undoRes.ok, true, 'Undo step must succeed');
+    assert.equal(runner.getStatus(), 'paused');
+    runner.resume();
+    assert.equal(runner.getStatus(), 'running');
+    assert.equal(runner.getPlan(), planRefBeforePause, 'Undo -> Resume without manual edit must replay existing plan');
+
+    // 3. Pause -> Manual Edit (placing a chest changing topologyRevision) -> Resume MUST replan & complete!
+    runner.pause();
+    assert.equal(runner.getStatus(), 'paused');
+    const revBeforeEdit = engine.topologyRevision;
+    engine.addPocketItem('wooden_chest', 1);
+    let placedEdit = false;
+    for (let dx = -18; dx <= 18 && !placedEdit; dx++) {
+      for (let dz = -18; dz <= 18 && !placedEdit; dz++) {
+        if (Math.abs(dx) < 6 && Math.abs(dz) < 6) continue;
+        const r = engine.placeMachine('wooden_chest', dx, dz, 0);
+        if (r.ok) placedEdit = true;
+      }
+    }
+    assert.equal(placedEdit, true, 'Must place a manual wooden_chest edit while paused');
+    assert.notEqual(engine.topologyRevision, revBeforeEdit, 'Manual edit must bump topologyRevision');
+
+    runner.resume();
+    assert.equal(runner.getStatus(), 'running', 'Resume after manual edit must transition back to running');
+    assert.notEqual(runner.getPlan(), planRefBeforePause, 'Resume after manual edit must trigger fresh replanning');
+    assert.equal(
+      runner.canUndoStep(),
+      false,
+      'Replanning after manual edit must clear stale pre-replan undo steps so Undo never rewinds past manual edits'
+    );
+    assert.ok(
+      runner.getSnapshot().actionDetail.includes('replanned'),
+      `Expected replan notification in actionDetail, got "${runner.getSnapshot().actionDetail}"`
+    );
+
+    // Verify tutorial still completes cleanly after replanning
+    for (let i = 0; i < 16000 && runner.getStatus() === 'running'; i++) {
+      stepRunnerSim(engine, runner, hero, 0.05);
+    }
+    assert.equal(
+      runner.getStatus(),
+      'completed',
+      `Starter tutorial must complete cleanly after Pause -> Edit -> Resume replan, got ${runner.getStatus()} (${runner.getSnapshot().actionDetail})`
+    );
+    assert.equal(
+      runner.getArchitecturalZoneOverlay(),
+      null,
+      'Zone overlay must hide (return null) once tutorial is completed'
+    );
+  } finally {
+    resetActiveCapytorioMapGenToDefault();
+  }
+});
+
 
 
 

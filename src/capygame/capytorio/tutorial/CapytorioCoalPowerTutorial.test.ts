@@ -2027,7 +2027,63 @@ test('CapytorioCoalPowerTutorialRunner: Seed 22 regression escapes ore-ringed do
   }
 });
 
+test('CapytorioCoalPowerTutorialRunner: Pause -> Manual Edit -> Resume detects topologyRevision delta and replans cleanly', () => {
+  try {
+    const engine = createEngineForSeed(424242, 'default');
+    const hero = { x: 0, z: 4.5 };
+    const runner = new CapytorioCoalPowerTutorialRunner(engine, {
+      getHeroLocalPos(out) {
+        out.x = hero.x;
+        out.z = hero.z;
+      },
+      setSelectedTool() {},
+      onMachinePlaced() {},
+    });
+    runner.start();
+    runner.setSpeed(4);
 
+    const startMachines = engine.machines.size;
+    for (let i = 0; i < 1200 && engine.machines.size < startMachines + 2; i++) {
+      stepAutopilot(engine, runner, hero, 0.05, 1);
+    }
+    assert.ok(engine.machines.size >= startMachines + 2, 'Must place >= 2 machines before pausing');
 
+    // Pause -> Manual Edit -> Resume must trigger replanning and complete cleanly
+    const planBefore = runner.getPlan();
+    runner.pause();
+    assert.equal(runner.getStatus(), 'paused');
+    engine.addPocketItem('wooden_chest', 1);
+    let placedEdit = false;
+    for (let dx = -16; dx <= 16 && !placedEdit; dx++) {
+      for (let dz = -16; dz <= 16 && !placedEdit; dz++) {
+        if (Math.abs(dx) < 6 && Math.abs(dz) < 6) continue;
+        if (engine.placeMachine('wooden_chest', dx, dz, 0).ok) placedEdit = true;
+      }
+    }
+    assert.equal(placedEdit, true, 'Must place a manual edit while paused');
 
+    runner.resume();
+    assert.equal(runner.getStatus(), 'running');
+    assert.notEqual(runner.getPlan(), planBefore, 'Resume after manual edit must replan Coal Power');
+    assert.equal(
+      runner.canUndoStep(),
+      false,
+      'Replanning Coal Power after manual edit must clear stale pre-replan undo steps'
+    );
+    assert.ok(
+      runner.getSnapshot().actionDetail.includes('replanned'),
+      `Expected replan detail, got "${runner.getSnapshot().actionDetail}"`
+    );
 
+    for (let i = 0; i < 6000 && runner.getStatus() === 'running'; i++) {
+      stepAutopilot(engine, runner, hero, 0.05, 1);
+    }
+    assert.equal(
+      runner.getStatus(),
+      'completed',
+      `Coal Power must complete cleanly after Pause -> Edit -> Resume replan, got ${runner.getStatus()} (${runner.getSnapshot().actionDetail})`
+    );
+  } finally {
+    resetActiveCapytorioMapGenToDefault();
+  }
+});
