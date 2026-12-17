@@ -76,6 +76,10 @@ import {
   resolveOrExpandSupply,
 } from './CapytorioFactoryLibrary';
 import {
+  attachSpineBehindModuleRunways,
+  type BehindModuleExclusionStrip,
+} from './CapytorioTutorialZonePlanner';
+import {
   planCorridorBusTapOff,
   planCorridorFluidChasePipe,
   planCorridorHalfBeltMerge,
@@ -269,13 +273,50 @@ function routeBeltBetweenPorts(
   finalDir: CapytorioDirection | undefined,
   label: string,
   reserved: Set<string>,
-  softAvoid: ReadonlySet<string>
+  softAvoid: ReadonlySet<string>,
+  behindModuleStrips?: readonly BehindModuleExclusionStrip[]
 ): PlannedBeltDrag | null {
   const startKey = tileKey(from.gx, from.gz);
   const goalKey = tileKey(to.gx, to.gz);
   const hadStart = reserved.delete(startKey);
   const hadGoal = reserved.delete(goalKey);
-  const routed = routeBeltWithTunnels(engine, from, to, reserved, true, 16000, 4, softAvoid, 10);
+  const hasBehind = Boolean(behindModuleStrips && behindModuleStrips.length > 0);
+  let routed = routeBeltWithTunnels(
+    engine,
+    from,
+    to,
+    reserved,
+    true,
+    16000,
+    4,
+    softAvoid,
+    10,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    hasBehind ? behindModuleStrips : undefined,
+    'hard'
+  );
+  if ((!routed || routed.path.length === 0) && hasBehind) {
+    routed = routeBeltWithTunnels(
+      engine,
+      from,
+      to,
+      reserved,
+      true,
+      20000,
+      4,
+      softAvoid,
+      10,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      behindModuleStrips,
+      'graded_soft'
+    );
+  }
   if (hadStart) reserved.add(startKey);
   if (hadGoal) reserved.add(goalKey);
   if (!routed || routed.path.length === 0) return null;
@@ -546,13 +587,15 @@ interface StageMainBusContext {
   fluidChaseBlocked: ReadonlySet<string>;
   fluidChaseSoftAvoid: ReadonlySet<string>;
   usedBusSplitterKeys: Set<string>;
+  behindModuleStrips?: readonly BehindModuleExclusionStrip[];
 }
 
 function extendLiveMainBusForStage(
   engine: CapytorioFactoryEngine,
   rootSegment: SpineSegment | null,
   maxS: number,
-  reserved: Set<string>
+  reserved: Set<string>,
+  behindModuleStrips?: readonly BehindModuleExclusionStrip[]
 ): { context: StageMainBusContext; busActions: ScienceTutorialAction[] } | null {
   if (!rootSegment || rootSegment.corridorWidth < 12) return null;
   const inferred = inferLiveSpineFromEngine(engine);
@@ -602,6 +645,7 @@ function extendLiveMainBusForStage(
       fluidChaseBlocked,
       fluidChaseSoftAvoid,
       usedBusSplitterKeys,
+      behindModuleStrips,
     },
     busActions,
   };
@@ -751,7 +795,11 @@ function planExternalTapIfLive(
         powerNodes,
         tappedSources,
         softAvoid,
-        poleBudget
+        poleBudget,
+        undefined,
+        true,
+        busContext?.segment.spineDir,
+        busContext?.behindModuleStrips
       ),
     Boolean
   );
@@ -1027,8 +1075,9 @@ function planLiveFluidTapIfPresent(
   const maxTries = Math.min(4, ordered.length);
   for (let i = 0; i < maxTries; i++) {
     const dist = ordered[i].dist;
-    const maxExpansions = dist > 100 ? 96000 : dist > 50 ? 64000 : 32000;
-    const pipe = routePipeBetweenPorts(
+    const maxExpansions =
+      dist > 180 ? 220000 : dist > 100 ? 140000 : dist > 50 ? 64000 : 32000;
+    let pipe = routePipeBetweenPorts(
       engine,
       ordered[i].tile,
       { gx: destPort.gx, gz: destPort.gz },
@@ -1039,6 +1088,19 @@ function planLiveFluidTapIfPresent(
       maxExpansions,
       plannedPipeFluids
     );
+    if (!pipe && softAvoid.size > 0 && dist > 140) {
+      pipe = routePipeBetweenPorts(
+        engine,
+        ordered[i].tile,
+        { gx: destPort.gx, gz: destPort.gz },
+        label,
+        reserved,
+        new Set<string>(),
+        fluidId,
+        maxExpansions,
+        plannedPipeFluids
+      );
+    }
     if (pipe) return [pipe];
   }
   return [];
@@ -1366,8 +1428,25 @@ export function planProductionScienceStageForEngine(
     for (let i = 0; i < layout.bays.length; i++) {
       reserveStampPortAprons(layout.bays[i].instance, reserved, stage4Aprons);
     }
+    attachSpineBehindModuleRunways(
+      engine,
+      zoneMap,
+      layout.bays.map((bay) => {
+        const seg = layout.segments.find((s) => s.id === bay.segmentId) ?? rootSegment;
+        return {
+          bounds: bay.instance.bounds,
+          outwardDir: bay.side === 'A' ? seg.sideADir : seg.sideBDir,
+        };
+      })
+    );
 
-    const stage4Bus = extendLiveMainBusForStage(engine, rootSegment, stage4MaxS + 2, reserved);
+    const stage4Bus = extendLiveMainBusForStage(
+      engine,
+      rootSegment,
+      stage4MaxS + 2,
+      reserved,
+      zoneMap.behindModuleStrips
+    );
     const stage4BusContext = stage4Bus?.context ?? null;
     const stage4SoftAvoid = new Set<string>(zoneMap.runwayLogisticsAvoid);
     if (stage4BusContext) {
@@ -1501,7 +1580,8 @@ export function planProductionScienceStageForEngine(
                     purpleIn0.dir,
                     'Route Rails to Production Science',
                     reserved,
-                    stage4SoftAvoid
+                    stage4SoftAvoid,
+                    zoneMap.behindModuleStrips
                   ),
                 Boolean
               ),
@@ -1551,7 +1631,8 @@ export function planProductionScienceStageForEngine(
                     purpleIn1.dir,
                     'Route Electric Furnaces to Production Science',
                     reserved,
-                    stage4SoftAvoid
+                    stage4SoftAvoid,
+                    zoneMap.behindModuleStrips
                   ),
                 Boolean
               ),
@@ -1601,7 +1682,8 @@ export function planProductionScienceStageForEngine(
                     purpleIn2.dir,
                     'Route Productivity Modules to Production Science',
                     reserved,
-                    stage4SoftAvoid
+                    stage4SoftAvoid,
+                    zoneMap.behindModuleStrips
                   ),
                 Boolean
               ),
@@ -2017,8 +2099,25 @@ export function planUtilityScienceStageForEngine(
     for (let i = 0; i < layout.bays.length; i++) {
       reserveStampPortAprons(layout.bays[i].instance, reserved, stage5Aprons);
     }
+    attachSpineBehindModuleRunways(
+      engine,
+      zoneMap,
+      layout.bays.map((bay) => {
+        const seg = segmentById.get(bay.segmentId) ?? rootSegment;
+        return {
+          bounds: bay.instance.bounds,
+          outwardDir: bay.side === 'A' ? seg.sideADir : seg.sideBDir,
+        };
+      })
+    );
 
-    const stage5Bus = extendLiveMainBusForStage(engine, rootSegment, stage5MaxS + 2, reserved);
+    const stage5Bus = extendLiveMainBusForStage(
+      engine,
+      rootSegment,
+      stage5MaxS + 2,
+      reserved,
+      zoneMap.behindModuleStrips
+    );
     const stage5BusContext = stage5Bus?.context ?? null;
     const stage5SoftAvoid = new Set<string>(zoneMap.runwayLogisticsAvoid);
     if (stage5BusContext) {
@@ -2312,6 +2411,27 @@ export function planUtilityScienceStageForEngine(
       }
     }
     if (acidPb) {
+      const waterIn = findPort(acidPb.instance, 'fluid_in_0');
+      if (waterIn) {
+        chemActions.push(
+          ...withReleasedPortAprons(
+            reserved,
+            stage5Aprons,
+            [waterIn],
+            () =>
+              planLiveFluidTapIfPresent(
+                engine,
+                'water',
+                'Tap Water to Sulfuric Acid Plant',
+                waterIn,
+                reserved,
+                zoneMap.runwayLogisticsAvoid,
+                plannedPipeFluids
+              ),
+            (acts) => acts.length > 0
+          )
+        );
+      }
       const acidIn0 = findPort(acidPb.instance, 'in_0');
       chemActions.push(
         ...withReleasedPortAprons(
@@ -2340,27 +2460,6 @@ export function planUtilityScienceStageForEngine(
           (acts) => acts.length > 0
         )
       );
-      const waterIn = findPort(acidPb.instance, 'fluid_in_0');
-      if (waterIn) {
-        chemActions.push(
-          ...withReleasedPortAprons(
-            reserved,
-            stage5Aprons,
-            [waterIn],
-            () =>
-              planLiveFluidTapIfPresent(
-                engine,
-                'water',
-                'Tap Water to Sulfuric Acid Plant',
-                waterIn,
-                reserved,
-                zoneMap.runwayLogisticsAvoid,
-                plannedPipeFluids
-              ),
-            (acts) => acts.length > 0
-          )
-        );
-      }
     }
     if (battPb) {
       const battIn0 = findPort(battPb.instance, 'in_0');
@@ -2477,7 +2576,8 @@ export function planUtilityScienceStageForEngine(
                 dst.dir,
                 label,
                 reserved,
-                stage5SoftAvoid
+                stage5SoftAvoid,
+                zoneMap.behindModuleStrips
               ),
             Boolean
           ),

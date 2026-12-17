@@ -73,6 +73,7 @@ import { createFactoryLibraryContext } from './CapytorioFactoryLibrary';
 import {
   DEFAULT_INTRA_SPINE_BAY_GAP,
   DEFAULT_SPINE_CORRIDOR_WIDTH,
+  getMainBusLaneTForItem,
   getSpineCorridorLayout,
   inferLiveSpineFromEngine,
   planDualSidedSpineLayout,
@@ -1460,7 +1461,8 @@ function tryPlanSpineChemicalScienceWingForEngine(
   if (rootSegment.corridorWidth >= 12) {
     for (const itemId of ['steel_plate', 'electronic_circuit'] as const) {
       if (liveSpine.activeBusLanes.has(itemId)) continue;
-      const laneT = itemId === 'steel_plate' ? 5 : 6;
+      const laneT = getMainBusLaneTForItem(rootSegment, itemId);
+      if (laneT === null) continue;
       const added: string[] = [];
       for (let s = Math.max(-1, stage3BaseFromS - 1); s <= busMaxS; s++) {
         const w = spineLocalToWorld(rootSegment, s, laneT);

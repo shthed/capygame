@@ -1665,6 +1665,16 @@ export class CapytorioStarterTutorialRunner {
       ) {
         this.engine.setChestSlotLimitAt(action.gx, action.gz, action.chestSlotLimit);
       }
+      if (
+        action.inserterFilters &&
+        action.inserterFilters.length > 0 &&
+        action.machineType === 'inserter'
+      ) {
+        this.engine.setInserterConfigAt(action.gx, action.gz, {
+          filterMode: 'whitelist',
+          filters: action.inserterFilters,
+        });
+      }
       this.advanceToNextAction();
       return;
     }
@@ -1712,6 +1722,16 @@ export class CapytorioStarterTutorialRunner {
     if (res.ok) {
       if (action.chestSlotLimit !== undefined && action.machineType === 'chest') {
         this.engine.setChestSlotLimitAt(action.gx, action.gz, action.chestSlotLimit);
+      }
+      if (
+        action.inserterFilters &&
+        action.inserterFilters.length > 0 &&
+        action.machineType === 'inserter'
+      ) {
+        this.engine.setInserterConfigAt(action.gx, action.gz, {
+          filterMode: 'whitelist',
+          filters: action.inserterFilters,
+        });
       }
       this.acquiredBudget[toolId] = Math.max(
         0,

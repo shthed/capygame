@@ -994,6 +994,16 @@ export function placePlannedMachineOnEngine(
     ) {
       engine.setChestSlotLimitAt(build.gx, build.gz, build.chestSlotLimit);
     }
+    if (
+      build.inserterFilters &&
+      build.inserterFilters.length > 0 &&
+      existing.type === 'inserter'
+    ) {
+      engine.setInserterConfigAt(build.gx, build.gz, {
+        filterMode: 'whitelist',
+        filters: build.inserterFilters,
+      });
+    }
     return { ok: true, alreadyMatched: true };
   }
 
@@ -1024,6 +1034,16 @@ export function placePlannedMachineOnEngine(
       isCapytorioStorageChest(placed)
     ) {
       engine.setChestSlotLimitAt(build.gx, build.gz, build.chestSlotLimit);
+    }
+    if (
+      build.inserterFilters &&
+      build.inserterFilters.length > 0 &&
+      placed.type === 'inserter'
+    ) {
+      engine.setInserterConfigAt(build.gx, build.gz, {
+        filterMode: 'whitelist',
+        filters: build.inserterFilters,
+      });
     }
   }
   host?.onMachinePlaced?.(build.gx, build.gz, build.machineType);

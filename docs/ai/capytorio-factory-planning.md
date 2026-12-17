@@ -122,4 +122,6 @@ Because tutorials no longer pause waiting for items to travel down belts, later 
    - At `4x` speed and in automated tests (`fastBuildMode`), skip all reading holds, placement cooldowns, and walking waits so tests run at true uncapped CPU speed.
 2. **Simple, human-readable step and goal copy**:
    - Explain clearly what is being built and why in plain English; avoid redundant filler.
-   - Never leak internal planner/coordinate jargon into player-facing `title`, `summary`, `label`, or `thought` strings — specifically zero `t=<N>`, `16-tile`, `Lane 0/1`, `Half-Belt`, `Track #`, `Fluid Chase`, or `Umbilical` terminology.
+   - Never leak internal planner/coordinate jargon into player-facing `title`, `summary`, `label`, or `thought` strings — specifically zero `t=<N>`, `16-tile`, `30-tile`, `Lane 0/1`, `Half-Belt`, `Track #`, `Fluid Chase`, `Umbilical`, or raw surface IDs like `space_platform_1`.
+3. **Exterior-escape ore-exit & multi-array fallback**:
+   - `computeAllowedOreExitTiles` must verify any non-ore landing tile reaches open exterior land (not an ore-ringed grass pocket), and mining planners (including Coal Power) must fall back across alternate ranked exit orientations if one rim is pinched by an adjacent ore patch.
