@@ -4343,10 +4343,19 @@ export function buildDedicatedVariantModel(
       new THREE.Mesh(
         getCachedGeo('var_pumpjack_horsehead_3x3', () => {
           const parts: THREE.BufferGeometry[] = [];
-          // Iconic curved pumpjack horsehead arc at front (-Z)
-          const arc = new THREE.CylinderGeometry(1.12, 1.12, 0.76, 12, 1, false, -Math.PI * 0.35, Math.PI * 0.72);
+          // Iconic curved pumpjack horsehead arc curving forward (-Z) over the wellhead
+          const arc = new THREE.CylinderGeometry(
+            1.12,
+            1.12,
+            0.76,
+            12,
+            1,
+            false,
+            Math.PI - Math.PI * 0.36,
+            Math.PI * 0.72
+          );
           arc.rotateZ(Math.PI * 0.5);
-          arc.translate(0, 0.02, -1.72);
+          arc.translate(0, 0.02, -1.3);
           parts.push(arc);
           const cap = chamferedBox(0.86, 0.24, 0.85, 0.05);
           cap.translate(0, 0.48, -1.98);

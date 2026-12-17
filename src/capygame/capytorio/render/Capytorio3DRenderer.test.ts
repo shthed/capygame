@@ -1683,10 +1683,18 @@ test('Capytorio3DRenderer Wave 1 visual fixes: Classic pumpjack/centrifuge/steam
     assert.equal(internal.beltDeckCurveRightByTier.length, 4, 'Right curved belt decks must cover all 4 speed tiers');
 
     // Dedicated Classic archetypes: pumpjack, centrifuge, steam_engine
-    const pumpjack = internal.createCompositeMachineMesh('miner', 'pumpjack');
+    const pumpjack = internal.createCompositeMachineMesh('drill', 'pumpjack');
     assert.equal(pumpjack.userData.meshKey, 'pumpjack');
     assert.equal(pumpjack.userData.isPumpjackBeam, true);
     assert.ok(pumpjack.userData.spinPart, 'Classic pumpjack must expose nodding beam spinPart');
+    const pjBeam = pumpjack.userData.spinPart as THREE.Object3D;
+    pjBeam.updateMatrixWorld(true);
+    const pjHorsehead = pjBeam.children[1] as THREE.Mesh;
+    const pjHorseBox = new THREE.Box3().setFromObject(pjHorsehead);
+    assert.ok(
+      pjHorseBox.min.z < -2.2 && pjHorseBox.max.z < -1.1,
+      `Classic pumpjack horsehead must curve forward over wellhead (-Z), got z=[${pjHorseBox.min.z.toFixed(2)}, ${pjHorseBox.max.z.toFixed(2)}]`
+    );
 
     const centrifuge = internal.createCompositeMachineMesh('assembler', 'centrifuge');
     assert.equal(centrifuge.userData.meshKey, 'centrifuge');
@@ -1746,6 +1754,23 @@ test('Capytorio3DRenderer Wave 1 visual fixes: Classic pumpjack/centrifuge/steam
     const bioFastIns = internal.createCompositeMachineMesh('inserter', 'fast_inserter');
     assert.equal(bioFastIns.userData.meshKey, 'fast_inserter');
     assert.equal((bioFastIns.userData.accentMeshes as unknown[] | undefined)?.length ?? 0, 0, 'Bio inserter must not overwrite frog tier skin via accentMeshes');
+
+    // Bio electric_mining_drill preserves dig-pit Z offset and all augerGroup children in instanced batcher
+    const bioDrillEng = new CapytorioFactoryEngine();
+    bioDrillEng.freeBuildMode = true;
+    bioDrillEng.bioInstantBuildBypass = true;
+    assert.equal(bioDrillEng.placeMachine('electric_mining_drill', 8, 0, 0).ok, true);
+    renderer.sync(bioDrillEng, capytorioGridToWorldX(8), capytorioGridToWorldZ(0), 0.016, 1.0, true, 30);
+    const drillTemplates = (renderer.instancedMachineBatcher as unknown as {
+      templates: Map<string, { mode: string; augerPools?: unknown[]; augerLocalPos?: THREE.Vector3 }>;
+    }).templates;
+    const bioDrillTpl = drillTemplates.get('drill');
+    assert.ok(bioDrillTpl && bioDrillTpl.mode === 'drill', 'Bio electric_mining_drill must use drill instanced template');
+    assert.ok((bioDrillTpl.augerPools?.length ?? 0) >= 2, 'Bio drill batcher must preserve both swirl ring and dig clod');
+    assert.ok(
+      (bioDrillTpl.augerLocalPos?.z ?? 0) > 0.7,
+      `Bio drill batcher must preserve dig-pit Z offset (~0.79), got ${bioDrillTpl.augerLocalPos?.z}`
+    );
 
     // Bio lab gyro rings sit inside normalized inner group (no elliptical scale shear)
     const bioLab = internal.createCompositeMachineMesh('lab', 'lab');
