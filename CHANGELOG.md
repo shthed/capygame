@@ -1,6 +1,6 @@
 # Changelog
 
-## [1.140.0] - 2026-12-17
+## [1.140.0] - 2026-12-17 ([#242](https://github.com/shthed/capygame/pull/242))
 
 - **Unified Compact `.txt` & Single-Planet Save Export:** Replaced the separate **Export JSON** and **Export .gz** buttons under **Settings -> Saves** with a unified **Scope + Format** export control defaulting to a minified pure-ASCII **Compact `.txt`** format (`gzip-base64`, ~85%–90% smaller than raw JSON) alongside **Plain `.json`** and one-click **Copy**. Players can now export their full profile, their entire Capytorio factory, or a **single planet or space platform** to keep shared and diagnostic snapshots lightweight and easy to upload to text-only tools (see the [Capytorio Reference](./CAPYTORIO.md)). *(Est. ~1.5d by hand / ~25m AI)*
 - **Safe Single-Planet Merge Re-Import & 1-Click Storage Export:** Added a 1-click **Export `.txt`** button next to every planet and space platform row inside **Storage Space Analysis**. Re-importing a single-planet `.txt` or `.json` file via **Import File**, drag-and-drop, or **Paste Save** now opens a confirmation preview that safely merges only that planet into your existing universe—leaving all other planets, Forest/Sanctuary progress, settings, world seeds, and Parkour personal bests untouched (with an opt-in toggle to also update shared player techs, pocket inventory, and blueprints, and full backwards compatibility for existing `.json` and `.json.gz` backups). *(Est. ~1d by hand / ~20m AI)*
