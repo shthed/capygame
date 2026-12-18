@@ -6927,6 +6927,25 @@ export const CapyGameView: React.FC = () => {
     } else if (tutorial.launchTarget === 'capytorio') {
       handleSwitchTopLevelGame('capytorio');
     } else if (tutorial.launchTarget === 'organs_explorer') {
+      const mgr = managerRef.current;
+      if (mgr && universeScale.active) {
+        setActiveMode('sanctuary');
+        mgr.enterForestGames('sanctuary', true);
+        setUniverseScale(mgr.getUniverseScaleTelemetry());
+      }
+      organsDropdownCollapsedRef.current = false;
+      setIsTopBarVisible(false);
+      setIsMenuOpen(false);
+      setIsScaleAtlasOpen(false);
+      setIsOpticsOpen(false);
+      setIsInfographicExpanded(false);
+      setIsPerfLogOpen(false);
+      setCapytorioDrawerTab('none');
+      setSelectedAnatomySubsystem('overview');
+      if (mgr && !mgr.isAnatomyExplorerActive()) {
+        mgr.focusAnatomySubsystem('overview');
+      }
+      setIsOrgansMenuPinned(false);
       setIsOrgansMenuOpen(true);
       AudioService.playUiClick('select');
     } else if (tutorial.launchTarget === 'genesis_setup') {
@@ -6954,7 +6973,9 @@ export const CapyGameView: React.FC = () => {
     if (universeScale.showObjectMarkers || isScaleAtlasOpen) hit.push('zoom_object_finder');
     if (isOrgansMenuOpen || isAnatomyExplorerActive) hit.push('organs_open_menu');
     if (isAnatomyCutawayVisible) hit.push('organs_toggle_cutaway');
-    if (selectedAnatomySubsystem) hit.push('organs_select_subsystem');
+    if (selectedAnatomySubsystem && selectedAnatomySubsystem !== 'overview') {
+      hit.push('organs_select_subsystem');
+    }
     if (hit.length === 0) return;
     setLatchedTutorialGoals((prev) => {
       let changed = false;

@@ -123,12 +123,13 @@ export class CapytorioAdvancedTutorialRunner implements CapytorioAutopilotRunner
   private speed: StarterTutorialSpeed = 1;
   private stepCursor = 0;
   private stepCooldownSec = 0;
+  private lastPhaseIndex = -1;
   private actions: AdvancedTutorialStepAction[] = [];
   private blockedReason: string | null = null;
   private machinesPlaced = 0;
   private actionDetail = 'Ready to start.';
   private actionThought = '';
-  private undoStack: Array<{ label: string; coords: GridCoord[] }> = [];
+  private undoStack: Array<{ label: string; coords: GridCoord[]; stepIndex: number }> = [];
 
   private circuitsPlan: CircuitsLabPlan | null = null;
   private defensePlan: DefenseVehiclesPlan | null = null;
@@ -165,6 +166,19 @@ export class CapytorioAdvancedTutorialRunner implements CapytorioAutopilotRunner
     this.railHost = railHost;
   }
 
+  private emitSnapshot(notifyCompleted = false): StarterTutorialSnapshot {
+    const snap = this.getSnapshot();
+    if (snap.phaseIndex !== this.lastPhaseIndex) {
+      this.lastPhaseIndex = snap.phaseIndex;
+      this.host.onPhaseAdvanced?.(snap.phaseIndex, snap.phaseTitle);
+    }
+    this.host.onSnapshotChanged?.(snap);
+    if (notifyCompleted) {
+      this.host.onCompleted?.(snap);
+    }
+    return snap;
+  }
+
   public getStatus(): StarterTutorialStatus {
     return this.status;
   }
@@ -179,12 +193,14 @@ export class CapytorioAdvancedTutorialRunner implements CapytorioAutopilotRunner
 
   public setSpeed(speed: StarterTutorialSpeed): void {
     this.speed = speed;
+    this.emitSnapshot();
   }
 
   public pause(): void {
     if (this.status === 'running') {
       this.status = 'paused';
       this.actionDetail = 'Paused — inspect or tweak the build, then click Resume.';
+      this.emitSnapshot();
     }
   }
 
@@ -192,6 +208,7 @@ export class CapytorioAdvancedTutorialRunner implements CapytorioAutopilotRunner
     if (this.status === 'running') {
       this.status = 'paused_by_input';
       this.actionDetail = 'Paused on manual control — click Resume whenever ready.';
+      this.emitSnapshot();
     }
   }
 
@@ -199,6 +216,7 @@ export class CapytorioAdvancedTutorialRunner implements CapytorioAutopilotRunner
     if (this.status === 'running') {
       this.status = 'paused_by_distance';
       this.actionDetail = 'Paused while away from the showcase site — click Resume to continue.';
+      this.emitSnapshot();
     }
   }
 
@@ -212,6 +230,7 @@ export class CapytorioAdvancedTutorialRunner implements CapytorioAutopilotRunner
       this.status = 'running';
       this.blockedReason = null;
       this.actionDetail = 'Resuming build...';
+      this.emitSnapshot();
     }
   }
 
@@ -223,10 +242,12 @@ export class CapytorioAdvancedTutorialRunner implements CapytorioAutopilotRunner
     this.status = 'idle';
     this.actions = [];
     this.stepCursor = 0;
+    this.lastPhaseIndex = -1;
     this.blockedReason = null;
     this.undoStack = [];
     this.actionDetail = 'Stopped.';
     this.actionThought = '';
+    this.emitSnapshot();
   }
 
   public canUndoStep(): boolean {
@@ -251,11 +272,12 @@ export class CapytorioAdvancedTutorialRunner implements CapytorioAutopilotRunner
       const c = entry.coords[i];
       if (this.engine.demolishAt(c.gx, c.gz, true) !== null) changedCount++;
     }
-    this.stepCursor = Math.max(0, this.stepCursor - 1);
+    this.stepCursor = Math.max(0, Math.min(this.actions.length, entry.stepIndex));
     if (this.status === 'completed') {
       this.status = 'paused';
     }
     this.actionDetail = `Undid: ${entry.label}`;
+    this.emitSnapshot();
     return { ok: true, label: entry.label, changedCount };
   }
 
@@ -276,6 +298,7 @@ export class CapytorioAdvancedTutorialRunner implements CapytorioAutopilotRunner
     this.actions = [];
     this.stepCursor = 0;
     this.stepCooldownSec = 0;
+    this.lastPhaseIndex = -1;
     this.blockedReason = null;
     this.machinesPlaced = 0;
     this.undoStack = [];
@@ -292,7 +315,7 @@ export class CapytorioAdvancedTutorialRunner implements CapytorioAutopilotRunner
       this.status = 'blocked';
       this.blockedReason = 'Return to Capys World to run this mastery showcase tutorial.';
       this.actionDetail = this.blockedReason;
-      return this.getSnapshot();
+      return this.emitSnapshot();
     }
 
     const pushBuildList = (phaseIndex: number, list: readonly PlannedMachineBuild[]): void => {
@@ -317,14 +340,14 @@ export class CapytorioAdvancedTutorialRunner implements CapytorioAutopilotRunner
         this.status = 'blocked';
         this.blockedReason = plan.blockedReason ?? 'Could not plan Circuits & Combinators Lab.';
         this.actionDetail = this.blockedReason;
-        return this.getSnapshot();
+        return this.emitSnapshot();
       }
       if (plan.adopted) {
         this.status = 'completed';
         this.circuitsWiredCount = 6;
         this.actionDetail = 'Adopted existing Circuits & Combinators Lab on Capys World.';
         this.actionThought = 'Every combinator, circuit valve, display panel, and breaker switch is already online.';
-        return this.getSnapshot();
+        return this.emitSnapshot(true);
       }
       pushBuildList(0, plan.powerBuilds);
       pushBuildList(1, plan.valveBuilds);
@@ -346,13 +369,13 @@ export class CapytorioAdvancedTutorialRunner implements CapytorioAutopilotRunner
         this.status = 'blocked';
         this.blockedReason = plan.blockedReason ?? 'Could not plan Defense & Vehicles Fort.';
         this.actionDetail = this.blockedReason;
-        return this.getSnapshot();
+        return this.emitSnapshot();
       }
       if (plan.adopted) {
         this.status = 'completed';
         this.actionDetail = 'Adopted existing Fortified Defense & Vehicles bay.';
         this.actionThought = 'Walk up to any Car, Tank, or Capytron and press [Enter] to drive; press [Space] to Boop Sausage Dogs.';
-        return this.getSnapshot();
+        return this.emitSnapshot(true);
       }
       pushBuildList(0, plan.wallBuilds);
       pushBuildList(1, plan.turretBuilds);
@@ -373,14 +396,14 @@ export class CapytorioAdvancedTutorialRunner implements CapytorioAutopilotRunner
         this.status = 'blocked';
         this.blockedReason = plan.blockedReason ?? 'Could not plan Quality & Beacons Lab.';
         this.actionDetail = this.blockedReason;
-        return this.getSnapshot();
+        return this.emitSnapshot();
       }
       if (plan.adopted) {
         this.status = 'completed';
         this.modulesInstalledCount = 12;
         this.actionDetail = 'Adopted existing Quality Upcycling & 2.0 Beacons bay.';
         this.actionThought = 'Quality Module 2 upcycling and sqrt(N) Speed Beacons are already running.';
-        return this.getSnapshot();
+        return this.emitSnapshot(true);
       }
       pushBuildList(0, plan.powerBuilds);
       pushBuildList(0, plan.upcycleBuilds);
@@ -401,13 +424,20 @@ export class CapytorioAdvancedTutorialRunner implements CapytorioAutopilotRunner
         this.status = 'blocked';
         this.blockedReason = plan.blockedReason ?? 'Could not plan Advanced Railways showcase.';
         this.actionDetail = this.blockedReason;
-        return this.getSnapshot();
+        return this.emitSnapshot();
+      }
+      if (plan.adopted) {
+        this.status = 'completed';
+        this.fluidTrainsCreated = 1;
+        this.actionDetail = 'Adopted existing Advanced Railways Fluid Shuttle & Elevated Overpass.';
+        this.actionThought = 'Fluid Load and Fluid Unload stops are already online.';
+        return this.emitSnapshot(true);
       }
       this.actions.push({
         kind: 'custom',
         phaseIndex: 0,
-        label: 'Lay Ground Fluid Track & Elevated Rail Overpass',
-        thought: 'Build a straight ground shuttle track crossed overhead by an Elevated Rail overpass using Rail Ramps and Rail Supports.',
+        label: 'Lay 16-Direction Fluid Loop & Elevated Rail Overpass',
+        thought: 'Build a closed 16-direction fluid shuttle oval crossed overhead by a non-colliding Elevated Rail overpass using Rail Ramps and Rail Supports.',
         gx: plan.elevatedOverpassX,
         gz: plan.groundTrackY,
         customTag: 'build_advanced_rail_tracks',
@@ -426,7 +456,7 @@ export class CapytorioAdvancedTutorialRunner implements CapytorioAutopilotRunner
         kind: 'custom',
         phaseIndex: 2,
         label: 'Spawn Fluid Shuttle, Assign Train Group & Fuel Interrupt',
-        thought: 'Couple Locomotive + Fluid Wagon, assign to Train Group "Fluid Shuttles", attach a Fuel-Low Interrupt, and set Automatic mode.',
+        thought: 'Couple Locomotive + Fluid Wagon on the closed loop, assign to Train Group "Fluid Shuttles", attach a Fuel-Low Interrupt, and set Automatic mode.',
         gx: plan.locoSpawnPos.gx,
         gz: plan.locoSpawnPos.gz,
         customTag: 'spawn_advanced_fluid_shuttle',
@@ -438,7 +468,14 @@ export class CapytorioAdvancedTutorialRunner implements CapytorioAutopilotRunner
         this.status = 'blocked';
         this.blockedReason = plan.blockedReason ?? 'Could not plan Blueprints & Terraforming Plaza.';
         this.actionDetail = this.blockedReason;
-        return this.getSnapshot();
+        return this.emitSnapshot();
+      }
+      if (plan.adopted) {
+        this.status = 'completed';
+        this.blueprintTwinPlaced = true;
+        this.actionDetail = 'Adopted existing Blueprints & Upgrade Planner Plaza.';
+        this.actionThought = 'Both Gear Stamps are already staged and marked for Worker Bee upgrade.';
+        return this.emitSnapshot(true);
       }
       this.actions.push({
         kind: 'custom',
@@ -464,7 +501,7 @@ export class CapytorioAdvancedTutorialRunner implements CapytorioAutopilotRunner
     this.status = 'running';
     this.actionDetail = this.actions[0]?.label ?? 'Starting showcase...';
     this.actionThought = this.actions[0]?.thought ?? '';
-    return this.getSnapshot();
+    return this.emitSnapshot();
   }
 
   public tick(dtSec: number): StarterTutorialSnapshot {
@@ -474,9 +511,11 @@ export class CapytorioAdvancedTutorialRunner implements CapytorioAutopilotRunner
     if (this.stepCooldownSec > 0) return this.getSnapshot();
 
     const maxStepsPerTick = this.speed >= 4 ? 6 : 1;
+    let completedNow = false;
     for (let s = 0; s < maxStepsPerTick && this.status === 'running'; s++) {
       if (this.stepCursor >= this.actions.length) {
         this.completeTutorial();
+        completedNow = true;
         break;
       }
       const act = this.actions[this.stepCursor];
@@ -486,19 +525,9 @@ export class CapytorioAdvancedTutorialRunner implements CapytorioAutopilotRunner
       if (act.kind === 'place_machine' && act.build) {
         const res = placePlannedMachineOnEngine(this.engine, act.build, this.host);
         if (!res.ok) {
-          // Vehicles (`car`, `tank`, `capytron`) register in vehicleSystem rather than tile grid
-          if (
-            act.build.toolId === 'car' ||
-            act.build.toolId === 'tank' ||
-            act.build.toolId === 'capytron'
-          ) {
-            this.status = 'blocked';
-            this.blockedReason = res.reason ?? `Could not spawn ${act.build.toolId}.`;
-            return this.getSnapshot();
-          }
           this.status = 'blocked';
           this.blockedReason = res.reason ?? `Could not place ${act.label}.`;
-          return this.getSnapshot();
+          return this.emitSnapshot();
         }
         if (
           act.build.toolId === 'car' ||
@@ -511,6 +540,7 @@ export class CapytorioAdvancedTutorialRunner implements CapytorioAutopilotRunner
           this.undoStack.push({
             label: act.label,
             coords: [{ gx: act.build.gx, gz: act.build.gz }],
+            stepIndex: this.stepCursor,
           });
           if (this.undoStack.length > 48) this.undoStack.shift();
         }
@@ -520,7 +550,7 @@ export class CapytorioAdvancedTutorialRunner implements CapytorioAutopilotRunner
         if (!res.ok) {
           this.status = 'blocked';
           this.blockedReason = res.reason ?? `Step failed: ${act.label}`;
-          return this.getSnapshot();
+          return this.emitSnapshot();
         }
         this.stepCursor++;
       } else {
@@ -529,12 +559,13 @@ export class CapytorioAdvancedTutorialRunner implements CapytorioAutopilotRunner
 
       if (this.stepCursor >= this.actions.length) {
         this.completeTutorial();
+        completedNow = true;
         break;
       }
     }
 
     this.stepCooldownSec = stepInterval;
-    return this.getSnapshot();
+    return this.emitSnapshot(completedNow);
   }
 
   private executeCustomAction(tag: string): { ok: boolean; reason?: string } {
@@ -545,7 +576,20 @@ export class CapytorioAdvancedTutorialRunner implements CapytorioAutopilotRunner
         if (this.engine.connectCircuitWireAt(a.gx, a.gz, b.gx, b.gz, color)) wired++;
       };
 
-      // 1. Heavy oil cracking valve: Tank (readContents) -> Pump (enable heavy_oil > 5000)
+      // 1. Heavy oil cracking valve: Tank (readContents, seeded with 8,000 heavy_oil) -> Pump (enable heavy_oil > 5000)
+      const heavyTank = this.engine.getMachineAt(p.tankPos.gx, p.tankPos.gz);
+      if (heavyTank) {
+        this.engine.ensureFluidNetworkSynced();
+        const seg = this.engine.fluidNetwork.getMachineBoxSegment(heavyTank.id, 0);
+        if (seg) {
+          seg.fluidId = 'heavy_oil';
+          seg.amount = Math.max(seg.amount, 8000);
+        }
+        if (heavyTank.fluidBoxes && heavyTank.fluidBoxes.length > 0) {
+          heavyTank.fluidBoxes[0].fluidId = 'heavy_oil';
+          heavyTank.fluidBoxes[0].amount = Math.max(heavyTank.fluidBoxes[0].amount, 8000);
+        }
+      }
       this.engine.setMachineCircuitConfigAt(p.tankPos.gx, p.tankPos.gz, {
         circuitBehavior: { readContents: true },
       });
@@ -686,7 +730,7 @@ export class CapytorioAdvancedTutorialRunner implements CapytorioAutopilotRunner
       withTutorialFreeBuild(this.engine, () => {
         const installBatch = (pos: GridCoord, modId: CapytorioItemId, count: number): void => {
           for (let i = 0; i < count; i++) {
-            if (this.engine.installModuleOnMachine(pos.gx, pos.gz, modId)) installed++;
+            if (this.engine.installModuleOnMachine(pos.gx, pos.gz, modId).ok) installed++;
           }
         };
         installBatch(p.qualityAsmPos, 'quality_module_2', 4);
@@ -698,6 +742,13 @@ export class CapytorioAdvancedTutorialRunner implements CapytorioAutopilotRunner
       if (inChest) {
         inChest.outputBuffer['iron_plate'] = (inChest.outputBuffer['iron_plate'] ?? 0) + 100;
         inChest.outputBuffer['copper_cable'] = (inChest.outputBuffer['copper_cable'] ?? 0) + 300;
+      }
+      // Seed 4 Uncommon circuits in the Assembler output buffer so the filtered Splitter
+      // visibly demonstrates Uncommon+ -> Showcase Chest vs normal -> Recycler even in zero-tech survival mode!
+      const qAsm = this.engine.getMachineAt(p.qualityAsmPos.gx, p.qualityAsmPos.gz);
+      if (qAsm) {
+        qAsm.outputBuffer['electronic_circuit@uncommon'] =
+          (qAsm.outputBuffer['electronic_circuit@uncommon'] ?? 0) + 4;
       }
       const bChest = this.engine.getMachineAt(p.beaconChestPos.gx, p.beaconChestPos.gz);
       if (bChest) {
@@ -713,27 +764,24 @@ export class CapytorioAdvancedTutorialRunner implements CapytorioAutopilotRunner
         return { ok: false, reason: 'Rail network module is not attached yet.' };
       }
       const p = this.advancedRailPlan;
-      clearTreesForFootprint(
-        this.engine,
-        p.origin.gx,
-        p.origin.gz,
-        36,
-        22
-      );
+      clearTreesForFootprint(this.engine, p.origin.gx - 14, p.origin.gz - 21, 47, 55);
       withTutorialFreeBuild(this.engine, () => {
-        // Straight East-West ground fluid shuttle line (dir16 = 4)
-        for (let gx = p.groundTrackStartX; gx <= p.groundTrackEndX; gx += 2) {
-          rn.placeRail(gx, p.groundTrackY, 4, false, 'straight');
+        for (let i = 0; i < p.groundSegments.length; i++) {
+          const s = p.groundSegments[i];
+          rn.placeRail(s.gx, s.gz, s.dir16, s.elevated, s.kind, s.curveEndDir16);
         }
-        // North-South Elevated Rail overpass crossing cleanly over the ground track!
-        // Place supports on both sides of the ground track so elevated spans are 100% supported.
-        rn.placeSupport(p.elevatedOverpassX, p.groundTrackY - 6);
-        rn.placeSupport(p.elevatedOverpassX, p.groundTrackY + 6);
-        rn.placeRamp(p.elevatedOverpassX, p.elevatedStartZ, 8);
-        rn.placeRamp(p.elevatedOverpassX, p.elevatedEndZ, 0);
+        for (let i = 0; i < p.supports.length; i++) {
+          const sup = p.supports[i];
+          rn.placeSupport(sup.gx, sup.gz);
+        }
+        for (let i = 0; i < p.ramps.length; i++) {
+          const r = p.ramps[i];
+          rn.placeRamp(r.gx, r.gz, r.dir16);
+        }
         let spans = 0;
-        for (let gz = p.elevatedStartZ + 2; gz <= p.elevatedEndZ - 2; gz += 2) {
-          const seg = rn.placeRail(p.elevatedOverpassX, gz, 0, true, 'straight');
+        for (let i = 0; i < p.elevatedSegments.length; i++) {
+          const s = p.elevatedSegments[i];
+          const seg = rn.placeRail(s.gx, s.gz, s.dir16, true, s.kind, s.curveEndDir16);
           if (seg) spans++;
         }
         this.elevatedSpansPlaced = spans;
@@ -746,16 +794,27 @@ export class CapytorioAdvancedTutorialRunner implements CapytorioAutopilotRunner
       if (!rn) return { ok: false, reason: 'Rail network module is not attached yet.' };
       const p = this.advancedRailPlan;
       withTutorialFreeBuild(this.engine, () => {
-        rn.placeTrainStop(p.loadStopPos.gx, p.loadStopPos.gz, 4, 'Fluid Load');
-        rn.placeTrainStop(p.unloadStopPos.gx, p.unloadStopPos.gz, 4, 'Fluid Unload');
-        // Paired Chain Signal before crossing + regular Rail Signal after crossing
-        rn.placeSignal(p.elevatedOverpassX - 4, p.groundTrackY + 2, 4, false, true);
-        rn.placeSignal(p.elevatedOverpassX + 4, p.groundTrackY + 2, 4, false, false);
+        for (let i = 0; i < p.stops.length; i++) {
+          const st = p.stops[i];
+          rn.placeTrainStop(st.gx, st.gz, st.dir16, st.name);
+        }
+        for (let i = 0; i < p.signals.length; i++) {
+          const sig = p.signals[i];
+          rn.placeSignal(sig.gx, sig.gz, sig.dir16, sig.elevated, sig.isChain);
+        }
       });
       const loadTank = this.engine.getMachineAt(p.loadTankPos.gx, p.loadTankPos.gz);
-      if (loadTank?.fluidBoxes && loadTank.fluidBoxes.length > 0) {
-        loadTank.fluidBoxes[0].fluidId = 'crude_oil';
-        loadTank.fluidBoxes[0].amount = Math.max(loadTank.fluidBoxes[0].amount, 10000);
+      if (loadTank) {
+        this.engine.ensureFluidNetworkSynced();
+        const seg = this.engine.fluidNetwork.getMachineBoxSegment(loadTank.id, 0);
+        if (seg) {
+          seg.fluidId = 'crude_oil';
+          seg.amount = Math.max(seg.amount, 10000);
+        }
+        if (loadTank.fluidBoxes && loadTank.fluidBoxes.length > 0) {
+          loadTank.fluidBoxes[0].fluidId = 'crude_oil';
+          loadTank.fluidBoxes[0].amount = Math.max(loadTank.fluidBoxes[0].amount, 10000);
+        }
       }
       return { ok: true };
     }
@@ -777,11 +836,17 @@ export class CapytorioAdvancedTutorialRunner implements CapytorioAutopilotRunner
           p.fluidWagonSpawnPos.gz,
           false
         );
-        let train = wagon ?? loco ?? rn.getAllTrains()[0] ?? null;
+        let train =
+          rn.getAllTrains().find((t) => t.cars.some((c) => c.kind === 'fluid_wagon')) ??
+          wagon ??
+          loco ??
+          rn.getAllTrains()[0] ??
+          null;
         if (loco && wagon && loco.id !== wagon.id) {
           const coupled = rn.coupleTrain(loco.id, wagon.id);
           if (coupled) {
-            train = rn.getAllTrains().find((t) => t.cars.some((c) => c.kind === 'fluid_wagon')) ?? train;
+            train =
+              rn.getAllTrains().find((t) => t.cars.some((c) => c.kind === 'fluid_wagon')) ?? train;
           }
         }
         if (train) {
@@ -794,11 +859,11 @@ export class CapytorioAdvancedTutorialRunner implements CapytorioAutopilotRunner
             stops: [
               {
                 stationName: 'Fluid Load',
-                waitConditions: [{ type: 'time_passed', compareType: 'AND', seconds: 4 }],
+                waitConditions: [{ type: 'time_passed', compareType: 'AND', seconds: 3 }],
               },
               {
                 stationName: 'Fluid Unload',
-                waitConditions: [{ type: 'time_passed', compareType: 'AND', seconds: 4 }],
+                waitConditions: [{ type: 'time_passed', compareType: 'AND', seconds: 3 }],
               },
             ],
             interrupts: [],
@@ -837,7 +902,7 @@ export class CapytorioAdvancedTutorialRunner implements CapytorioAutopilotRunner
       let twinPlaced = false;
       if (stampMachines.length > 0) {
         const bp = this.engine.captureBlueprint(stampMachines, 'copy');
-        if (bp) {
+        if (bp && bp.count > 0) {
           const pasteRes = withTutorialFreeBuild(this.engine, () =>
             this.engine.pasteBlueprintAt(p.twinOrigin.gx, p.twinOrigin.gz)
           );
@@ -849,7 +914,7 @@ export class CapytorioAdvancedTutorialRunner implements CapytorioAutopilotRunner
       }
       if (!twinPlaced) {
         // Deterministic fallback if clipboard state was busy: place offset twin directly
-        const dx = p.twinOrigin.gx - (p.origin.gx + 2);
+        const dx = p.twinOrigin.gx - (p.origin.gx + 4);
         for (let i = 0; i < p.stampBuilds.length; i++) {
           const b = p.stampBuilds[i];
           const res = placePlannedMachineOnEngine(
@@ -970,7 +1035,6 @@ export class CapytorioAdvancedTutorialRunner implements CapytorioAutopilotRunner
           ? Math.min(0.99, this.stepCursor / this.actions.length)
           : 0;
 
-    const currentAct = this.actions[this.stepCursor];
     const lastUndo =
       this.undoStack.length > 0 ? this.undoStack[this.undoStack.length - 1] : null;
 

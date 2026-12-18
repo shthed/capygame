@@ -210,6 +210,7 @@ export const CapytorioClipboardSubBar: React.FC<CapytorioClipboardSubBarProps> =
     );
 
     const clipboardRowRef = useRef<HTMLDivElement | null>(null);
+    const upgradeContainerRef = useRef<HTMLDivElement | null>(null);
     const clipboardFullWidthRef = useRef<number>(0);
     const clipboardPrevSigRef = useRef<string>('');
     const [clipboardIconOnly, setClipboardIconOnly] = useState(false);
@@ -232,11 +233,34 @@ export const CapytorioClipboardSubBar: React.FC<CapytorioClipboardSubBarProps> =
       return () => window.removeEventListener('resize', onResize);
     }, [isClipboardActive]);
 
+    useEffect(() => {
+      if (!upgradeMenuOpen || typeof window === 'undefined') return;
+      const onKeyDown = (e: KeyboardEvent) => {
+        if (e.key === 'Escape') {
+          e.stopPropagation();
+          setUpgradeMenuOpen(false);
+        }
+      };
+      const onPointerDown = (e: PointerEvent) => {
+        const container = upgradeContainerRef.current;
+        if (container && e.target instanceof Node && !container.contains(e.target)) {
+          setUpgradeMenuOpen(false);
+        }
+      };
+      window.addEventListener('keydown', onKeyDown, true);
+      window.addEventListener('pointerdown', onPointerDown, true);
+      return () => {
+        window.removeEventListener('keydown', onKeyDown, true);
+        window.removeEventListener('pointerdown', onPointerDown, true);
+      };
+    }, [upgradeMenuOpen]);
+
     useIsomorphicLayoutEffect(() => {
       if (!visible || !isClipboardActive) {
         clipboardFullWidthRef.current = 0;
         clipboardPrevSigRef.current = '';
         if (clipboardIconOnly) setClipboardIconOnly(false);
+        if (upgradeMenuOpen) setUpgradeMenuOpen(false);
         return;
       }
       if (clipboardPrevSigRef.current !== clipboardLayoutSig) {
@@ -272,6 +296,7 @@ export const CapytorioClipboardSubBar: React.FC<CapytorioClipboardSubBarProps> =
 
     return (
         <div
+          ref={upgradeContainerRef}
           data-testid="capytorio-clipboard-bar"
           data-compact={clipboardIconOnly ? 'icons' : 'labels'}
           aria-label="Cut Copy Paste Blueprint Controls"
@@ -764,7 +789,7 @@ export const CapytorioClipboardSubBar: React.FC<CapytorioClipboardSubBarProps> =
               data-testid="capytorio-upgrade-planner-popover"
               role="region"
               aria-label="Upgrade Planner Presets"
-              className={`mt-1.5 w-[290px] sm:w-[320px] max-w-[calc(100vw-24px)] p-2 rounded-[4px] ${CAPYTORIO_PANEL_FRAME} space-y-1.5 pointer-events-auto`}
+              className={`absolute bottom-full right-0 mb-1.5 z-40 w-[290px] sm:w-[320px] max-w-[calc(100vw-24px)] p-2 rounded-[4px] ${CAPYTORIO_PANEL_FRAME} space-y-1.5 pointer-events-auto`}
             >
               <div className="flex items-center justify-between gap-2 pb-1 border-b border-[#3b3f4a]">
                 <span className="text-[11px] font-semibold text-[#86efac] inline-flex items-center gap-1">

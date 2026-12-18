@@ -813,8 +813,9 @@ function planFullLightningRodCoverage(
     const anchor = targetTiles[0];
     for (let r = 1; r <= 15; r++) {
       let placed = false;
-      for (let dx = -r; dx <= r && !placed; dx++) {
-        for (const dz of [-r, r]) {
+      for (let dz = -r; dz <= r && !placed; dz++) {
+        for (let dx = -r; dx <= r; dx++) {
+          if (Math.abs(dx) !== r && Math.abs(dz) !== r) continue;
           if (dx * dx + dz * dz > rodRadiusSq) continue;
           const rx = anchor.gx + dx;
           const rz = anchor.gz + dz;
@@ -2720,11 +2721,17 @@ export function buildZappyWorldTutorialPlan(
       customTag: 'pave_foundation_bridge',
     });
   }
+  const collectorCount = lightningRodBuilds.filter((b) => b.toolId === 'lightning_collector').length;
+  const rodCount = lightningRodBuilds.length - collectorCount;
   pushBatchAction(
     0,
     'lightning_rods',
-    `Deploy ${lightningRodBuilds.length} Lightning Rods (100% Multi-Tile Shield)`,
-    'Cover every footprint tile on the Scrap plateau within 15-tile Lightning rod protection.',
+    collectorCount > 0
+      ? `Deploy ${collectorCount} Lightning Collector & ${rodCount} Lightning Rods (100% Multi-Tile Shield)`
+      : `Deploy ${lightningRodBuilds.length} Lightning Rods (100% Multi-Tile Shield)`,
+    collectorCount > 0
+      ? 'Cover every footprint tile on the Scrap plateau with a central 25-tile Lightning Collector and 15-tile perimeter Lightning Rods.'
+      : 'Cover every footprint tile on the Scrap plateau within 15-tile Lightning rod protection.',
     lightningRodBuilds
   );
   pushMachineAction(

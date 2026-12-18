@@ -142,6 +142,8 @@ function buildMainGridTieInPoles(
 ): PlannedMachineBuild[] {
   const mainGridNodes = getMainGridNodes(engine);
   if (mainGridNodes.length === 0) return [];
+  const liveZones = detectLiveFactoryZones(engine);
+  attachLiveSpineExclusionsToZoneMap(engine, liveZones);
   const oreZones = detectRawOrePatchZones(CAPYTORIO_LANDING_PAD_GX, CAPYTORIO_LANDING_PAD_GZ, 140);
   const relayReserved = new Set<string>();
   reserveRect(
@@ -151,6 +153,13 @@ function buildMainGridTieInPoles(
     districtRect.width + 2,
     districtRect.height + 2
   );
+  for (let i = 0; i < liveZones.spineCorridorExcludeRects.length; i++) {
+    const r = liveZones.spineCorridorExcludeRects[i];
+    reserveRect(relayReserved, r.gx, r.gz, r.width, r.height);
+  }
+  for (const key of liveZones.hardReservedRunways) {
+    relayReserved.add(key);
+  }
   for (const m of engine.getMachineListReadonly()) {
     const fp = engine.getMachineFootprint(m);
     reserveRect(relayReserved, m.gx, m.gz, fp.width, fp.height);
@@ -307,7 +316,7 @@ export function buildCircuitsLabPlan(engine: CapytorioFactoryEngine): CircuitsLa
 
   // Fluid Cracking Valve Demo (West bay: Storage Tank -> Pump)
   const tankPos = { gx: ox + 1, gz: oz + 5 };
-  const pumpPos = { gx: ox + 4, gz: oz + 6 };
+  const pumpPos = { gx: ox + 4, gz: oz + 7 };
   const valveBuilds: PlannedMachineBuild[] = [
     makeBuild('chest', 'storage_tank', tankPos.gx, tankPos.gz, 0, 'Heavy Oil Buffer Tank', 'Reads fluid level onto the red circuit wire (Read Contents) to control cracking.'),
     makeBuild('chest', 'pump', pumpPos.gx, pumpPos.gz, 1, 'Circuit-Controlled Cracking Pump', 'Enables only when Heavy oil > 5,000 so Lubricant plants never starve.'),
@@ -494,6 +503,7 @@ export interface QualityBeaconsPlan {
   upcycleBuilds: PlannedMachineBuild[];
   beaconBuilds: PlannedMachineBuild[];
   inputChestPos: GridCoord;
+  showcaseChestPos: GridCoord;
   qualityAsmPos: GridCoord;
   recyclerPos: GridCoord;
   beaconAsmPos: GridCoord;
@@ -520,6 +530,7 @@ export function buildQualityBeaconsPlan(engine: CapytorioFactoryEngine): Quality
       upcycleBuilds: [],
       beaconBuilds: [],
       inputChestPos: p,
+      showcaseChestPos: p,
       qualityAsmPos: p,
       recyclerPos: p,
       beaconAsmPos: p,
@@ -529,17 +540,18 @@ export function buildQualityBeaconsPlan(engine: CapytorioFactoryEngine): Quality
     };
   }
 
-  const site = findClearAdvancedTutorialSite(engine, 18, 14, 1);
+  const site = findClearAdvancedTutorialSite(engine, 18, 15, 1);
   if (!site) {
     return {
       ok: false,
       adopted: false,
-      blockedReason: 'Could not find a clear dry 18x14 site for the Quality & Beacons Lab.',
+      blockedReason: 'Could not find a clear dry 18x15 site for the Quality & Beacons Lab.',
       origin: { gx: 0, gz: 0 },
       powerBuilds: [],
       upcycleBuilds: [],
       beaconBuilds: [],
       inputChestPos: { gx: 0, gz: 0 },
+      showcaseChestPos: { gx: 0, gz: 0 },
       qualityAsmPos: { gx: 0, gz: 0 },
       recyclerPos: { gx: 0, gz: 0 },
       beaconAsmPos: { gx: 0, gz: 0 },
@@ -563,10 +575,12 @@ export function buildQualityBeaconsPlan(engine: CapytorioFactoryEngine): Quality
 
   // Quality Upcycling Loop (South-West bay):
   // Seeded Chest -> Quality Assembler 3 (electronic_circuit) -> Belt -> Priority/Filtered Splitter ->
-  //   Output Chest (kept) + Recycler (4x Quality Module 2) -> Belt returning ingredients back to Assembler!
+  //   East (leftOut, Uncommon+) -> Quality Showcase Chest
+  //   West (rightOut, normal electronic_circuit) -> Recycler (4x Quality Module 2) -> Return Belt -> Assembler!
   const inputChestPos = { gx: ox + 1, gz: oz + 6 };
   const qualityAsmPos = { gx: ox + 3, gz: oz + 5 };
-  const recyclerPos = { gx: ox + 4, gz: oz + 10 };
+  const recyclerPos = { gx: ox + 3, gz: oz + 11 };
+  const showcaseChestPos = { gx: ox + 7, gz: oz + 11 };
   const upcycleBuilds: PlannedMachineBuild[] = [
     makeBuild('chest', 'steel_chest', inputChestPos.gx, inputChestPos.gz, 0, 'Quality Ingredients Chest', 'Staged with Iron plates and Copper cables for continuous Quality upcycling rolls.'),
     makeBuild('inserter', 'fast_inserter', ox + 2, oz + 6, 1, 'Quality Assembler Feed Inserter', 'Feeds Iron plates and Copper cables into the 4-slot Assembling Machine 3.'),
@@ -574,17 +588,19 @@ export function buildQualityBeaconsPlan(engine: CapytorioFactoryEngine): Quality
     makeBuild('inserter', 'fast_inserter', ox + 6, oz + 6, 1, 'Quality Output Inserter', 'Drops crafted circuits onto the sorting lane toward the filtered Splitter.'),
     makeBuild('belt', 'fast_transport_belt', ox + 7, oz + 6, 2, 'Sorting Lane Belt #1', 'Carries finished circuits down into the priority sorting Splitter.'),
     makeBuild('belt', 'fast_transport_belt', ox + 7, oz + 7, 2, 'Sorting Lane Belt #2', 'Feeds directly into the Quality Splitter intake.'),
-    makeBuild('splitter', 'fast_splitter', ox + 6, oz + 8, 2, 'Quality Overflow Splitter', 'Prioritizes keeping high-tier output on the east lane while routing surplus into the Recycler.', {
-      splitterConfig: { outputPriority: 'left', filterItem: 'electronic_circuit' },
+    makeBuild('splitter', 'fast_splitter', ox + 6, oz + 8, 2, 'Quality Overflow Splitter', 'Filters normal electronic circuits West into the Recycler while routing Uncommon+ outputs East to the Showcase Chest.', {
+      splitterConfig: { outputPriority: 'right', filterItem: 'electronic_circuit' },
     }),
-    makeBuild('belt', 'fast_transport_belt', ox + 7, oz + 9, 2, 'Quality Keeper Belt', 'Delivers finished circuits into the Quality Showcase Chest.'),
-    makeBuild('inserter', 'fast_inserter', ox + 7, oz + 10, 1, 'Quality Keeper Inserter', 'Collects finished circuits into the Showcase Chest for inspection.'),
-    makeBuild('chest', 'steel_chest', ox + 8, oz + 10, 0, 'Quality Showcase Chest', 'Inspect this chest to view rolled Uncommon/Rare+ Quality tier badges.'),
-    makeBuild('belt', 'fast_transport_belt', ox + 6, oz + 9, 2, 'Recycle Feed Belt', 'Routes surplus items into the Quality Recycler for a second quality roll on disassembly.'),
-    makeBuild('inserter', 'fast_inserter', ox + 6, oz + 10, 3, 'Recycler Feed Inserter', 'Loads surplus circuits into the 4x Quality Module 2 Recycler.'),
+    makeBuild('belt', 'fast_transport_belt', ox + 7, oz + 9, 2, 'Quality Keeper Belt', 'Delivers Uncommon/Rare+ circuits down to the Quality Showcase Chest.'),
+    makeBuild('inserter', 'fast_inserter', ox + 7, oz + 10, 2, 'Quality Keeper Inserter', 'Collects higher-tier Quality circuits from the keeper lane into the Showcase Chest.'),
+    makeBuild('chest', 'steel_chest', showcaseChestPos.gx, showcaseChestPos.gz, 0, 'Quality Showcase Chest', 'Inspect this chest to view rolled Uncommon/Rare+ Quality tier badges.'),
+    makeBuild('belt', 'fast_transport_belt', ox + 6, oz + 9, 2, 'Recycle Feed Belt #1', 'Routes normal circuits South toward the Quality Recycler for a second quality roll on disassembly.'),
+    makeBuild('belt', 'fast_transport_belt', ox + 6, oz + 10, 2, 'Recycle Feed Belt #2', 'Feeds normal circuits into the Recycler pickup lane.'),
+    makeBuild('belt', 'fast_transport_belt', ox + 6, oz + 11, 2, 'Recycle Feed Belt #3', 'Delivers normal circuits right beside the Recycler Feed Inserter.'),
+    makeBuild('inserter', 'fast_inserter', ox + 5, oz + 11, 3, 'Recycler Feed Inserter', 'Loads normal circuits west into the 4x Quality Module 2 Recycler.'),
     makeBuild('assembler', 'recycler', recyclerPos.gx, recyclerPos.gz, 0, 'Quality Upcycling Recycler (4x Quality 2)', 'Salvages 25% of ingredients with another Quality roll — higher-tier ingredients guarantee higher-tier outputs!'),
-    makeBuild('inserter', 'fast_inserter', ox + 3, oz + 10, 0, 'Recycled Ingredient Return Inserter', 'Returns salvaged higher-quality plates and cables back toward the Quality Assembler.'),
-    makeBuild('belt', 'fast_transport_belt', ox + 3, oz + 9, 0, 'Recycled Return Belt', 'Loops salvaged materials back into the Assembler.'),
+    makeBuild('inserter', 'fast_inserter', ox + 3, oz + 10, 0, 'Recycled Ingredient Return Inserter', 'Extracts salvaged plates and cables north out of the Recycler onto the return lane.'),
+    makeBuild('belt', 'fast_transport_belt', ox + 3, oz + 9, 0, 'Recycled Return Belt', 'Loops salvaged materials north back to the Quality Assembler.'),
     makeBuild('inserter', 'fast_inserter', ox + 3, oz + 8, 0, 'Recycled Ingredient Reload Inserter', 'Feeds recycled materials straight back into the Assembling Machine 3.'),
   ];
 
@@ -592,12 +608,12 @@ export function buildQualityBeaconsPlan(engine: CapytorioFactoryEngine): Quality
   const beacon1Pos = { gx: ox + 12, gz: oz + 2 };
   const beaconAsmPos = { gx: ox + 12, gz: oz + 6 };
   const beacon2Pos = { gx: ox + 12, gz: oz + 10 };
-  const beaconChestPos = { gx: ox + 15, gz: oz + 7 };
+  const beaconChestPos = { gx: ox + 16, gz: oz + 6 };
   const beaconBuilds: PlannedMachineBuild[] = [
     makeBuild('chest', 'beacon', beacon1Pos.gx, beacon1Pos.gz, 0, 'Speed Beacon #1 (2x Speed 2)', 'Factorio 2.0 Beacons scale by sqrt(N) — the first Beacon gives a huge 1.5x distribution boost!'),
     makeBuild('chest', 'beacon', beacon2Pos.gx, beacon2Pos.gz, 0, 'Speed Beacon #2 (2x Speed 2)', 'A second Beacon boosts speed further with gentle diminishing returns instead of requiring 8-beacon boxes.'),
     makeBuild('assembler', 'assembling_machine_3', beaconAsmPos.gx, beaconAsmPos.gz, 0, 'Beacon-Boosted Gear Assembler', 'Flanked by two Speed Beacons — click to inspect the live Beacon speed multiplier.', { recipeId: 'iron_gear_wheel' }),
-    makeBuild('inserter', 'fast_inserter', ox + 15, oz + 6, 3, 'Beacon Assembler Feed Inserter', 'Feeds Iron plates from the Beacon supply chest at high speed.'),
+    makeBuild('inserter', 'fast_inserter', ox + 15, oz + 6, 3, 'Beacon Assembler Feed Inserter', 'Feeds Iron plates from the Beacon supply chest west into the Beacond Assembler.'),
     makeBuild('chest', 'steel_chest', beaconChestPos.gx, beaconChestPos.gz, 0, 'Beacon Supply Chest', 'Seeded with Iron plates so you can watch the Beacond Assembler sprint live.'),
   ];
 
@@ -609,6 +625,7 @@ export function buildQualityBeaconsPlan(engine: CapytorioFactoryEngine): Quality
     upcycleBuilds,
     beaconBuilds,
     inputChestPos,
+    showcaseChestPos,
     qualityAsmPos,
     recyclerPos,
     beaconAsmPos,
@@ -622,18 +639,50 @@ export function buildQualityBeaconsPlan(engine: CapytorioFactoryEngine): Quality
 // 4. Advanced Railways: Elevated Overpass, Fluid Wagons & Interrupts (`advanced_rail`)
 // ============================================================================
 
+export interface AdvancedRailSegmentSpec {
+  gx: number;
+  gz: number;
+  dir16: number;
+  kind: 'straight' | 'curved_a' | 'curved_b';
+  curveEndDir16?: number;
+  elevated: boolean;
+}
+
+export interface AdvancedRailStopSpec {
+  gx: number;
+  gz: number;
+  dir16: number;
+  name: string;
+}
+
+export interface AdvancedRailSignalSpec {
+  gx: number;
+  gz: number;
+  dir16: number;
+  elevated: boolean;
+  isChain: boolean;
+}
+
+export interface AdvancedRailRampSpec {
+  gx: number;
+  gz: number;
+  dir16: number;
+}
+
 export interface AdvancedRailPlan {
   ok: boolean;
   adopted: boolean;
   blockedReason?: string;
   origin: GridCoord;
   stationBuilds: PlannedMachineBuild[];
+  groundSegments: AdvancedRailSegmentSpec[];
+  elevatedSegments: AdvancedRailSegmentSpec[];
+  ramps: AdvancedRailRampSpec[];
+  supports: GridCoord[];
+  stops: AdvancedRailStopSpec[];
+  signals: AdvancedRailSignalSpec[];
   groundTrackY: number;
-  groundTrackStartX: number;
-  groundTrackEndX: number;
   elevatedOverpassX: number;
-  elevatedStartZ: number;
-  elevatedEndZ: number;
   loadStopPos: GridCoord;
   unloadStopPos: GridCoord;
   loadTankPos: GridCoord;
@@ -642,21 +691,271 @@ export interface AdvancedRailPlan {
   fluidWagonSpawnPos: GridCoord;
 }
 
+// Factorio 2.1 Radius-13 90-degree CW curve step deltas (inline constant table so
+// feature-capytorio-tutorial-advanced NEVER statically imports feature-capytorio-rails)
+const ADV_EAST_TO_WEST_UTURN: ReadonlyArray<{
+  fromDir16: number;
+  toDir16: number;
+  kind: 'curved_a' | 'curved_b';
+  dx: number;
+  dz: number;
+}> = [
+  { fromDir16: 4, toDir16: 5, kind: 'curved_a', dx: 5, dz: 1 },
+  { fromDir16: 5, toDir16: 6, kind: 'curved_b', dx: 4, dz: 3 },
+  { fromDir16: 6, toDir16: 7, kind: 'curved_b', dx: 3, dz: 4 },
+  { fromDir16: 7, toDir16: 8, kind: 'curved_a', dx: 1, dz: 5 },
+  { fromDir16: 8, toDir16: 9, kind: 'curved_a', dx: -1, dz: 5 },
+  { fromDir16: 9, toDir16: 10, kind: 'curved_b', dx: -3, dz: 4 },
+  { fromDir16: 10, toDir16: 11, kind: 'curved_b', dx: -4, dz: 3 },
+  { fromDir16: 11, toDir16: 12, kind: 'curved_a', dx: -5, dz: 1 },
+];
+
+const ADV_WEST_TO_EAST_UTURN: ReadonlyArray<{
+  fromDir16: number;
+  toDir16: number;
+  kind: 'curved_a' | 'curved_b';
+  dx: number;
+  dz: number;
+}> = [
+  { fromDir16: 12, toDir16: 13, kind: 'curved_a', dx: -5, dz: -1 },
+  { fromDir16: 13, toDir16: 14, kind: 'curved_b', dx: -4, dz: -3 },
+  { fromDir16: 14, toDir16: 15, kind: 'curved_b', dx: -3, dz: -4 },
+  { fromDir16: 15, toDir16: 0, kind: 'curved_a', dx: -1, dz: -5 },
+  { fromDir16: 0, toDir16: 1, kind: 'curved_a', dx: 1, dz: -5 },
+  { fromDir16: 1, toDir16: 2, kind: 'curved_b', dx: 3, dz: -4 },
+  { fromDir16: 2, toDir16: 3, kind: 'curved_b', dx: 4, dz: -3 },
+  { fromDir16: 3, toDir16: 4, kind: 'curved_a', dx: 5, dz: -1 },
+];
+
+function buildAdvancedOvalSegments(x0: number, z0: number): AdvancedRailSegmentSpec[] {
+  const segs: AdvancedRailSegmentSpec[] = [];
+  let cx = x0;
+  let cz = z0;
+  for (let i = 0; i < 9; i++) {
+    segs.push({ gx: cx, gz: cz, dir16: 4, kind: 'straight', elevated: false });
+    cx += 2;
+  }
+  for (const step of ADV_EAST_TO_WEST_UTURN) {
+    segs.push({
+      gx: cx,
+      gz: cz,
+      dir16: step.fromDir16,
+      kind: step.kind,
+      curveEndDir16: step.toDir16,
+      elevated: false,
+    });
+    cx += step.dx;
+    cz += step.dz;
+  }
+  for (let i = 0; i < 9; i++) {
+    segs.push({ gx: cx, gz: cz, dir16: 12, kind: 'straight', elevated: false });
+    cx -= 2;
+  }
+  for (const step of ADV_WEST_TO_EAST_UTURN) {
+    segs.push({
+      gx: cx,
+      gz: cz,
+      dir16: step.fromDir16,
+      kind: step.kind,
+      curveEndDir16: step.toDir16,
+      elevated: false,
+    });
+    cx += step.dx;
+    cz += step.dz;
+  }
+  return segs;
+}
+
+function getAdvSegEnd(seg: AdvancedRailSegmentSpec): GridCoord {
+  if (seg.kind === 'straight') {
+    if (seg.dir16 === 4) return { gx: seg.gx + 2, gz: seg.gz };
+    if (seg.dir16 === 12) return { gx: seg.gx - 2, gz: seg.gz };
+    if (seg.dir16 === 0) return { gx: seg.gx, gz: seg.gz - 2 };
+    return { gx: seg.gx, gz: seg.gz + 2 };
+  }
+  for (const s of ADV_EAST_TO_WEST_UTURN) {
+    if (s.fromDir16 === seg.dir16 && s.toDir16 === seg.curveEndDir16) {
+      return { gx: seg.gx + s.dx, gz: seg.gz + s.dz };
+    }
+  }
+  for (const s of ADV_WEST_TO_EAST_UTURN) {
+    if (s.fromDir16 === seg.dir16 && s.toDir16 === seg.curveEndDir16) {
+      return { gx: seg.gx + s.dx, gz: seg.gz + s.dz };
+    }
+  }
+  return { gx: seg.gx, gz: seg.gz };
+}
+
+function isAdvancedRailSiteValid(
+  engine: CapytorioFactoryEngine,
+  x0: number,
+  z0: number,
+  oreZones: ReturnType<typeof detectRawOrePatchZones>,
+  oreBuffer: number,
+  hardReservedRunways: ReadonlySet<string>,
+  spineExcludes: readonly WorldRect[]
+): boolean {
+  const fullRect: WorldRect = { gx: x0 - 14, gz: z0 - 21, width: 47, height: 55 };
+  for (let i = 0; i < spineExcludes.length; i++) {
+    if (rectsOverlap(fullRect, spineExcludes[i])) return false;
+  }
+
+  const tileClear = (gx: number, gz: number): boolean => {
+    if (isLandingPadApron(gx, gz)) return false;
+    if (hardReservedRunways.has(tileKey(gx, gz))) return false;
+    if (engine.isTileWater(gx, gz) || engine.hasCliffAt(gx, gz)) return false;
+    if (engine.getMachineAt(gx, gz) != null) return false;
+    return true;
+  };
+
+  // Validate oval track segments (with 1-tile shoulder)
+  const segs = buildAdvancedOvalSegments(x0, z0);
+  for (let i = 0; i < segs.length; i++) {
+    const seg = segs[i];
+    const end = getAdvSegEnd(seg);
+    const samples = seg.kind === 'straight' ? 3 : 6;
+    for (let s = 0; s <= samples; s++) {
+      const t = s / samples;
+      const sx = Math.round(seg.gx + (end.gx - seg.gx) * t);
+      const sz = Math.round(seg.gz + (end.gz - seg.gz) * t);
+      for (let dz = -1; dz <= 1; dz++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          if (!tileClear(sx + dx, sz + dz)) return false;
+        }
+      }
+    }
+  }
+
+  // Validate North-South Elevated Rail overpass corridor (ramps at z0-20 & z0+20, elevated across z0)
+  for (let gz = z0 - 21; gz <= z0 + 21; gz++) {
+    for (let dx = -2; dx <= 2; dx++) {
+      if (!tileClear(x0 + 2 + dx, gz)) return false;
+    }
+  }
+
+  // Validate Fluid Load pad (North), Fluid Unload pad (South), Stop/Signal pads, and center relay pole
+  const pads: WorldRect[] = [
+    { gx: x0 + 5, gz: z0 - 7, width: 12, height: 6 }, // Load tank, pump, substation, solar
+    { gx: x0 + 13, gz: z0 + 1, width: 5, height: 3 }, // Load stop + rail signal
+    { gx: x0 - 1, gz: z0 + 1, width: 3, height: 3 }, // Chain signal before overpass
+    { gx: x0 + 1, gz: z0 + 23, width: 6, height: 3 }, // Unload stop + rail signal
+    { gx: x0 + 11, gz: z0 + 27, width: 12, height: 7 }, // Unload pump, tank, substation, solar
+    { gx: x0 + 11, gz: z0 + 11, width: 4, height: 4 }, // Center Big Electric Pole relay
+  ];
+  for (let i = 0; i < pads.length; i++) {
+    const p = pads[i];
+    if (!isRectClearOfOrePatches(p, oreZones, oreBuffer)) return false;
+    for (let dz = 0; dz < p.height; dz++) {
+      for (let dx = 0; dx < p.width; dx++) {
+        if (!tileClear(p.gx + dx, p.gz + dz)) return false;
+      }
+    }
+  }
+
+  return true;
+}
+
 export function buildAdvancedRailPlan(engine: CapytorioFactoryEngine): AdvancedRailPlan {
-  const site = findClearAdvancedTutorialSite(engine, 36, 22, 1);
-  if (!site) {
+  // Idempotent adoption if Fluid Load & Fluid Unload already exist on the attached RailNetwork
+  const existingStops = engine.railNetwork?.getAllTrainStops?.() ?? [];
+  const hasLoad = existingStops.find((s) => s.name === 'Fluid Load');
+  const hasUnload = existingStops.find((s) => s.name === 'Fluid Unload');
+  if (hasLoad && hasUnload) {
+    const origin = { gx: hasLoad.gx, gz: hasLoad.gz };
+    return {
+      ok: true,
+      adopted: true,
+      origin,
+      stationBuilds: [],
+      groundSegments: [],
+      elevatedSegments: [],
+      ramps: [],
+      supports: [],
+      stops: [],
+      signals: [],
+      groundTrackY: origin.gz - 2,
+      elevatedOverpassX: origin.gx - 12,
+      loadStopPos: origin,
+      unloadStopPos: { gx: hasUnload.gx, gz: hasUnload.gz },
+      loadTankPos: origin,
+      unloadTankPos: { gx: hasUnload.gx, gz: hasUnload.gz },
+      locoSpawnPos: origin,
+      fluidWagonSpawnPos: origin,
+    };
+  }
+
+  const liveZones = detectLiveFactoryZones(engine);
+  attachLiveSpineExclusionsToZoneMap(engine, liveZones);
+  const oreZones = detectRawOrePatchZones(CAPYTORIO_LANDING_PAD_GX, CAPYTORIO_LANDING_PAD_GZ, 160);
+
+  let chosen = null as GridCoord | null;
+  let bestScore = Infinity;
+  let bestBehindPenalty = Infinity;
+
+  for (const oreBuf of [3, 0]) {
+    for (let radius = 14; radius <= 136; radius += 6) {
+      for (let gx = -radius; gx <= radius; gx += 6) {
+        const ring: Array<[number, number]> = [
+          [gx, -radius],
+          [gx, radius],
+          [-radius, gx],
+          [radius, gx],
+        ];
+        for (const [rx, rz] of ring) {
+          const x0 = Math.round(rx / 2) * 2;
+          const z0 = Math.round(rz / 2) * 2;
+          const ovalRect: WorldRect = { gx: x0 - 14, gz: z0 - 21, width: 47, height: 55 };
+          const behindPenalty = doesRectOverlapBehindModuleStrips(
+            ovalRect,
+            liveZones.behindModuleStrips
+          )
+            ? 80
+            : 0;
+          const dist = Math.hypot(
+            x0 + 9 - CAPYTORIO_LANDING_PAD_GX,
+            z0 + 13 - CAPYTORIO_LANDING_PAD_GZ
+          );
+          const score = dist + behindPenalty;
+          if (score >= bestScore) continue;
+          if (
+            !isAdvancedRailSiteValid(
+              engine,
+              x0,
+              z0,
+              oreZones,
+              oreBuf,
+              liveZones.hardReservedRunways,
+              liveZones.spineCorridorExcludeRects
+            )
+          ) {
+            continue;
+          }
+          bestScore = score;
+          bestBehindPenalty = behindPenalty;
+          chosen = { gx: x0, gz: z0 };
+        }
+      }
+      if (chosen && (bestBehindPenalty === 0 || radius >= 66)) break;
+    }
+    if (chosen && bestBehindPenalty === 0) break;
+  }
+
+  if (!chosen) {
     return {
       ok: false,
       adopted: false,
-      blockedReason: 'Could not find a clear dry 36x22 site for the Advanced Railways Overpass & Fluid Shuttle.',
+      blockedReason:
+        'Could not find a clear dry site for the Advanced Railways 16-Direction Fluid Loop & Elevated Overpass.',
       origin: { gx: 0, gz: 0 },
       stationBuilds: [],
+      groundSegments: [],
+      elevatedSegments: [],
+      ramps: [],
+      supports: [],
+      stops: [],
+      signals: [],
       groundTrackY: 0,
-      groundTrackStartX: 0,
-      groundTrackEndX: 0,
       elevatedOverpassX: 0,
-      elevatedStartZ: 0,
-      elevatedEndZ: 0,
       loadStopPos: { gx: 0, gz: 0 },
       unloadStopPos: { gx: 0, gz: 0 },
       loadTankPos: { gx: 0, gz: 0 },
@@ -666,49 +965,103 @@ export function buildAdvancedRailPlan(engine: CapytorioFactoryEngine): AdvancedR
     };
   }
 
-  // Align to even grid coordinates for clean 2x2 rail alignment
-  const ox = site.origin.gx + (site.origin.gx % 2 === 0 ? 0 : 1);
-  const oz = site.origin.gz + (site.origin.gz % 2 === 0 ? 0 : 1);
-  const groundTrackY = oz + 10;
-  const groundTrackStartX = ox + 2;
-  const groundTrackEndX = ox + 32;
-  const elevatedOverpassX = ox + 16;
-  const elevatedStartZ = oz + 2;
-  const elevatedEndZ = oz + 18;
+  const x0 = chosen.gx;
+  const z0 = chosen.gz;
+  const groundTrackY = z0;
+  const elevatedOverpassX = x0 + 2;
 
-  const loadStopPos = { gx: ox + 10, gz: groundTrackY + 2 };
-  const unloadStopPos = { gx: ox + 26, gz: groundTrackY + 2 };
-  const loadTankPos = { gx: ox + 4, gz: groundTrackY - 5 };
-  const unloadTankPos = { gx: ox + 20, gz: groundTrackY - 5 };
-  const subPos = { gx: ox + 10, gz: groundTrackY - 5 };
+  // Closed clockwise 16-direction oval loop:
+  //   North leg: gz = z0 (Eastbound dir16 = 4) -> Fluid Load at (x0 + 14, z0 + 2)
+  //   South leg: gz = z0 + 26 (Westbound dir16 = 12) -> Fluid Unload at (x0 + 4, z0 + 24)
+  const groundSegments = buildAdvancedOvalSegments(x0, z0);
+
+  // Non-colliding North-South Elevated Rail Overpass crossing cleanly OVER the North leg (gz = z0):
+  //   North Ramp at (x0+2, z0-20, dir16=8 South): ground 0..9 -> z0-20..z0-11, elevated port at z0-4
+  //   South Ramp at (x0+2, z0+20, dir16=0 North): ground 0..9 -> z0+20..z0+11, elevated port at z0+4 (6 tiles North of South leg z0+26!)
+  //   Elevated straight bridge spans z0-4..z0+4, flanked by Rail Supports at z0-4 and z0+4.
+  const ramps: AdvancedRailRampSpec[] = [
+    { gx: elevatedOverpassX, gz: z0 - 20, dir16: 8 },
+    { gx: elevatedOverpassX, gz: z0 + 20, dir16: 0 },
+  ];
+  const supports: GridCoord[] = [
+    { gx: elevatedOverpassX, gz: z0 - 4 },
+    { gx: elevatedOverpassX, gz: z0 + 4 },
+  ];
+  const elevatedSegments: AdvancedRailSegmentSpec[] = [];
+  for (let gz = z0 - 4; gz <= z0 + 4; gz += 2) {
+    elevatedSegments.push({
+      gx: elevatedOverpassX,
+      gz,
+      dir16: 0,
+      kind: 'straight',
+      elevated: true,
+    });
+  }
+
+  const loadStopPos = { gx: x0 + 14, gz: z0 + 2 };
+  const unloadStopPos = { gx: x0 + 4, gz: z0 + 24 };
+  const stops: AdvancedRailStopSpec[] = [
+    { gx: loadStopPos.gx, gz: loadStopPos.gz, dir16: 4, name: 'Fluid Load' },
+    { gx: unloadStopPos.gx, gz: unloadStopPos.gz, dir16: 12, name: 'Fluid Unload' },
+  ];
+  const signals: AdvancedRailSignalSpec[] = [
+    { gx: x0, gz: z0 + 2, dir16: 4, elevated: false, isChain: true },
+    { gx: x0 + 16, gz: z0 + 2, dir16: 4, elevated: false, isChain: false },
+    { gx: x0 + 2, gz: z0 + 24, dir16: 12, elevated: false, isChain: false },
+  ];
+
+  // Exact Storage Tank corner-flange -> 1x2 Pump -> Fluid Wagon alignment:
+  //   North Load: Wagon parks centered at (x0+6, z0). Pump at (x0+7, z0-3, dir=2) -> outlet (x0+7, z0-1) docks wagon,
+  //     inlet (x0+7, z0-4) mates with Load Tank (3x3 at x0+5, z0-6) South-East flange (x0+7, z0-4)!
+  //   South Unload: Wagon parks centered at (x0+12, z0+26). Pump at (x0+12, z0+28, dir=2) -> inlet (x0+12, z0+27) docks wagon,
+  //     outlet (x0+12, z0+30) mates with Unload Tank (3x3 at x0+12, z0+30) North-West flange (x0+12, z0+30)!
+  const loadTankPos = { gx: x0 + 5, gz: z0 - 6 };
+  const unloadTankPos = { gx: x0 + 12, gz: z0 + 30 };
+  const northSubPos = { gx: x0 + 10, gz: z0 - 4 };
+  const southSubPos = { gx: x0 + 16, gz: z0 + 28 };
+  const districtBounds: AdvancedSiteResult = {
+    origin: { gx: x0 - 14, gz: z0 - 20 },
+    width: 47,
+    height: 54,
+  };
 
   const stationBuilds: PlannedMachineBuild[] = [
-    makeBuild('chest', 'substation', subPos.gx, subPos.gz, 0, 'Fluid Terminal Substation', 'Powers both Fluid Pumps and station logistics.'),
-    makeBuild('generator', 'solar_panel', ox + 12, groundTrackY - 6, 0, 'Rail Terminal Solar Panel', 'Energizes the fluid loading and unloading pumps.'),
-    makeBuild('chest', 'storage_tank', loadTankPos.gx, loadTankPos.gz, 0, 'Crude Oil Load Storage Tank', 'Staged with 10,000 Crude oil ready to pump directly into the Fluid Wagon.'),
-    makeBuild('chest', 'pump', ox + 5, groundTrackY - 2, 2, 'Fluid Wagon Load Pump', 'Snaps directly onto the Fluid Wagon port to transfer up to 1,200 fluid/s.'),
+    makeBuild('chest', 'substation', northSubPos.gx, northSubPos.gz, 0, 'Fluid Load Terminal Substation', 'Powers the North Crude Oil loading pump and connects to your Main Electric Grid.'),
+    makeBuild('generator', 'solar_panel', x0 + 13, z0 - 6, 0, 'Fluid Load Solar Panel', 'Energizes the North Fluid Wagon loading pump.'),
+    makeBuild('chest', 'storage_tank', loadTankPos.gx, loadTankPos.gz, 0, 'Crude Oil Load Storage Tank', 'Staged with 10,000 Crude oil flanged straight into the Load Pump.'),
+    makeBuild('chest', 'pump', x0 + 7, z0 - 3, 2, 'Fluid Wagon Load Pump', 'Snaps directly onto the parked Fluid Wagon port at Fluid Load (1,200 fluid/s).'),
+    makeBuild('chest', 'big_electric_pole', x0 + 12, z0 + 12, 0, 'Rail Loop Power Bridge Pole', 'Links the North Load and South Unload terminal substations cleanly across the loop.'),
+    makeBuild('chest', 'substation', southSubPos.gx, southSubPos.gz, 0, 'Fluid Unload Terminal Substation', 'Powers the South Crude Oil unloading pump.'),
+    makeBuild('generator', 'solar_panel', x0 + 19, z0 + 28, 0, 'Fluid Unload Solar Panel', 'Supplies dedicated energy for the South unloading terminal.'),
     makeBuild('chest', 'storage_tank', unloadTankPos.gx, unloadTankPos.gz, 0, 'Crude Oil Unload Storage Tank', 'Receives delivered Crude oil from the automated Fluid Shuttle.'),
-    makeBuild('chest', 'pump', ox + 21, groundTrackY - 2, 0, 'Fluid Wagon Unload Pump', 'Extracts Crude oil from the Fluid Wagon when the train docks at Fluid Unload.'),
-    ...buildMainGridTieInPoles(engine, { gx: subPos.gx, gz: subPos.gz, toolId: 'substation' }, site, 'Advanced Rail'),
+    makeBuild('chest', 'pump', x0 + 12, z0 + 28, 2, 'Fluid Wagon Unload Pump', 'Extracts Crude oil south out of the Fluid Wagon straight into the Unload Storage Tank.'),
+    ...buildMainGridTieInPoles(
+      engine,
+      { gx: northSubPos.gx, gz: northSubPos.gz, toolId: 'substation' },
+      districtBounds,
+      'Advanced Rail'
+    ),
   ];
 
   return {
     ok: true,
     adopted: false,
-    origin: { gx: ox, gz: oz },
+    origin: { gx: x0, gz: z0 },
     stationBuilds,
+    groundSegments,
+    elevatedSegments,
+    ramps,
+    supports,
+    stops,
+    signals,
     groundTrackY,
-    groundTrackStartX,
-    groundTrackEndX,
     elevatedOverpassX,
-    elevatedStartZ,
-    elevatedEndZ,
     loadStopPos,
     unloadStopPos,
     loadTankPos,
     unloadTankPos,
-    locoSpawnPos: { gx: ox + 10, gz: groundTrackY },
-    fluidWagonSpawnPos: { gx: ox + 4, gz: groundTrackY },
+    locoSpawnPos: { gx: x0 + 14, gz: z0 },
+    fluidWagonSpawnPos: { gx: x0 + 8, gz: z0 },
   };
 }
 
@@ -728,6 +1081,23 @@ export interface BlueprintsPlanningPlan {
 }
 
 export function buildBlueprintsPlanningPlan(engine: CapytorioFactoryEngine): BlueprintsPlanningPlan {
+  // Idempotent adoption if the Blueprints & Upgrade Planner plaza already has marked twin Gear assemblers
+  const existingMarked = engine
+    .getMachineListReadonly()
+    .filter((m) => m.variantItemId === 'assembling_machine_1' && m.recipeId === 'iron_gear_wheel' && Boolean(m.markedUpgradeVariant));
+  if (existingMarked.length >= 2) {
+    const first = existingMarked[0];
+    return {
+      ok: true,
+      adopted: true,
+      origin: { gx: first.gx, gz: first.gz },
+      concreteTiles: [],
+      stampBuilds: [],
+      twinOrigin: { gx: first.gx + 7, gz: first.gz },
+      upgradeBox: { minGx: first.gx, minGz: first.gz, maxGx: first.gx + 10, maxGz: first.gz + 6 },
+    };
+  }
+
   const site = findClearAdvancedTutorialSite(engine, 18, 12, 1);
   if (!site) {
     return {
@@ -753,7 +1123,7 @@ export function buildBlueprintsPlanningPlan(engine: CapytorioFactoryEngine): Blu
     }
   }
 
-  // Compact 5x5 Gear Stamp (West half of plaza) ready for Blueprint capture -> paste twin -> Upgrade Planner
+  // Compact 5x5 Gear Stamp (West half of plaza: x = ox+2..ox+6, z = oz+2..oz+7, center = ox+4, oz+5)
   const stampBuilds: PlannedMachineBuild[] = [
     makeBuild('chest', 'medium_electric_pole', ox + 4, oz + 2, 0, 'Blueprint Stamp Power Pole', 'Included inside the stamp so every pasted copy auto-wires cleanly.'),
     makeBuild('belt', 'transport_belt', ox + 2, oz + 3, 1, 'Stamp Input Belt #1', 'Yellow starter belt — our Upgrade Planner step will mark this entire line for Red Fast Belt upgrade!'),
@@ -765,13 +1135,16 @@ export function buildBlueprintsPlanningPlan(engine: CapytorioFactoryEngine): Blu
     makeBuild('belt', 'transport_belt', ox + 6, oz + 6, 1, 'Stamp Output Belt', 'Outputs Iron gear wheels ready for Blueprint tiling.'),
   ];
 
+  // `captureBlueprint` centers entries around the bounding-box center (ox+4, oz+5).
+  // Pasting at (ox+11, oz+5) places the twin side-by-side at x = ox+9..ox+13, z = oz+2..oz+7,
+  // 100% inside the 14x8 Refined Concrete plaza and upgradeBox!
   return {
     ok: true,
     adopted: false,
     origin: site.origin,
     concreteTiles,
     stampBuilds,
-    twinOrigin: { gx: ox + 9, gz: oz + 2 },
+    twinOrigin: { gx: ox + 11, gz: oz + 5 },
     upgradeBox: {
       minGx: ox,
       minGz: oz,

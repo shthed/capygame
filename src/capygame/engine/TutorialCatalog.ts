@@ -953,8 +953,8 @@ export const CAPYGAME_TUTORIALS: CapyTutorial[] = [
         id: 'organs_cutaway',
         title: 'Activate 3D Anatomical Cutaway View',
         instruction:
-          'Toggle the 3D Cutaway view inside the Organs panel to reveal the beating heart, breathing lungs, and layered internal organs in real time.',
-        controlHint: 'Organs Panel -> Toggle 3D Cutaway',
+          'When the 3D Organs Explorer activates, the transparent cutaway reveals the beating heart, breathing lungs, and layered internal organs in real time. Drag to orbit or zoom closer.',
+        controlHint: 'Organs Explorer [O] · Drag to Orbit',
         goalId: 'organs_toggle_cutaway',
         goalLabel: 'View 3D Organ Cutaway',
       },
