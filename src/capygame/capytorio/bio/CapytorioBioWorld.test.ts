@@ -996,7 +996,7 @@ test('12. M1 regressions: big_mining_drill meshKey isolation, marathon dog drill
     const bigDebug = internal.instancedMachineBatcher.getMachineDebugState('0,0');
     const elecDebug = internal.instancedMachineBatcher.getMachineDebugState('8,0');
     assert.equal(bigDebug?.meshKey, 'big_mining_drill', 'big_mining_drill keeps its own batcher meshKey');
-    assert.equal(bigDebug?.mode, 'static', 'big_mining_drill batches cleanly as static');
+    assert.equal(bigDebug?.mode, 'drill', 'big_mining_drill batches cleanly in animated drill mode');
     assert.equal(elecDebug?.meshKey, 'drill', 'electric_mining_drill keeps drill meshKey');
     assert.equal(elecDebug?.mode, 'drill', 'electric_mining_drill keeps animated drill batcher mode');
 
@@ -4329,3 +4329,208 @@ test('Bio inserter 2-bone IK arm parity (-Z forward & forearm, exact IK lengths,
     renderer.dispose();
   }
 });
+
+test('41. Living Bio-World Wave 6: distinct Bio Assemblers 1/2/3, 4-way Briar wall, tall Birch rail gate, swaying pennants, big_mining_drill rig, organic turrets, orbital hub ring, trestle rail ramp & planet-unique crews', async () => {
+  const { buildBioRailRampGeometry } = await import('../rail/CapytorioRailBioModels');
+  const { Capytorio3DRenderer } = await import('../render/CapytorioMeshBuilder');
+
+  // 1. Distinct Bio Assembling Machine 1 / 2 / 3 architectural silhouettes & increasing heights
+  const asm1 = createBioMachineModel('assembling_machine_1')!;
+  const asm2 = createBioMachineModel('assembling_machine_2')!;
+  const asm3 = createBioMachineModel('assembling_machine_3')!;
+  const h1 = new THREE.Box3().setFromObject(asm1).max.y;
+  const h2 = new THREE.Box3().setFromObject(asm2).max.y;
+  const h3 = new THREE.Box3().setFromObject(asm3).max.y;
+  assert.ok(h2 > h1 + 0.08, `Bio assembling_machine_2 gantry height (${h2.toFixed(2)}) must exceed Tier 1 (${h1.toFixed(2)})`);
+  assert.ok(h3 > h2 + 0.25, `Bio assembling_machine_3 gabled pergola height (${h3.toFixed(2)}) must exceed Tier 2 (${h2.toFixed(2)})`);
+
+  // 2. Bio Birch gate clears 4.36m Bio Caterpillar locomotives (>= 4.50m lintel bottom, >= 5.0m crown) and Briar wall is 4-way symmetric
+  const bioGate = createBioMachineModel('gate')!;
+  const bioGateBox = new THREE.Box3().setFromObject(bioGate);
+  assert.ok(bioGateBox.max.y >= 5.0, `Bio Birch gate must reach >= 5.0m for Bio locomotive clearance (got ${bioGateBox.max.y.toFixed(2)})`);
+  const bioWall = createBioMachineModel('stone_wall')!;
+  const bioWallBox = new THREE.Box3().setFromObject(bioWall);
+  assert.ok(
+    Math.abs((bioWallBox.max.x - bioWallBox.min.x) - (bioWallBox.max.z - bioWallBox.min.z)) < 0.35,
+    'Bio Briar stone_wall bastion must have near-symmetric 4-way X/Z footprint'
+  );
+
+  // 3. Bio splitter exposes swaying pennant pivots (`spinPart` + `spinSway`) & big_mining_drill exposes rotary dig rig
+  const bioSplit = createBioMachineModel('splitter')!;
+  assert.equal(bioSplit.userData.spinSway, true, 'Bio splitter must expose spinSway flag');
+  const penGroup = bioSplit.userData.spinPart as THREE.Object3D | undefined;
+  assert.ok(penGroup && penGroup.children.length === 2, 'Bio splitter must expose 2 mast-centered pennant pivots');
+  const bioBigDrill = createBioMachineModel('big_mining_drill')!;
+  assert.ok(bioBigDrill.userData.spinPart, 'Bio big_mining_drill must expose rotary excavator spinPart');
+
+  // 4. Bio space_platform_hub exposes animated golden orbital ring (`spinPart` + `isOrbitalRing`)
+  const bioHub = createBioMachineModel('space_platform_hub')!;
+  assert.equal(bioHub.userData.isOrbitalRing, true, 'Bio space_platform_hub must expose isOrbitalRing');
+  assert.ok(bioHub.userData.spinPart, 'Bio space_platform_hub must expose orbital ring spinPart');
+
+  // 5. Bio rail ramp includes embedded sleepers, twin rails & stepped vertical trestle bents
+  const rampGeo = buildBioRailRampGeometry(40, 3.8);
+  assert.ok(rampGeo.getAttribute('position').count > 400, 'Bio rail ramp must include sleepers, rails, and trestle bents');
+  rampGeo.dispose();
+
+  // 6. Live animations for Bio splitter pennants & Bio space_platform_hub orbital ring
+  const eng = new CapytorioFactoryEngine();
+  eng.resetToBlankStarterField();
+  eng.freeBuildMode = true;
+  const renderer = new Capytorio3DRenderer();
+  renderer.setVisualTheme('bio');
+  const workshop = new CapytorioBioWorkshopRenderer();
+  const beltRenderer = new CapytorioSausageDogBeltRenderer();
+  const minerRenderer = new CapytorioDogMinerRenderer();
+  try {
+    eng.placeMachine('splitter', 0, 0, 0);
+    const hubRes = eng.placeMachine('space_platform_hub', 8, 0, 0);
+    assert.equal(hubRes.ok, true);
+    renderer.sync(eng, 0, 0, 0.05, 1.0, true, 50);
+    const priv = renderer as unknown as {
+      activeMachineGroups: Map<string, THREE.Group>;
+      instancedMachineBatcher: {
+        getMachineDebugState(key: string): { mode: string; meshKey: string } | undefined;
+      };
+    };
+    const splitDebug = priv.instancedMachineBatcher.getMachineDebugState('0,0');
+    assert.equal(splitDebug?.mode, 'sway', 'Bio splitter must batch cleanly in animated sway mode');
+    const hubGrp = priv.activeMachineGroups.get('8,0');
+    assert.ok(hubGrp?.userData.isOrbitalRing && hubGrp?.userData.spinPart, 'Bio space_platform_hub group must forward isOrbitalRing');
+    const ringBefore = (hubGrp.userData.spinPart as THREE.Object3D).rotation.y;
+    renderer.sync(eng, 0, 0, 0.25, 1.8, true, 50);
+    assert.notEqual((hubGrp.userData.spinPart as THREE.Object3D).rotation.y, ringBefore, 'Bio space_platform_hub orbital ring must rotate over time');
+
+    // 7. True Penguin World crews (belts + workshops + drills + miners) & Lava/Swamp/Zappy planet headwear
+    const dogSys = new CapytorioDogMinerSystem();
+    dogSys.heroLeashedDog = {
+      dogId: 777,
+      tier: 'small',
+      dogQuality: 'normal',
+      bodySegments: 4,
+      stamina01: 1.0,
+      honeyGlazeSec: 0,
+      homeKennelId: 1,
+      bandanaColorHex: CAPYTORIO_BIO_CREW_PROFILES.penguin_world.collarHex,
+      lx: 2,
+      ly: 0.35,
+      lz: 2,
+      yaw: 0,
+    };
+    const sampleAsm = {
+      id: 301,
+      type: 'assembler',
+      variantItemId: 'assembling_machine_2',
+      gx: 2,
+      gz: 2,
+      dir: 0 as const,
+      recipeId: 'iron_gear_wheel' as const,
+      craftProgress: 0.5,
+      inputBuffer: { iron_plate: 4 },
+      outputBuffer: { iron_gear_wheel: 1 },
+    };
+    const sampleDrill = {
+      id: 302,
+      type: 'drill',
+      variantItemId: 'electric_mining_drill',
+      gx: -4,
+      gz: 2,
+      dir: 0 as const,
+      craftProgress: 0.5,
+      inputBuffer: {},
+      outputBuffer: { iron_ore: 2 },
+    };
+    const sampleBelts = [
+      { id: 401, type: 'belt' as const, variantItemId: 'transport_belt', gx: 1, gz: 4, dir: 1 as const },
+      { id: 402, type: 'belt' as const, variantItemId: 'turbo_transport_belt', gx: 1, gz: 5, dir: 1 as const },
+    ];
+    const dummyPool = { pushItemInstance: () => {} };
+
+    workshop.sync({
+      machines: [sampleAsm, sampleDrill],
+      dogMinerSystem: dogSys,
+      itemPoolWriter: dummyPool,
+      camX: CAPYTORIO_WORLD_ORIGIN_X,
+      camZ: CAPYTORIO_WORLD_ORIGIN_Z,
+      timeSec: 1.0,
+      dogWorkShiftsEnabled: true,
+      hasNativeKennels: false,
+      getMachineFootprint: () => ({ width: 3, height: 3 }),
+      getTerrainYAtLocal: () => 0,
+      surfaceId: 'penguin_world',
+    });
+    assert.equal(workshop.lastActivePenguinBellyCount, 2, 'penguin_world workshop + drill crews must both emit snowy penguin bibs');
+
+    beltRenderer.sync({
+      machines: sampleBelts,
+      topologyRevision: 1,
+      timeSec: 1.0,
+      getTerrainYAtTile: () => 0,
+      surfaceId: 'penguin_world',
+    });
+    assert.ok(beltRenderer.lastRenderedPenguinBellyCount >= 3, 'penguin_world belts must emit snowy tuxedo penguin bibs');
+    assert.equal(beltRenderer.lastRenderedPlanetGearCount, 0);
+
+    minerRenderer.sync({
+      system: dogSys,
+      machines: [sampleAsm],
+      heroLx: 0,
+      heroLy: 0,
+      heroLz: 0,
+      timeSec: 1.0,
+      dogWorkShiftsEnabled: true,
+      hasNativeKennels: false,
+      getMachineCenterWorld: (_m, out) => { out.x = 0; out.y = 0; out.z = 0; },
+      getTerrainYAtLocal: () => 0,
+      surfaceId: 'penguin_world',
+    });
+    assert.equal(minerRenderer.lastRenderedPenguinBellyCount, 1, 'penguin_world leashed crew must emit penguin tuxedo bib');
+
+    for (const sid of ['lava_world', 'swamp_world', 'zappy_world'] as const) {
+      workshop.sync({
+        machines: [sampleAsm, sampleDrill],
+        dogMinerSystem: dogSys,
+        itemPoolWriter: dummyPool,
+        camX: CAPYTORIO_WORLD_ORIGIN_X,
+        camZ: CAPYTORIO_WORLD_ORIGIN_Z,
+        timeSec: 1.5,
+        dogWorkShiftsEnabled: true,
+        hasNativeKennels: false,
+        getMachineFootprint: () => ({ width: 3, height: 3 }),
+        getTerrainYAtLocal: () => 0,
+        surfaceId: sid,
+      });
+      assert.equal(workshop.lastActivePlanetGearCount, 2, `${sid} workshop + drill crews must both wear planet-specific headwear`);
+
+      beltRenderer.sync({
+        machines: sampleBelts,
+        topologyRevision: 1,
+        timeSec: 1.5,
+        getTerrainYAtTile: () => 0,
+        surfaceId: sid,
+      });
+      assert.ok(beltRenderer.lastRenderedPlanetGearCount >= 3, `${sid} belt intake heads must wear planet-specific headwear`);
+
+      minerRenderer.sync({
+        system: dogSys,
+        machines: [sampleAsm],
+        heroLx: 0,
+        heroLy: 0,
+        heroLz: 0,
+        timeSec: 1.5,
+        dogWorkShiftsEnabled: true,
+        hasNativeKennels: false,
+        getMachineCenterWorld: (_m, out) => { out.x = 0; out.y = 0; out.z = 0; },
+        getTerrainYAtLocal: () => 0,
+        surfaceId: sid,
+      });
+      assert.equal(minerRenderer.lastRenderedPlanetGearCount, 1, `${sid} leashed crew must wear planet-specific headwear`);
+    }
+  } finally {
+    workshop.dispose();
+    beltRenderer.dispose();
+    minerRenderer.dispose();
+    renderer.dispose();
+  }
+});
+

@@ -26,6 +26,10 @@ export function freezeStaticMachineGroupMatrices(group: THREE.Group): void {
     }
   };
   addPart(ud.spinPart);
+  if (ud.spinSway && ud.spinPart && typeof ud.spinPart === 'object' && 'children' in (ud.spinPart as object)) {
+    const ch = (ud.spinPart as THREE.Object3D).children;
+    for (let i = 0; i < ch.length; i++) addPart(ch[i]);
+  }
   addPart(ud.gearA);
   addPart(ud.gearB);
   addPart(ud.pressHead);

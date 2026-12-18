@@ -99,7 +99,8 @@ type BatchMode =
   | 'furnace'
   | 'splitter'
   | 'tunnel'
-  | 'solar';
+  | 'solar'
+  | 'sway';
 
 interface InstancedPartPool {
   readonly geometry: THREE.BufferGeometry;
@@ -206,6 +207,17 @@ interface SolarTemplateEntry {
   readonly heads: SolarHeadEntry[];
 }
 
+interface SwayPivotEntry {
+  readonly pos: THREE.Vector3;
+  readonly parts: InstancedPartPool[];
+}
+
+interface SwayTemplateEntry {
+  readonly mode: 'sway';
+  readonly staticParts: InstancedPartPool[];
+  readonly pivots: SwayPivotEntry[];
+}
+
 interface FallbackTemplateEntry {
   readonly mode: 'fallback';
 }
@@ -219,7 +231,8 @@ type BatchTemplateEntry =
   | FurnaceTemplateEntry
   | SplitterTemplateEntry
   | TunnelTemplateEntry
-  | SolarTemplateEntry;
+  | SolarTemplateEntry
+  | SwayTemplateEntry;
 
 interface InserterAnimState {
   lastPlayful: boolean;
@@ -1424,8 +1437,13 @@ export class CapytorioInstancedMachineBatcher {
       return { mode: 'fallback' };
     }
 
-    // 3. Electric Mining Drills (meshKey === 'drill')
-    if (type === 'drill' && meshKey === 'drill' && ud.spinPart && ud.statusLamp) {
+    // 3. Electric & Big Mining Drills (meshKey === 'drill' | 'big_mining_drill')
+    if (
+      type === 'drill' &&
+      (meshKey === 'drill' || meshKey === 'big_mining_drill') &&
+      ud.spinPart &&
+      ud.statusLamp
+    ) {
       const augerGroup = ud.spinPart as THREE.Object3D;
       const statusLamp = ud.statusLamp as THREE.Mesh;
       const augerMeshes: THREE.Mesh[] = [];
@@ -1705,6 +1723,53 @@ export class CapytorioInstancedMachineBatcher {
       return { mode: 'fallback' };
     }
 
+    // 6c. Swaying Pennant / Flag Buildings (e.g. Bio splitters with `spinSway` + mast-centered child pivots)
+    if (ud.spinSway && ud.spinPart) {
+      const swayRoot = ud.spinPart as THREE.Object3D;
+      const excl = new Set<THREE.Object3D>();
+      swayRoot.traverse((n) => excl.add(n));
+      const staticParts = this.collectSubtreeMeshPools(template, accentSet, excl);
+      if (!staticParts) return { mode: 'fallback' };
+      const pivots: SwayPivotEntry[] = [];
+      for (let ci = 0; ci < swayRoot.children.length; ci++) {
+        const pivot = swayRoot.children[ci];
+        const parts: InstancedPartPool[] = [];
+        for (let k = 0; k < pivot.children.length; k++) {
+          const child = pivot.children[k];
+          if (!(child instanceof THREE.Mesh) || Array.isArray(child.material)) continue;
+          child.updateMatrix();
+          parts.push(
+            this.createPool(
+              child.geometry,
+              child.material as THREE.Material,
+              child.matrix,
+              accentSet.has(child),
+              child.castShadow,
+              child.receiveShadow,
+              child.renderOrder
+            )
+          );
+        }
+        if (parts.length > 0) {
+          pivots.push({
+            pos: new THREE.Vector3(
+              swayRoot.position.x + pivot.position.x,
+              swayRoot.position.y + pivot.position.y,
+              swayRoot.position.z + pivot.position.z
+            ),
+            parts,
+          });
+        }
+      }
+      if (pivots.length > 0) {
+        return { mode: 'sway', staticParts, pivots };
+      }
+      for (let i = 0; i < staticParts.length; i++) {
+        this.disposeSinglePool(staticParts[i]);
+      }
+      return { mode: 'fallback' };
+    }
+
     // 7. Auto-detected 100% Static Buildings (poles, substations, chests, walls, solar, accumulators, etc.)
     for (let i = 0; i < DYNAMIC_USERDATA_KEYS.length; i++) {
       if (ud[DYNAMIC_USERDATA_KEYS[i]] !== undefined) {
@@ -1853,6 +1918,27 @@ export class CapytorioInstancedMachineBatcher {
       }
       const rec = this.getDebugRecord(key, 'solar', meshKey);
       rec.solarTiltX = baseTiltX;
+      return true;
+    }
+
+    if (entry.mode === 'sway') {
+      if (!this.skipStaticEmit) {
+        this.emitStaticParts(entry.staticParts, _mBase, rgb);
+      }
+      const pivots = entry.pivots;
+      for (let pi = 0; pi < pivots.length; pi++) {
+        const pv = pivots[pi];
+        const swayYaw = Math.sin(safeTimeSec * 3.4 + m.id * 1.13 + pi * 0.85) * 0.28;
+        setBaseTRS_Y(pv.pos.x, pv.pos.y, pv.pos.z, swayYaw, 1, 1, 1, _mLocal);
+        _mTurret.multiplyMatrices(_mBase, _mLocal);
+        const parts = pv.parts;
+        for (let k = 0; k < parts.length; k++) {
+          const p = parts[k];
+          _mPart.multiplyMatrices(_mTurret, p.localMatrix);
+          this.emitPart(p, _mPart, rgb);
+        }
+      }
+      this.getDebugRecord(key, 'sway', meshKey);
       return true;
     }
 

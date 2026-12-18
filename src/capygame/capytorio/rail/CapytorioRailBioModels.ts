@@ -341,17 +341,48 @@ export function buildBioMultiSleeperGeometry(): THREE.BufferGeometry {
  * Timber Trestle Viaduct Ramp (`rail_ramp`, `4x16`): carved oak ramp deck with raised
  * side timber curbs and cross-tie beams matching exact canonical ramp bounds.
  */
-export function buildBioRailRampGeometry(rampLength: number): THREE.BufferGeometry {
+export function buildBioRailRampGeometry(
+  rampLength: number,
+  elevatedHeight = 3.8
+): THREE.BufferGeometry {
   const len = rampLength;
   const parts: StaticGeoPart[] = [
     box(4.55, 0.44, len, 0, -0.02, 0),
     // Carved side oak guard-curbs
     box(0.36, 0.72, len, -2.28, 0.08, 0),
     box(0.36, 0.72, len, 2.28, 0.08, 0),
+    // Twin continuous wooden-capped timber guide rails embedded atop the ramp deck (canonical ±0.88m gauge)
+    box(0.20, 0.18, len, -0.88, 0.28, 0),
+    box(0.20, 0.18, len, 0.88, 0.28, 0),
   ];
-  // Periodic transverse timber trestle cross-beams along the ramp
-  for (let i = -3; i <= 3; i++) {
-    parts.push(box(5.05, 0.28, 0.55, 0, -0.18, (i / 3.5) * (len * 0.45)));
+  // Embedded oak sleepers spaced evenly along the sloped deck
+  const sleeperCount = Math.max(8, Math.round(len / 2.2));
+  for (let i = 0; i < sleeperCount; i++) {
+    const t = (i + 0.5) / sleeperCount - 0.5;
+    parts.push(box(3.75, 0.12, 0.46, 0, 0.21, t * (len - 0.6)));
+  }
+  // Stepped vertical timber trestle support bents descending underneath the sloped ramp deck
+  const pitchAngle = Math.atan2(elevatedHeight, len);
+  const cosP = Math.cos(pitchAngle);
+  const sinP = Math.sin(pitchAngle);
+  for (let bi = 0; bi < 4; bi++) {
+    const frac = 0.22 + bi * 0.21; // from lower end toward elevated top
+    const zLocal = (0.5 - frac) * len;
+    const verticalDrop = elevatedHeight * frac - 0.18;
+    if (verticalDrop < 0.45) continue;
+    // Transverse trestle cap beam beneath deck
+    parts.push(box(4.92, 0.30, 0.56, 0, -0.26, zLocal));
+    // Twin vertical oak trestle legs compensated for ramp pitch so legs stand plumb to ground
+    const legLen = verticalDrop;
+    const legCenterY = -0.26 - legLen * 0.5 * cosP;
+    const legCenterZ = zLocal + legLen * 0.5 * sinP;
+    for (const sx of [-1.72, 1.72]) {
+      parts.push(cyl(0.24, 0.30, legLen, 7, sx, legCenterY, legCenterZ, -pitchAngle, 0, 0));
+    }
+    // Cross-brace timber tie between the twin trestle legs
+    if (legLen > 1.35) {
+      parts.push(box(3.52, 0.20, 0.22, 0, legCenterY, legCenterZ, -pitchAngle, 0, 0));
+    }
   }
   return mergeStaticParts(parts);
 }

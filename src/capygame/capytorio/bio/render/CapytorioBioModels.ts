@@ -612,17 +612,84 @@ export function createBioMachineModel(
     addPart(root, cachedGeo('bio_stack_sleeper', () => new THREE.BoxGeometry(1.15, 0.09, 0.16)), railWoodMat, 2.42, 0.045, 0.18);
     addPart(root, cachedGeo('bio_stack_sleeper', () => new THREE.BoxGeometry(1.15, 0.09, 0.16)), railWoodMat, 2.42, 0.045, 0.78);
 
+    // Tier 2 (Cobalt Workshop): tall overhead steel tool gantry frame, dual brass work-lamps & side fluid supply vat/spigot
+    if (tier === 2) {
+      const copperMat = cachedMat('bio_asm2_copper', { color: 0xc2410c, roughness: 0.36, metalness: 0.62 });
+      const fluidGlassMat = cachedMat('bio_asm2_glass', {
+        color: 0x38bdf8,
+        emissive: 0x0284c7,
+        emissiveIntensity: 0.35,
+        roughness: 0.2,
+      });
+      for (const sx of [-1.72, 1.72]) {
+        addPart(root, cachedGeo('bio_asm2_pillar', () => new THREE.CylinderGeometry(0.11, 0.13, 3.55, 8)), frameMat, sx, 1.78, -1.35);
+        addPart(root, cachedGeo('bio_asm2_arm', () => new THREE.BoxGeometry(0.14, 0.14, 1.45)), frameMat, sx, 3.52, -0.68);
+        addPart(root, cachedGeo('bio_asm2_shade', () => new THREE.ConeGeometry(0.28, 0.24, 8)), brassMat, sx * 0.56, 3.36, -0.35);
+        addPart(root, cachedGeo('bio_asm2_bulb', () => new THREE.SphereGeometry(0.12, 7, 5)), lampMat, sx * 0.56, 3.22, -0.35);
+      }
+      addPart(root, cachedGeo('bio_asm2_beam', () => new THREE.BoxGeometry(3.62, 0.20, 0.24)), frameMat, 0, 3.56, -0.05);
+      // Side liquid supply vat & brass spigot (signals Assembler 2's fluid recipe capability)
+      addPart(root, cachedGeo('bio_asm2_vat', () => new THREE.CylinderGeometry(0.42, 0.45, 1.18, 10)), copperMat, 2.15, 0.62, -0.82);
+      addPart(root, cachedGeo('bio_asm2_vat_sight', () => new THREE.CylinderGeometry(0.12, 0.12, 0.72, 8)), fluidGlassMat, 2.15, 0.68, -0.39);
+      addPart(root, cachedGeo('bio_asm2_spigot', () => new THREE.CylinderGeometry(0.06, 0.06, 0.56, 7)), brassMat, 1.82, 1.12, -0.82, 0, 0, Math.PI * 0.5);
+    }
+
+    // Tier 3 (Master Artisan Pavilion): 4 tall pergola columns, emerald gabled roof rafters, golden guild lanterns & side cabinet
+    if (tier === 3) {
+      const shingleMat = cachedMat('bio_asm3_shingle', { color: 0x16a34a, roughness: 0.54 });
+      const goldTrimMat = cachedMat('bio_asm3_gold', { color: 0xfacc15, roughness: 0.26, metalness: 0.72 });
+      const cols: readonly [number, number][] = [
+        [-1.95, -1.48],
+        [1.95, -1.48],
+        [-1.95, 0.28],
+        [1.95, 0.28],
+      ];
+      for (const [cx, cz] of cols) {
+        addPart(root, cachedGeo('bio_asm3_col', () => new THREE.CylinderGeometry(0.14, 0.18, 3.72, 8)), railWoodMat, cx, 1.86, cz);
+        addPart(root, cachedGeo('bio_asm3_cap', () => new THREE.BoxGeometry(0.36, 0.14, 0.36)), goldTrimMat, cx, 3.68, cz);
+      }
+      // Pitched gabled emerald pergola roof + golden ridge crest
+      addPart(
+        root,
+        cachedGeo('bio_asm3_roof', () => {
+          const slopeF = new THREE.BoxGeometry(4.48, 0.14, 1.38);
+          slopeF.rotateX(0.34);
+          slopeF.translate(0, 4.02, 0.02);
+          const slopeB = new THREE.BoxGeometry(4.48, 0.14, 1.38);
+          slopeB.rotateX(-0.34);
+          slopeB.translate(0, 4.02, -1.22);
+          return mergeSimpleIndexedGeometries([slopeF, slopeB]);
+        }),
+        shingleMat,
+        0,
+        0,
+        0
+      );
+      addPart(root, cachedGeo('bio_asm3_ridge', () => new THREE.BoxGeometry(4.62, 0.18, 0.22)), goldTrimMat, 0, 4.28, -0.6);
+      addPart(root, cachedGeo('bio_asm3_finial', () => new THREE.OctahedronGeometry(0.28, 0)), goldTrimMat, 0, 4.56, -0.6);
+      // Twin hanging golden guild lanterns beneath front eaves + side master tool chest
+      for (const lx of [-1.42, 1.42]) {
+        addPart(root, cachedGeo('bio_asm3_chain', () => new THREE.CylinderGeometry(0.03, 0.03, 0.42, 5)), goldTrimMat, lx, 3.54, 0.32);
+        addPart(root, cachedGeo('bio_asm3_lantern', () => new THREE.OctahedronGeometry(0.22, 0)), lampMat, lx, 3.26, 0.32);
+      }
+      addPart(root, cachedGeo('bio_asm3_cab', () => new THREE.BoxGeometry(0.76, 1.24, 1.35)), frameMat, -2.28, 0.62, -0.78);
+      addPart(root, cachedGeo('bio_asm3_cab_top', () => new THREE.BoxGeometry(0.84, 0.12, 1.44)), goldTrimMat, -2.28, 1.28, -0.78);
+    }
+
     // Normalize static 3x3 workshop geometry to compensate for resolveMachineVisualScale [2.86, 1.72, 2.86]
     normalizeBioModel(root, 2.86, 1.72, 2.86);
 
     // Animated InstancedMachineBatcher `assembler` hooks placed directly in root space (scaled by [2.86, 1.72, 2.86]):
-    // - gearA: spoked toothed brass craft wheel on pegboard
+    // - gearA: spoked toothed brass craft wheel on pegboard (gilded oversized master wheel on Tier 3!)
     // - gearB: toothed steel workshop cog
     // - pressHead: sculpted workshop mallet (head + handle!) offset in Y so st.pressY (~1.66) taps cleanly above workbench
     // - statusLamp: cozy workbench lantern above pegboard (pre-compensated so orb stays spherical!)
     const gearA = addPart(
       root,
-      cachedGeo('bio_bench_wheel', () => createSpurGearGeometry(10, 0.18, 0.13, 0.045, 0.08)),
+      cachedGeo(
+        tier === 3 ? 'bio_bench_wheel_t3' : 'bio_bench_wheel',
+        () => createSpurGearGeometry(tier === 3 ? 12 : 10, tier === 3 ? 0.22 : 0.18, tier === 3 ? 0.16 : 0.13, 0.05, 0.085)
+      ),
       brassMat,
       -0.49,
       1.04,
@@ -1597,6 +1664,38 @@ export function createBioMachineModel(
       const a = (i / 8) * Math.PI * 2 + 0.25;
       addPart(root, cachedGeo('bio_big_miner_rock', () => new THREE.DodecahedronGeometry(0.48, 0)), stoneMat, Math.cos(a) * 2.35, 0.32, 3.55 + Math.sin(a) * 2.05, i * 0.5, i * 0.9, 0, 1.25, 0.76, 1.05);
     }
+    // Timber crane derrick frame spanning the ore crater + live rotating 4-claw excavator drum (`spinPart`)
+    for (const dx of [-2.25, 2.25]) {
+      addPart(root, cachedGeo('bio_big_miner_derrick', () => new THREE.CylinderGeometry(0.16, 0.24, 3.65, 7)), barkMat, dx, 1.72, 3.55, 0, 0, dx > 0 ? 0.32 : -0.32);
+    }
+    addPart(root, cachedGeo('bio_big_miner_dcap', () => new THREE.BoxGeometry(3.45, 0.26, 0.38)), postMat, 0, 3.38, 3.55);
+    const steelMat = cachedMat('bio_big_miner_steel', { color: 0x64748b, roughness: 0.38, metalness: 0.72 });
+    const excavatorRig = new THREE.Group();
+    excavatorRig.position.set(0, 1.45, 3.55);
+    addPart(excavatorRig, cachedGeo('bio_big_miner_shaft', () => new THREE.CylinderGeometry(0.18, 0.22, 2.85, 8)), postMat, 0, 0.45, 0);
+    addPart(excavatorRig, cachedGeo('bio_big_miner_hub', () => new THREE.CylinderGeometry(0.68, 0.52, 0.56, 10)), ringMat, 0, -0.58, 0);
+    for (let bi = 0; bi < 4; bi++) {
+      const ba = (bi / 4) * Math.PI * 2;
+      addPart(
+        excavatorRig,
+        cachedGeo('bio_big_miner_claw', () => {
+          const g = new THREE.BoxGeometry(0.24, 0.82, 0.95);
+          g.rotateX(0.26);
+          return g;
+        }),
+        steelMat,
+        Math.cos(ba) * 0.88,
+        -0.82,
+        Math.sin(ba) * 0.88,
+        0,
+        -ba,
+        0
+      );
+    }
+    root.add(excavatorRig);
+    root.userData.spinPart = excavatorRig;
+    root.userData.spinBaseY = 1.45;
+    root.userData.statusLamp = crownLantern;
     return root;
   }
 
@@ -1811,12 +1910,18 @@ export function createBioMachineModel(
       // Grassy mole-hill mound pulled cleanly behind the timber arch so zero dirt clips the dark portal!
       addPart(roleRoot, cachedGeo('bio_burrow_hill', () => new THREE.SphereGeometry(1.02, 10, 7, 0, Math.PI * 2, 0, Math.PI * 0.52)), moundMat, 0, 0.0, -openDirZ * 0.44, 0, 0, 0, 1.0, 0.94, 0.64);
       addPart(roleRoot, cachedGeo('bio_burrow_turf', () => new THREE.SphereGeometry(0.9, 10, 6, 0, Math.PI * 2, 0, Math.PI * 0.44)), grassCapMat, 0, 0.22, -openDirZ * 0.46, 0, 0, 0, 0.98, 0.86, 0.6);
-      // Recessed dark burrow tunnel vault + twin timber arch posts + archway frame opening toward openDirZ
-      addPart(roleRoot, cachedGeo('bio_burrow_vault', () => new THREE.CylinderGeometry(0.68, 0.68, 0.62, 10, 1, false, -Math.PI * 0.5, Math.PI)), darkMat, 0, 0.06, openDirZ * 0.22, -Math.PI * 0.5, 0, 0);
-      addPart(roleRoot, cachedGeo('bio_burrow_post', () => new THREE.CylinderGeometry(0.11, 0.14, 0.72, 7)), timberMat, -0.74, 0.36, openDirZ * 0.54);
-      addPart(roleRoot, cachedGeo('bio_burrow_post', () => new THREE.CylinderGeometry(0.11, 0.14, 0.72, 7)), timberMat, 0.74, 0.36, openDirZ * 0.54);
+      // Recessed dark burrow tunnel vault + sloped subterranean pit ramp + twin timber arch posts opening toward openDirZ
+      addPart(roleRoot, cachedGeo('bio_burrow_vault', () => new THREE.CylinderGeometry(0.68, 0.68, 0.66, 10, 1, false, -Math.PI * 0.5, Math.PI)), darkMat, 0, 0.06, openDirZ * 0.20, -Math.PI * 0.5, 0, 0);
+      addPart(roleRoot, cachedGeo('bio_burrow_throat', () => new THREE.BoxGeometry(1.18, 0.62, 0.52)), darkMat, 0, 0.34, openDirZ * 0.22);
+      // Sloped subterranean entry ramp descending cleanly from sill into the dark tunnel throat
+      addPart(roleRoot, cachedGeo('bio_burrow_ramp', () => new THREE.BoxGeometry(1.16, 0.12, 0.76)), darkMat, 0, 0.03, openDirZ * 0.54, -openDirZ * 0.16, 0, 0);
+      addPart(roleRoot, cachedGeo('bio_burrow_sill', () => new THREE.BoxGeometry(1.48, 0.14, 0.18)), timberMat, 0, 0.07, openDirZ * 0.88);
+      for (const rz of [0.36, 0.62]) {
+        addPart(roleRoot, cachedGeo('bio_burrow_step', () => new THREE.BoxGeometry(1.06, 0.06, 0.10)), timberMat, 0, 0.13 - (0.62 - rz) * 0.16, openDirZ * rz);
+      }
+      addPart(roleRoot, cachedGeo('bio_burrow_post', () => new THREE.CylinderGeometry(0.11, 0.14, 0.76, 7)), timberMat, -0.74, 0.38, openDirZ * 0.54);
+      addPart(roleRoot, cachedGeo('bio_burrow_post', () => new THREE.CylinderGeometry(0.11, 0.14, 0.76, 7)), timberMat, 0.74, 0.38, openDirZ * 0.54);
       addPart(roleRoot, cachedGeo('bio_burrow_arch', () => new THREE.TorusGeometry(0.76, 0.14, 6, 12, Math.PI)), timberMat, 0, 0.08, openDirZ * 0.56);
-      addPart(roleRoot, cachedGeo('bio_burrow_mouth', () => new THREE.CircleGeometry(0.66, 10, 0, Math.PI)), darkMat, 0, 0.08, openDirZ * 0.53, 0, openDirZ > 0 ? 0 : Math.PI, 0);
       // Colored tier ribbon sign + directional chevron atop the timber arch!
       const sign = addPart(roleRoot, cachedGeo('bio_burrow_sign', () => new THREE.BoxGeometry(0.88, 0.18, 0.18)), bannerMat, 0, 0.94, openDirZ * 0.56);
       addPart(roleRoot, cachedGeo('bio_burrow_arrow', () => new THREE.ConeGeometry(0.18, 0.38, 4)), arrowMat, 0, 1.12, openDirZ * 0.48, -Math.PI * 0.5, 0, 0);
@@ -1848,6 +1953,7 @@ export function createBioMachineModel(
     const timberMat = cachedMat('bio_hitch_wood', { color: 0x92400e, roughness: 0.82 });
     const stoneMat = cachedMat('bio_hitch_stone', { color: 0x78716c, roughness: 0.85 });
     const mossMat = cachedMat('bio_moss_ring', { color: 0x365314, roughness: 0.9 });
+    const brassMat = cachedMat('bio_split_brass', { color: 0xfacc15, roughness: 0.3, metalness: 0.72 });
     const lanternMat = cachedMat('bio_kennel_lantern', {
       color: 0xfef08a,
       emissive: 0xfacc15,
@@ -1907,7 +2013,24 @@ export function createBioMachineModel(
       0
     );
     addPart(root, cachedGeo('bio_split_ridge', () => new THREE.BoxGeometry(4.88, 0.12, 0.18)), mossMat, 0, 1.9, 0);
-    root.userData.accentMeshes = [canopy];
+    // Twin brass flagstaff masts + animated breeze-swaying tier guild pennants (`spinPart` + `spinSway`)
+    for (const mx of [-2.32, 2.32]) {
+      addPart(root, cachedGeo('bio_split_mast', () => new THREE.CylinderGeometry(0.04, 0.05, 0.92, 6)), brassMat, mx, 2.32, 0);
+      addPart(root, cachedGeo('bio_split_finial', () => new THREE.SphereGeometry(0.085, 6, 5)), brassMat, mx, 2.80, 0);
+    }
+    const pennantGroup = new THREE.Group();
+    pennantGroup.position.set(0, 2.54, 0);
+    const pivotL = new THREE.Group();
+    pivotL.position.set(-2.32, 0, 0);
+    const penL = addPart(pivotL, cachedGeo('bio_split_pennant', () => new THREE.ConeGeometry(0.24, 0.78, 3)), canopyMat, 0, 0, 0.39, Math.PI * 0.5, 0, 0, 0.22, 1.0, 1.0);
+    const pivotR = new THREE.Group();
+    pivotR.position.set(2.32, 0, 0);
+    const penR = addPart(pivotR, cachedGeo('bio_split_pennant', () => new THREE.ConeGeometry(0.24, 0.78, 3)), canopyMat, 0, 0, 0.39, Math.PI * 0.5, 0, 0, 0.22, 1.0, 1.0);
+    pennantGroup.add(pivotL, pivotR);
+    root.add(pennantGroup);
+    root.userData.spinPart = pennantGroup;
+    root.userData.spinSway = true;
+    root.userData.accentMeshes = [canopy, penL, penR];
     // Twin bright direction chevrons pointing toward -Z output side over left & right dog lanes
     for (const lx of [-1.25, 1.25]) {
       addPart(root, cachedGeo('bio_split_arrow_g', () => new THREE.ConeGeometry(0.28, 0.56, 4)), arrowMat, lx, 2.04, -0.08, -Math.PI * 0.5, 0, 0);

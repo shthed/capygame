@@ -26,6 +26,12 @@ import {
   getBioCrewProfileForSurface,
   type CapytorioBioCrewProfile,
 } from '../CapytorioBioContracts';
+import {
+  buildPenguinBeakGeometry,
+  buildPlanetCrewAccessoryGeometry,
+  createPlanetCrewAccessoryMaterial,
+  resolveBioPlanetAccessoryKind,
+} from './CapytorioBioCrewGear';
 
 /** Matches `BELT_LANE_OFFSET_M` in `CapytorioFactoryEngine.ts` so belt items sit centered on each dog's back. */
 export const BIO_DOG_BELT_LANE_OFFSET_M = 0.49;
@@ -232,6 +238,11 @@ export class CapytorioSausageDogBeltRenderer {
   private readonly pawGeo = new THREE.SphereGeometry(0.068, 6, 5);
   private readonly tailGeo = new THREE.CapsuleGeometry(0.044, 0.24, 4, 6);
   private readonly helmetGeo = new THREE.SphereGeometry(0.45, 10, 8);
+  private readonly penguinBeakGeo = buildPenguinBeakGeometry();
+  private readonly penguinBellyGeo = new THREE.SphereGeometry(0.24, 10, 8);
+  private readonly lavaGearGeo = buildPlanetCrewAccessoryGeometry('lava');
+  private readonly swampGearGeo = buildPlanetCrewAccessoryGeometry('swamp');
+  private readonly zappyGearGeo = buildPlanetCrewAccessoryGeometry('zappy');
 
   private readonly darkFurMat = new THREE.MeshStandardMaterial({
     color: 0x451a03,
@@ -263,6 +274,14 @@ export class CapytorioSausageDogBeltRenderer {
     opacity: 0.42,
     depthWrite: false,
   });
+  private readonly penguinBellyMat = new THREE.MeshStandardMaterial({
+    color: 0xf8fafc,
+    roughness: 0.64,
+    metalness: 0.02,
+  });
+  private readonly lavaGearMat = createPlanetCrewAccessoryMaterial('lava');
+  private readonly swampGearMat = createPlanetCrewAccessoryMaterial('swamp');
+  private readonly zappyGearMat = createPlanetCrewAccessoryMaterial('zappy');
 
   private readonly headMesh: THREE.InstancedMesh;
   private readonly snoutMesh: THREE.InstancedMesh;
@@ -275,6 +294,8 @@ export class CapytorioSausageDogBeltRenderer {
   private readonly pawMesh: THREE.InstancedMesh;
   private readonly tailMesh: THREE.InstancedMesh;
   private readonly helmetMesh: THREE.InstancedMesh;
+  private readonly penguinBellyMesh: THREE.InstancedMesh;
+  private readonly planetGearMesh: THREE.InstancedMesh;
 
   private readonly allInstanced: THREE.InstancedMesh[];
   private readonly allGeos: THREE.BufferGeometry[];
@@ -294,6 +315,8 @@ export class CapytorioSausageDogBeltRenderer {
   public lastRenderedLegCount = 0;
   public lastRenderedTailCount = 0;
   public lastRenderedHelmetCount = 0;
+  public lastRenderedPenguinBellyCount = 0;
+  public lastRenderedPlanetGearCount = 0;
 
   constructor() {
     this.root.name = 'CapytorioSausageDogBeltRenderer';
@@ -306,6 +329,7 @@ export class CapytorioSausageDogBeltRenderer {
     this.pawGeo.scale(1.05, 0.52, 1.38);
     this.pawGeo.translate(0, 0, 0.025);
     this.tailGeo.rotateX(Math.PI * 0.5);
+    this.penguinBellyGeo.scale(0.86, 0.92, 1.18);
 
     const makeInst = (
       geo: THREE.BufferGeometry,
@@ -344,6 +368,20 @@ export class CapytorioSausageDogBeltRenderer {
     this.tailMesh = makeInst(this.tailGeo, this.bodyMat, MAX_DOG_BELT_TAILS, false, false);
     this.helmetMesh = makeInst(this.helmetGeo, this.helmetMat, MAX_DOG_BELT_HEADS, false, false);
     this.helmetMesh.renderOrder = 3;
+    this.penguinBellyMesh = makeInst(
+      this.penguinBellyGeo,
+      this.penguinBellyMat,
+      MAX_DOG_BELT_HEADS,
+      false,
+      false
+    );
+    this.planetGearMesh = makeInst(
+      this.lavaGearGeo,
+      this.lavaGearMat,
+      MAX_DOG_BELT_HEADS,
+      false,
+      false
+    );
 
     this.allInstanced = [
       this.bodyMesh,
@@ -359,12 +397,19 @@ export class CapytorioSausageDogBeltRenderer {
       this.pawMesh,
       this.tailMesh,
       this.helmetMesh,
+      this.penguinBellyMesh,
+      this.planetGearMesh,
     ];
     this.allGeos = [
       this.bodyGeo,
       this.arcBodyGeo,
       this.headGeo,
       this.snoutGeo,
+      this.penguinBeakGeo,
+      this.penguinBellyGeo,
+      this.lavaGearGeo,
+      this.swampGearGeo,
+      this.zappyGearGeo,
       this.noseGeo,
       this.eyeGeo,
       this.collarGeo,
@@ -382,6 +427,10 @@ export class CapytorioSausageDogBeltRenderer {
       this.noseEyeMat,
       this.collarMat,
       this.helmetMat,
+      this.penguinBellyMat,
+      this.lavaGearMat,
+      this.swampGearMat,
+      this.zappyGearMat,
     ];
   }
 
@@ -397,6 +446,18 @@ export class CapytorioSausageDogBeltRenderer {
     this.pawMat.color.setHex(profile.pawHex);
     this.bodyMat.emissive.setHex(profile.stripeEmissiveHex);
     this.bodyMat.emissiveIntensity = profile.emissiveIntensity;
+    this.snoutMesh.geometry = profile.isPenguinBody ? this.penguinBeakGeo : this.snoutGeo;
+    const accKind = resolveBioPlanetAccessoryKind(surfaceId);
+    if (accKind === 'lava') {
+      this.planetGearMesh.geometry = this.lavaGearGeo;
+      this.planetGearMesh.material = this.lavaGearMat;
+    } else if (accKind === 'swamp') {
+      this.planetGearMesh.geometry = this.swampGearGeo;
+      this.planetGearMesh.material = this.swampGearMat;
+    } else if (accKind === 'zappy') {
+      this.planetGearMesh.geometry = this.zappyGearGeo;
+      this.planetGearMesh.material = this.zappyGearMat;
+    }
 
     this.cachedEntries.length = 0;
     this.cachedTwinLaneCount = 0;
@@ -514,6 +575,8 @@ export class CapytorioSausageDogBeltRenderer {
       this.rebuildTopology(params.machines, params.topologyRevision, resolvedSurfaceId);
     }
     const profile = getBioCrewProfileForSurface(resolvedSurfaceId);
+    const isPenguinWorld = profile.isPenguinBody;
+    const planetAccKind = resolveBioPlanetAccessoryKind(resolvedSurfaceId);
 
     let bodyIdx = 0;
     let curvedBodyIdx = 0;
@@ -524,6 +587,8 @@ export class CapytorioSausageDogBeltRenderer {
     let legIdx = 0;
     let tailIdx = 0;
     let helmetIdx = 0;
+    let penguinBellyIdx = 0;
+    let planetGearIdx = 0;
     const t = Number.isFinite(params.timeSec) ? params.timeSec : 0;
 
     for (let i = 0; i < this.cachedEntries.length; i++) {
@@ -693,7 +758,7 @@ export class CapytorioSausageDogBeltRenderer {
             const rHZ = -sinH;
             const chompPitch = 0.08 + Math.abs(Math.sin(t * 6.5 + i)) * 0.14;
             const hx = baseX - fwdX * 1.12;
-            const hy = groundY + 0.62;
+            const hy = groundY + (isPenguinWorld ? 0.78 : 0.62);
             const hz = baseZ - fwdZ * 1.12;
 
             // Tier-colored collar around neck
@@ -711,30 +776,45 @@ export class CapytorioSausageDogBeltRenderer {
             _pos.set(hx, hy, hz);
             _euler.set(chompPitch, headYaw, 0);
             _quat.setFromEuler(_euler);
-            _scale.set(hScale * 1.25, hScale, hScale);
+            _scale.set(hScale * (isPenguinWorld ? 1.08 : 1.25), hScale, hScale);
             _mat4.compose(_pos, _quat, _scale);
             this.headMesh.setMatrixAt(headIdx, _mat4);
             this.headMesh.setColorAt(headIdx, _color);
 
-            // Tapered snout
+            // Tapered snout (or sharp bright-orange triangular beak on Penguin World)
             _pos.set(hx + sinH * 0.24 * hScale, hy - 0.06 * hScale, hz + cosH * 0.24 * hScale);
             _euler.set(chompPitch, headYaw, 0);
             _quat.setFromEuler(_euler);
-            _scale.set(hScale * 1.15, hScale, hScale);
+            _scale.set(hScale * (isPenguinWorld ? 0.92 : 1.15), hScale * (isPenguinWorld ? 0.85 : 1.0), hScale);
             _mat4.compose(_pos, _quat, _scale);
             this.snoutMesh.setMatrixAt(headIdx, _mat4);
             _color.setHex(profile.surfaceId === 'capys_world' ? e.coatHex : profile.snoutHex);
             this.snoutMesh.setColorAt(headIdx, _color);
 
-            // Shiny black nose
+            // Shiny black nose (tucked cleanly inside penguin beak on Penguin World)
             _pos.set(hx + sinH * 0.41 * hScale, hy - 0.04 * hScale, hz + cosH * 0.41 * hScale);
             _euler.set(chompPitch, headYaw, 0);
             _quat.setFromEuler(_euler);
-            _scale.set(hScale, hScale, hScale);
+            if (isPenguinWorld) {
+              _scale.set(0.001, 0.001, 0.001);
+            } else {
+              _scale.set(hScale, hScale, hScale);
+            }
             _mat4.compose(_pos, _quat, _scale);
             this.noseMesh.setMatrixAt(headIdx, _mat4);
 
-            // Translucent cyan-glass EVA space helmet on orbital space_platform* surfaces
+            // Snowy tuxedo chest bib on Penguin World
+            if (isPenguinWorld && penguinBellyIdx < MAX_DOG_BELT_HEADS) {
+              _pos.set(hx + sinH * 0.14 * hScale, groundY + 0.44, hz + cosH * 0.14 * hScale);
+              _euler.set(-0.22, headYaw, 0);
+              _quat.setFromEuler(_euler);
+              _scale.set(hScale * 1.18, hScale * 1.05, hScale * 1.08);
+              _mat4.compose(_pos, _quat, _scale);
+              this.penguinBellyMesh.setMatrixAt(penguinBellyIdx++, _mat4);
+            }
+
+            // Translucent cyan-glass EVA space helmet on orbital space_platform* surfaces,
+            // or planet-specific headwear on Lava / Swamp / Zappy worlds
             if (profile.wearsSpaceHelmet && helmetIdx < MAX_DOG_BELT_HEADS) {
               _pos.set(hx + sinH * 0.12 * hScale, hy + 0.02 * hScale, hz + cosH * 0.12 * hScale);
               _euler.set(chompPitch, headYaw, 0);
@@ -742,9 +822,17 @@ export class CapytorioSausageDogBeltRenderer {
               _scale.set(hScale * 1.25, hScale * 1.15, hScale * 1.18);
               _mat4.compose(_pos, _quat, _scale);
               this.helmetMesh.setMatrixAt(helmetIdx++, _mat4);
+            } else if (planetAccKind && planetGearIdx < MAX_DOG_BELT_HEADS) {
+              _pos.set(hx, hy, hz);
+              _euler.set(chompPitch, headYaw, 0);
+              _quat.setFromEuler(_euler);
+              _scale.set(hScale * 1.08, hScale * 1.08, hScale * 1.08);
+              _mat4.compose(_pos, _quat, _scale);
+              this.planetGearMesh.setMatrixAt(planetGearIdx++, _mat4);
             }
 
-            // Eyes & floppy dark ears
+            // Eyes & floppy dark ears (or paddling side tuxedo flippers on Penguin World)
+            const flipperWave = isPenguinWorld ? Math.sin(t * 7.5 + i) * 0.25 : 0;
             for (let side = -1; side <= 1; side += 2) {
               if (eyeIdx < MAX_DOG_BELT_EARS) {
                 _pos.set(
@@ -759,14 +847,25 @@ export class CapytorioSausageDogBeltRenderer {
                 this.eyeMesh.setMatrixAt(eyeIdx++, _mat4);
               }
               if (earIdx < MAX_DOG_BELT_EARS) {
-                _pos.set(
-                  hx + rHX * side * 0.30 * hScale - sinH * 0.03 * hScale,
-                  hy - 0.05 * hScale,
-                  hz + rHZ * side * 0.30 * hScale - cosH * 0.03 * hScale
-                );
-                _euler.set(chompPitch, headYaw, side * 0.32);
-                _quat.setFromEuler(_euler);
-                _scale.set(hScale, hScale, hScale);
+                if (isPenguinWorld) {
+                  _pos.set(
+                    baseX + rHX * side * 0.44 * hScale - fwdX * 0.85,
+                    groundY + 0.46,
+                    baseZ + rHZ * side * 0.44 * hScale - fwdZ * 0.85
+                  );
+                  _euler.set(0.35, headYaw, side * (0.62 + flipperWave));
+                  _quat.setFromEuler(_euler);
+                  _scale.set(hScale * 1.1, hScale * 1.65, hScale * 0.95);
+                } else {
+                  _pos.set(
+                    hx + rHX * side * 0.30 * hScale - sinH * 0.03 * hScale,
+                    hy - 0.05 * hScale,
+                    hz + rHZ * side * 0.30 * hScale - cosH * 0.03 * hScale
+                  );
+                  _euler.set(chompPitch, headYaw, side * 0.32);
+                  _quat.setFromEuler(_euler);
+                  _scale.set(hScale, hScale, hScale);
+                }
                 _mat4.compose(_pos, _quat, _scale);
                 this.earMesh.setMatrixAt(earIdx++, _mat4);
               }
@@ -975,7 +1074,7 @@ export class CapytorioSausageDogBeltRenderer {
             const rHZ = -sinH;
             const chompPitch = 0.08 + Math.abs(Math.sin(t * 6.0 + i + lane)) * 0.12;
             const hx = lx - fwdX * 1.12;
-            const hy = groundY + 0.56;
+            const hy = groundY + (isPenguinWorld ? 0.70 : 0.56);
             const hz = lz - fwdZ * 1.12;
 
             // Colored collar joining neck to torso
@@ -998,25 +1097,40 @@ export class CapytorioSausageDogBeltRenderer {
             this.headMesh.setMatrixAt(headIdx, _mat4);
             this.headMesh.setColorAt(headIdx, _color);
 
-            // Tapered warm snout
+            // Tapered warm snout (or sharp bright-orange triangular beak on Penguin World)
             _pos.set(hx + sinH * 0.23 * hScale, hy - 0.055 * hScale, hz + cosH * 0.23 * hScale);
             _euler.set(chompPitch, headYaw, 0);
             _quat.setFromEuler(_euler);
-            _scale.set(hScale, hScale, hScale);
+            _scale.set(hScale * (isPenguinWorld ? 0.88 : 1.0), hScale * (isPenguinWorld ? 0.82 : 1.0), hScale);
             _mat4.compose(_pos, _quat, _scale);
             this.snoutMesh.setMatrixAt(headIdx, _mat4);
             _color.setHex(profile.surfaceId === 'capys_world' ? e.coatHex : profile.snoutHex);
             this.snoutMesh.setColorAt(headIdx, _color);
 
-            // Glossy black nose
+            // Glossy black nose (tucked cleanly inside beak on Penguin World)
             _pos.set(hx + sinH * 0.39 * hScale, hy - 0.035 * hScale, hz + cosH * 0.39 * hScale);
             _euler.set(chompPitch, headYaw, 0);
             _quat.setFromEuler(_euler);
-            _scale.set(hScale, hScale, hScale);
+            if (isPenguinWorld) {
+              _scale.set(0.001, 0.001, 0.001);
+            } else {
+              _scale.set(hScale, hScale, hScale);
+            }
             _mat4.compose(_pos, _quat, _scale);
             this.noseMesh.setMatrixAt(headIdx, _mat4);
 
-            // Translucent cyan-glass EVA space helmet on orbital space_platform* surfaces
+            // Snowy tuxedo chest bib on Penguin World
+            if (isPenguinWorld && penguinBellyIdx < MAX_DOG_BELT_HEADS) {
+              _pos.set(hx + sinH * 0.14 * hScale, groundY + 0.42, hz + cosH * 0.14 * hScale);
+              _euler.set(-0.22, headYaw, 0);
+              _quat.setFromEuler(_euler);
+              _scale.set(hScale * 0.96, hScale * 0.96, hScale * 0.96);
+              _mat4.compose(_pos, _quat, _scale);
+              this.penguinBellyMesh.setMatrixAt(penguinBellyIdx++, _mat4);
+            }
+
+            // Translucent cyan-glass EVA space helmet on orbital space_platform* surfaces,
+            // or planet-specific headwear on Lava / Swamp / Zappy worlds
             if (profile.wearsSpaceHelmet && helmetIdx < MAX_DOG_BELT_HEADS) {
               _pos.set(hx + sinH * 0.12 * hScale, hy + 0.02 * hScale, hz + cosH * 0.12 * hScale);
               _euler.set(chompPitch, headYaw, 0);
@@ -1024,9 +1138,17 @@ export class CapytorioSausageDogBeltRenderer {
               _scale.set(hScale * 1.12, hScale * 1.12, hScale * 1.12);
               _mat4.compose(_pos, _quat, _scale);
               this.helmetMesh.setMatrixAt(helmetIdx++, _mat4);
+            } else if (planetAccKind && planetGearIdx < MAX_DOG_BELT_HEADS) {
+              _pos.set(hx, hy, hz);
+              _euler.set(chompPitch, headYaw, 0);
+              _quat.setFromEuler(_euler);
+              _scale.set(hScale, hScale, hScale);
+              _mat4.compose(_pos, _quat, _scale);
+              this.planetGearMesh.setMatrixAt(planetGearIdx++, _mat4);
             }
 
-            // Expressive eyes & floppy dark ears
+            // Expressive eyes & floppy dark ears (or paddling tuxedo flippers on Penguin World)
+            const flipperWave = isPenguinWorld ? Math.sin(t * 8.0 + i + lane) * 0.25 : 0;
             for (let side = -1; side <= 1; side += 2) {
               if (eyeIdx < MAX_DOG_BELT_EARS) {
                 _pos.set(
@@ -1041,14 +1163,25 @@ export class CapytorioSausageDogBeltRenderer {
                 this.eyeMesh.setMatrixAt(eyeIdx++, _mat4);
               }
               if (earIdx < MAX_DOG_BELT_EARS) {
-                _pos.set(
-                  hx + rHX * side * 0.24 * hScale - sinH * 0.03 * hScale,
-                  hy - 0.055 * hScale,
-                  hz + rHZ * side * 0.24 * hScale - cosH * 0.03 * hScale
-                );
-                _euler.set(chompPitch, headYaw, side * 0.30);
-                _quat.setFromEuler(_euler);
-                _scale.set(hScale, hScale, hScale);
+                if (isPenguinWorld) {
+                  _pos.set(
+                    lx + rHX * side * 0.34 * hScale - fwdX * 0.85,
+                    groundY + 0.44,
+                    lz + rHZ * side * 0.34 * hScale - fwdZ * 0.85
+                  );
+                  _euler.set(0.35, headYaw, side * (0.62 + flipperWave));
+                  _quat.setFromEuler(_euler);
+                  _scale.set(hScale * 1.05, hScale * 1.55, hScale * 0.90);
+                } else {
+                  _pos.set(
+                    hx + rHX * side * 0.24 * hScale - sinH * 0.03 * hScale,
+                    hy - 0.055 * hScale,
+                    hz + rHZ * side * 0.24 * hScale - cosH * 0.03 * hScale
+                  );
+                  _euler.set(chompPitch, headYaw, side * 0.30);
+                  _quat.setFromEuler(_euler);
+                  _scale.set(hScale, hScale, hScale);
+                }
                 _mat4.compose(_pos, _quat, _scale);
                 this.earMesh.setMatrixAt(earIdx++, _mat4);
               }
@@ -1079,6 +1212,8 @@ export class CapytorioSausageDogBeltRenderer {
     this.lastRenderedLegCount = legIdx;
     this.lastRenderedTailCount = tailIdx;
     this.lastRenderedHelmetCount = helmetIdx;
+    this.lastRenderedPenguinBellyCount = penguinBellyIdx;
+    this.lastRenderedPlanetGearCount = planetGearIdx;
 
     this.commitInstanced(this.bodyMesh, bodyIdx, true);
     this.commitInstanced(this.curvedBodyMesh, curvedBodyIdx, true);
@@ -1093,6 +1228,8 @@ export class CapytorioSausageDogBeltRenderer {
     this.commitInstanced(this.pawMesh, legIdx, false);
     this.commitInstanced(this.tailMesh, tailIdx, true);
     this.commitInstanced(this.helmetMesh, helmetIdx, false);
+    this.commitInstanced(this.penguinBellyMesh, penguinBellyIdx, false);
+    this.commitInstanced(this.planetGearMesh, planetGearIdx, false);
   }
 
   private commitInstanced(mesh: THREE.InstancedMesh, count: number, hasColor: boolean): void {

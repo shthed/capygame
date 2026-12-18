@@ -671,7 +671,10 @@ export class CapytorioRailRenderer implements CapytorioRailRendererHandle {
     );
     this.classicRampGeo = rampGeo;
     this.bioRampGeo = this.trackGeo(
-      buildBioRailRampGeometry(CAPYTORIO_RAIL_RAMP_LENGTH_TILES * CAPYTORIO_TILE_SIZE)
+      buildBioRailRampGeometry(
+        CAPYTORIO_RAIL_RAMP_LENGTH_TILES * CAPYTORIO_TILE_SIZE,
+        CAPYTORIO_ELEVATED_RAIL_Y
+      )
     );
     const supportGeo = this.trackGeo(buildClassicRailSupportGeometry(CAPYTORIO_ELEVATED_RAIL_Y));
     this.classicSupportGeo = supportGeo;
