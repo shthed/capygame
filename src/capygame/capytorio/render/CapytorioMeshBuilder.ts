@@ -6925,7 +6925,18 @@ export class Capytorio3DRenderer {
         }
 
         // Zero-allocation mechanical animations & 2-bone analytical inserter IK
-        if (group.userData.isPumpImpeller && group.userData.spinPart) {
+        if (group.userData.isOrbitalRing && group.userData.spinPart) {
+          const orbRing = group.userData.spinPart as THREE.Object3D;
+          orbRing.rotation.y = timeSec * 0.42 + m.id * 0.37;
+          orbRing.rotation.z = Math.sin(timeSec * 0.65 + m.id) * 0.045;
+        } else if (group.userData.spinSway && group.userData.spinPart) {
+          const swayRoot = group.userData.spinPart as THREE.Object3D;
+          const swayChildren = swayRoot.children;
+          for (let si = 0; si < swayChildren.length; si++) {
+            swayChildren[si].rotation.y =
+              Math.sin(timeSec * 3.4 + m.id * 1.13 + si * 0.85) * 0.28;
+          }
+        } else if (group.userData.isPumpImpeller && group.userData.spinPart) {
           const impeller = group.userData.spinPart as THREE.Object3D;
           const speed = Math.max(0.25, engine.powerEfficiency);
           impeller.rotation.y = timeSec * 6.0 * speed;

@@ -25,6 +25,14 @@ import {
   getBioCrewProfileForSurface,
   isCapytorioDogPoweredVariant,
 } from '../CapytorioBioContracts';
+import {
+  buildPenguinBeakGeometry,
+  buildPenguinDarkFeaturesGeometry,
+  buildPenguinHeadGeometry,
+  buildPlanetCrewAccessoryGeometry,
+  createPlanetCrewAccessoryMaterial,
+  resolveBioPlanetAccessoryKind,
+} from './CapytorioBioCrewGear';
 
 const MAX_LEASH_SEGMENTS = 96;
 const LEASH_SUBDIVS = 6;
@@ -214,16 +222,49 @@ export class CapytorioDogMinerRenderer {
   });
   private readonly helmetMesh: THREE.InstancedMesh;
 
+  // Penguin World tuxedo head/flippers/orange beak/snowy belly + Lava/Swamp/Zappy planet headwear
+  private readonly penguinHeadGeo = buildPenguinHeadGeometry();
+  private readonly penguinDarkFeatGeo = buildPenguinDarkFeaturesGeometry();
+  private readonly penguinBeakGeo = buildPenguinBeakGeometry();
+  private readonly penguinBeakMat = new THREE.MeshStandardMaterial({
+    color: 0xf97316,
+    roughness: 0.42,
+    metalness: 0.08,
+  });
+  private readonly penguinBeakMesh: THREE.InstancedMesh;
+  private readonly penguinBellyGeo = new THREE.SphereGeometry(0.32, 10, 8);
+  private readonly penguinBellyMat = new THREE.MeshStandardMaterial({
+    color: 0xf8fafc,
+    roughness: 0.65,
+    metalness: 0.02,
+  });
+  private readonly penguinBellyMesh: THREE.InstancedMesh;
+  private readonly pawMat = new THREE.MeshStandardMaterial({
+    color: 0x2c1608,
+    roughness: 0.65,
+    metalness: 0.05,
+  });
+  private readonly lavaGearGeo = buildPlanetCrewAccessoryGeometry('lava');
+  private readonly swampGearGeo = buildPlanetCrewAccessoryGeometry('swamp');
+  private readonly zappyGearGeo = buildPlanetCrewAccessoryGeometry('zappy');
+  private readonly lavaGearMat = createPlanetCrewAccessoryMaterial('lava');
+  private readonly swampGearMat = createPlanetCrewAccessoryMaterial('swamp');
+  private readonly zappyGearMat = createPlanetCrewAccessoryMaterial('zappy');
+  private readonly planetGearMesh: THREE.InstancedMesh;
+
   private readonly centerScratch = { x: 0, y: 0, z: 0 };
   private lastAppliedSurfaceId = '';
   private disposed = false;
 
   public lastRenderedHelmetCount = 0;
+  public lastRenderedPenguinBellyCount = 0;
+  public lastRenderedPlanetGearCount = 0;
 
   constructor() {
     this.root.name = 'CapytorioDogMinerRenderer';
     this.segGeo.scale(0.95, 0.84, 1.32);
     this.pawGeo.scale(1.0, 0.55, 1.35);
+    this.penguinBellyGeo.scale(0.86, 1.14, 0.72);
 
     this.leashGeo.setAttribute('position', new THREE.BufferAttribute(this.leashPositions, 3));
     this.leashGeo.setAttribute('color', new THREE.BufferAttribute(this.leashColors, 3));
@@ -255,7 +296,7 @@ export class CapytorioDogMinerRenderer {
     this.darkFeatMesh.count = 0;
     this.root.add(this.darkFeatMesh);
 
-    this.pawMesh = new THREE.InstancedMesh(this.pawGeo, this.darkFeatMat, MAX_SCULPTED_DOGS * 4);
+    this.pawMesh = new THREE.InstancedMesh(this.pawGeo, this.pawMat, MAX_SCULPTED_DOGS * 4);
     this.pawMesh.frustumCulled = false;
     this.pawMesh.count = 0;
     this.root.add(this.pawMesh);
@@ -284,6 +325,36 @@ export class CapytorioDogMinerRenderer {
     this.helmetMesh.receiveShadow = false;
     this.helmetMesh.renderOrder = 3;
     this.root.add(this.helmetMesh);
+
+    this.penguinBeakMesh = new THREE.InstancedMesh(
+      this.penguinBeakGeo,
+      this.penguinBeakMat,
+      MAX_SCULPTED_DOGS
+    );
+    this.penguinBeakMesh.frustumCulled = false;
+    this.penguinBeakMesh.count = 0;
+    this.penguinBeakMesh.visible = false;
+    this.root.add(this.penguinBeakMesh);
+
+    this.penguinBellyMesh = new THREE.InstancedMesh(
+      this.penguinBellyGeo,
+      this.penguinBellyMat,
+      MAX_SCULPTED_DOGS
+    );
+    this.penguinBellyMesh.frustumCulled = false;
+    this.penguinBellyMesh.count = 0;
+    this.penguinBellyMesh.visible = false;
+    this.root.add(this.penguinBellyMesh);
+
+    this.planetGearMesh = new THREE.InstancedMesh(
+      this.lavaGearGeo,
+      this.lavaGearMat,
+      MAX_SCULPTED_DOGS
+    );
+    this.planetGearMesh.frustumCulled = false;
+    this.planetGearMesh.count = 0;
+    this.planetGearMesh.visible = false;
+    this.root.add(this.planetGearMesh);
   }
 
   private writeLeashCurve(
@@ -359,10 +430,25 @@ export class CapytorioDogMinerRenderer {
     const safeTimeSec = Number.isFinite(timeSec) ? timeSec : 0;
     const resolvedSurfaceId = params.surfaceId ?? 'capys_world';
     const profile = getBioCrewProfileForSurface(resolvedSurfaceId);
+    const isPenguinWorld = profile.isPenguinBody;
+    const planetAccKind = resolveBioPlanetAccessoryKind(resolvedSurfaceId);
     if (resolvedSurfaceId !== this.lastAppliedSurfaceId) {
       this.lastAppliedSurfaceId = resolvedSurfaceId;
       this.segMat.emissive.setHex(profile.stripeEmissiveHex);
       this.segMat.emissiveIntensity = profile.emissiveIntensity;
+      this.pawMat.color.setHex(profile.pawHex);
+      this.headMesh.geometry = isPenguinWorld ? this.penguinHeadGeo : this.headGeo;
+      this.darkFeatMesh.geometry = isPenguinWorld ? this.penguinDarkFeatGeo : this.darkFeatGeo;
+      if (planetAccKind === 'lava') {
+        this.planetGearMesh.geometry = this.lavaGearGeo;
+        this.planetGearMesh.material = this.lavaGearMat;
+      } else if (planetAccKind === 'swamp') {
+        this.planetGearMesh.geometry = this.swampGearGeo;
+        this.planetGearMesh.material = this.swampGearMat;
+      } else if (planetAccKind === 'zappy') {
+        this.planetGearMesh.geometry = this.zappyGearGeo;
+        this.planetGearMesh.material = this.zappyGearMat;
+      }
     }
 
     let leashVertIdx = 0;
@@ -373,8 +459,11 @@ export class CapytorioDogMinerRenderer {
     let badgeIdx = 0;
     let sparkleIdx = 0;
     let helmetIdx = 0;
+    let penguinBeakIdx = 0;
+    let penguinBellyIdx = 0;
+    let planetGearIdx = 0;
 
-    // 1. Player physical rope leash + trailing sculpted Sausage Dog!
+    // 1. Player physical rope leash + trailing sculpted Sausage Dog (or waddling Penguin on Penguin World)!
     if (system.heroLeashedDog) {
       const ld = system.heroLeashedDog;
       const hx = CAPYTORIO_WORLD_ORIGIN_X + heroLx;
@@ -401,7 +490,7 @@ export class CapytorioDogMinerRenderer {
         _euler.set(0, ld.yaw, 0);
         _quat.setFromEuler(_euler);
         if (s === 0 && headIdx < MAX_SCULPTED_DOGS) {
-          _pos.y = sy + 0.1;
+          _pos.y = sy + (isPenguinWorld ? 0.34 : 0.1);
           _scale.set(1.06, 1.04, 1.06);
           _mat4.compose(_pos, _quat, _scale);
           this.headMesh.setMatrixAt(headIdx, _mat4);
@@ -413,6 +502,30 @@ export class CapytorioDogMinerRenderer {
             _scale.set(1.05, 1.05, 1.05);
             _mat4.compose(_pos, _quat, _scale);
             this.helmetMesh.setMatrixAt(helmetIdx++, _mat4);
+          } else if (planetAccKind && planetGearIdx < MAX_SCULPTED_DOGS) {
+            _scale.set(1.38, 1.38, 1.38);
+            _mat4.compose(_pos, _quat, _scale);
+            this.planetGearMesh.setMatrixAt(planetGearIdx++, _mat4);
+          }
+          if (isPenguinWorld && penguinBeakIdx < MAX_SCULPTED_DOGS) {
+            _pos.set(
+              CAPYTORIO_WORLD_ORIGIN_X + sx + sinY * 0.34,
+              sy + 0.28,
+              CAPYTORIO_WORLD_ORIGIN_Z + sz + cosY * 0.34
+            );
+            _scale.set(1.22, 1.05, 1.25);
+            _mat4.compose(_pos, _quat, _scale);
+            this.penguinBeakMesh.setMatrixAt(penguinBeakIdx++, _mat4);
+            if (penguinBellyIdx < MAX_SCULPTED_DOGS) {
+              _pos.set(
+                CAPYTORIO_WORLD_ORIGIN_X + sx + sinY * 0.16,
+                sy - 0.04,
+                CAPYTORIO_WORLD_ORIGIN_Z + sz + cosY * 0.16
+              );
+              _scale.set(1.02, 1.05, 0.96);
+              _mat4.compose(_pos, _quat, _scale);
+              this.penguinBellyMesh.setMatrixAt(penguinBellyIdx++, _mat4);
+            }
           }
           continue;
         }
@@ -553,9 +666,12 @@ export class CapytorioDogMinerRenderer {
 
           _pos.set(CAPYTORIO_WORLD_ORIGIN_X + lx, ly, CAPYTORIO_WORLD_ORIGIN_Z + lz);
           if (ni === 0 && headIdx < MAX_SCULPTED_DOGS) {
-            _euler.set(0.12, yaw + Math.PI, 0);
+            const headYaw = yaw + Math.PI;
+            const sinH = Math.sin(headYaw);
+            const cosH = Math.cos(headYaw);
+            _euler.set(0.12, headYaw, 0);
             _quat.setFromEuler(_euler);
-            _pos.y = ly + 0.1;
+            _pos.y = ly + (isPenguinWorld ? 0.36 : 0.1);
             _scale.set(1.18, 1.12, 1.18);
             _mat4.compose(_pos, _quat, _scale);
             this.headMesh.setMatrixAt(headIdx, _mat4);
@@ -567,6 +683,30 @@ export class CapytorioDogMinerRenderer {
               _scale.set(1.18, 1.18, 1.18);
               _mat4.compose(_pos, _quat, _scale);
               this.helmetMesh.setMatrixAt(helmetIdx++, _mat4);
+            } else if (planetAccKind && planetGearIdx < MAX_SCULPTED_DOGS) {
+              _scale.set(1.52, 1.52, 1.52);
+              _mat4.compose(_pos, _quat, _scale);
+              this.planetGearMesh.setMatrixAt(planetGearIdx++, _mat4);
+            }
+            if (isPenguinWorld && penguinBeakIdx < MAX_SCULPTED_DOGS) {
+              _pos.set(
+                CAPYTORIO_WORLD_ORIGIN_X + lx + sinH * 0.38,
+                ly + 0.30,
+                CAPYTORIO_WORLD_ORIGIN_Z + lz + cosH * 0.38
+              );
+              _scale.set(1.32, 1.12, 1.35);
+              _mat4.compose(_pos, _quat, _scale);
+              this.penguinBeakMesh.setMatrixAt(penguinBeakIdx++, _mat4);
+              if (penguinBellyIdx < MAX_SCULPTED_DOGS) {
+                _pos.set(
+                  CAPYTORIO_WORLD_ORIGIN_X + lx + sinH * 0.18,
+                  ly - 0.04,
+                  CAPYTORIO_WORLD_ORIGIN_Z + lz + cosH * 0.18
+                );
+                _scale.set(1.12, 1.12, 1.05);
+                _mat4.compose(_pos, _quat, _scale);
+                this.penguinBellyMesh.setMatrixAt(penguinBellyIdx++, _mat4);
+              }
             }
             continue;
           }
@@ -682,6 +822,20 @@ export class CapytorioDogMinerRenderer {
     this.helmetMesh.count = helmetIdx;
     this.helmetMesh.visible = helmetIdx > 0;
     if (helmetIdx > 0) this.helmetMesh.instanceMatrix.needsUpdate = true;
+
+    this.penguinBeakMesh.count = penguinBeakIdx;
+    this.penguinBeakMesh.visible = penguinBeakIdx > 0;
+    if (penguinBeakIdx > 0) this.penguinBeakMesh.instanceMatrix.needsUpdate = true;
+
+    this.lastRenderedPenguinBellyCount = penguinBellyIdx;
+    this.penguinBellyMesh.count = penguinBellyIdx;
+    this.penguinBellyMesh.visible = penguinBellyIdx > 0;
+    if (penguinBellyIdx > 0) this.penguinBellyMesh.instanceMatrix.needsUpdate = true;
+
+    this.lastRenderedPlanetGearCount = planetGearIdx;
+    this.planetGearMesh.count = planetGearIdx;
+    this.planetGearMesh.visible = planetGearIdx > 0;
+    if (planetGearIdx > 0) this.planetGearMesh.instanceMatrix.needsUpdate = true;
   }
 
   public dispose(): void {
@@ -693,11 +847,14 @@ export class CapytorioDogMinerRenderer {
     this.segMat.dispose();
     this.segMesh.dispose();
     this.headGeo.dispose();
+    this.penguinHeadGeo.dispose();
     this.headMesh.dispose();
     this.darkFeatGeo.dispose();
+    this.penguinDarkFeatGeo.dispose();
     this.darkFeatMat.dispose();
     this.darkFeatMesh.dispose();
     this.pawGeo.dispose();
+    this.pawMat.dispose();
     this.pawMesh.dispose();
     this.coilMesh.dispose();
     this.badgeGeo.dispose();
@@ -709,5 +866,18 @@ export class CapytorioDogMinerRenderer {
     this.helmetGeo.dispose();
     this.helmetMat.dispose();
     this.helmetMesh.dispose();
+    this.penguinBeakGeo.dispose();
+    this.penguinBeakMat.dispose();
+    this.penguinBeakMesh.dispose();
+    this.penguinBellyGeo.dispose();
+    this.penguinBellyMat.dispose();
+    this.penguinBellyMesh.dispose();
+    this.lavaGearGeo.dispose();
+    this.swampGearGeo.dispose();
+    this.zappyGearGeo.dispose();
+    this.lavaGearMat.dispose();
+    this.swampGearMat.dispose();
+    this.zappyGearMat.dispose();
+    this.planetGearMesh.dispose();
   }
 }

@@ -344,6 +344,8 @@ export class CapytorioBuildingMeshFactory {
         if (ud.pressHead) g.userData.pressHead = ud.pressHead;
         if (ud.spinPart) g.userData.spinPart = ud.spinPart;
         if (ud.spinBaseY !== undefined) g.userData.spinBaseY = ud.spinBaseY;
+        if (ud.spinSway) g.userData.spinSway = ud.spinSway;
+        if (ud.isOrbitalRing) g.userData.isOrbitalRing = ud.isOrbitalRing;
         if (ud.labRingA) g.userData.labRingA = ud.labRingA;
         if (ud.labRingB) g.userData.labRingB = ud.labRingB;
         if (ud.tunnelInputRoot) g.userData.tunnelInputRoot = ud.tunnelInputRoot;

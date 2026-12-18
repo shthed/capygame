@@ -31,6 +31,12 @@ import {
 } from '../../core/CapytorioData';
 import type { CapytorioSharedItemPoolWriter } from '../../dogs/CapytorioDogContracts';
 import { getBioCrewProfileForSurface } from '../CapytorioBioContracts';
+import {
+  buildPenguinBeakGeometry,
+  buildPlanetCrewAccessoryGeometry,
+  createPlanetCrewAccessoryMaterial,
+  resolveBioPlanetAccessoryKind,
+} from './CapytorioBioCrewGear';
 import type { CapytorioDogMinerSystem } from '../CapytorioDogMinerSystem';
 
 /** Matches `SAUSAGE_DOG_VISUAL_SCALE` in `CapytorioSausageDogSystem.ts` so workshop dogs are 1:1 identical to wild dogs. */
@@ -192,9 +198,18 @@ export class CapytorioBioWorkshopRenderer {
   private readonly pawMesh: THREE.InstancedMesh;
   private readonly tailMesh: THREE.InstancedMesh;
 
-  // Multi-planet bio crew pools: orbital EVA glass space helmets & Penguin World snowy bellies
+  // Multi-planet bio crew pools: orbital EVA glass space helmets, Penguin World snowy bellies & planet headwear
   private readonly helmetMesh: THREE.InstancedMesh;
   private readonly bellyMesh: THREE.InstancedMesh;
+  private readonly planetGearMesh: THREE.InstancedMesh;
+  private readonly dogSnoutGeo: THREE.BufferGeometry;
+  private readonly penguinBeakGeo: THREE.BufferGeometry;
+  private readonly lavaGearGeo: THREE.BufferGeometry;
+  private readonly swampGearGeo: THREE.BufferGeometry;
+  private readonly zappyGearGeo: THREE.BufferGeometry;
+  private readonly lavaGearMat: THREE.MeshStandardMaterial;
+  private readonly swampGearMat: THREE.MeshStandardMaterial;
+  private readonly zappyGearMat: THREE.MeshStandardMaterial;
 
   // Smelter molten ore pour streams & cooling square plate ingots inside the cast-iron moulds
   private readonly pourStreamMesh: THREE.InstancedMesh;
@@ -218,6 +233,7 @@ export class CapytorioBioWorkshopRenderer {
   public lastActiveMouldIngotCount = 0;
   public lastActiveHelmetCount = 0;
   public lastActivePenguinBellyCount = 0;
+  public lastActivePlanetGearCount = 0;
 
   constructor() {
     this.root.name = 'CapytorioBioWorkshopRenderer';
@@ -227,6 +243,14 @@ export class CapytorioBioWorkshopRenderer {
     headGeo.scale(0.9, 0.88, 1.1);
     const snoutGeo = new THREE.CylinderGeometry(0.095, 0.148, 0.34, 10);
     snoutGeo.rotateX(Math.PI * 0.5);
+    this.dogSnoutGeo = snoutGeo;
+    this.penguinBeakGeo = buildPenguinBeakGeometry();
+    this.lavaGearGeo = buildPlanetCrewAccessoryGeometry('lava');
+    this.swampGearGeo = buildPlanetCrewAccessoryGeometry('swamp');
+    this.zappyGearGeo = buildPlanetCrewAccessoryGeometry('zappy');
+    this.lavaGearMat = createPlanetCrewAccessoryMaterial('lava');
+    this.swampGearMat = createPlanetCrewAccessoryMaterial('swamp');
+    this.zappyGearMat = createPlanetCrewAccessoryMaterial('zappy');
     const noseGeo = new THREE.SphereGeometry(0.062, 8, 6);
     const eyeGeo = new THREE.SphereGeometry(0.044, 8, 6);
     const collarGeo = new THREE.TorusGeometry(0.235, 0.046, 8, 14);
@@ -329,6 +353,13 @@ export class CapytorioBioWorkshopRenderer {
     this.helmetMesh.renderOrder = 3;
 
     this.bellyMesh = this.makeInstanced(bellyGeo, bellyMat, MAX_WORKSHOP_DOGS, 'BioWorkshopPenguinBellies', false);
+    this.planetGearMesh = this.makeInstanced(
+      this.lavaGearGeo,
+      this.lavaGearMat,
+      MAX_WORKSHOP_DOGS,
+      'BioWorkshopPlanetGear',
+      false
+    );
 
     this.pourStreamMesh = this.makeInstanced(pourGeo, pourMat, MAX_POUR_STREAMS, 'BioSmelterPourStreams', true);
     this.mouldIngotMesh = this.makeInstanced(mouldIngotGeo, mouldIngotMat, MAX_MOULD_INGOTS, 'BioSmelterMouldIngots', true);
@@ -346,12 +377,17 @@ export class CapytorioBioWorkshopRenderer {
       this.tailMesh,
       this.helmetMesh,
       this.bellyMesh,
+      this.planetGearMesh,
       this.pourStreamMesh,
       this.mouldIngotMesh,
     ];
     this.allGeos = [
       headGeo,
       snoutGeo,
+      this.penguinBeakGeo,
+      this.lavaGearGeo,
+      this.swampGearGeo,
+      this.zappyGearGeo,
       noseGeo,
       eyeGeo,
       collarGeo,
@@ -373,6 +409,9 @@ export class CapytorioBioWorkshopRenderer {
       collarMat,
       helmetMat,
       bellyMat,
+      this.lavaGearMat,
+      this.swampGearMat,
+      this.zappyGearMat,
       pourMat,
       mouldIngotMat,
     ];
@@ -472,6 +511,7 @@ export class CapytorioBioWorkshopRenderer {
     const safeTimeSec = Number.isFinite(timeSec) ? timeSec : 0;
     const resolvedSurfaceId = params.surfaceId ?? 'capys_world';
     const profile = getBioCrewProfileForSurface(resolvedSurfaceId);
+    const planetAccKind = resolveBioPlanetAccessoryKind(resolvedSurfaceId);
     if (resolvedSurfaceId !== this.lastAppliedSurfaceId) {
       this.lastAppliedSurfaceId = resolvedSurfaceId;
       this.darkFurMat.color.setHex(profile.accentCoatHex);
@@ -479,6 +519,17 @@ export class CapytorioBioWorkshopRenderer {
       this.collarMat.color.setHex(profile.collarHex);
       this.coatMat.emissive.setHex(profile.stripeEmissiveHex);
       this.coatMat.emissiveIntensity = profile.emissiveIntensity;
+      this.snoutMesh.geometry = profile.isPenguinBody ? this.penguinBeakGeo : this.dogSnoutGeo;
+      if (planetAccKind === 'lava') {
+        this.planetGearMesh.geometry = this.lavaGearGeo;
+        this.planetGearMesh.material = this.lavaGearMat;
+      } else if (planetAccKind === 'swamp') {
+        this.planetGearMesh.geometry = this.swampGearGeo;
+        this.planetGearMesh.material = this.swampGearMat;
+      } else if (planetAccKind === 'zappy') {
+        this.planetGearMesh.geometry = this.zappyGearGeo;
+        this.planetGearMesh.material = this.zappyGearMat;
+      }
     }
 
     const maxDistSq = maxViewDistMeters * maxViewDistMeters;
@@ -495,6 +546,7 @@ export class CapytorioBioWorkshopRenderer {
     let mouldIngotCount = 0;
     let helmetCount = 0;
     let bellyCount = 0;
+    let planetGearCount = 0;
 
     for (const m of machines) {
       const isAssembler = m.type === 'assembler' && isBioWorkshopAssembler(m.variantItemId);
@@ -1223,7 +1275,8 @@ export class CapytorioBioWorkshopRenderer {
       _mat4.compose(_pos, _quat, _scale);
       this.noseMesh.setMatrixAt(dogCount, _mat4);
 
-      // 3e2. Translucent cyan-glass EVA space bubble helmet on orbital space_platform* surfaces!
+      // 3e2. Translucent cyan-glass EVA space bubble helmet on orbital space_platform* surfaces,
+      //      or planet-specific headwear (brass ember helm / mossy lily-pad / copper Tesla cap)!
       if (profile.wearsSpaceHelmet && helmetCount < MAX_WORKSHOP_DOGS) {
         _pos.set(
           headBaseX + sinH * 0.12 * dogScale,
@@ -1235,6 +1288,13 @@ export class CapytorioBioWorkshopRenderer {
         _scale.set(dogScale * 1.1, dogScale * 1.1, dogScale * 1.1);
         _mat4.compose(_pos, _quat, _scale);
         this.helmetMesh.setMatrixAt(helmetCount++, _mat4);
+      } else if (planetAccKind && planetGearCount < MAX_WORKSHOP_DOGS) {
+        _pos.set(headBaseX, headBaseY, headBaseZ);
+        _euler.set(headNodPitch, headYaw, 0);
+        _quat.setFromEuler(_euler);
+        _scale.set(dogScale, dogScale, dogScale);
+        _mat4.compose(_pos, _quat, _scale);
+        this.planetGearMesh.setMatrixAt(planetGearCount++, _mat4);
       }
 
       // 3f. Expressive glossy dark eyes (left & right)
@@ -1324,6 +1384,7 @@ export class CapytorioBioWorkshopRenderer {
     this.lastActiveMouldIngotCount = mouldIngotCount;
     this.lastActiveHelmetCount = helmetCount;
     this.lastActivePenguinBellyCount = bellyCount;
+    this.lastActivePlanetGearCount = planetGearCount;
 
     this.commitInstanced(this.headMesh, dogCount, true);
     this.commitInstanced(this.snoutMesh, dogCount, true);
@@ -1337,6 +1398,7 @@ export class CapytorioBioWorkshopRenderer {
     this.commitInstanced(this.tailMesh, dogCount, true);
     this.commitInstanced(this.helmetMesh, helmetCount, false);
     this.commitInstanced(this.bellyMesh, bellyCount, false);
+    this.commitInstanced(this.planetGearMesh, planetGearCount, false);
     this.commitInstanced(this.pourStreamMesh, pourCount, true);
     this.commitInstanced(this.mouldIngotMesh, mouldIngotCount, true);
   }

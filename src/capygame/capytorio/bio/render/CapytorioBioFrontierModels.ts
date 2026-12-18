@@ -793,6 +793,18 @@ export function createBioFrontierMachineModel(variantItemId: string): THREE.Grou
     }
     const evaDome = addPart(root, cachedGeo('frt_sph_dome', () => new THREE.SphereGeometry(7.62, 18, 12, 0, Math.PI * 2, 0, Math.PI * 0.5)), glassDomeMat, 0, 0.85, 0);
     evaDome.castShadow = false;
+    // Rotating golden equatorial orbital stabilizer ring with 6 sun-beacon nodes (`spinPart` + `isOrbitalRing`)
+    const orbitalRing = new THREE.Group();
+    orbitalRing.position.set(0, 3.85, 0);
+    addPart(orbitalRing, cachedGeo('frt_sph_orb_ring', () => new THREE.TorusGeometry(8.48, 0.24, 8, 32)), goldRibMat, 0, 0, 0, Math.PI * 0.5, 0, 0);
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2;
+      const node = addPart(orbitalRing, cachedGeo('frt_sph_orb_node', () => new THREE.OctahedronGeometry(0.54, 0)), sunCoreMat, Math.cos(a) * 8.48, 0, Math.sin(a) * 8.48);
+      node.castShadow = false;
+    }
+    root.add(orbitalRing);
+    root.userData.spinPart = orbitalRing;
+    root.userData.isOrbitalRing = true;
     return root;
   }
 
