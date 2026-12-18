@@ -868,6 +868,10 @@ export function routeBeltWithTunnels(
 
             if (exitIdx === goalIdx || !isClearCached(exitGx, exitGz, exitIdx)) continue;
             if (afterIdx !== goalIdx && !isClearCached(afterGx, afterGz, afterIdx)) continue;
+            if (!allowIntentionalTunnelSideload && afterIdx === goalIdx) {
+              const gm = engine.getMachineAt(afterGx, afterGz);
+              if (gm && gm.type === 'tunnel' && gm.dir !== d) continue;
+            }
 
             if (
               (hasAnyTdBlocked && tdStamp[exitIdx] === stamp && (tdMask[exitIdx] & dBit) !== 0) ||
