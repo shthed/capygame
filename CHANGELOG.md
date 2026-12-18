@@ -1,6 +1,6 @@
 # Changelog
 
-## [1.148.0] - 2026-12-18 ([#PENDING](https://github.com/shthed/capygame/pull/PENDING))
+## [1.148.0] - 2026-12-18 ([#250](https://github.com/shthed/capygame/pull/250))
 
 - **Zero Unintentional Underground Belt Sideloading:** Both autopilot tutorials and manual smart belt dragging now strictly enter underground belt entrances straight on and refuse to drop underground belt hoods next to perpendicular feeding belts—eliminating the half-blocked belt lanes that previously throttled throughput in tight factory corners and on cramped Zappy World islands (see the [Capytorio Reference](./CAPYTORIO.md)). *(Est. ~2d by hand / ~45m AI)*
 - **Direct Same-Side Routing Between Neighboring Modules:** Adjacent factory modules on the same side of the 30-tile Main Spine (such as Gears feeding Green Science or Sulfur and Plastic feeding Chemical Science) now take the shortest direct path inside their own 4-tile Beeport setback instead of detouring across the central Iron and Copper Main Bus and back again, keeping main-bus lanes open and uncluttered. *(Est. ~1.5d by hand / ~35m AI)*
