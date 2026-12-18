@@ -692,7 +692,7 @@ export function buildSwampWorldTutorialPlan(
     phaseIndex: 0,
     label: 'Build Marsh water line, 50% Solar bootstrap & twin Heating towers',
     thought:
-      'A dedicated Power Boiler warms the Heat exchanger to 500 C for 11.6 MW Steam turbines, while a circuit-gated Spoilage Incinerator burns excess spoilage above 80.',
+      'A dedicated Power Boiler warms the Heat exchanger to 500 C for 11.6 MW Steam turbines, while a circuit-gated Spoilage Incinerator burns excess spoilage above 260.',
     gx: ox + 2,
     gz: oz + 14,
     customTag: 'swamp_power_and_water',
@@ -1134,6 +1134,93 @@ export function buildSwampWorldTutorialPlan(
     gz: scienceBiochamberPos.gz,
     customTag: 'swamp_pup_and_science',
   });
+
+  // Compact Export Rocket Silo east of scienceChestPos (ox+36, oz+14) fed via long_handed_inserter over the East Spoilage Return Belt
+  const hasExistingSwampSilo = engine
+    .getMachineListReadonly()
+    .some((m) => m.variantItemId === 'rocket_silo');
+  if (!hasExistingSwampSilo) {
+    const canPlaceOrLandfillRect = (
+      gx: number,
+      gz: number,
+      w: number,
+      h: number,
+      outFill: GridCoord[]
+    ): boolean => {
+      for (let dx = 0; dx < w; dx++) {
+        for (let dz = 0; dz < h; dz++) {
+          const tx = gx + dx;
+          const tz = gz + dz;
+          if (reserved.has(tileKey(tx, tz))) return false;
+          if (engine.getMachineAt(tx, tz)) return false;
+          if (sampleCapytorioCliffAt(tx, tz) > 0) return false;
+          if (isSolidOreTile(tx, tz)) return false;
+          // Protect shoreline offshore pump 3x3 halo from landfill
+          if (Math.abs(tx - shore.pumpGx) <= 2 && Math.abs(tz - shore.pumpGz) <= 2) return false;
+          const det = sampleCapytorioTerrainDetail(tx, tz);
+          const isWater = det.isWater || isCapytorioWaterTerrain(det.type);
+          if (isWater) {
+            outFill.push({ gx: tx, gz: tz });
+          }
+        }
+      }
+      return true;
+    };
+
+    const siloLandfill: GridCoord[] = [];
+    const exportSiloBuilds: PlannedMachineBuild[] = [];
+    const directSiloGx = ox + 39;
+    const directSiloGz = oz + 10;
+    const directInsGx = ox + 38;
+    const directInsGz = oz + 14;
+    const directSubGx = ox + 38;
+    const directSubGz = oz + 19;
+    if (
+      canPlaceOrLandfillRect(directSiloGx, directSiloGz, 9, 9, siloLandfill) &&
+      canPlaceOrLandfillRect(directInsGx, directInsGz, 1, 1, siloLandfill) &&
+      canPlaceOrLandfillRect(directSubGx, directSubGz, 2, 2, siloLandfill)
+    ) {
+      reserveRect(reserved, directSiloGx, directSiloGz, 9, 9);
+      reserveRect(reserved, directInsGx, directInsGz, 1, 1);
+      reserveRect(reserved, directSubGx, directSubGz, 2, 2);
+      exportSiloBuilds.push(
+        buildMachine('assembler', 'rocket_silo', directSiloGx, directSiloGz, 0, 'rocket_part'),
+        buildMachine('inserter', 'long_handed_inserter', directInsGx, directInsGz, 1),
+        buildMachine('chest', 'substation', directSubGx, directSubGz, 0)
+      );
+      addInsCfg(directInsGx, directInsGz, ['agricultural_science_pack']);
+    }
+
+    if (exportSiloBuilds.length > 0) {
+      const seenFill = new Set<string>();
+      for (const ft of siloLandfill) {
+        const fk = tileKey(ft.gx, ft.gz);
+        if (seenFill.has(fk)) continue;
+        seenFill.add(fk);
+        actions.push({
+          kind: 'place_overlay',
+          phaseIndex: 3,
+          label: 'Lay Landfill for Swamp World Export Rocket Silo',
+          thought: 'Paving dry ground next to our Agricultural Science bay for the orbital export launchpad.',
+          gx: ft.gx,
+          gz: ft.gz,
+          overlayTileId: 'landfill',
+        });
+      }
+      batches.set('export_rocket_silo', exportSiloBuilds);
+      actions.push({
+        kind: 'custom',
+        phaseIndex: 3,
+        label: 'Stage Export Rocket Silo for Agricultural Science',
+        thought:
+          'Load fresh Agricultural science packs straight into an efficiency-tuned Rocket Silo for rapid shipment to Capys World Labs.',
+        gx: directSiloGx,
+        gz: directSiloGz,
+        customTag: 'export_rocket_silo',
+      });
+    }
+  }
+
   actions.push({
     kind: 'custom',
     phaseIndex: 3,

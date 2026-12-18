@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import {
+  ArrowRight,
   Check,
   ChevronDown,
   ChevronUp,
@@ -28,7 +29,78 @@ import {
   type StarterTutorialSnapshot,
   type StarterTutorialSpeed,
 } from '../tutorial/CapytorioTutorialRunnerCore';
+import { CAPYTORIO_TUTORIALS } from '../../engine/TutorialCatalog';
 import { AudioService } from '../../services/AudioService';
+
+const AUTOPILOT_KIND_TO_LAUNCH_TARGET: Partial<Record<CapytorioAutopilotTutorialKind, string>> = {
+  starter_factory: 'capytorio_autopilot',
+  coal_power: 'capytorio_coal_power_autopilot',
+  red_science: 'capytorio_red_science_autopilot',
+  green_science: 'capytorio_green_science_autopilot',
+  military_science: 'capytorio_military_science_autopilot',
+  blue_science: 'capytorio_blue_science_autopilot',
+  logistics_network: 'capytorio_logistics_autopilot',
+  rail_network: 'capytorio_rail_autopilot',
+  nuclear_power: 'capytorio_nuclear_autopilot',
+  purple_science: 'capytorio_purple_science_autopilot',
+  yellow_science: 'capytorio_yellow_science_autopilot',
+  space_science: 'capytorio_space_science_autopilot',
+  space_ship: 'capytorio_space_ship_autopilot',
+  lava_world: 'capytorio_lava_world_autopilot',
+  zappy_world: 'capytorio_zappy_world_autopilot',
+  swamp_world: 'capytorio_swamp_world_autopilot',
+  penguin_world: 'capytorio_penguin_world_autopilot',
+  booped_planet: 'capytorio_booped_planet_autopilot',
+};
+
+const LAUNCH_TARGET_TO_AUTOPILOT_KIND: Record<string, CapytorioAutopilotTutorialKind> = {
+  capytorio_autopilot: 'starter_factory',
+  capytorio_coal_power_autopilot: 'coal_power',
+  capytorio_red_science_autopilot: 'red_science',
+  capytorio_green_science_autopilot: 'green_science',
+  capytorio_military_science_autopilot: 'military_science',
+  capytorio_blue_science_autopilot: 'blue_science',
+  capytorio_logistics_autopilot: 'logistics_network',
+  capytorio_rail_autopilot: 'rail_network',
+  capytorio_nuclear_autopilot: 'nuclear_power',
+  capytorio_purple_science_autopilot: 'purple_science',
+  capytorio_yellow_science_autopilot: 'yellow_science',
+  capytorio_space_science_autopilot: 'space_science',
+  capytorio_space_ship_autopilot: 'space_ship',
+  capytorio_lava_world_autopilot: 'lava_world',
+  capytorio_zappy_world_autopilot: 'zappy_world',
+  capytorio_swamp_world_autopilot: 'swamp_world',
+  capytorio_penguin_world_autopilot: 'penguin_world',
+  capytorio_booped_planet_autopilot: 'booped_planet',
+};
+
+export interface NextCampaignTutorialStep {
+  order: number;
+  title: string;
+  shortTitle: string;
+  nextKind: CapytorioAutopilotTutorialKind;
+}
+
+export function resolveNextCampaignTutorial(
+  tutorialId: CapytorioAutopilotTutorialKind | undefined
+): NextCampaignTutorialStep | null {
+  if (!tutorialId) return null;
+  const launchTarget = AUTOPILOT_KIND_TO_LAUNCH_TARGET[tutorialId];
+  if (!launchTarget) return null;
+  const cur = CAPYTORIO_TUTORIALS.find((t) => t.launchTarget === launchTarget);
+  if (!cur || typeof cur.campaignOrder !== 'number') return null;
+  const next = CAPYTORIO_TUTORIALS.find((t) => t.campaignOrder === cur.campaignOrder! + 1);
+  if (!next || typeof next.campaignOrder !== 'number' || !next.launchTarget) return null;
+  const nextKind = LAUNCH_TARGET_TO_AUTOPILOT_KIND[next.launchTarget];
+  if (!nextKind) return null;
+  const shortTitle = next.title.replace(/\s*\(Autopilot\)\s*$/i, '').trim();
+  return {
+    order: next.campaignOrder,
+    title: next.title,
+    shortTitle,
+    nextKind,
+  };
+}
 
 export function getDirectorBarAccessibleTitle(
   tutorialId: CapytorioAutopilotTutorialKind | undefined
@@ -100,6 +172,7 @@ export interface CapytorioTutorialDirectorBarProps {
   onSetSpeed: (speed: StarterTutorialSpeed) => void;
   onUndoStep?: () => void;
   onTakeOver: () => void;
+  onStartNextTutorial?: (nextKind: CapytorioAutopilotTutorialKind) => void;
   onRetry?: () => void;
   onOpenWorldGen?: () => void;
   onOpenTechDrawer?: () => void;
@@ -116,6 +189,7 @@ export const CapytorioTutorialDirectorBar: React.FC<CapytorioTutorialDirectorBar
   onSetSpeed,
   onUndoStep,
   onTakeOver,
+  onStartNextTutorial,
   onRetry,
   onOpenWorldGen,
   onSkipTransit,
@@ -592,8 +666,12 @@ export const CapytorioTutorialDirectorBar: React.FC<CapytorioTutorialDirectorBar
                   <span className={(sysTel.workerBees ?? 0) > 0 ? 'text-emerald-200' : undefined}>
                     Workers {sysTel.workerBees ?? 0}
                   </span>
-                  <span className={(sysTel.deliveredItems ?? 0) > 0 ? 'text-emerald-300 font-semibold' : undefined}>
-                    Delivered {sysTel.deliveredItems ?? 0}
+                  <span className={(sysTel.deliveredItems ?? 0) > 0 || isCompleted ? 'text-emerald-300 font-semibold' : undefined}>
+                    {(sysTel.deliveredItems ?? 0) > 0
+                      ? `Delivered ${sysTel.deliveredItems}`
+                      : isCompleted
+                        ? 'Delivering Live'
+                        : 'Delivered 0'}
                   </span>
                 </>
               )}
@@ -608,8 +686,12 @@ export const CapytorioTutorialDirectorBar: React.FC<CapytorioTutorialDirectorBar
                   <span className={(sysTel.trainCount ?? 0) > 0 ? 'text-cyan-200' : undefined}>
                     Trains {sysTel.trainCount ?? 0}
                   </span>
-                  <span className={(sysTel.unloadedOre ?? 0) > 0 ? 'text-emerald-300 font-semibold' : undefined}>
-                    Unloaded {sysTel.unloadedOre ?? 0}
+                  <span className={(sysTel.unloadedOre ?? 0) > 0 || isCompleted ? 'text-emerald-300 font-semibold' : undefined}>
+                    {(sysTel.unloadedOre ?? 0) > 0
+                      ? `Unloaded ${sysTel.unloadedOre}`
+                      : isCompleted
+                        ? 'Running Live'
+                        : 'Unloaded 0'}
                   </span>
                 </>
               )}
@@ -938,6 +1020,30 @@ export const CapytorioTutorialDirectorBar: React.FC<CapytorioTutorialDirectorBar
                     )}
                   </button>
                 )}
+
+                {isCompleted &&
+                  onStartNextTutorial &&
+                  (() => {
+                    const nextCampaign = resolveNextCampaignTutorial(snapshot.tutorialId);
+                    if (!nextCampaign) return null;
+                    return (
+                      <button
+                        type="button"
+                        data-testid="autopilot-next-campaign-btn"
+                        title={`Launch Campaign #${nextCampaign.order}: ${nextCampaign.title}`}
+                        onClick={() => {
+                          AudioService.playUiClick('select');
+                          onStartNextTutorial(nextCampaign.nextKind);
+                        }}
+                        className="px-2.5 py-1 rounded-md text-[11px] font-semibold bg-sky-400 hover:bg-sky-300 text-zinc-950 inline-flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                      >
+                        <span>
+                          Next: #{nextCampaign.order} {nextCampaign.shortTitle}
+                        </span>
+                        <ArrowRight className="w-3 h-3" />
+                      </button>
+                    );
+                  })()}
 
                 <button
                   type="button"

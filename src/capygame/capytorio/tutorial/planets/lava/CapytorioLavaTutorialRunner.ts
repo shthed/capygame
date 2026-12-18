@@ -12,7 +12,10 @@ import type {
   StarterTutorialHost,
   StarterTutorialPlanetTelemetry,
 } from '../../CapytorioTutorialRunnerCore';
-import type { GridCoord } from '../../CapytorioTutorialSpatialCore';
+import {
+  withTutorialFreeBuild,
+  type GridCoord,
+} from '../../CapytorioTutorialSpatialCore';
 import {
   CapytorioPlanetTutorialBase,
   type PlanetTutorialStepAction,
@@ -136,16 +139,43 @@ export class CapytorioLavaTutorialRunner extends CapytorioPlanetTutorialBase {
     }
   }
 
+  protected override executeCustomAction(action: PlanetTutorialStepAction): {
+    ok: boolean;
+    reason?: string;
+  } {
+    const res = super.executeCustomAction(action);
+    if (res.ok && action.customTag === 'export_rocket_silo') {
+      withTutorialFreeBuild(this.engine, () => {
+        const machines = this.engine.getMachineListReadonly();
+        for (let i = 0; i < machines.length; i++) {
+          const m = machines[i];
+          if (m.variantItemId !== 'rocket_silo') continue;
+          const already = m.modules?.length ?? 0;
+          for (let k = already; k < 3; k++) {
+            this.engine.installModuleOnMachine(m.gx, m.gz, 'efficiency_module_2');
+          }
+        }
+      });
+    }
+    return res;
+  }
+
   private countMetallurgicSciencePacks(): number {
     this.ensureStructuralCacheSynced();
+    let siloCargo = 0;
+    const machines = this.engine.getMachineListReadonly();
+    for (let i = 0; i < machines.length; i++) {
+      const cargo = machines[i].siloState?.cargoInventory?.['metallurgic_science_pack'] ?? 0;
+      if (cargo > 0) siloCargo += cargo;
+    }
     if (this.scienceChestPos && this.metallurgicFoundryPos) {
       return (
         (this.cachedScienceChest?.outputBuffer['metallurgic_science_pack'] ?? 0) +
-        (this.cachedMetallurgicFoundry?.outputBuffer['metallurgic_science_pack'] ?? 0)
+        (this.cachedMetallurgicFoundry?.outputBuffer['metallurgic_science_pack'] ?? 0) +
+        siloCargo
       );
     }
-    let total = 0;
-    const machines = this.engine.getMachineListReadonly();
+    let total = siloCargo;
     for (let i = 0; i < machines.length; i++) {
       const m = machines[i];
       const out = m.outputBuffer['metallurgic_science_pack'] ?? 0;

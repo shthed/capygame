@@ -24,6 +24,7 @@ import type { CapytorioFactoryEngine } from '../../sim/CapytorioFactoryEngine';
 import {
   canPlaceDryRect,
   isLandingPadApron,
+  reserveRect,
   type GridCoord,
   type PlannedMachineBuild,
   type WorldRect,
@@ -38,6 +39,10 @@ import {
   attachLiveSpineExclusionsToZoneMap,
   isRectClearOfOrePatches,
 } from '../CapytorioTutorialSpinePlanner';
+import {
+  getMainGridNodes,
+  planMultiTierPoleRelayOrNull,
+} from '../CapytorioTutorialRouters';
 
 export const RAIL_TUTORIAL_REQUIRED_TECHS = [
   'railway',
@@ -399,7 +404,24 @@ export function planCapytorioRailTutorial(
           )
             ? 80
             : 0;
-          const score = centerDist + behindPenalty;
+          // Softly bias the rail loop toward nearby iron/copper ore patches & live factory zones
+          let oreBias = 0;
+          if (oreZones.length > 0) {
+            let nearestOreDist = Infinity;
+            const loadCx = x0 + 14;
+            const loadCz = z0;
+            for (let oi = 0; oi < oreZones.length; oi++) {
+              const oz = oreZones[oi];
+              const ocx = oz.bounds.gx + oz.bounds.width * 0.5;
+              const ocz = oz.bounds.gz + oz.bounds.height * 0.5;
+              const d = Math.hypot(loadCx - ocx, loadCz - ocz);
+              if (d < nearestOreDist) nearestOreDist = d;
+            }
+            if (Number.isFinite(nearestOreDist)) {
+              oreBias = Math.min(20, nearestOreDist * 0.12);
+            }
+          }
+          const score = centerDist + behindPenalty + oreBias;
           if (score >= bestScore) continue;
           if (!isOvalSiteValid(engine, x0, z0, oreZones, oreBuf, liveZones.hardReservedRunways)) continue;
           bestScore = score;
@@ -438,8 +460,16 @@ export function planCapytorioRailTutorial(
     },
   ];
 
-  // Two regular one-way signals splitting the closed oval into 2 generous ~145m blocks
+  // One Chain Signal (station approach) + two regular Rail Signals splitting the closed oval into 3 blocks
   const signals: PlannedRailSignal[] = [
+    {
+      gx: x0 + 4,
+      gz: z0 + 2,
+      preferredDir16: 4,
+      elevated: false,
+      isChain: true,
+      label: 'Rail Chain Signal (Ore Load approach)',
+    },
     {
       gx: x0 + 16,
       gz: z0 + 2,
@@ -459,7 +489,7 @@ export function planCapytorioRailTutorial(
   ];
 
   const stationBuilds: PlannedMachineBuild[] = [
-    // Ore Load station power (4x solar = 240 kW > 4x fast_inserter peak draw)
+    // Ore Load station power (4x solar = 240 kW > 4x fast_inserter peak draw, plus Main Grid tie-in when available)
     {
       kind: 'place_machine',
       gx: x0 + 10,
@@ -672,6 +702,40 @@ export function planCapytorioRailTutorial(
       label: 'Ore Unload Dropoff Chest #3',
     },
   ];
+
+  // Tie Load station Substation into the Main Electric Grid when available so rail stations run day & night
+  const mainGridNodes = getMainGridNodes(engine);
+  if (mainGridNodes.length > 0) {
+    const relayReserved = new Set<string>();
+    reserveRect(relayReserved, x0 - 8, z0 - 6, 34, 39);
+    for (const m of engine.getMachineListReadonly()) {
+      const fp = engine.getMachineFootprint(m);
+      reserveRect(relayReserved, m.gx, m.gz, fp.width, fp.height);
+    }
+    const relayPoles = planMultiTierPoleRelayOrNull(
+      engine,
+      { gx: x0 + 10, gz: z0 - 5, toolId: 'substation' },
+      mainGridNodes,
+      relayReserved
+    );
+    if (relayPoles && relayPoles.length > 0) {
+      for (let i = 0; i < relayPoles.length; i++) {
+        const p = relayPoles[i];
+        if (!isRectClearOfOrePatches({ gx: p.gx, gz: p.gz, width: 1, height: 1 }, oreZones, 0)) {
+          continue;
+        }
+        stationBuilds.push({
+          kind: 'place_machine',
+          gx: p.gx,
+          gz: p.gz,
+          dir: 0,
+          machineType: 'chest',
+          toolId: p.toolId,
+          label: `Main Grid Tie-In Pole #${i + 1} (Rail power)`,
+        });
+      }
+    }
+  }
 
   const chestSeeds: RailStationChestSeed[] = [
     { gx: x0 + 7, gz: z0 - 3, item: RAIL_TUTORIAL_ORE_ITEM, count: 200 },
