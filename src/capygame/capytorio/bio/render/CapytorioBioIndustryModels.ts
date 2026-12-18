@@ -837,10 +837,19 @@ export function createBioIndustryMachineModel(variantItemId: string): THREE.Grou
     // Glowing amber thermal moss veins ringing the outer basalt kettle (`heatGlowMat` + `hearthMesh`)
     const thermalRing = addPart(root, cachedGeo('ind_hx_vein', () => new THREE.TorusGeometry(2.74, 0.19, 7, 18)), heatGlowMat, 0, 0.82, 0, Math.PI * 0.5, 0, 0, 1.16, 0.74, 1.0);
     thermalRing.castShadow = false;
-    // Steaming ringed bamboo flue & steam puff rising on North side (-Z)
+    // Steaming ringed bamboo flue & rising animated steam puffs on North side (-Z)
     addPart(root, cachedGeo('ind_hx_flue', () => new THREE.CylinderGeometry(0.42, 0.56, 2.35, 10)), bambooMat, 0, 1.85, -1.25);
-    const puff = addPart(root, cachedGeo('ind_hx_puff', () => new THREE.SphereGeometry(0.68, 10, 8)), steamMat, 0, 3.22, -1.25, 0, 0, 0, 1.1, 0.85, 1.1);
-    puff.castShadow = false;
+    const puffGeo = cachedGeo('ind_hx_puff', () => new THREE.SphereGeometry(0.52, 9, 7));
+    const steamPuffs: THREE.Mesh[] = [];
+    for (let pi = 0; pi < 3; pi++) {
+      const puff = addPart(root, puffGeo, steamMat, 0, 3.08, -1.25);
+      puff.castShadow = false;
+      puff.userData.puffBaseX = 0;
+      puff.userData.puffBaseY = 3.08;
+      puff.userData.puffBaseZ = -1.25;
+      steamPuffs.push(puff);
+    }
+    root.userData.steamPuffs = steamPuffs;
     // West & East bamboo water ports + South (+Z) glowing ember-root heat coupling port
     for (const sx of [-3.28, 3.28]) {
       addPart(root, cachedGeo('ind_hx_port', () => new THREE.CylinderGeometry(0.38, 0.44, 0.78, 10)), bambooMat, sx, 0.56, 0.65, 0, 0, Math.PI * 0.5);
@@ -1175,7 +1184,7 @@ export function createBioIndustryMachineModel(variantItemId: string): THREE.Grou
   // 15. STORM-ORCHID ELECTRIC ARC SPIRE (`tesla_turret`, 4x4 native [1,1,1])
   // =========================================================================
   if (variantItemId === 'tesla_turret') {
-    const bulbMat = cachedMat('ind_tt_bulb', { color: 0x3b2f5c, roughness: 0.72 });
+    const bulbMat = cachedMat('ind_tt_bulb', { color: 0x5b4785, roughness: 0.7 });
     const mossMat = cachedMat('ind_tt_moss', { color: 0x2e7d32, roughness: 0.84 });
     const petalMat = cachedMat('ind_tt_petal', {
       color: 0xa855f7,
@@ -1183,7 +1192,8 @@ export function createBioIndustryMachineModel(variantItemId: string): THREE.Grou
       emissiveIntensity: 0.58,
       roughness: 0.36,
     });
-    const tendrilMat = cachedMat('ind_tt_tendril', { color: 0x581c87, roughness: 0.58 });
+    const tendrilMat = cachedMat('ind_tt_tendril', { color: 0x6d28d9, roughness: 0.54 });
+    const copperCoilMat = cachedMat('ind_tt_coil', { color: 0xd97706, roughness: 0.36, metalness: 0.5 });
     const orbMat = cachedMat('ind_tt_orb', {
       color: 0x38bdf8,
       emissive: 0x818cf8,
@@ -1191,7 +1201,7 @@ export function createBioIndustryMachineModel(variantItemId: string): THREE.Grou
       roughness: 0.14,
     });
 
-    // Grounded fluted dark-moss orchid bulb base anchored by coiled storm-roots (4x4 = 10.0m x 10.0m)
+    // Grounded fluted luminous-violet orchid bulb base anchored by coiled storm-roots (4x4 = 10.0m x 10.0m)
     for (let i = 0; i < 6; i++) {
       const a = (i / 6) * Math.PI * 2;
       addPart(root, cachedGeo('ind_tt_root', () => new THREE.CylinderGeometry(0.32, 0.56, 2.25, 8)), tendrilMat, Math.cos(a) * 2.75, 1.05, Math.sin(a) * 2.75, Math.sin(a) * 0.5, 0, -Math.cos(a) * 0.5);
@@ -1208,10 +1218,15 @@ export function createBioIndustryMachineModel(variantItemId: string): THREE.Grou
       const a = (i / 5) * Math.PI * 2;
       addPart(turret, cachedGeo('ind_tt_opetal', () => new THREE.SphereGeometry(1.45, 10, 8)), petalMat, Math.cos(a) * 1.48, 0.45 + Math.sin(a) * 1.15, -0.35, -0.35, 0, a, 1.25, 0.3, 0.85);
     }
-    // 3 crackling coiled focus tendrils wrapping around the radiant stamen orb (-Z)
+    // 3 crackling coiled focus tendrils wrapped with helical copper coil rings around the radiant stamen orb (-Z)
+    const coilGeo = cachedGeo('ind_tt_prong_coil', () => new THREE.TorusGeometry(0.25, 0.06, 6, 12));
     for (let i = 0; i < 3; i++) {
       const a = (i / 3) * Math.PI * 2 + Math.PI / 6;
-      addPart(turret, cachedGeo('ind_tt_prong', () => new THREE.CylinderGeometry(0.14, 0.24, 2.35, 8)), tendrilMat, Math.cos(a) * 0.92, 0.55 + Math.sin(a) * 0.78, -1.55, Math.PI * 0.5, 0, 0);
+      const px = Math.cos(a) * 0.92;
+      const py = 0.55 + Math.sin(a) * 0.78;
+      addPart(turret, cachedGeo('ind_tt_prong', () => new THREE.CylinderGeometry(0.14, 0.24, 2.35, 8)), tendrilMat, px, py, -1.55, Math.PI * 0.5, 0, 0);
+      addPart(turret, coilGeo, copperCoilMat, px, py, -1.05, 0.24, 0, 0);
+      addPart(turret, coilGeo, copperCoilMat, px, py, -1.75, -0.24, 0, 0);
     }
     const orb = addPart(turret, cachedGeo('ind_tt_stamen', () => new THREE.IcosahedronGeometry(0.95, 1)), orbMat, 0, 0.55, -1.85);
     orb.castShadow = false;
@@ -1494,14 +1509,18 @@ export function createBioIndustryMachineModel(variantItemId: string): THREE.Grou
       addPart(root, cachedGeo('ind_ps_coil', () => new THREE.TorusGeometry(0.38, 0.1, 7, 12)), copperVineMat, px, 2.02, 0, Math.PI * 0.5, 0, 0);
       addPart(root, cachedGeo('ind_ps_cap', () => new THREE.SphereGeometry(0.28, 8, 6)), copperVineMat, px, 2.28, 0);
     }
-    // Articulated wooden root-lever bridge spanning the twin posts
-    addPart(root, cachedGeo('ind_ps_lever', () => new THREE.CylinderGeometry(0.16, 0.18, 2.88, 8)), barkMat, 0, 2.05, 0, 0, 0, Math.PI * 0.5);
-    addPart(root, cachedGeo('ind_ps_handle', () => new THREE.CylinderGeometry(0.11, 0.13, 1.05, 8)), copperVineMat, 0, 2.38, 0.28, 0.42, 0, 0);
+    // Articulated hinged wooden root-lever bridge spanning the twin posts (`switchBlade` animates open/closed!)
+    const leverPivot = new THREE.Group();
+    leverPivot.position.set(-1.42, 2.05, 0);
+    addPart(leverPivot, cachedGeo('ind_ps_lever', () => new THREE.CylinderGeometry(0.16, 0.18, 2.88, 8)), barkMat, 1.42, 0, 0, 0, 0, Math.PI * 0.5);
+    addPart(leverPivot, cachedGeo('ind_ps_handle', () => new THREE.CylinderGeometry(0.11, 0.13, 1.05, 8)), copperVineMat, 1.42, 0.33, 0.28, 0.42, 0, 0);
+    root.add(leverPivot);
     // Mossy stepping stones beneath the valve bridge + live mycelium state gem (`powerSwitchLedMat`)
     addPart(root, cachedGeo('ind_ps_mid_stone', () => new THREE.CylinderGeometry(0.75, 0.92, 0.36, 9)), stoneMat, 0, 0.18, 0);
     const ledGem = addPart(root, cachedGeo('ind_ps_gem', () => new THREE.OctahedronGeometry(0.34, 1)), ledMat, 0, 0.72, 0.65);
     ledGem.castShadow = false;
     root.userData.powerSwitchLedMat = ledMat;
+    root.userData.switchBlade = leverPivot;
     return root;
   }
 
@@ -1563,11 +1582,11 @@ export function createBioIndustryMachineModel(variantItemId: string): THREE.Grou
     addPart(root, cachedGeo('ind_spk_log_g', () => new THREE.CylinderGeometry(0.68, 0.82, 1.05, 10)), logMat, 0, 0.52, 0);
     addPart(root, cachedGeo('ind_spk_moss_g', () => new THREE.SphereGeometry(0.65, 7, 5, 0, Math.PI * 2, 0, Math.PI * 0.55)), mossMat, -0.45, 0.02, 0.25, 0, 0, 0, 1.1, 0.65, 1.2);
     addPart(root, cachedGeo('ind_spk_stem', () => new THREE.CylinderGeometry(0.14, 0.2, 0.85, 8)), mossMat, 0, 1.38, -0.08, 0.16, 0, 0);
-    // Giant flared Morning-Glory trumpet blossom angled forward (+Z)
-    addPart(root, cachedGeo('ind_spk_horn', () => new THREE.ConeGeometry(0.76, 1.18, 12, 1, true)), blossomMat, 0, 1.98, 0.22, -Math.PI * 0.42, 0, 0);
-    addPart(root, cachedGeo('ind_spk_core', () => new THREE.SphereGeometry(0.28, 8, 6)), throatMat, 0, 1.98, 0.32);
+    // Giant flared Morning-Glory trumpet blossom tilted upward ~20 deg so glowing golden throat shines toward isometric camera!
+    addPart(root, cachedGeo('ind_spk_horn', () => new THREE.ConeGeometry(0.76, 1.18, 12, 1, true)), blossomMat, 0, 2.04, 0.2, -Math.PI * 0.3, 0, 0);
+    addPart(root, cachedGeo('ind_spk_core', () => new THREE.SphereGeometry(0.28, 8, 6)), throatMat, 0, 2.12, 0.28);
     // Glowing alert pollen beacon (`speakerBeaconMat`)
-    const beacon = addPart(root, cachedGeo('ind_spk_beacon', () => new THREE.SphereGeometry(0.22, 9, 7)), beaconMat, 0, 2.52, -0.15);
+    const beacon = addPart(root, cachedGeo('ind_spk_beacon', () => new THREE.SphereGeometry(0.22, 9, 7)), beaconMat, 0, 2.66, -0.14);
     beacon.castShadow = false;
     root.userData.speakerBeaconMat = beaconMat;
     return root;

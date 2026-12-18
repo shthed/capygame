@@ -6635,6 +6635,78 @@ export class Capytorio3DRenderer {
             head.rotation.y = hi * 0.4 + Math.sin(timeSec * 0.75 + m.id * 0.5 + hi) * 0.08;
           }
         }
+        // Secondary living motion: rising steam puffs (`boiler` / `heat_exchanger`, zero allocations)
+        const steamPuffs = group.userData.steamPuffs as THREE.Object3D[] | undefined;
+        if (steamPuffs && steamPuffs.length > 0) {
+          const steamActive =
+            m.variantItemId === 'heat_exchanger'
+              ? engine.heatNetwork.getMachineTemperatureC(m.id) > 200 || (m.steamSupplyMw ?? 0) > 0.001
+              : m.hasSteamConnection
+                ? (m.steamSupplyMw ?? 0) > 0.001 || m.fuelTimer > 0
+                : m.fuelTimer > 0;
+          const safeT = Number.isFinite(timeSec) ? timeSec : 0;
+          for (let pi = 0; pi < steamPuffs.length; pi++) {
+            const puff = steamPuffs[pi];
+            if (!steamActive) {
+              puff.visible = false;
+              continue;
+            }
+            puff.visible = true;
+            const phase = (safeT * 0.65 + pi / steamPuffs.length + (m.id % 13) * 0.17) % 1;
+            const bx = (puff.userData.puffBaseX as number | undefined) ?? 0;
+            const by = (puff.userData.puffBaseY as number | undefined) ?? 3.6;
+            const bz = (puff.userData.puffBaseZ as number | undefined) ?? 0;
+            puff.position.set(
+              bx + Math.sin(phase * Math.PI * 2 + m.id) * 0.16,
+              by + phase * 1.45,
+              bz + Math.cos(phase * Math.PI * 2 + pi) * 0.12
+            );
+            const s = 0.45 + Math.sin(phase * Math.PI) * 0.85;
+            puff.scale.set(s, s * 0.88, s);
+          }
+        }
+        // Secondary living motion: bobbing firefly motes inside Bio `accumulator` jar (zero allocations)
+        const fireflyMotes = group.userData.fireflyMotes as THREE.Object3D[] | undefined;
+        if (fireflyMotes && fireflyMotes.length > 0) {
+          const safeT = Number.isFinite(timeSec) ? timeSec : 0;
+          for (let fi = 0; fi < fireflyMotes.length; fi++) {
+            const mote = fireflyMotes[fi];
+            const bx = (mote.userData.moteBaseX as number | undefined) ?? 0;
+            const by = (mote.userData.moteBaseY as number | undefined) ?? 1.3;
+            const bz = (mote.userData.moteBaseZ as number | undefined) ?? 0;
+            const p = safeT * (1.4 + (fi % 3) * 0.35) + m.id * 0.7 + fi * 1.37;
+            mote.position.set(
+              bx + Math.sin(p) * 0.16,
+              by + Math.sin(p * 1.35 + 0.5) * 0.18,
+              bz + Math.cos(p * 0.9) * 0.16
+            );
+          }
+        }
+        // Secondary living motion: pulsing luminous plasma exhaust plume on `thruster` (zero allocations)
+        const thrusterPlume = group.userData.thrusterPlume as THREE.Object3D | undefined;
+        if (thrusterPlume) {
+          const safeT = Number.isFinite(timeSec) ? timeSec : 0;
+          const flicker = 1 + Math.sin(safeT * 11.5 + m.id * 1.7) * 0.08 + Math.cos(safeT * 17.0 + m.id) * 0.05;
+          const stretch = 1 + Math.sin(safeT * 9.2 + m.id) * 0.14;
+          if (group.userData.thrusterPlumeAxisZ) {
+            thrusterPlume.scale.set(flicker, flicker, stretch);
+          } else {
+            thrusterPlume.scale.set(flicker, stretch, flicker);
+          }
+        }
+        // Secondary living motion: overhead foundry molten ladle trolley traversing X gantry (zero allocations)
+        const ladleTrolley = group.userData.ladleTrolley as THREE.Object3D | undefined;
+        if (ladleTrolley) {
+          const safeT = Number.isFinite(timeSec) ? timeSec : 0;
+          const rate = m.craftProgress > 0.005 ? 1.15 : 0.32;
+          ladleTrolley.position.x = Math.sin(safeT * rate + m.id * 1.13) * 2.55;
+        }
+        // Universal pulsing bio/fusion/nuclear core (`nuclearCore` works on reactors, biochambers, cryoplants & kennels)
+        if (group.userData.nuclearCore) {
+          const safeTime = Number.isFinite(timeSec) ? timeSec : 0;
+          const pulse = 1 + Math.sin(safeTime * 2.8 + m.id) * 0.036;
+          (group.userData.nuclearCore as THREE.Object3D).scale.set(pulse, 1, pulse);
+        }
         if (group.userData.isRocketSilo && group.userData.siloRocketGroup) {
           const rocketGroup = group.userData.siloRocketGroup as THREE.Object3D;
           const siloState = m.siloState;
@@ -6770,9 +6842,14 @@ export class Capytorio3DRenderer {
             const pressPhase = ((group.userData.pressPhase as number) || 0) + animDt * 5.2 * speedMult;
             group.userData.gearAngle = gearAngle;
             group.userData.pressPhase = pressPhase;
-            if (group.userData.gearA) (group.userData.gearA as THREE.Object3D).rotation.y = gearAngle;
-            // Exact 10:8 gear tooth meshing ratio
-            if (group.userData.gearB) (group.userData.gearB as THREE.Object3D).rotation.y = -gearAngle * 1.25 + 0.24;
+            if (group.userData.gearAxisX) {
+              if (group.userData.gearA) (group.userData.gearA as THREE.Object3D).rotation.x = gearAngle;
+              if (group.userData.gearB) (group.userData.gearB as THREE.Object3D).rotation.x = -gearAngle + Math.PI / 6;
+            } else {
+              if (group.userData.gearA) (group.userData.gearA as THREE.Object3D).rotation.y = gearAngle;
+              // Exact 10:8 gear tooth meshing ratio
+              if (group.userData.gearB) (group.userData.gearB as THREE.Object3D).rotation.y = -gearAngle * 1.25 + 0.24;
+            }
             if (group.userData.spinPart) (group.userData.spinPart as THREE.Object3D).rotation.y = gearAngle;
             if (group.userData.pressHead) {
               const pressObj = group.userData.pressHead as THREE.Object3D;
@@ -6804,11 +6881,6 @@ export class Capytorio3DRenderer {
             const safeTime = Number.isFinite(timeSec) ? timeSec : 0;
             (group.userData.spinPart as THREE.Object3D).rotation.y =
               safeTime * (genActive ? 1.8 : 0.45);
-          }
-          if (group.userData.nuclearCore) {
-            const safeTime = Number.isFinite(timeSec) ? timeSec : 0;
-            const pulse = 1 + Math.sin(safeTime * 2.8 + m.id) * 0.032;
-            (group.userData.nuclearCore as THREE.Object3D).scale.set(pulse, 1, pulse);
           }
           const fireboxMesh = (group.userData.fireboxMesh ?? group.userData.hearthMesh) as
             | THREE.Mesh
@@ -7086,15 +7158,28 @@ export class Capytorio3DRenderer {
               const spinAngle = ((group.userData.furnaceSpinAngle as number) || 0) + animDt * 6.4;
               group.userData.furnaceSpinAngle = spinAngle;
               roller.rotation.x = spinAngle;
+              if (group.userData.gearB) {
+                (group.userData.gearB as THREE.Object3D).rotation.x = -spinAngle + Math.PI / 6;
+              }
             }
           }
         } else if (m.type === 'chest') {
-          // Locomotive roof radiator fans (zero allocation)
+          // Locomotive roof radiator fans & Space Age sweeping/spinning parts (zero allocation)
           if (group.userData.gearA) {
             (group.userData.gearA as THREE.Object3D).rotation.y = timeSec * 4.8;
           }
           if (group.userData.gearB) {
             (group.userData.gearB as THREE.Object3D).rotation.y = -timeSec * 4.8;
+          }
+          if (group.userData.spinPart) {
+            const safeT = Number.isFinite(timeSec) ? timeSec : 0;
+            const part = group.userData.spinPart as THREE.Object3D;
+            if (group.userData.spinSway) {
+              part.rotation.y = Math.sin(safeT * 0.65 + m.id * 1.31) * 0.58;
+            } else {
+              const speed = (group.userData.spinSpeed as number | undefined) ?? 1.8;
+              part.rotation.y = safeT * speed;
+            }
           }
         }
         }

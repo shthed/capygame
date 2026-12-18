@@ -1,6 +1,6 @@
 {
   "name": "capygame",
-  "version": "1.146.0",
+  "version": "1.147.0",
   "license": "SEE LICENSE IN LICENSE",
   "private": true,
   "type": "module",
@@ -26,6 +26,7 @@
     "test:game": "node scripts/test-capygame.mjs",
     "test:pwa": "node scripts/test-pwa-offline.mjs",
     "gallery:capture": "node scripts/capture-capygame-gallery.mjs",
+    "gallery:capture:capytorio": "node scripts/capture-capytorio-gallery.mjs",
     "gallery:capture:zoom": "node scripts/capture-all-zoom-levels.mjs"
   },
   "dependencies": {

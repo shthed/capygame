@@ -388,6 +388,15 @@ export class CapytorioBuildingMeshFactory {
         if (ud.jawL) g.userData.jawL = ud.jawL;
         if (ud.jawR) g.userData.jawR = ud.jawR;
         if (ud.heldMount) g.userData.heldMount = ud.heldMount;
+        if (ud.steamPuffs) g.userData.steamPuffs = ud.steamPuffs;
+        if (ud.fireflyMotes) g.userData.fireflyMotes = ud.fireflyMotes;
+        if (ud.thrusterPlume) g.userData.thrusterPlume = ud.thrusterPlume;
+        if (ud.thrusterPlumeAxisZ) g.userData.thrusterPlumeAxisZ = ud.thrusterPlumeAxisZ;
+        if (ud.ladleTrolley) g.userData.ladleTrolley = ud.ladleTrolley;
+        if (ud.spinSpeed !== undefined) g.userData.spinSpeed = ud.spinSpeed;
+        if (ud.spinSway) g.userData.spinSway = ud.spinSway;
+        if (ud.gearAxisX) g.userData.gearAxisX = ud.gearAxisX;
+        if (ud.labCoreBaseY !== undefined) g.userData.labCoreBaseY = ud.labCoreBaseY;
         return g;
       }
     }

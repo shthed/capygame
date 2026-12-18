@@ -1882,6 +1882,57 @@ test('Capytorio3DRenderer Wave 2 visual upgrades: Classic accumulator live glow,
   }
 });
 
+test('Capytorio3DRenderer Wave 3 visual upgrades: Classic Space Age turrets/coils/drums, foundry ladle trolley, boiler steam puffs & thruster plume', () => {
+  const eng = new CapytorioFactoryEngine();
+  eng.freeBuildMode = true;
+  const renderer = new Capytorio3DRenderer();
+  renderer.setVisualTheme('classic');
+  const internal = renderer as unknown as {
+    createCompositeMachineMesh: (type: string, variantItemId?: string) => THREE.Group;
+    activeMachineGroups: Map<string, THREE.Group>;
+  };
+
+  try {
+    // 1. Orbital & Space Age animation contracts
+    const crusher = internal.createCompositeMachineMesh('assembler', 'crusher');
+    assert.ok(crusher.userData.gearA && crusher.userData.gearB, 'Classic crusher must expose counter-rotating toothed drums');
+    assert.equal(crusher.userData.gearAxisX, true, 'Classic crusher drums must rotate around X axis');
+
+    const collector = internal.createCompositeMachineMesh('chest', 'asteroid_collector');
+    assert.ok(collector.userData.turret && collector.userData.isSentryTurret, 'Classic asteroid_collector must expose sweeping claw turret');
+
+    const hub = internal.createCompositeMachineMesh('chest', 'space_platform_hub');
+    assert.ok(hub.userData.spinPart, 'Classic space_platform_hub must expose spinning glowing orbital core');
+
+    const recycler = internal.createCompositeMachineMesh('furnace', 'recycler');
+    assert.ok(recycler.userData.spinPart && recycler.userData.gearB, 'Classic recycler must expose twin counter-rotating shredder drums');
+
+    // 2. Live sync() verifies unfrozen steamPuffs on Classic boiler & pulsing thrusterPlume on Classic thruster
+    const bRes = eng.placeMachine('boiler', 0, 0, 0);
+    assert.equal(bRes.ok, true);
+    bRes.machine!.fuelTimer = 25;
+    const tRes = eng.placeMachine('thruster', 10, 0, 0);
+    assert.equal(tRes.ok, true);
+
+    renderer.sync(eng, capytorioGridToWorldX(4), capytorioGridToWorldZ(0), 0.016, 1.0, true, 35);
+    const bGrp = internal.activeMachineGroups.get('0,0');
+    const bPuffs = bGrp?.userData.steamPuffs as THREE.Object3D[] | undefined;
+    assert.ok(bPuffs && bPuffs.length === 3, 'Classic boiler must expose 3 rising steamPuffs');
+    assert.equal(bPuffs[0].matrixAutoUpdate, true, 'Classic boiler steamPuffs must stay unfrozen');
+    assert.equal(bPuffs[0].visible, true, 'Active Classic boiler steamPuffs must be visible');
+
+    const tGrp = internal.activeMachineGroups.get('10,0');
+    const plume = tGrp?.userData.thrusterPlume as THREE.Object3D | undefined;
+    assert.ok(plume, 'Classic thruster must expose pulsing thrusterPlume');
+    assert.equal(plume.matrixAutoUpdate, true, 'Classic thrusterPlume must stay unfrozen');
+    const z0 = plume.scale.z;
+    renderer.sync(eng, capytorioGridToWorldX(4), capytorioGridToWorldZ(0), 0.15, 1.35, true, 35);
+    assert.notEqual(plume.scale.z, z0, 'Classic thrusterPlume must pulse smoothly over time');
+  } finally {
+    renderer.dispose();
+  }
+});
+
 
 
 
