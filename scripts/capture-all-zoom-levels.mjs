@@ -3,7 +3,27 @@ import fs from 'fs';
 import path from 'path';
 
 const BASE_URL = process.env.BASE_URL || 'http://127.0.0.1:3000/';
-const ARTIFACT_DIR = '/.aistudio/artifacts/brain/7fd0fadd-f1e9-41ec-a660-12aa38d624d0';
+const CHROME_CANDIDATES = [
+  process.env.PLAYWRIGHT_CHROME_PATH,
+  '/ms-playwright/chrome-headless-shell-linux64/chrome-headless-shell',
+  '/ms-playwright/chromium_headless_shell-1247/chrome-headless-shell-linux64/chrome-headless-shell',
+  '/usr/bin/google-chrome',
+  '/usr/bin/chromium',
+  '/usr/bin/chromium-browser',
+].filter(Boolean);
+
+function resolveBrowserExecutable() {
+  try {
+    const pwExec = chromium.executablePath();
+    if (pwExec && fs.existsSync(pwExec)) return undefined;
+  } catch {
+    // Fall through to system browser candidates
+  }
+  for (const candidate of CHROME_CANDIDATES) {
+    if (fs.existsSync(candidate)) return candidate;
+  }
+  return undefined;
+}
 
 const GALLERY_DIRS = [
   path.resolve('docs/gallery'),
@@ -54,32 +74,17 @@ function ensureCleanDirs() {
     fs.mkdirSync(dir, { recursive: true });
   }
   fs.mkdirSync(ZOOM_THUMB_DIR, { recursive: true });
-  try {
-    fs.mkdirSync(ARTIFACT_DIR, { recursive: true });
-  } catch {
-    // Ignore outside AI Studio
-  }
 }
 
 function saveToZoomGalleries(buffer, filename) {
   for (const dir of ZOOM_GALLERY_DIRS) {
     fs.writeFileSync(path.join(dir, filename), buffer);
   }
-  try {
-    fs.writeFileSync(path.join(ARTIFACT_DIR, filename), buffer);
-  } catch {
-    // Ignore outside AI Studio
-  }
 }
 
 function saveToGalleries(buffer, filename) {
   for (const dir of GALLERY_DIRS) {
     fs.writeFileSync(path.join(dir, filename), buffer);
-  }
-  try {
-    fs.writeFileSync(path.join(ARTIFACT_DIR, filename), buffer);
-  } catch {
-    // Ignore outside AI Studio
   }
 }
 
@@ -93,20 +98,15 @@ async function captureCdpPng(cdp) {
 
 (async () => {
   ensureCleanDirs();
-  console.log('Launching Playwright to capture all 25 zoom levels + 5 playable sectors...');
-  const defaultExec = chromium.executablePath();
-  const fallbackExec = '/ms-playwright/chrome-headless-shell-linux64/chrome-headless-shell';
-  const executablePath = fs.existsSync(defaultExec)
-    ? undefined
-    : fs.existsSync(fallbackExec)
-      ? fallbackExec
-      : undefined;
+  console.log('Launching Playwright to capture all 27 zoom levels + cosmic scenes...');
+  const executablePath = resolveBrowserExecutable();
   const browser = await chromium.launch({
     headless: true,
     executablePath,
     args: [
       '--use-gl=angle',
       '--use-angle=swiftshader',
+      '--enable-unsafe-swiftshader',
       '--enable-webgl',
       '--ignore-gpu-blocklist',
     ],

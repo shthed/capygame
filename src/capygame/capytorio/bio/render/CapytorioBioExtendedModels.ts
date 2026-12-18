@@ -310,9 +310,18 @@ export function createBioExtendedMachineModel(variantItemId: string): THREE.Grou
       0,
       -0.18
     );
-    // Rising soft steam puffs above the compost geyser chimney
-    addPart(root, cachedGeo('ext_boiler_puff_a', () => new THREE.SphereGeometry(0.54, 10, 8)), steamMat, -0.75, 3.72, -0.25);
-    addPart(root, cachedGeo('ext_boiler_puff_b', () => new THREE.SphereGeometry(0.38, 8, 7)), steamMat, -0.42, 4.18, -0.35);
+    // Rising soft animated steam puffs above the compost geyser chimney
+    const steamPuffs: THREE.Mesh[] = [];
+    const puffGeo = cachedGeo('ext_boiler_puff_a', () => new THREE.SphereGeometry(0.46, 9, 7));
+    for (let pi = 0; pi < 3; pi++) {
+      const puff = addPart(root, puffGeo, steamMat, -0.75, 3.65, -0.25);
+      puff.castShadow = false;
+      puff.userData.puffBaseX = -0.75;
+      puff.userData.puffBaseY = 3.65;
+      puff.userData.puffBaseZ = -0.25;
+      steamPuffs.push(puff);
+    }
+    root.userData.steamPuffs = steamPuffs;
 
     // Timber hearth arch + glowing warm compost fermentation core on +Z face (`userData.hearthMesh`)
     addPart(
@@ -1043,7 +1052,10 @@ export function createBioExtendedMachineModel(variantItemId: string): THREE.Grou
     // Giant luminous glowing dandelion puffball crown halo
     const puffHalo = addPart(rocketGroup, cachedGeo('ext_silo_r_halo', () => new THREE.IcosahedronGeometry(4.15, 2)), puffGlowMat, 0, 10.6, 0);
     puffHalo.castShadow = false;
-    // 14 radiating delicate pappus seed-parachute filaments bursting around the dandelion crown!
+    // 14 radiating delicate pappus seed-parachute filaments & stems bursting around the dandelion crown!
+    const stemGeo = cachedGeo('ext_silo_r_stem', () => new THREE.CylinderGeometry(0.05, 0.08, 2.55, 5));
+    const upVec = new THREE.Vector3(0, 1, 0);
+    const dirVec = new THREE.Vector3();
     for (let i = 0; i < 14; i++) {
       const phi = Math.acos(1 - (2 * (i + 0.5)) / 14);
       const theta = Math.PI * (1 + Math.sqrt(5)) * i;
@@ -1053,6 +1065,10 @@ export function createBioExtendedMachineModel(variantItemId: string): THREE.Grou
       const tipX = dx * 4.45;
       const tipY = 10.6 + dy * 4.45;
       const tipZ = dz * 4.45;
+      const stem = addPart(rocketGroup, stemGeo, filamentMat, dx * 3.1, 10.6 + dy * 3.1, dz * 3.1);
+      dirVec.set(dx, dy, dz).normalize();
+      stem.quaternion.setFromUnitVectors(upVec, dirVec);
+      stem.castShadow = false;
       const tuft = addPart(rocketGroup, cachedGeo('ext_silo_r_tuft', () => new THREE.SphereGeometry(0.68, 7, 6)), filamentMat, tipX, tipY, tipZ);
       tuft.castShadow = false;
     }

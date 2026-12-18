@@ -4192,6 +4192,63 @@ test('40. Wave 2 Bio-World visual upgrades: HiDPI mycelium ribbons, Sausage-Dog 
   }
 });
 
+test('CapytorioBioWorld Wave 3 polish: secondary living motion (steamPuffs, fireflyMotes, thrusterPlume, power_switch lever, kennel weathervane & recycler roller)', async () => {
+  const { Capytorio3DRenderer } = await import('../render/CapytorioMeshBuilder');
+  const { CapytorioFactoryEngine } = await import('../sim/CapytorioFactoryEngine');
+  const eng = new CapytorioFactoryEngine();
+  eng.freeBuildMode = true;
+  const renderer = new Capytorio3DRenderer();
+  renderer.setVisualTheme('bio');
+  const internal = renderer as unknown as {
+    activeMachineGroups: Map<string, THREE.Group>;
+  };
+
+  try {
+    // 1. Bio boiler steamPuffs, accumulator fireflyMotes, power_switch switchBlade & thruster plume
+    const bRes = eng.placeMachine('boiler', 0, 0, 0);
+    assert.equal(bRes.ok, true);
+    bRes.machine!.fuelTimer = 30;
+    const accRes = eng.placeMachine('accumulator', 5, 0, 0);
+    assert.equal(accRes.ok, true);
+    const swRes = eng.placeMachine('power_switch', 9, 0, 0);
+    assert.equal(swRes.ok, true);
+    swRes.machine!.powerSwitchClosed = false;
+    const thRes = eng.placeMachine('thruster', 15, 0, 0);
+    assert.equal(thRes.ok, true);
+
+    renderer.sync(eng, 18, 0, 0.016, 1.0, true, 40);
+
+    const bPuffs = internal.activeMachineGroups.get('0,0')?.userData.steamPuffs as THREE.Object3D[] | undefined;
+    assert.ok(bPuffs && bPuffs.length === 3 && bPuffs[0].matrixAutoUpdate === true, 'Bio boiler must expose unfrozen steamPuffs');
+    const y0 = bPuffs[0].position.y;
+
+    const motes = internal.activeMachineGroups.get('5,0')?.userData.fireflyMotes as THREE.Object3D[] | undefined;
+    assert.ok(motes && motes.length >= 4 && motes[0].matrixAutoUpdate === true, 'Bio accumulator must expose unfrozen fireflyMotes');
+    const mx0 = motes[0].position.x;
+
+    const swBlade = internal.activeMachineGroups.get('9,0')?.userData.switchBlade as THREE.Object3D | undefined;
+    assert.ok(swBlade && swBlade.matrixAutoUpdate === true, 'Bio power_switch must expose unfrozen hinged root lever');
+    assert.ok(swBlade.rotation.z > 0.5, 'Open Bio power_switch must swing root lever upward');
+
+    const plume = internal.activeMachineGroups.get('15,0')?.userData.thrusterPlume as THREE.Object3D | undefined;
+    assert.ok(plume && plume.matrixAutoUpdate === true, 'Bio thruster must expose unfrozen thrusterPlume');
+    const pz0 = plume.scale.z;
+
+    renderer.sync(eng, 18, 0, 0.12, 1.4, true, 40);
+    assert.notEqual(bPuffs[0].position.y, y0, 'Bio boiler steam puffs must rise smoothly over time');
+    assert.notEqual(motes[0].position.x, mx0, 'Bio accumulator firefly motes must bob smoothly over time');
+    assert.notEqual(plume.scale.z, pz0, 'Bio thruster plume must pulse over time');
+
+    // 2. Bio captive_sausage_dog_kennel bone weathervane & Bio recycler toothed roller
+    const kennel = createBioMachineModel('captive_sausage_dog_kennel')!;
+    assert.ok(kennel.userData.spinPart && kennel.userData.spinSway === true, 'Bio captive_sausage_dog_kennel must expose swaying weathervane');
+    const rec = createBioMachineModel('recycler')!;
+    assert.ok(rec.userData.spinPart && rec.userData.hearthMesh, 'Bio recycler must expose rotating toothed roller alongside hearthMesh');
+  } finally {
+    renderer.dispose();
+  }
+});
+
 
 
 

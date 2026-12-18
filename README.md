@@ -68,12 +68,12 @@ Switch freely between all three modes from the top bar at any time; inactive wor
 | <img src="./docs/gallery/capytorio_rails_vehicles.png" alt="Capytorio 16-Direction Ground and Elevated Railways, Trains, Capytron, Tank, and Car" width="100%" /> | <img src="./docs/gallery/capytorio_nuclear_bots.png" alt="Capytorio Nuclear Reactors, Heat Pipes, Oil Refining, Circuits, and Flying Bees" width="100%" /> |
 | *Lay curved ground and elevated viaducts, run articulated trains, and pilot Cars, Tanks, and 8-leg IK Capytrons* | *Link paired 5x5 Nuclear Reactors, glowing Heat Pipes, Steam Turbines, Refineries, Combinators, and flying Forager Bees* |
 
-| **Space Age Worlds: Volcanic Lava World** | **275-Node Interactive Visual Tech Tree** |
+| **Space Age Worlds: Volcanic Lava World (Bio-World)** | **Classic Mechanical Theme Pack** |
 | :---: | :---: |
-| <img src="./docs/gallery/capytorio_lava_world.png" alt="Capytorio Lava World Rocket Silo, Foundries, Big Mining Drills, and Artillery" width="100%" /> | <img src="./docs/gallery/capytorio_tech_tree.png" alt="Capytorio 275-Node Interactive Visual DAG Tech Tree" width="100%" /> |
-| *Launch Yuzu Rockets, cast molten metals in 5x5 Foundries, mine with Big Mining Drills, and defend with Artillery* | *Plan progression across 275 technologies and all CapySol worlds with the interactive DAG Tech Tree and Research Queue* |
+| <img src="./docs/gallery/capytorio_lava_world.png" alt="Capytorio Lava World Giant Dandelion Rocket Silo, Magma-Tortoise Foundries, Big Mining Drills, and Artillery" width="100%" /> | <img src="./docs/gallery/capytorio_classic_factory.png" alt="Capytorio Classic Mechanical Theme Factory with Pumpjack, Centrifuge, Steam Power, Combinators, and Artillery Train" width="100%" /> |
+| *Launch Giant Dandelion Rockets, cast molten metals in Magma-Tortoise Foundries, mine with Mega-Quarry Drills, and defend with Artillery* | *Hot-swap anytime in Settings -> Theme between Living Bio-World (default) and the full Classic Mechanical industrial theme pack* |
 
-See [`CAPYTORIO.md`](./CAPYTORIO.md#visual-showcase) for the complete Capytorio gallery, including Meadow Sausage Dog defenses, frozen Penguin World Fusion outposts, and orbital Space Platforms.
+See [`CAPYTORIO.md`](./CAPYTORIO.md#visual-showcase) for the complete Capytorio gallery (including the 275-node DAG Tech Tree, Meadow Sausage Dog defenses, frozen Penguin World Fusion outposts, orbital Space Platforms, and Classic Space Age showcase).
 
 ---
 

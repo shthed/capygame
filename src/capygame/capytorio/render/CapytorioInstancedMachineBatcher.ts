@@ -309,6 +309,10 @@ const DYNAMIC_USERDATA_KEYS: readonly string[] = [
   'speakerBeaconMat',
   'solarTiltHeads',
   'accumulatorGlowMat',
+  'ladleTrolley',
+  'thrusterPlume',
+  'steamPuffs',
+  'fireflyMotes',
 ];
 
 function createMirroredXGeometry(src: THREE.BufferGeometry): THREE.BufferGeometry {

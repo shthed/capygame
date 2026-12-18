@@ -1352,6 +1352,20 @@ export function buildDedicatedVariantModel(
     );
     g.add(hearth);
     g.userData.hearthMesh = hearth;
+    // Rising steam puffs emerging from twin cast-iron chimneys (animated zero-allocation in MeshBuilder)
+    const puffGeo = getCachedGeo('var_boiler_steam_puff', () => new THREE.SphereGeometry(0.32, 7, 6));
+    const steamPuffs: THREE.Mesh[] = [];
+    for (let pi = 0; pi < 3; pi++) {
+      const puff = new THREE.Mesh(puffGeo, mats.labGlass);
+      const sx = pi % 2 === 0 ? -1.45 : 1.45;
+      puff.position.set(sx, 4.45, 0.35);
+      puff.userData.puffBaseX = sx;
+      puff.userData.puffBaseY = 4.45;
+      puff.userData.puffBaseZ = 0.35;
+      g.add(puff);
+      steamPuffs.push(puff);
+    }
+    g.userData.steamPuffs = steamPuffs;
     return true;
   }
 
@@ -1741,7 +1755,7 @@ export function buildDedicatedVariantModel(
   }
 
   if (variantItemId === 'rocket_silo') {
-    // Authentic native 9x9 (22.5 m x 22.5 m) recessed concrete launch bay, hazard perimeter, 4 gantry towers & orbital rocket
+    // Authentic native 9x9 (22.5 m x 22.5 m) recessed concrete launch bay, blast doors, lattice gantries, warning strobes & orbital rocket with engine bells
     const bay = addCastReceive(
       new THREE.Mesh(
         getCachedGeo('var_silo_9x9_bay', () => {
@@ -1778,17 +1792,41 @@ export function buildDedicatedVariantModel(
     );
     g.add(pitVoid);
 
+    // Retracted heavy blast-door leaves along north/south walls + flame deflector louver grates
+    const blastDoors = addCastReceive(
+      new THREE.Mesh(
+        getCachedGeo('var_silo_9x9_blastdoors', () => {
+          const parts: THREE.BufferGeometry[] = [];
+          for (const sz of [-8.3, 8.3]) {
+            const leaf = chamferedBox(12.2, 0.42, 2.4, 0.08);
+            leaf.translate(0, 3.55, sz);
+            parts.push(leaf);
+          }
+          for (const sx of [-8.5, 8.5]) {
+            for (const sz of [-4.2, 0, 4.2]) {
+              const vent = chamferedBox(1.8, 0.36, 2.4, 0.06);
+              vent.translate(sx, 3.48, sz);
+              parts.push(vent);
+            }
+          }
+          return mergeGeos(parts);
+        }),
+        mats.steelLight
+      )
+    );
+    g.add(blastDoors);
+
     const hazardRim = addCastReceive(
       new THREE.Mesh(
         getCachedGeo('var_silo_9x9_hazard', () => {
           const parts: THREE.BufferGeometry[] = [];
-          for (const sz of [-7.55, 7.55]) {
-            const strip = new THREE.BoxGeometry(16.6, 0.18, 0.9);
+          for (const sz of [-7.35, 7.35]) {
+            const strip = new THREE.BoxGeometry(16.2, 0.18, 0.85);
             strip.translate(0, 3.36, sz);
             parts.push(strip);
           }
-          for (const sx of [-7.55, 7.55]) {
-            const strip = new THREE.BoxGeometry(0.9, 0.18, 14.2);
+          for (const sx of [-7.35, 7.35]) {
+            const strip = new THREE.BoxGeometry(0.85, 0.18, 13.9);
             strip.translate(sx, 3.36, 0);
             parts.push(strip);
           }
@@ -1799,19 +1837,31 @@ export function buildDedicatedVariantModel(
     );
     g.add(hazardRim);
 
+    // 4 Lattice-braced launch gantry towers + service arms
     const gantries = addCastReceive(
       new THREE.Mesh(
         getCachedGeo('var_silo_9x9_gantries', () => {
           const parts: THREE.BufferGeometry[] = [];
           for (let i = 0; i < 4; i++) {
             const ang = (i * Math.PI) / 2 + Math.PI / 4;
+            const cx = Math.cos(ang) * 8.4;
+            const cz = Math.sin(ang) * 8.4;
             const tower = new THREE.BoxGeometry(1.4, 7.2, 1.4);
-            tower.translate(Math.cos(ang) * 8.4, 5.8, Math.sin(ang) * 8.4);
+            tower.translate(cx, 5.8, cz);
             parts.push(tower);
-            const arm = new THREE.BoxGeometry(4.2, 0.72, 0.72);
+            // Cross-brace struts & mid-platform collar
+            const brace = new THREE.BoxGeometry(1.85, 0.35, 1.85);
+            brace.translate(cx, 5.2, cz);
+            parts.push(brace);
+            const arm = new THREE.BoxGeometry(4.2, 0.62, 0.68);
             arm.rotateY(-ang);
             arm.translate(Math.cos(ang) * 5.6, 8.2, Math.sin(ang) * 5.6);
             parts.push(arm);
+            const strut = new THREE.BoxGeometry(3.4, 0.28, 0.28);
+            strut.rotateZ(0.45);
+            strut.rotateY(-ang);
+            strut.translate(Math.cos(ang) * 6.5, 7.1, Math.sin(ang) * 6.5);
+            parts.push(strut);
           }
           return mergeGeos(parts);
         }),
@@ -1819,6 +1869,22 @@ export function buildDedicatedVariantModel(
       )
     );
     g.add(gantries);
+
+    // 4 Emissive launch warning strobes crowning gantry towers
+    const strobes = new THREE.Mesh(
+      getCachedGeo('var_silo_9x9_strobes', () => {
+        const parts: THREE.BufferGeometry[] = [];
+        for (let i = 0; i < 4; i++) {
+          const ang = (i * Math.PI) / 2 + Math.PI / 4;
+          const orb = new THREE.SphereGeometry(0.42, 8, 6);
+          orb.translate(Math.cos(ang) * 8.4, 9.7, Math.sin(ang) * 8.4);
+          parts.push(orb);
+        }
+        return mergeGeos(parts);
+      }),
+      mats.cyanGlow
+    );
+    g.add(strobes);
 
     const rocketGroup = new THREE.Group();
     const rocketBody = addCastReceive(
@@ -1832,6 +1898,24 @@ export function buildDedicatedVariantModel(
       )
     );
     rocketGroup.add(rocketBody);
+
+    // 4 Dark steel rocket engine bells clustered under first stage
+    const engineBells = addCastReceive(
+      new THREE.Mesh(
+        getCachedGeo('var_silo_9x9_rocket_bells', () => {
+          const parts: THREE.BufferGeometry[] = [];
+          for (let i = 0; i < 4; i++) {
+            const ang = (i * Math.PI) / 2 + Math.PI / 4;
+            const bell = new THREE.CylinderGeometry(0.52, 0.92, 1.35, 10);
+            bell.translate(Math.cos(ang) * 1.25, 0.72, Math.sin(ang) * 1.25);
+            parts.push(bell);
+          }
+          return mergeGeos(parts);
+        }),
+        mats.steelDark
+      )
+    );
+    rocketGroup.add(engineBells);
 
     const nosecone = addCastReceive(
       new THREE.Mesh(
@@ -1868,7 +1952,7 @@ export function buildDedicatedVariantModel(
   // 4b. SPACE PLATFORMS & ORBITAL LOGISTICS (Milestone 3)
   // =========================================================================
   if (variantItemId === 'cargo_landing_pad') {
-    // 8x8 (20.0 m x 20.0 m) reinforced orbital receiving hub with recessed drop-pod bay & beacons
+    // 8x8 (20.0 m x 20.0 m) reinforced orbital receiving hub with hazard chevrons, blast louvers & cyan corner beacons
     const padDeck = addCastReceive(
       new THREE.Mesh(
         getCachedGeo('var_cargo_landing_pad_deck', () => {
@@ -1902,6 +1986,14 @@ export function buildDedicatedVariantModel(
           doorL.translate(-2.4, 1.48, 0);
           const doorR = chamferedBox(4.2, 0.44, 7.4, 0.12);
           doorR.translate(2.4, 1.48, 0);
+          // Blast louver grates along aprons
+          for (const sz of [-7.8, 7.8]) {
+            for (const sx of [-4.2, 0, 4.2]) {
+              const louver = new THREE.BoxGeometry(2.4, 0.2, 1.2);
+              louver.translate(sx, 2.06, sz);
+              parts.push(louver);
+            }
+          }
           parts.push(ring, doorL, doorR);
           return mergeGeos(parts);
         }),
@@ -1910,17 +2002,40 @@ export function buildDedicatedVariantModel(
     );
     g.add(dropWell);
 
-    const beacons = addCastReceive(
+    // Bold hazard-yellow landing target chevrons & octagonal landing halo
+    const chevrons = addCastReceive(
       new THREE.Mesh(
-        getCachedGeo('var_cargo_landing_pad_beacons', () => {
+        getCachedGeo('var_cargo_landing_pad_chevrons', () => {
+          const parts: THREE.BufferGeometry[] = [];
+          const halo = new THREE.TorusGeometry(6.15, 0.24, 6, 8);
+          halo.rotateX(Math.PI * 0.5);
+          halo.rotateY(Math.PI / 8);
+          halo.translate(0, 1.05, 0);
+          parts.push(halo);
+          // Bold H-target stripes on blast doors
+          const barL = new THREE.BoxGeometry(0.55, 0.12, 4.8);
+          barL.translate(-2.2, 1.74, 0);
+          const barR = new THREE.BoxGeometry(0.55, 0.12, 4.8);
+          barR.translate(2.2, 1.74, 0);
+          const barCross = new THREE.BoxGeometry(4.4, 0.12, 0.6);
+          barCross.translate(0, 1.74, 0);
+          parts.push(barL, barR, barCross);
+          return mergeGeos(parts);
+        }),
+        mats.hazardYellow
+      )
+    );
+    g.add(chevrons);
+
+    const beaconMasts = addCastReceive(
+      new THREE.Mesh(
+        getCachedGeo('var_cargo_landing_pad_masts', () => {
           const parts: THREE.BufferGeometry[] = [];
           for (const sx of [-7.6, 7.6]) {
             for (const sz of [-7.6, 7.6]) {
               const mast = new THREE.CylinderGeometry(0.42, 0.56, 3.6, 8);
               mast.translate(sx, 2.7, sz);
-              const lamp = new THREE.SphereGeometry(0.55, 8, 6);
-              lamp.translate(sx, 4.6, sz);
-              parts.push(mast, lamp);
+              parts.push(mast);
             }
           }
           return mergeGeos(parts);
@@ -1928,26 +2043,44 @@ export function buildDedicatedVariantModel(
         accentMat
       )
     );
-    g.add(beacons);
-    accentMeshes.push(beacons);
+    g.add(beaconMasts);
+    accentMeshes.push(beaconMasts);
+
+    const beaconLamps = new THREE.Mesh(
+      getCachedGeo('var_cargo_landing_pad_lamps', () => {
+        const parts: THREE.BufferGeometry[] = [];
+        for (const sx of [-7.6, 7.6]) {
+          for (const sz of [-7.6, 7.6]) {
+            const lamp = new THREE.SphereGeometry(0.58, 10, 8);
+            lamp.translate(sx, 4.65, sz);
+            parts.push(lamp);
+          }
+        }
+        return mergeGeos(parts);
+      }),
+      mats.cyanGlow
+    );
+    g.add(beaconLamps);
     return true;
   }
 
   if (variantItemId === 'cargo_bay') {
-    // 4x4 (10.0 m x 10.0 m) modular pressurized cargo bay with twin drop-pod hatches & couplers
+    // 4x4 (10.0 m x 10.0 m) pressurized cargo vault with recessed hatches, hazard couplers, roof ribs, copper latches & cyan lock LEDs
     const hull = addCastReceive(
       new THREE.Mesh(
         getCachedGeo('var_cargo_bay_hull', () => {
           const parts: THREE.BufferGeometry[] = [];
-          const base = chamferedBox(9.2, 2.2, 9.2, 0.22);
-          base.translate(0, 1.1, 0);
-          for (const side of [-1, 1]) {
-            const flangeX = new THREE.BoxGeometry(0.5, 1.4, 4.6);
-            flangeX.translate(side * 4.5, 1.1, 0);
-            const flangeZ = new THREE.BoxGeometry(4.6, 1.4, 0.5);
-            flangeZ.translate(0, 1.1, side * 4.5);
-            parts.push(flangeX, flangeZ);
+          const base = chamferedBox(9.2, 2.15, 9.2, 0.22);
+          base.translate(0, 1.08, 0);
+          // Structural roof stiffening ribs
+          for (const sz of [-3.4, 3.4]) {
+            const rib = chamferedBox(8.6, 0.26, 0.52, 0.05);
+            rib.translate(0, 2.25, sz);
+            parts.push(rib);
           }
+          const centerSpine = chamferedBox(0.58, 0.26, 7.4, 0.05);
+          centerSpine.translate(0, 2.25, 0);
+          parts.push(centerSpine);
           return mergeGeos(parts);
         }),
         mats.steelLight
@@ -1955,14 +2088,54 @@ export function buildDedicatedVariantModel(
     );
     g.add(hull);
 
+    // Hazard-yellow side docking collar flanges
+    const couplers = addCastReceive(
+      new THREE.Mesh(
+        getCachedGeo('var_cargo_bay_couplers', () => {
+          const parts: THREE.BufferGeometry[] = [];
+          for (const side of [-1, 1]) {
+            const flangeX = chamferedBox(0.54, 1.35, 4.6, 0.06);
+            flangeX.translate(side * 4.5, 1.08, 0);
+            const flangeZ = chamferedBox(4.6, 1.35, 0.54, 0.06);
+            flangeZ.translate(0, 1.08, side * 4.5);
+            parts.push(flangeX, flangeZ);
+          }
+          return mergeGeos(parts);
+        }),
+        mats.hazardYellow
+      )
+    );
+    g.add(couplers);
+
+    // Twin recessed dark drop-pod hatch wells + outer frames
+    const hatchWells = addCastReceive(
+      new THREE.Mesh(
+        getCachedGeo('var_cargo_bay_wells', () => {
+          const parts: THREE.BufferGeometry[] = [];
+          for (const sx of [-2.25, 2.25]) {
+            const rim = new THREE.TorusGeometry(1.75, 0.22, 8, 16);
+            rim.rotateX(Math.PI * 0.5);
+            rim.translate(sx, 2.24, 0);
+            const recess = new THREE.CylinderGeometry(1.52, 1.52, 0.14, 12);
+            recess.translate(sx, 2.18, 0);
+            parts.push(rim, recess);
+          }
+          return mergeGeos(parts);
+        }),
+        mats.steelDark
+      )
+    );
+    g.add(hatchWells);
+
+    // Accent hatch covers + copper locking latches
     const hatches = addCastReceive(
       new THREE.Mesh(
         getCachedGeo('var_cargo_bay_hatches', () => {
           const parts: THREE.BufferGeometry[] = [];
-          for (const sx of [-2.2, 2.2]) {
-            const ring = new THREE.CylinderGeometry(1.7, 1.9, 0.45, 12);
-            ring.translate(sx, 2.38, 0);
-            parts.push(ring);
+          for (const sx of [-2.25, 2.25]) {
+            const lid = new THREE.CylinderGeometry(1.25, 1.35, 0.24, 10);
+            lid.translate(sx, 2.34, 0);
+            parts.push(lid);
           }
           return mergeGeos(parts);
         }),
@@ -1971,20 +2144,61 @@ export function buildDedicatedVariantModel(
     );
     g.add(hatches);
     accentMeshes.push(hatches);
+
+    const latches = addCastReceive(
+      new THREE.Mesh(
+        getCachedGeo('var_cargo_bay_latches', () => {
+          const parts: THREE.BufferGeometry[] = [];
+          for (const sx of [-2.25, 2.25]) {
+            for (const sz of [-1.82, 1.82]) {
+              const clamp = chamferedBox(0.68, 0.26, 0.34, 0.04);
+              clamp.translate(sx, 2.32, sz);
+              parts.push(clamp);
+            }
+          }
+          return mergeGeos(parts);
+        }),
+        mats.copper
+      )
+    );
+    g.add(latches);
+
+    // 4 Cyan pressurization lock LEDs at roof corners
+    const lockLeds = new THREE.Mesh(
+      getCachedGeo('var_cargo_bay_leds', () => {
+        const parts: THREE.BufferGeometry[] = [];
+        for (const sx of [-3.7, 3.7]) {
+          for (const sz of [-3.7, 3.7]) {
+            const led = new THREE.SphereGeometry(0.24, 8, 6);
+            led.translate(sx, 2.32, sz);
+            parts.push(led);
+          }
+        }
+        return mergeGeos(parts);
+      }),
+      mats.cyanGlow
+    );
+    g.add(lockLeds);
     return true;
   }
 
   if (variantItemId === 'landing_pad_unloading_bay') {
-    // 4x5 (10.0 m x 12.5 m) directional unloading bay with conveyor chute apron on front (-Z)
+    // 4x5 (10.0 m x 12.5 m) directional unloading bay with 3 recessed chute mouths, hazard lintels, rollers & steelLight housing ribs
     const body = addCastReceive(
       new THREE.Mesh(
         getCachedGeo('var_unloading_bay_body', () => {
           const parts: THREE.BufferGeometry[] = [];
-          const vault = chamferedBox(9.2, 2.3, 8.8, 0.22);
-          vault.translate(0, 1.15, 1.35);
-          const chuteFrame = chamferedBox(7.8, 1.25, 3.2, 0.16);
-          chuteFrame.translate(0, 0.65, -4.15);
-          parts.push(vault, chuteFrame);
+          const vault = chamferedBox(9.2, 2.3, 8.6, 0.22);
+          vault.translate(0, 1.15, 1.45);
+          const chuteDeck = chamferedBox(8.6, 0.52, 3.4, 0.12);
+          chuteDeck.translate(0, 0.26, -4.1);
+          // 4 chute dividing piers creating 3 recessed conveyor mouths
+          for (const sx of [-3.7, -1.24, 1.24, 3.7]) {
+            const pier = chamferedBox(0.56, 1.65, 3.2, 0.06);
+            pier.translate(sx, 1.18, -4.1);
+            parts.push(pier);
+          }
+          parts.push(vault, chuteDeck);
           return mergeGeos(parts);
         }),
         mats.steelDark
@@ -1992,18 +2206,57 @@ export function buildDedicatedVariantModel(
     );
     g.add(body);
 
+    // Steel-light housing ribs + conveyor roller cylinders inside each chute mouth
+    const rollersAndRibs = addCastReceive(
+      new THREE.Mesh(
+        getCachedGeo('var_unloading_bay_rollers', () => {
+          const parts: THREE.BufferGeometry[] = [];
+          for (const sx of [-2.46, 0, 2.46]) {
+            for (const sz of [-3.1, -3.95, -4.8]) {
+              const roller = new THREE.CylinderGeometry(0.2, 0.2, 1.85, 8);
+              roller.rotateZ(Math.PI * 0.5);
+              roller.translate(sx, 0.65, sz);
+              parts.push(roller);
+            }
+          }
+          // Vertical armor stiffening ribs along roof & sides of vault
+          for (const sx of [-3.2, 0, 3.2]) {
+            const rib = chamferedBox(0.5, 0.28, 7.6, 0.05);
+            rib.translate(sx, 2.4, 1.45);
+            parts.push(rib);
+          }
+          return mergeGeos(parts);
+        }),
+        mats.steelLight
+      )
+    );
+    g.add(rollersAndRibs);
+
+    // Hazard-yellow overhead chute lintel bar framing all 3 mouths
+    const lintel = addCastReceive(
+      new THREE.Mesh(
+        getCachedGeo('var_unloading_bay_lintel', () => {
+          const beam = chamferedBox(8.2, 0.36, 0.85, 0.06);
+          beam.translate(0, 2.02, -5.25);
+          return beam;
+        }),
+        mats.hazardYellow
+      )
+    );
+    g.add(lintel);
+
     const conveyorChutes = addCastReceive(
       new THREE.Mesh(
         getCachedGeo('var_unloading_bay_chutes', () => {
           const parts: THREE.BufferGeometry[] = [];
-          for (const sx of [-2.4, 0, 2.4]) {
-            const roller = chamferedBox(1.5, 0.5, 3.1, 0.08);
-            roller.translate(sx, 1.42, -4.1);
-            parts.push(roller);
-          }
-          const roofStripe = new THREE.BoxGeometry(7.6, 0.22, 1.6);
-          roofStripe.translate(0, 2.4, 1.4);
+          const roofStripe = chamferedBox(7.8, 0.28, 1.8, 0.05);
+          roofStripe.translate(0, 2.44, 1.45);
           parts.push(roofStripe);
+          for (const sx of [-2.46, 0, 2.46]) {
+            const hood = chamferedBox(1.85, 0.24, 2.2, 0.04);
+            hood.translate(sx, 1.98, -3.9);
+            parts.push(hood);
+          }
           return mergeGeos(parts);
         }),
         accentMat
@@ -2015,7 +2268,7 @@ export function buildDedicatedVariantModel(
   }
 
   if (variantItemId === 'space_platform_hub') {
-    // 8x8 (20.0 m x 20.0 m) armored orbital command core with geodesic bridge dome & 4 antenna pylons
+    // 8x8 (20.0 m x 20.0 m) orbital command hub with translucent labGlass dome, spinning cyan orbital core, gold radiator fins, hazard docking rims & cyan corner beacons
     const core = addCastReceive(
       new THREE.Mesh(
         getCachedGeo('var_space_hub_core', () => {
@@ -2032,6 +2285,48 @@ export function buildDedicatedVariantModel(
       )
     );
     g.add(core);
+
+    // Hazard-yellow cardinal docking collars + copper dome collar
+    const dockingRims = addCastReceive(
+      new THREE.Mesh(
+        getCachedGeo('var_space_hub_dockrims', () => {
+          const parts: THREE.BufferGeometry[] = [];
+          for (const side of [-1, 1]) {
+            const rimX = chamferedBox(0.75, 0.85, 5.4, 0.08);
+            rimX.translate(side * 9.3, 1.15, 0);
+            const rimZ = chamferedBox(5.4, 0.85, 0.75, 0.08);
+            rimZ.translate(0, 1.15, side * 9.3);
+            parts.push(rimX, rimZ);
+          }
+          return mergeGeos(parts);
+        }),
+        mats.hazardYellow
+      )
+    );
+    g.add(dockingRims);
+
+    // Gold/brass thermal radiator fins radiating from the octagonal citadel
+    const radiators = addCastReceive(
+      new THREE.Mesh(
+        getCachedGeo('var_space_hub_radiators', () => {
+          const parts: THREE.BufferGeometry[] = [];
+          for (let i = 0; i < 4; i++) {
+            const ang = (i * Math.PI) / 2;
+            const fin = chamferedBox(3.4, 0.16, 2.8, 0.04);
+            fin.rotateY(ang);
+            fin.translate(Math.cos(ang) * 7.6, 2.85, Math.sin(ang) * 7.6);
+            parts.push(fin);
+          }
+          const collar = new THREE.TorusGeometry(4.35, 0.28, 8, 22);
+          collar.rotateX(Math.PI * 0.5);
+          collar.translate(0, 4.12, 0);
+          parts.push(collar);
+          return mergeGeos(parts);
+        }),
+        mats.brass
+      )
+    );
+    g.add(radiators);
 
     const pylons = addCastReceive(
       new THREE.Mesh(
@@ -2052,32 +2347,84 @@ export function buildDedicatedVariantModel(
     );
     g.add(pylons);
 
+    // 4 Glowing cyan corner navigation beacons crowning the antenna pylons
+    const cornerBeacons = new THREE.Mesh(
+      getCachedGeo('var_space_hub_beacons', () => {
+        const parts: THREE.BufferGeometry[] = [];
+        for (let i = 0; i < 4; i++) {
+          const ang = (i * Math.PI) / 2 + Math.PI / 4;
+          const orb = new THREE.SphereGeometry(0.52, 10, 8);
+          orb.translate(Math.cos(ang) * 7.8, 6.9, Math.sin(ang) * 7.8);
+          parts.push(orb);
+        }
+        return mergeGeos(parts);
+      }),
+      mats.cyanGlow
+    );
+    g.add(cornerBeacons);
+
+    // Spinning glowing cyan orbital core inside translucent command dome
+    const orbitalCore = new THREE.Group();
+    orbitalCore.position.set(0, 5.25, 0);
+    const coreCrystal = new THREE.Mesh(
+      getCachedGeo('var_space_hub_orbital_core', () => new THREE.OctahedronGeometry(1.65, 1)),
+      mats.cyanGlow
+    );
+    orbitalCore.add(coreCrystal);
+    const coreRing = new THREE.Mesh(
+      getCachedGeo('var_space_hub_orbital_ring', () => {
+        const r = new THREE.TorusGeometry(2.55, 0.18, 8, 22);
+        r.rotateX(0.45);
+        return r;
+      }),
+      mats.copper
+    );
+    orbitalCore.add(coreRing);
+    g.add(orbitalCore);
+    g.userData.spinPart = orbitalCore;
+    g.userData.spinSpeed = 1.6;
+
+    // Translucent labGlass command dome enclosing the glowing orbital core
     const sensorDome = addCastReceive(
       new THREE.Mesh(
         getCachedGeo('var_space_hub_dome', () => {
-          const dome = new THREE.SphereGeometry(4.1, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.55);
-          dome.translate(0, 4.0, 0);
+          const dome = new THREE.SphereGeometry(4.2, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.55);
+          dome.translate(0, 4.05, 0);
           return dome;
+        }),
+        mats.labGlass
+      )
+    );
+    g.add(sensorDome);
+
+    // Accent command crest collar so factory tinting applies cleanly
+    const crestRing = addCastReceive(
+      new THREE.Mesh(
+        getCachedGeo('var_space_hub_crest', () => {
+          const ring = new THREE.CylinderGeometry(7.2, 7.6, 0.45, 8);
+          ring.rotateY(Math.PI / 8);
+          ring.translate(0, 1.72, 0);
+          return ring;
         }),
         accentMat
       )
     );
-    g.add(sensorDome);
-    accentMeshes.push(sensorDome);
+    g.add(crestRing);
+    accentMeshes.push(crestRing);
     return true;
   }
 
   if (variantItemId === 'asteroid_collector') {
-    // 3x3 (7.5 m x 7.5 m) robotic orbital grappler with twin articulated claw arms & hopper
+    // 3x3 (7.5 m x 7.5 m) armored orbital grappler with recessed intake bay, cyan optical sensor & sweeping twin claw turret
     const chassis = addCastReceive(
       new THREE.Mesh(
         getCachedGeo('var_asteroid_collector_chassis', () => {
           const parts: THREE.BufferGeometry[] = [];
-          const base = chamferedBox(6.8, 1.4, 6.8, 0.18);
-          base.translate(0, 0.7, 0);
-          const turret = new THREE.CylinderGeometry(2.1, 2.5, 1.5, 10);
-          turret.translate(0, 2.0, 0);
-          parts.push(base, turret);
+          const base = chamferedBox(6.8, 1.15, 6.8, 0.18);
+          base.translate(0, 0.58, 0);
+          const turretBase = new THREE.CylinderGeometry(2.15, 2.55, 0.95, 12);
+          turretBase.translate(0, 1.55, 0.35);
+          parts.push(base, turretBase);
           return mergeGeos(parts);
         }),
         mats.steelDark
@@ -2085,40 +2432,105 @@ export function buildDedicatedVariantModel(
     );
     g.add(chassis);
 
+    // Steel-light side armor cowlings & recessed dark ore intake hopper bay
+    const armor = addCastReceive(
+      new THREE.Mesh(
+        getCachedGeo('var_asteroid_collector_armor', () => {
+          const parts: THREE.BufferGeometry[] = [];
+          for (const sx of [-2.45, 2.45]) {
+            const guard = chamferedBox(1.35, 1.25, 5.4, 0.12);
+            guard.translate(sx, 1.48, 0.25);
+            parts.push(guard);
+          }
+          const hopperBack = chamferedBox(3.6, 1.15, 1.4, 0.1);
+          hopperBack.translate(0, 1.45, 2.25);
+          parts.push(hopperBack);
+          return mergeGeos(parts);
+        }),
+        mats.steelLight
+      )
+    );
+    g.add(armor);
+    const intakePit = new THREE.Mesh(
+      getCachedGeo('var_asteroid_collector_pit', () => {
+        const pit = new THREE.BoxGeometry(3.2, 0.18, 2.5);
+        pit.translate(0, 1.22, -1.65);
+        return pit;
+      }),
+      mats.darkVoid
+    );
+    g.add(intakePit);
+
+    // Sweeping articulated twin claw turret (animated via isSentryTurret)
+    const turret = new THREE.Group();
+    turret.position.set(0, 2.05, 0.35);
+    const turretCap = addCastReceive(
+      new THREE.Mesh(
+        getCachedGeo('var_asteroid_collector_cap', () => {
+          const cap = new THREE.CylinderGeometry(1.72, 1.95, 0.92, 12);
+          cap.translate(0, 0.45, 0);
+          return cap;
+        }),
+        mats.steelLight
+      )
+    );
+    turret.add(turretCap);
+    // Glowing cyan optical targeting eye
+    const eye = new THREE.Mesh(
+      getCachedGeo('var_asteroid_collector_eye', () => new THREE.SphereGeometry(0.45, 10, 8)),
+      mats.cyanGlow
+    );
+    eye.position.set(0, 0.58, -1.55);
+    turret.add(eye);
+
     const arms = addCastReceive(
       new THREE.Mesh(
         getCachedGeo('var_asteroid_collector_arms', () => {
           const parts: THREE.BufferGeometry[] = [];
           for (const side of [-1, 1]) {
-            const boom = new THREE.BoxGeometry(0.65, 0.65, 3.8);
-            boom.translate(side * 2.1, 2.55, -1.5);
-            const claw = new THREE.BoxGeometry(1.2, 0.45, 0.9);
-            claw.translate(side * 1.9, 2.55, -3.2);
-            parts.push(boom, claw);
+            const shoulder = new THREE.CylinderGeometry(0.36, 0.36, 0.72, 8);
+            shoulder.rotateZ(Math.PI * 0.5);
+            shoulder.translate(side * 1.85, 0.52, -0.35);
+            const upperBoom = chamferedBox(0.56, 0.56, 2.35, 0.06);
+            upperBoom.rotateY(side * -0.14);
+            upperBoom.translate(side * 2.02, 0.58, -1.48);
+            const knuckle = new THREE.CylinderGeometry(0.3, 0.3, 0.62, 8);
+            knuckle.translate(side * 2.18, 0.55, -2.55);
+            const pincer = chamferedBox(0.95, 0.42, 0.92, 0.05);
+            pincer.rotateY(side * 0.38);
+            pincer.translate(side * 1.65, 0.52, -3.12);
+            parts.push(shoulder, upperBoom, knuckle, pincer);
           }
           return mergeGeos(parts);
         }),
         accentMat
       )
     );
-    g.add(arms);
+    turret.add(arms);
     accentMeshes.push(arms);
+    g.add(turret);
+    g.userData.turret = turret;
+    g.userData.isSentryTurret = true;
     return true;
   }
 
   if (variantItemId === 'crusher') {
-    // 2x3 (5.0 m x 7.5 m) industrial orbital jaw crusher with intake hopper & twin grinding drums
+    // 2x3 (5.0 m x 7.5 m) industrial orbital jaw crusher with hazard chute rim, copper gearbox & counter-rotating toothed drums
     const frame = addCastReceive(
       new THREE.Mesh(
         getCachedGeo('var_crusher_frame', () => {
           const parts: THREE.BufferGeometry[] = [];
-          const plinth = chamferedBox(4.5, 1.6, 6.8, 0.16);
-          plinth.translate(0, 0.8, 0);
-          const sideL = chamferedBox(0.85, 2.4, 5.8, 0.12);
-          sideL.translate(-1.75, 2.4, 0);
-          const sideR = chamferedBox(0.85, 2.4, 5.8, 0.12);
-          sideR.translate(1.75, 2.4, 0);
-          parts.push(plinth, sideL, sideR);
+          const plinth = chamferedBox(4.5, 1.35, 6.8, 0.16);
+          plinth.translate(0, 0.68, 0);
+          const sideL = chamferedBox(0.78, 2.35, 6.0, 0.1);
+          sideL.translate(-1.82, 2.25, 0);
+          const sideR = chamferedBox(0.78, 2.35, 6.0, 0.1);
+          sideR.translate(1.82, 2.25, 0);
+          const endN = chamferedBox(3.1, 1.75, 0.68, 0.08);
+          endN.translate(0, 2.0, -2.75);
+          const endS = chamferedBox(3.1, 1.75, 0.68, 0.08);
+          endS.translate(0, 2.0, 2.75);
+          parts.push(plinth, sideL, sideR, endN, endS);
           return mergeGeos(parts);
         }),
         mats.steelDark
@@ -2126,41 +2538,88 @@ export function buildDedicatedVariantModel(
     );
     g.add(frame);
 
-    const drums = addCastReceive(
+    // Recessed dark crushing pit + hazard-yellow chute rim + side copper drive gearbox
+    const pit = new THREE.Mesh(
+      getCachedGeo('var_crusher_pit', () => {
+        const p = new THREE.BoxGeometry(2.85, 0.16, 4.7);
+        p.translate(0, 1.4, 0);
+        return p;
+      }),
+      mats.darkVoid
+    );
+    g.add(pit);
+    const hazardChute = addCastReceive(
       new THREE.Mesh(
-        getCachedGeo('var_crusher_drums', () => {
+        getCachedGeo('var_crusher_hazard', () => {
           const parts: THREE.BufferGeometry[] = [];
-          for (const sz of [-1.2, 1.2]) {
-            const drum = new THREE.CylinderGeometry(0.95, 0.95, 2.7, 10);
-            drum.rotateZ(Math.PI / 2);
-            drum.translate(0, 2.35, sz);
-            parts.push(drum);
+          for (const sx of [-1.82, 1.82]) {
+            const bar = chamferedBox(0.45, 0.24, 5.8, 0.04);
+            bar.translate(sx, 3.52, 0);
+            parts.push(bar);
+          }
+          for (const sz of [-2.75, 2.75]) {
+            const bar = chamferedBox(3.4, 0.24, 0.45, 0.04);
+            bar.translate(0, 3.0, sz);
+            parts.push(bar);
           }
           return mergeGeos(parts);
         }),
-        accentMat
+        mats.hazardYellow
       )
     );
-    g.add(drums);
-    accentMeshes.push(drums);
+    g.add(hazardChute);
+    const gearbox = addCastReceive(
+      new THREE.Mesh(
+        getCachedGeo('var_crusher_gearbox', () => {
+          const box = chamferedBox(0.55, 1.45, 2.8, 0.06);
+          box.translate(2.18, 2.2, 0);
+          return box;
+        }),
+        mats.copper
+      )
+    );
+    g.add(gearbox);
+
+    // Twin fluted/toothed counter-rotating crusher drums (rotated around X via gearA/gearB + gearAxisX)
+    const toothedDrumGeo = getCachedGeo('var_crusher_toothed_drum', () => {
+      const parts: THREE.BufferGeometry[] = [];
+      const core = new THREE.CylinderGeometry(0.76, 0.76, 2.75, 12);
+      core.rotateZ(Math.PI * 0.5);
+      parts.push(core);
+      for (let t = 0; t < 6; t++) {
+        const a = (t * Math.PI) / 3;
+        const bar = new THREE.BoxGeometry(2.68, 0.28, 0.28);
+        bar.rotateX(a);
+        bar.translate(0, Math.cos(a) * 0.82, Math.sin(a) * 0.82);
+        parts.push(bar);
+      }
+      return mergeGeos(parts);
+    });
+    const drumA = addCastReceive(new THREE.Mesh(toothedDrumGeo, accentMat));
+    drumA.position.set(0, 2.38, -1.12);
+    g.add(drumA);
+    const drumB = addCastReceive(new THREE.Mesh(toothedDrumGeo, accentMat));
+    drumB.position.set(0, 2.38, 1.12);
+    drumB.rotation.x = Math.PI / 6;
+    g.add(drumB);
+    accentMeshes.push(drumA, drumB);
+    g.userData.gearA = drumA;
+    g.userData.gearB = drumB;
+    g.userData.gearAxisX = true;
     return true;
   }
 
   if (variantItemId === 'thruster') {
-    // 4x5 (10.0 m x 12.5 m) dual-propellant aft space thruster with crimson/azure tanks & exhaust bell
+    // 4x5 (10.0 m x 12.5 m) dual-propellant aft space thruster: crimson fuel tank (L), azure oxidizer tank (R), dark ribbed bell & pulsing plasma exhaust plume
     const manifold = addCastReceive(
       new THREE.Mesh(
         getCachedGeo('var_thruster_manifold', () => {
           const parts: THREE.BufferGeometry[] = [];
-          const deck = chamferedBox(9.0, 1.5, 7.6, 0.2);
-          deck.translate(0, 0.75, -2.0);
-          const tankL = new THREE.CylinderGeometry(1.55, 1.55, 6.2, 12);
-          tankL.rotateX(Math.PI / 2);
-          tankL.translate(-2.4, 2.45, -2.2);
-          const tankR = new THREE.CylinderGeometry(1.55, 1.55, 6.2, 12);
-          tankR.rotateX(Math.PI / 2);
-          tankR.translate(2.4, 2.45, -2.2);
-          parts.push(deck, tankL, tankR);
+          const deck = chamferedBox(9.0, 1.45, 7.2, 0.2);
+          deck.translate(0, 0.725, -2.15);
+          const injector = chamferedBox(4.4, 2.1, 2.4, 0.14);
+          injector.translate(0, 1.95, 0.65);
+          parts.push(deck, injector);
           return mergeGeos(parts);
         }),
         mats.steelLight
@@ -2168,19 +2627,88 @@ export function buildDedicatedVariantModel(
     );
     g.add(manifold);
 
-    const nozzle = addCastReceive(
+    // Left tank: Crimson thruster fuel (`accentMat`, tintHex = 0xef4444)
+    const fuelTankL = addCastReceive(
       new THREE.Mesh(
-        getCachedGeo('var_thruster_nozzle', () => {
-          const bell = new THREE.CylinderGeometry(1.8, 3.2, 4.4, 14, 1, false);
-          bell.rotateX(Math.PI / 2);
-          bell.translate(0, 1.85, 3.6);
-          return bell;
+        getCachedGeo('var_thruster_tank_l', () => {
+          const tank = new THREE.CylinderGeometry(1.55, 1.55, 6.0, 14);
+          tank.rotateX(Math.PI / 2);
+          tank.translate(-2.45, 2.48, -2.25);
+          return tank;
         }),
         accentMat
       )
     );
+    g.add(fuelTankL);
+    accentMeshes.push(fuelTankL);
+
+    // Right tank: Azure thruster oxidizer (`mats.solarBlue`)
+    const oxTankR = addCastReceive(
+      new THREE.Mesh(
+        getCachedGeo('var_thruster_tank_r', () => {
+          const tank = new THREE.CylinderGeometry(1.55, 1.55, 6.0, 14);
+          tank.rotateX(Math.PI / 2);
+          tank.translate(2.45, 2.48, -2.25);
+          return tank;
+        }),
+        mats.solarBlue
+      )
+    );
+    g.add(oxTankR);
+
+    // Copper propellant feed pipes & nozzle cooling rings
+    const feedPipes = addCastReceive(
+      new THREE.Mesh(
+        getCachedGeo('var_thruster_pipes', () => {
+          const parts: THREE.BufferGeometry[] = [];
+          for (const sx of [-2.45, 2.45]) {
+            const bandA = new THREE.TorusGeometry(1.62, 0.12, 6, 16);
+            bandA.translate(sx, 2.48, -3.9);
+            const bandB = new THREE.TorusGeometry(1.62, 0.12, 6, 16);
+            bandB.translate(sx, 2.48, -0.6);
+            parts.push(bandA, bandB);
+          }
+          for (const sz of [2.4, 3.4, 4.4]) {
+            const r = 1.85 + (sz - 1.8) * 0.36;
+            const ring = new THREE.TorusGeometry(r, 0.14, 7, 18);
+            ring.translate(0, 1.88, sz);
+            parts.push(ring);
+          }
+          return mergeGeos(parts);
+        }),
+        mats.copper
+      )
+    );
+    g.add(feedPipes);
+
+    // Dark heat-shielded ribbed titanium nozzle bell
+    const nozzle = addCastReceive(
+      new THREE.Mesh(
+        getCachedGeo('var_thruster_nozzle', () => {
+          const bell = new THREE.CylinderGeometry(1.65, 2.95, 3.6, 16, 1, false);
+          bell.rotateX(Math.PI / 2);
+          bell.translate(0, 1.88, 3.3);
+          return bell;
+        }),
+        mats.steelDark
+      )
+    );
     g.add(nozzle);
-    accentMeshes.push(nozzle);
+
+    // Glowing plasma throat + pulsing aft exhaust plume (kept strictly inside 5-tile Z footprint!)
+    const plume = new THREE.Mesh(
+      getCachedGeo('var_thruster_plume', () => {
+        const cone = new THREE.ConeGeometry(2.15, 2.0, 14);
+        cone.rotateX(Math.PI * 0.5);
+        cone.translate(0, 0, 1.0);
+        return cone;
+      }),
+      mats.cyanGlow
+    );
+    plume.position.set(0, 1.88, 4.15);
+    g.add(plume);
+    g.userData.thrusterPlume = plume;
+    g.userData.thrusterPlumeAxisZ = true;
     return true;
   }
 
@@ -3849,6 +4377,20 @@ export function buildDedicatedVariantModel(
     );
     g.add(core);
     g.userData.heatGlowMat = heatGlowMat;
+    // Rising high-pressure steam vents above heat exchanger manifold
+    const puffGeo = getCachedGeo('var_boiler_steam_puff', () => new THREE.SphereGeometry(0.32, 7, 6));
+    const steamPuffs: THREE.Mesh[] = [];
+    for (let pi = 0; pi < 3; pi++) {
+      const puff = new THREE.Mesh(puffGeo, mats.labGlass);
+      const sx = (pi - 1) * 1.1;
+      puff.position.set(sx, 2.35, -0.15);
+      puff.userData.puffBaseX = sx;
+      puff.userData.puffBaseY = 2.35;
+      puff.userData.puffBaseZ = -0.15;
+      g.add(puff);
+      steamPuffs.push(puff);
+    }
+    g.userData.steamPuffs = steamPuffs;
     return true;
   }
 
@@ -3914,34 +4456,117 @@ export function buildDedicatedVariantModel(
   }
 
   if (variantItemId === 'recycler') {
+    // 2x4 Recycler: open recessed intake hopper, hazard rim, twin counter-rotating toothed shredder drums, copper gearbox & rear belt apron
     const frame = addCastReceive(
       new THREE.Mesh(
         getCachedGeo('var_recycler_frame', () => {
-          const base = chamferedBox(CAPYTORIO_TILE_SIZE * 1.78, 1.12, CAPYTORIO_TILE_SIZE * 3.6, 0.1);
-          base.translate(0, 0.62, 0);
-          const hopper = chamferedBox(CAPYTORIO_TILE_SIZE * 1.4, 0.72, CAPYTORIO_TILE_SIZE * 1.5, 0.08);
-          hopper.translate(0, 1.48, 0.85);
-          const chute = chamferedBox(CAPYTORIO_TILE_SIZE * 1.15, 0.55, CAPYTORIO_TILE_SIZE * 1.1, 0.06);
-          chute.translate(0, 1.25, -1.65);
-          return mergeGeos([base, hopper, chute]);
+          const parts: THREE.BufferGeometry[] = [];
+          const base = chamferedBox(CAPYTORIO_TILE_SIZE * 1.78, 1.02, CAPYTORIO_TILE_SIZE * 3.6, 0.1);
+          base.translate(0, 0.51, 0);
+          // Open intake hopper walls flanking central shredder pit
+          for (const sx of [-1.62, 1.62]) {
+            const wall = chamferedBox(0.54, 1.38, CAPYTORIO_TILE_SIZE * 2.15, 0.08);
+            wall.translate(sx, 1.56, 0.55);
+            parts.push(wall);
+          }
+          const backWall = chamferedBox(CAPYTORIO_TILE_SIZE * 1.55, 1.48, 0.58, 0.08);
+          backWall.translate(0, 1.62, 3.0);
+          const frontHousing = chamferedBox(CAPYTORIO_TILE_SIZE * 1.5, 1.18, 1.65, 0.08);
+          frontHousing.translate(0, 1.45, -2.55);
+          // Rear output discharge chute apron extending toward -Z
+          const apron = chamferedBox(CAPYTORIO_TILE_SIZE * 1.15, 0.42, 1.4, 0.05);
+          apron.translate(0, 0.85, -3.72);
+          parts.push(base, backWall, frontHousing, apron);
+          return mergeGeos(parts);
         }),
         mats.steelDark
       )
     );
     g.add(frame);
-    const roller = addCastReceive(
+
+    // Recessed dark shredder pit floor + hazard intake collar + steelLight discharge apron rollers
+    const pit = new THREE.Mesh(
+      getCachedGeo('var_recycler_pit', () => {
+        const floor = new THREE.BoxGeometry(2.65, 0.16, 4.4);
+        floor.translate(0, 1.05, 0.55);
+        return floor;
+      }),
+      mats.darkVoid
+    );
+    g.add(pit);
+    const hazardRim = addCastReceive(
       new THREE.Mesh(
-        getCachedGeo('var_recycler_roller', () => {
-          const cyl = new THREE.CylinderGeometry(0.42, 0.42, CAPYTORIO_TILE_SIZE * 1.35, 10);
-          cyl.rotateZ(Math.PI * 0.5);
-          return cyl;
+        getCachedGeo('var_recycler_hazard', () => {
+          const parts: THREE.BufferGeometry[] = [];
+          for (const sx of [-1.62, 1.62]) {
+            const bar = chamferedBox(0.38, 0.2, CAPYTORIO_TILE_SIZE * 2.1, 0.04);
+            bar.translate(sx, 2.34, 0.55);
+            parts.push(bar);
+          }
+          const rearLip = chamferedBox(CAPYTORIO_TILE_SIZE * 1.5, 0.2, 0.42, 0.04);
+          rearLip.translate(0, 2.44, 3.0);
+          parts.push(rearLip);
+          return mergeGeos(parts);
         }),
         mats.hazardYellow
       )
     );
-    roller.position.set(0, 1.42, -0.15);
-    g.add(roller);
-    g.userData.spinPart = roller;
+    g.add(hazardRim);
+
+    // Side copper drive gearbox + rear conveyor output rollers
+    const gearbox = addCastReceive(
+      new THREE.Mesh(
+        getCachedGeo('var_recycler_gearbox', () => {
+          const box = chamferedBox(0.55, 1.25, 2.55, 0.06);
+          box.translate(2.02, 1.45, 0.45);
+          return box;
+        }),
+        mats.copper
+      )
+    );
+    g.add(gearbox);
+    const outRollers = addCastReceive(
+      new THREE.Mesh(
+        getCachedGeo('var_recycler_outrollers', () => {
+          const parts: THREE.BufferGeometry[] = [];
+          for (const sz of [-3.35, -3.78, -4.2]) {
+            const r = new THREE.CylinderGeometry(0.16, 0.16, 2.15, 8);
+            r.rotateZ(Math.PI * 0.5);
+            r.translate(0, 1.12, sz);
+            parts.push(r);
+          }
+          return mergeGeos(parts);
+        }),
+        mats.steelLight
+      )
+    );
+    g.add(outRollers);
+
+    // Twin counter-rotating toothed shredder drums (`spinPart` + `gearB` animated in MeshBuilder furnace branch)
+    const shredderDrumGeo = getCachedGeo('var_recycler_roller', () => {
+      const parts: THREE.BufferGeometry[] = [];
+      const cyl = new THREE.CylinderGeometry(0.46, 0.46, CAPYTORIO_TILE_SIZE * 1.15, 12);
+      cyl.rotateZ(Math.PI * 0.5);
+      parts.push(cyl);
+      for (let t = 0; t < 6; t++) {
+        const a = (t * Math.PI) / 3;
+        const tooth = new THREE.BoxGeometry(CAPYTORIO_TILE_SIZE * 1.08, 0.18, 0.22);
+        tooth.rotateX(a);
+        tooth.translate(0, Math.cos(a) * 0.52, Math.sin(a) * 0.52);
+        parts.push(tooth);
+      }
+      return mergeGeos(parts);
+    });
+    const rollerA = addCastReceive(new THREE.Mesh(shredderDrumGeo, mats.hazardYellow));
+    rollerA.position.set(0, 1.56, -0.35);
+    g.add(rollerA);
+    const rollerB = addCastReceive(new THREE.Mesh(shredderDrumGeo, accentMat));
+    rollerB.position.set(0, 1.56, 1.15);
+    rollerB.rotation.x = Math.PI / 6;
+    g.add(rollerB);
+    accentMeshes.push(rollerB);
+    g.userData.spinPart = rollerA;
+    g.userData.gearB = rollerB;
     return true;
   }
 

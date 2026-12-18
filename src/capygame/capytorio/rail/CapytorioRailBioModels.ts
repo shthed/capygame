@@ -490,7 +490,7 @@ export function buildBioChainSignalCapGeometry(): THREE.BufferGeometry {
  */
 export function buildClassicArtilleryWagonGeometries(): CargoWagonGeometrySet {
   const bodyParts: StaticGeoPart[] = [
-    // Heavy armored breech turret block
+    // Heavy crimson armored breech turret block + bustle
     box(3.15, 1.55, 5.2, 0, 1.85, 1.25),
     box(2.55, 1.05, 2.25, 0, 1.68, -2.25),
   ];
@@ -501,12 +501,21 @@ export function buildClassicArtilleryWagonGeometries(): CargoWagonGeometrySet {
     // Elevated long steel railway cannon barrel pointing skyward toward -Z (wide breech, tapered muzzle)
     cyl(0.48, 0.36, 7.6, 12, 0, 2.85, -3.25, Math.PI * 0.5 + 0.18, 0, 0),
     cyl(0.56, 0.56, 0.95, 12, 0, 3.5, -6.85, Math.PI * 0.5 + 0.18, 0, 0),
+    // Commander hatch + twin recoil cylinders
+    cyl(0.5, 0.52, 0.25, 10, -0.75, 2.72, 1.85),
+    cyl(0.18, 0.18, 2.4, 8, -0.58, 2.45, -1.75, Math.PI * 0.5 + 0.18, 0, 0),
+    cyl(0.18, 0.18, 2.4, 8, 0.58, 2.45, -1.75, Math.PI * 0.5 + 0.18, 0, 0),
   ];
   pushBioTimberBogies(darkParts, [-5.1, -3.7, 3.7, 5.1]);
   const trimParts: StaticGeoPart[] = [
     box(0.16, 0.18, 12.6, -1.82, 1.05, 0),
     box(0.16, 0.18, 12.6, 1.82, 1.05, 0),
     cyl(0.52, 0.52, 0.35, 10, 0, 2.35, -0.45, Math.PI * 0.5 + 0.18, 0, 0),
+    // 4 deployable corner hydraulic stabilizer outriggers
+    box(0.42, 0.72, 0.72, -1.92, 0.42, -4.45),
+    box(0.42, 0.72, 0.72, 1.92, 0.42, -4.45),
+    box(0.42, 0.72, 0.72, -1.92, 0.42, 4.45),
+    box(0.42, 0.72, 0.72, 1.92, 0.42, 4.45),
   ];
   return {
     body: mergeStaticParts(bodyParts),

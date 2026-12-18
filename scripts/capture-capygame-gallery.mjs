@@ -3,8 +3,27 @@ import fs from 'fs';
 import path from 'path';
 
 const BASE_URL = process.env.TEST_URL || 'http://127.0.0.1:3000/';
-const SYSTEM_CHROMIUM =
-  '/ms-playwright/chromium_headless_shell-1247/chrome-headless-shell-linux64/chrome-headless-shell';
+const CHROME_CANDIDATES = [
+  process.env.PLAYWRIGHT_CHROME_PATH,
+  '/ms-playwright/chromium_headless_shell-1247/chrome-headless-shell-linux64/chrome-headless-shell',
+  '/ms-playwright/chrome-headless-shell-linux64/chrome-headless-shell',
+  '/usr/bin/google-chrome',
+  '/usr/bin/chromium',
+  '/usr/bin/chromium-browser',
+].filter(Boolean);
+
+function resolveBrowserExecutable() {
+  try {
+    const pwExec = chromium.executablePath();
+    if (pwExec && fs.existsSync(pwExec)) return undefined;
+  } catch {
+    // Fall through to system browser candidates
+  }
+  for (const candidate of CHROME_CANDIDATES) {
+    if (fs.existsSync(candidate)) return candidate;
+  }
+  return undefined;
+}
 
 const OUT_DIRS = [
   path.resolve('docs/gallery'),
@@ -32,13 +51,15 @@ async function captureCdpPng(cdp) {
 
 async function captureGallery() {
   const url = BASE_URL;
+  const executablePath = resolveBrowserExecutable();
   console.log(`[Gallery Capture] Launching Chromium against ${url}...`);
   const browser = await chromium.launch({
     headless: true,
-    executablePath: fs.existsSync(SYSTEM_CHROMIUM) ? SYSTEM_CHROMIUM : undefined,
+    executablePath,
     args: [
       '--use-gl=angle',
       '--use-angle=swiftshader',
+      '--enable-unsafe-swiftshader',
       '--enable-webgl',
       '--ignore-gpu-blocklist',
     ],
@@ -118,10 +139,19 @@ async function captureGallery() {
     mgr.moveInput.z = 0;
     mgr.tick(0.05, 0.06);
   });
-  await page.getByTestId('toggle-infographic-btn').click({ force: true });
+  const toggleInfoBtn = page.getByTestId('toggle-infographic-btn');
+  const openedInfo = await toggleInfoBtn.isVisible().catch(() => false);
+  if (openedInfo) {
+    await toggleInfoBtn.click({ force: true });
+  }
   await page.waitForTimeout(160);
   saveToAllDirs('capygame_contiguous_promenade.png', await captureCdpPng(cdp));
-  await page.getByTestId('close-infographic-btn').click({ force: true });
+  if (openedInfo) {
+    const closeInfoBtn = page.getByTestId('close-infographic-btn');
+    if (await closeInfoBtn.isVisible().catch(() => false)) {
+      await closeInfoBtn.click({ force: true });
+    }
+  }
 
   // 4. Capture All 4 Outer Contiguous Districts (Spore Lagoon, Capytorio Frontier, Number Stampede, Yuzu Mountain)
   const outerDistricts = [
@@ -131,13 +161,16 @@ async function captureGallery() {
     { id: 'fallguys', file: 'capygame_fallguys.png' },
   ];
   for (const d of outerDistricts) {
-    await page.evaluate((modeId) => {
+    await page.evaluate(async (modeId) => {
       const mgr = window.__capyManager;
       if (!mgr) return;
       mgr.stats.unlockedModes = ['sanctuary', 'spore', 'capytorio', 'runner', 'fallguys'];
       mgr.setCosmicStage('playing');
       mgr.switchMode(modeId, false);
-      for (let s = 0; s < 10; s++) mgr.tick(0.05);
+      if (modeId === 'capytorio') {
+        await mgr.ensureCapytorioLoaded?.();
+      }
+      for (let s = 0; s < 4; s++) mgr.tick(0.05);
       mgr.tick(0.05, 0.06);
     }, d.id);
     await page.waitForTimeout(140);

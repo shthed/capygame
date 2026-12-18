@@ -62,8 +62,13 @@ Play right in your browser at [capyboop.com](https://capyboop.com/) with no acco
 <p align="center">
   <img src="./docs/gallery/capytorio_space_platform.png" alt="Capytorio Orbital Space Platform in Remote View" width="90%" />
   <br>
-  <em>Orbital Space Platform (Capy Express I): zero-gravity Space Platform Hub, Crusher, Solar Panels, Cargo Bays, and twin 4x5 Thrusters managed via the CapySol Remote View switcher.</em>
+  <em>Orbital Space Platform (Capy Express I): zero-gravity Glass-Domed Orbital Terrarium Hub, Acorn Cargo Bays, Beetle-Mandible Crusher, Space-Helmeted Chameleon Asteroid Collectors, Heliotrope Sunflowers, and Firefly-Plasma Blossom Thrusters managed via the CapySol Remote View switcher.</em>
 </p>
+
+| **Classic Mechanical Theme: Core Factory & Railways** | **Classic Mechanical Theme: Space Age & Orbital** |
+| :---: | :---: |
+| <img src="./docs/gallery/capytorio_classic_factory.png" alt="Capytorio Classic Mechanical Theme Factory with Steam Power, Pumpjack, Centrifuge, Tiered Assemblers, Combinators, and Artillery Train" width="100%" /> | <img src="./docs/gallery/capytorio_classic_planets.png" alt="Capytorio Classic Mechanical Theme Space Age Foundries, Big Mining Drill, Electromagnetic Plant, Fusion Reactor, and Orbital Hub" width="100%" /> |
+| *Switch anytime in Settings -> Theme to Classic Mechanical: brushed-steel Pumpjacks, Centrifuges, Boilers with rising steam, tier-distinct Assemblers, 4-tier belts + articulated Stack Inserter, 4 Combinators, hinged Power Switch, and ballasted Artillery Rails* | *Classic Space Age & Orbital silhouettes: open-bore Big Mining Drill, emissive Foundry with overhead ladle trolley, Electromagnetic Plant, Cryogenic Plant, Fusion Reactor, glass-domed Space Platform Hub, dual-tank Thruster, and rotating heavy turrets* |
 
 ---
 

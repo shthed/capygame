@@ -900,7 +900,7 @@ export class CapytorioRailRenderer implements CapytorioRailRendererHandle {
     this.trackGeo(this.bioArtilleryGeos.body);
     this.trackGeo(this.bioArtilleryGeos.dark);
     this.trackGeo(this.bioArtilleryGeos.trim);
-    this.artilleryWagonInstanced = this.createPool(this.classicArtilleryGeos.body, cargoMat, CAP_WAGONS, true, true);
+    this.artilleryWagonInstanced = this.createPool(this.classicArtilleryGeos.body, this.classicLocoMat, CAP_WAGONS, true, true);
     this.artilleryDarkInstanced = this.createPool(this.classicArtilleryGeos.dark, darkSteelMat, CAP_WAGONS, true, true);
     this.artilleryTrimInstanced = this.createPool(this.classicArtilleryGeos.trim, chromeTrimMat, CAP_WAGONS, false, true);
 
@@ -1201,7 +1201,7 @@ export class CapytorioRailRenderer implements CapytorioRailRendererHandle {
 
     const artGeos = isBio ? this.bioArtilleryGeos : this.classicArtilleryGeos;
     this.artilleryWagonInstanced.geometry = artGeos.body;
-    this.artilleryWagonInstanced.material = isBio ? this.bioBambooMat : this.classicCargoMat;
+    this.artilleryWagonInstanced.material = isBio ? this.bioBambooMat : this.classicLocoMat;
     this.artilleryDarkInstanced.geometry = artGeos.dark;
     this.artilleryDarkInstanced.material = isBio ? this.bioTimberMat : this.classicDarkSteelMat;
     this.artilleryTrimInstanced.geometry = artGeos.trim;

@@ -43,46 +43,81 @@ function addMesh(
 }
 
 function buildCryogenicPlantModel(ctx: CapytorioVariantBuildContext): THREE.Group {
-  // 5x5 = 12.5m x 12.5m sub-zero cryo distillation tower & insulated fluoroketone manifold
+  // 5x5 = 12.5m x 12.5m sub-zero cryo distillation tower, curved cryo-pipes & spinning condenser fan
   const g = new THREE.Group();
   const s = 5 * CAPYTORIO_TILE_SIZE; // 12.5m
 
-  // Insulated frost-trimmed plinth
-  addMesh(g, ctx.chamferedBox(s * 0.9, 0.55, s * 0.9), ctx.mats.steelDark, 0, 0.275, 0);
-  addMesh(g, ctx.chamferedBox(s * 0.84, 0.25, s * 0.84), ctx.mats.ceramicWhite, 0, 0.65, 0);
+  // Insulated frost-trimmed plinth (cached!)
+  addMesh(g, ctx.getCachedGeo('penguin_cryo_plinth_a', () => ctx.chamferedBox(s * 0.9, 0.55, s * 0.9)), ctx.mats.steelDark, 0, 0.275, 0);
+  addMesh(g, ctx.getCachedGeo('penguin_cryo_plinth_b', () => ctx.chamferedBox(s * 0.84, 0.25, s * 0.84)), ctx.mats.ceramicWhite, 0, 0.65, 0);
 
-  // Twin cryo-distillation columns with cyan frost rings
+  // Twin cryo-distillation columns with cyan frost rings & hemispherical caps
   const colGeo = ctx.getCachedGeo('penguin_world_cryo_col', () => new THREE.CylinderGeometry(1.45, 1.65, 4.4, 16));
+  const capGeo = ctx.getCachedGeo('penguin_world_cryo_cap', () => new THREE.SphereGeometry(1.45, 14, 8, 0, Math.PI * 2, 0, Math.PI * 0.5));
   const ringGeo = ctx.getCachedGeo('penguin_world_cryo_ring', () => new THREE.TorusGeometry(1.62, 0.16, 10, 20));
   for (const sx of [-2.4, 2.4]) {
     addMesh(g, colGeo, ctx.mats.ceramicWhite, sx, 2.95, -1.3);
+    addMesh(g, capGeo, ctx.mats.steelLight, sx, 5.15, -1.3);
     addMesh(g, ringGeo, ctx.mats.cyanGlow, sx, 2.1, -1.3, Math.PI / 2, 0, 0);
     addMesh(g, ringGeo, ctx.mats.cyanGlow, sx, 3.8, -1.3, Math.PI / 2, 0, 0);
   }
 
-  // Front horizontal fluoroketone condenser drum & glass sight chamber
+  // Front horizontal fluoroketone condenser drum + spinning condenser fan shroud
   const drumGeo = ctx.getCachedGeo('penguin_world_cryo_drum', () => new THREE.CylinderGeometry(1.25, 1.25, 6.8, 16));
   addMesh(g, drumGeo, ctx.mats.steelLight, 0, 2.0, 2.5, 0, 0, Math.PI / 2);
-  addMesh(g, ctx.chamferedBox(3.4, 2.2, 2.4), ctx.mats.labGlass, 0, 2.1, -1.3);
-  addMesh(g, ctx.chamferedBox(1.8, 1.4, 1.4), ctx.mats.emeraldGlow, 0, 2.0, -1.3);
+  addMesh(g, ctx.getCachedGeo('penguin_cryo_fan_shroud', () => new THREE.TorusGeometry(0.95, 0.14, 8, 18)), ctx.mats.steelDark, 0, 3.25, 2.5, Math.PI * 0.5, 0, 0);
+  const fanPivot = new THREE.Group();
+  fanPivot.position.set(0, 3.28, 2.5);
+  const bladeGeo = ctx.getCachedGeo('penguin_cryo_fan_blade', () => new THREE.BoxGeometry(1.68, 0.1, 0.28));
+  addMesh(fanPivot, bladeGeo, ctx.mats.cyanGlow, 0, 0, 0);
+  addMesh(fanPivot, bladeGeo, ctx.mats.cyanGlow, 0, 0, 0, 0, Math.PI * 0.5, 0);
+  addMesh(fanPivot, ctx.getCachedGeo('penguin_cryo_fan_hub', () => new THREE.CylinderGeometry(0.24, 0.24, 0.2, 8)), ctx.mats.steelDark, 0, 0, 0);
+  g.add(fanPivot);
+  g.userData.spinPart = fanPivot;
 
-  // Overhead heat-exchanger pipe bridge
-  addMesh(g, ctx.chamferedBox(6.2, 0.45, 0.7), ctx.mats.copper, 0, 5.1, -1.3);
+  // Central glass sight chamber & glowing fluoroketone core (cached!)
+  addMesh(g, ctx.getCachedGeo('penguin_cryo_glass', () => ctx.chamferedBox(3.4, 2.2, 2.4)), ctx.mats.labGlass, 0, 2.1, -1.3);
+  const cryoCore = addMesh(g, ctx.getCachedGeo('penguin_cryo_core', () => ctx.chamferedBox(1.8, 1.4, 1.4)), ctx.mats.emeraldGlow, 0, 2.0, -1.3);
+  g.userData.nuclearCore = cryoCore;
+
+  // Curved copper TubeGeometry cryo-pipe arches linking twin columns & condenser drum
+  const bridgePipeGeo = ctx.getCachedGeo('penguin_cryo_pipe_bridge', () => {
+    const curve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(-2.4, 5.15, -1.3),
+      new THREE.Vector3(-1.3, 6.25, -1.3),
+      new THREE.Vector3(1.3, 6.25, -1.3),
+      new THREE.Vector3(2.4, 5.15, -1.3),
+    ]);
+    return new THREE.TubeGeometry(curve, 16, 0.24, 8, false);
+  });
+  addMesh(g, bridgePipeGeo, ctx.mats.copper, 0, 0, 0);
+  const downPipeGeo = ctx.getCachedGeo('penguin_cryo_pipe_down', () => {
+    const curve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(2.4, 2.8, -0.1),
+      new THREE.Vector3(2.6, 2.8, 1.3),
+      new THREE.Vector3(2.4, 2.2, 2.5),
+    ]);
+    return new THREE.TubeGeometry(curve, 12, 0.2, 8, false);
+  });
+  addMesh(g, downPipeGeo, ctx.mats.copper, 0, 0, 0);
+  const downPipeL = addMesh(g, downPipeGeo, ctx.mats.copper, 0, 0, 0);
+  downPipeL.scale.x = -1;
   return g;
 }
 
 function buildFusionReactorModel(ctx: CapytorioVariantBuildContext): THREE.Group {
-  // 6x6 = 15.0m x 15.0m stellarator magnetic plasma torus
+  // 6x6 = 15.0m x 15.0m stellarator magnetic plasma torus with pulsing torus + spinning containment ring
   const g = new THREE.Group();
   const s = 6 * CAPYTORIO_TILE_SIZE; // 15.0m
 
-  // Heavy radiation-shielded octagonal deck
-  addMesh(g, ctx.chamferedBox(s * 0.9, 0.7, s * 0.9), ctx.mats.steelDark, 0, 0.35, 0);
-  addMesh(g, ctx.chamferedBox(s * 0.8, 0.4, s * 0.8), ctx.mats.steelLight, 0, 0.9, 0);
+  // Heavy radiation-shielded octagonal deck (cached!)
+  addMesh(g, ctx.getCachedGeo('penguin_fusion_deck_a', () => ctx.chamferedBox(s * 0.9, 0.7, s * 0.9)), ctx.mats.steelDark, 0, 0.35, 0);
+  addMesh(g, ctx.getCachedGeo('penguin_fusion_deck_b', () => ctx.chamferedBox(s * 0.8, 0.4, s * 0.8)), ctx.mats.steelLight, 0, 0.9, 0);
 
-  // Glowing plasma containment torus
+  // Pulsing glowing plasma containment torus
   const torusGeo = ctx.getCachedGeo('penguin_world_fusion_torus', () => new THREE.TorusGeometry(3.8, 1.15, 14, 28));
-  addMesh(g, torusGeo, ctx.mats.cyanGlow, 0, 2.9, 0, Math.PI / 2, 0, 0);
+  const plasmaTorus = addMesh(g, torusGeo, ctx.mats.cyanGlow, 0, 2.9, 0, Math.PI / 2, 0, 0);
+  g.userData.nuclearCore = plasmaTorus;
 
   // 8 Superconducting D-shaped magnetic field coils wrapping the torus
   const coilGeo = ctx.getCachedGeo('penguin_world_fusion_coil', () => new THREE.TorusGeometry(1.55, 0.32, 10, 18));
@@ -97,62 +132,108 @@ function buildFusionReactorModel(ctx: CapytorioVariantBuildContext): THREE.Group
   const orbGeo = ctx.getCachedGeo('penguin_world_fusion_orb', () => new THREE.SphereGeometry(1.15, 16, 12));
   addMesh(g, orbGeo, ctx.mats.cyanGlow, 0, 6.2, 0);
 
-  // Corner fluoroketone & plasma manifolds
+  // Spinning upper magnetic field stabilizer ring
+  const fieldRing = new THREE.Group();
+  fieldRing.position.set(0, 5.05, 0);
+  addMesh(fieldRing, ctx.getCachedGeo('penguin_fusion_field_ring', () => new THREE.TorusGeometry(2.65, 0.16, 8, 22)), ctx.mats.brass, 0, 0, 0, Math.PI * 0.5, 0, 0);
+  const nodeGeo = ctx.getCachedGeo('penguin_fusion_field_node', () => new THREE.SphereGeometry(0.28, 8, 6));
+  for (let i = 0; i < 4; i++) {
+    const a = (i * Math.PI) / 2;
+    addMesh(fieldRing, nodeGeo, ctx.mats.cyanGlow, Math.cos(a) * 2.65, 0, Math.sin(a) * 2.65);
+  }
+  g.add(fieldRing);
+  g.userData.spinPart = fieldRing;
+
+  // Corner fluoroketone & plasma manifolds (cached!)
+  const cornerGeo = ctx.getCachedGeo('penguin_fusion_manifold', () => ctx.chamferedBox(1.8, 2.6, 1.8));
   for (const sx of [-4.6, 4.6]) {
     for (const sz of [-4.6, 4.6]) {
-      addMesh(g, ctx.chamferedBox(1.8, 2.6, 1.8), ctx.mats.ceramicWhite, sx, 2.0, sz);
+      addMesh(g, cornerGeo, ctx.mats.ceramicWhite, sx, 2.0, sz);
     }
   }
   return g;
 }
 
 function buildFusionGeneratorModel(ctx: CapytorioVariantBuildContext): THREE.Group {
-  // 3x5 = 7.5m x 12.5m axial MHD plasma turbine
+  // 3x5 = 7.5m x 12.5m axial MHD plasma turbine with visible spinning plasma rotor & bolted cryo-flanges
   const g = new THREE.Group();
   const w = 3 * CAPYTORIO_TILE_SIZE; // 7.5m
   const d = 5 * CAPYTORIO_TILE_SIZE; // 12.5m
 
-  // Base chassis
-  addMesh(g, ctx.chamferedBox(w * 0.88, 0.6, d * 0.9), ctx.mats.steelDark, 0, 0.3, 0);
+  // Base chassis (cached!)
+  addMesh(g, ctx.getCachedGeo('penguin_fgen_base', () => ctx.chamferedBox(w * 0.88, 0.6, d * 0.9)), ctx.mats.steelDark, 0, 0.3, 0);
 
-  // Axial MHD plasma accelerator barrel
-  const barrelGeo = ctx.getCachedGeo('penguin_world_fgen_barrel', () => new THREE.CylinderGeometry(1.65, 1.85, d * 0.72, 16));
-  addMesh(g, barrelGeo, ctx.mats.steelLight, 0, 2.35, 0, Math.PI / 2, 0, 0);
+  // Split fore/aft MHD turbine barrels leaving a central translucent glass plasma viewing bay
+  const endBarrelGeo = ctx.getCachedGeo('penguin_world_fgen_endbarrel', () => new THREE.CylinderGeometry(1.65, 1.82, 2.6, 16));
+  addMesh(g, endBarrelGeo, ctx.mats.steelLight, 0, 2.35, -3.15, Math.PI / 2, 0, 0);
+  addMesh(g, endBarrelGeo, ctx.mats.steelLight, 0, 2.35, 3.15, Math.PI / 2, 0, 0);
+  const sightGlassGeo = ctx.getCachedGeo('penguin_world_fgen_glass', () => new THREE.CylinderGeometry(1.62, 1.62, 3.7, 16));
+  addMesh(g, sightGlassGeo, ctx.mats.labGlass, 0, 2.35, 0, Math.PI / 2, 0, 0);
 
-  // 4 glowing plasma choke coils + copper stator rings along Z
+  // Spinning inner MHD plasma rotor visible inside the central sight glass (rotates around Z via flywheelAxisZ)
+  const rotor = new THREE.Group();
+  rotor.position.set(0, 2.35, 0);
+  addMesh(rotor, ctx.getCachedGeo('penguin_fgen_rotor_core', () => new THREE.CylinderGeometry(0.75, 0.75, 3.5, 10)), ctx.mats.cyanGlow, 0, 0, 0, Math.PI / 2, 0, 0);
+  const finGeo = ctx.getCachedGeo('penguin_fgen_rotor_fin', () => new THREE.BoxGeometry(2.55, 0.16, 3.1));
+  addMesh(rotor, finGeo, ctx.mats.brass, 0, 0, 0);
+  addMesh(rotor, finGeo, ctx.mats.brass, 0, 0, 0, 0, 0, Math.PI * 0.5);
+  g.add(rotor);
+  g.userData.flywheel = rotor;
+  g.userData.flywheelAxisZ = true;
+
+  // 4 glowing plasma choke coils + bolted copper end port flanges
   const ringGeo = ctx.getCachedGeo('penguin_world_fgen_ring', () => new THREE.TorusGeometry(1.92, 0.22, 10, 20));
   for (const z of [-3.3, -1.1, 1.1, 3.3]) {
     addMesh(g, ringGeo, ctx.mats.cyanGlow, 0, 2.35, z);
   }
+  const flangeGeo = ctx.getCachedGeo('penguin_fgen_flange', () => new THREE.TorusGeometry(1.35, 0.22, 8, 14));
+  addMesh(g, flangeGeo, ctx.mats.copper, 0, 2.35, -4.55);
+  addMesh(g, flangeGeo, ctx.mats.copper, 0, 2.35, 4.55);
 
-  // Side high-voltage busbars & hot-fluoroketone radiator fins
+  // Side high-voltage busbars & hot-fluoroketone radiator fins (cached!)
+  const radGeo = ctx.getCachedGeo('penguin_fgen_rad', () => ctx.chamferedBox(0.75, 2.2, d * 0.66));
+  const busGeo = ctx.getCachedGeo('penguin_fgen_bus', () => ctx.chamferedBox(0.3, 0.45, d * 0.62));
   for (const sx of [-2.4, 2.4]) {
-    addMesh(g, ctx.chamferedBox(0.75, 2.2, d * 0.66), ctx.mats.ceramicWhite, sx, 1.7, 0);
-    addMesh(g, ctx.chamferedBox(0.3, 0.45, d * 0.62), ctx.mats.copper, sx, 3.0, 0);
+    addMesh(g, radGeo, ctx.mats.ceramicWhite, sx, 1.7, 0);
+    addMesh(g, busGeo, ctx.mats.copper, sx, 3.0, 0);
   }
   return g;
 }
 
 function buildRailgunTurretModel(ctx: CapytorioVariantBuildContext): THREE.Group {
-  // 3x5 = 7.5m x 12.5m electromagnetic railgun cannon
+  // 3x5 = 7.5m x 12.5m rotating electromagnetic railgun cannon with copper accelerator coils
   const g = new THREE.Group();
   const w = 3 * CAPYTORIO_TILE_SIZE; // 7.5m
   const d = 5 * CAPYTORIO_TILE_SIZE; // 12.5m
 
-  // Armored turntable mount & capacitor base
-  addMesh(g, ctx.chamferedBox(w * 0.88, 0.65, d * 0.86), ctx.mats.steelDark, 0, 0.325, 0);
+  // Armored turntable mount & capacitor base (cached!)
+  addMesh(g, ctx.getCachedGeo('penguin_rg_base', () => ctx.chamferedBox(w * 0.88, 0.65, d * 0.86)), ctx.mats.steelDark, 0, 0.325, 0);
   const baseCyl = ctx.getCachedGeo('penguin_world_rg_turntable', () => new THREE.CylinderGeometry(2.5, 2.8, 0.85, 16));
   addMesh(g, baseCyl, ctx.mats.steelLight, 0, 1.05, 0.6);
 
+  // Rotating turret assembly (yaw animated by isSentryTurret)
+  const turret = new THREE.Group();
+  turret.position.set(0, 1.48, 0.6);
+
+  const railGeo = ctx.getCachedGeo('penguin_rg_rail', () => ctx.chamferedBox(0.65, 1.15, d * 0.76));
+  const glowGeo = ctx.getCachedGeo('penguin_rg_glow', () => ctx.chamferedBox(0.22, 0.38, d * 0.72));
   // Twin parallel electromagnetic accelerator rails extending forward (-Z)
   for (const sx of [-0.95, 0.95]) {
-    addMesh(g, ctx.chamferedBox(0.65, 1.15, d * 0.78), ctx.mats.ceramicWhite, sx, 2.35, -0.5);
-    addMesh(g, ctx.chamferedBox(0.22, 0.38, d * 0.74), ctx.mats.cyanGlow, sx * 0.58, 2.35, -0.5);
+    addMesh(turret, railGeo, ctx.mats.ceramicWhite, sx, 0.87, -1.1);
+    addMesh(turret, glowGeo, ctx.mats.cyanGlow, sx * 0.58, 0.87, -1.1);
   }
+  // 3 copper breech accelerator coil collars wrapping the twin rails
+  const coilFrameGeo = ctx.getCachedGeo('penguin_rg_coil', () => new THREE.TorusGeometry(1.42, 0.16, 8, 16));
+  for (const cz of [-2.4, -0.7, 0.9]) {
+    addMesh(turret, coilFrameGeo, ctx.mats.copper, 0, 0.87, cz);
+  }
+  // Breech capacitor banks & hazard-yellow cooling cap (cached!)
+  addMesh(turret, ctx.getCachedGeo('penguin_rg_breech', () => ctx.chamferedBox(3.4, 2.1, 3.0)), ctx.mats.steelDark, 0, 0.87, 2.5);
+  addMesh(turret, ctx.getCachedGeo('penguin_rg_cap', () => ctx.chamferedBox(2.2, 0.5, 1.8)), ctx.mats.hazardYellow, 0, 2.07, 2.5);
 
-  // Breech capacitor banks & recoil dampener housing
-  addMesh(g, ctx.chamferedBox(3.4, 2.1, 3.0), ctx.mats.steelDark, 0, 2.35, 3.1);
-  addMesh(g, ctx.chamferedBox(2.2, 0.5, 1.8), ctx.mats.hazardYellow, 0, 3.55, 3.1);
+  g.add(turret);
+  g.userData.turret = turret;
+  g.userData.isSentryTurret = true;
   return g;
 }
 

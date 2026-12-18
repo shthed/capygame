@@ -59,23 +59,72 @@ export function buildGlebaVariantModel(
 
   if (variantItemId === 'agricultural_tower') {
     addPart(g, getCachedGeo('gl_ag_base', () => chamferedBox(6.8, 0.55, 6.8, 0.12)), mats.steelDark, 0, 0.275, 0);
-    addPart(g, getCachedGeo('gl_ag_col', () => new THREE.CylinderGeometry(1.0, 1.35, 2.3, 10)), mats.steelLight, 0, 1.6, 0);
-    const agRing = addPart(g, getCachedGeo('gl_ag_ring', () => new THREE.CylinderGeometry(1.25, 1.25, 0.35, 12)), accentMat, 0, 2.75, 0);
+    // Seed-hopper storage bay & glowing nutrient sight window on rear platform
+    addPart(g, getCachedGeo('gl_ag_hopper', () => chamferedBox(2.2, 1.35, 1.75, 0.08)), mats.steelLight, 0, 1.2, -2.05);
+    addPart(g, getCachedGeo('gl_ag_hopper_win', () => new THREE.BoxGeometry(1.4, 0.55, 0.14)), mats.emeraldGlow, 0, 1.35, -1.16);
+    // Central hydraulic tower pedestal
+    addPart(g, getCachedGeo('gl_ag_col', () => new THREE.CylinderGeometry(1.05, 1.38, 2.35, 12)), mats.steelLight, 0, 1.62, 0.3);
+    const agRing = addPart(g, getCachedGeo('gl_ag_ring', () => new THREE.CylinderGeometry(1.3, 1.3, 0.38, 12)), accentMat, 0, 2.78, 0.3);
     accentMeshes.push(agRing);
-    addPart(g, getCachedGeo('gl_ag_boom', () => new THREE.BoxGeometry(0.6, 0.48, 3.8)), mats.hazardYellow, 0, 3.2, 0.75, -0.22, 0, 0);
-    addPart(g, getCachedGeo('gl_ag_claw', () => new THREE.CylinderGeometry(0.45, 0.25, 0.75, 8)), mats.emeraldGlow, 0, 3.05, 2.3);
+
+    // Sweeping botanical harvesting crane pivot (slow yaw sweep)
+    const cranePivot = new THREE.Group();
+    cranePivot.position.set(0, 2.95, 0.3);
+    // Counterweight + cable winch drum behind pivot
+    addPart(cranePivot, getCachedGeo('gl_ag_counter', () => chamferedBox(1.25, 0.72, 1.0, 0.06)), mats.steelDark, 0, 0.22, -1.05);
+    addPart(cranePivot, getCachedGeo('gl_ag_winch', () => new THREE.CylinderGeometry(0.32, 0.32, 0.88, 10)), mats.copper, 0, 0.62, -0.65, 0, 0, Math.PI * 0.5);
+    // Twin hydraulic lift pistons + main hazard-yellow boom
+    const pistonGeo = getCachedGeo('gl_ag_piston', () => new THREE.CylinderGeometry(0.09, 0.11, 1.45, 8));
+    addPart(cranePivot, pistonGeo, mats.steelLight, -0.36, 0.22, 0.45, 0.68, 0, 0);
+    addPart(cranePivot, pistonGeo, mats.steelLight, 0.36, 0.22, 0.45, 0.68, 0, 0);
+    addPart(cranePivot, getCachedGeo('gl_ag_boom', () => chamferedBox(0.62, 0.48, 3.2, 0.05)), mats.hazardYellow, 0, 0.48, 0.82, -0.22, 0, 0);
+    // Articulated 3-prong harvest claw + emerald optical sensor at boom tip
+    addPart(cranePivot, getCachedGeo('gl_ag_claw_hub', () => new THREE.CylinderGeometry(0.42, 0.32, 0.52, 8)), mats.steelDark, 0, 0.44, 2.25);
+    addPart(cranePivot, getCachedGeo('gl_ag_claw_sensor', () => new THREE.SphereGeometry(0.24, 10, 8)), mats.emeraldGlow, 0, 0.12, 2.25);
+    const prongGeo = getCachedGeo('gl_ag_prong', () => new THREE.BoxGeometry(0.11, 0.62, 0.16));
+    for (let i = 0; i < 3; i++) {
+      const a = (i * Math.PI * 2) / 3;
+      addPart(
+        cranePivot,
+        prongGeo,
+        mats.hazardYellow,
+        Math.cos(a) * 0.36,
+        -0.02,
+        2.25 + Math.sin(a) * 0.36,
+        Math.sin(a) * 0.3,
+        0,
+        -Math.cos(a) * 0.3
+      );
+    }
+    g.add(cranePivot);
+    g.userData.spinPart = cranePivot;
+    g.userData.spinSway = true;
     return g;
   }
 
   if (variantItemId === 'biochamber') {
     addPart(g, getCachedGeo('gl_bio_base', () => chamferedBox(6.8, 0.65, 6.8, 0.14)), mats.steelDark, 0, 0.325, 0);
-    addPart(g, getCachedGeo('gl_bio_dome', () => new THREE.SphereGeometry(2.55, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.58)), mats.labGlass, 0, 0.65, 0);
-    addPart(g, getCachedGeo('gl_bio_core', () => new THREE.CylinderGeometry(1.55, 1.65, 1.8, 12)), mats.emeraldGlow, 0, 1.5, 0);
-    const cornerGeo = getCachedGeo('gl_bio_manifold', () => new THREE.CylinderGeometry(0.38, 0.42, 1.45, 8));
-    for (const sx of [-1, 1]) {
-      for (const sz of [-1, 1]) {
-        accentMeshes.push(addPart(g, cornerGeo, accentMat, sx * 2.55, 1.05, sz * 2.55));
-      }
+    addPart(g, getCachedGeo('gl_bio_dome', () => new THREE.SphereGeometry(2.55, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.58)), mats.labGlass, 0, 0.65, 0);
+    // Pulsing emerald fermentation vat core
+    const bioCore = addPart(g, getCachedGeo('gl_bio_core', () => new THREE.CylinderGeometry(1.52, 1.65, 1.85, 14)), mats.emeraldGlow, 0, 1.52, 0);
+    g.userData.nuclearCore = bioCore;
+    // Bronze dome crown collar
+    addPart(g, getCachedGeo('gl_bio_crown', () => new THREE.CylinderGeometry(0.85, 1.05, 0.42, 12)), mats.copper, 0, 3.18, 0);
+    // 4 corner manifolds + arching copper bio-feeder pipes curving into dome crown
+    const cornerGeo = getCachedGeo('gl_bio_manifold', () => new THREE.CylinderGeometry(0.38, 0.44, 1.48, 8));
+    const archPipeGeo = getCachedGeo('gl_bio_arch_pipe', () => {
+      const curve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(2.55, 1.72, 2.55),
+        new THREE.Vector3(2.1, 3.05, 2.1),
+        new THREE.Vector3(0.75, 3.22, 0.75),
+      ]);
+      return new THREE.TubeGeometry(curve, 12, 0.14, 7, false);
+    });
+    for (let i = 0; i < 4; i++) {
+      const sx = i === 0 || i === 3 ? 1 : -1;
+      const sz = i < 2 ? 1 : -1;
+      accentMeshes.push(addPart(g, cornerGeo, accentMat, sx * 2.55, 1.08, sz * 2.55));
+      addPart(g, archPipeGeo, mats.copper, 0, 0, 0, 0, (i * Math.PI) / 2, 0);
     }
     return g;
   }
@@ -280,7 +329,27 @@ export function buildGlebaVariantModel(
     addPart(g, getCachedGeo('gl_bl_base', () => chamferedBox(11.6, 0.9, 11.6, 0.18)), mats.steelDark, 0, 0.45, 0);
     addPart(g, getCachedGeo('gl_bl_ring', () => new THREE.CylinderGeometry(4.5, 4.9, 1.5, 8)), mats.steelLight, 0, 1.6, 0);
     addPart(g, getCachedGeo('gl_bl_dome', () => new THREE.SphereGeometry(4.2, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.55)), mats.labGlass, 0, 2.2, 0);
-    addPart(g, getCachedGeo('gl_bl_core', () => new THREE.CylinderGeometry(1.5, 1.5, 3.6, 12)), mats.emeraldGlow, 0, 2.9, 0);
+    // 4 arched geodesic bronze dome ribs + apex capstone
+    const ribGeo = getCachedGeo('gl_bl_rib', () => new THREE.TorusGeometry(4.26, 0.16, 7, 18, Math.PI));
+    for (let i = 0; i < 4; i++) {
+      addPart(g, ribGeo, mats.brass, 0, 2.2, 0, 0, (i * Math.PI) / 4, 0);
+    }
+    addPart(g, getCachedGeo('gl_bl_cap', () => new THREE.CylinderGeometry(0.9, 1.25, 0.45, 10)), mats.brass, 0, 6.42, 0);
+
+    // Counter-rotating bio-gyro rings & spinning/bobbing emerald helix core inside dome
+    const bioCore = new THREE.Group();
+    bioCore.position.set(0, 3.85, 0);
+    addPart(bioCore, getCachedGeo('gl_bl_core', () => new THREE.OctahedronGeometry(1.35, 1)), mats.emeraldGlow, 0, 0, 0);
+    addPart(bioCore, getCachedGeo('gl_bl_helix', () => new THREE.TorusGeometry(1.72, 0.14, 7, 16)), mats.cyanGlow, 0, 0, 0, 0.65, 0, 0);
+    g.add(bioCore);
+    const ringGeo = getCachedGeo('gl_bl_gyro', () => new THREE.TorusGeometry(2.75, 0.14, 8, 22));
+    const ringA = addPart(g, ringGeo, mats.copper, 0, 3.85, 0, 0.5, 0, 0);
+    const ringB = addPart(g, ringGeo, mats.brass, 0, 3.85, 0, -0.5, Math.PI * 0.5, 0);
+    g.userData.spinPart = bioCore;
+    g.userData.labCoreBaseY = 3.85;
+    g.userData.labRingA = ringA;
+    g.userData.labRingB = ringB;
+
     const pylonGeo = getCachedGeo('gl_bl_pylon', () => new THREE.BoxGeometry(1.3, 2.6, 1.3));
     for (const sx of [-1, 1]) {
       for (const sz of [-1, 1]) {
@@ -292,23 +361,64 @@ export function buildGlebaVariantModel(
 
   if (variantItemId === 'captive_sausage_dog_kennel') {
     addPart(g, getCachedGeo('gl_ck_base', () => chamferedBox(11.6, 0.8, 11.6, 0.18)), mats.steelDark, 0, 0.4, 0);
-    addPart(g, getCachedGeo('gl_ck_hull', () => new THREE.BoxGeometry(8.2, 3.0, 8.2)), mats.steelLight, 0, 2.2, 0);
-    addPart(g, getCachedGeo('gl_ck_roof', () => new THREE.CylinderGeometry(4.0, 4.8, 1.5, 8)), mats.emeraldGlow, 0, 4.3, 0);
-    accentMeshes.push(addPart(g, getCachedGeo('gl_ck_hopper', () => new THREE.BoxGeometry(2.5, 1.9, 1.8)), accentMat, 0, 1.7, 4.3));
-    addPart(g, getCachedGeo('gl_ck_beacon', () => new THREE.SphereGeometry(0.75, 10, 8)), mats.cyanGlow, 0, 5.4, 0);
+    // Octagonal steel containment ring + windowed translucent bio-containment dome + 6 protective steel ribs
+    addPart(g, getCachedGeo('gl_ck_ring', () => new THREE.CylinderGeometry(4.4, 4.8, 1.4, 8)), mats.steelLight, 0, 1.45, 0);
+    addPart(g, getCachedGeo('gl_ck_dome', () => new THREE.SphereGeometry(4.15, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.54)), mats.labGlass, 0, 2.05, 0);
+    const cageRibGeo = getCachedGeo('gl_ck_rib', () => new THREE.TorusGeometry(4.24, 0.18, 7, 18, Math.PI));
+    for (let i = 0; i < 3; i++) {
+      addPart(g, cageRibGeo, mats.steelDark, 0, 2.05, 0, 0, (i * Math.PI) / 3, 0);
+    }
+    // Glowing inner bio-habitat core visible through glass dome
+    const innerBio = addPart(g, getCachedGeo('gl_ck_inner', () => new THREE.SphereGeometry(2.15, 12, 10)), mats.emeraldGlow, 0, 2.85, 0);
+    g.userData.nuclearCore = innerBio;
+
+    // Twin side bio-nectar pressurization tanks with copper caps
+    const tankGeo = getCachedGeo('gl_ck_tank', () => new THREE.CylinderGeometry(0.95, 0.95, 3.1, 12));
+    const tankCapGeo = getCachedGeo('gl_ck_tank_cap', () => new THREE.CylinderGeometry(1.06, 1.06, 0.28, 12));
+    for (const sx of [-4.45, 4.45]) {
+      addPart(g, tankGeo, mats.emeraldGlow, sx, 2.2, 0);
+      addPart(g, tankCapGeo, mats.copper, sx, 3.82, 0);
+      addPart(g, tankCapGeo, mats.steelDark, sx, 0.82, 0);
+    }
+    // Arched glowing containment entry vestibule + accent bio-nectar hopper on front (+Z)
+    addPart(g, getCachedGeo('gl_ck_entry_arch', () => chamferedBox(3.0, 2.35, 1.85, 0.1)), mats.steelLight, 0, 1.85, 4.35);
+    addPart(g, getCachedGeo('gl_ck_entry_glow', () => new THREE.CylinderGeometry(0.95, 0.95, 0.25, 10)), mats.emeraldGlow, 0, 1.65, 5.25, Math.PI * 0.5, 0, 0);
+    accentMeshes.push(addPart(g, getCachedGeo('gl_ck_hopper', () => chamferedBox(2.5, 1.6, 1.5, 0.08)), accentMat, 0, 1.55, -4.4));
+    // Crown telemetry beacon
+    addPart(g, getCachedGeo('gl_ck_crown', () => new THREE.CylinderGeometry(0.8, 1.1, 0.45, 10)), mats.steelDark, 0, 6.2, 0);
+    addPart(g, getCachedGeo('gl_ck_beacon', () => new THREE.SphereGeometry(0.62, 10, 8)), mats.cyanGlow, 0, 6.72, 0);
     return g;
   }
 
-  // rocket_turret (3x3)
+  // rocket_turret (3x3): rotating quad-tube launcher pod with hollow collars, visible warheads & rear blast grille
   addPart(g, getCachedGeo('gl_rt_base', () => chamferedBox(6.8, 0.75, 6.8, 0.14)), mats.steelDark, 0, 0.375, 0);
-  addPart(g, getCachedGeo('gl_rt_ped', () => new THREE.CylinderGeometry(1.85, 2.2, 1.35, 10)), mats.steelLight, 0, 1.4, 0);
-  accentMeshes.push(addPart(g, getCachedGeo('gl_rt_pod', () => new THREE.BoxGeometry(2.9, 1.7, 3.1)), accentMat, 0, 2.75, 0, -0.32, 0, 0));
-  const tubeGeo = getCachedGeo('gl_rt_tube', () => new THREE.CylinderGeometry(0.36, 0.36, 3.3, 8));
+  addPart(g, getCachedGeo('gl_rt_ped', () => new THREE.CylinderGeometry(1.85, 2.2, 1.35, 12)), mats.steelLight, 0, 1.4, 0);
+
+  const turret = new THREE.Group();
+  turret.position.set(0, 2.08, 0);
+  const podPivot = new THREE.Group();
+  podPivot.position.set(0, 0.72, 0);
+  podPivot.rotation.x = 0.28; // Aimed skyward toward -Z forward!
+  accentMeshes.push(addPart(podPivot, getCachedGeo('gl_rt_pod', () => chamferedBox(2.9, 1.75, 2.9, 0.08)), accentMat, 0, 0, 0));
+  // Rear blast exhaust grille
+  addPart(podPivot, getCachedGeo('gl_rt_grille', () => chamferedBox(2.4, 1.25, 0.32, 0.04)), mats.steelDark, 0, 0, 1.52);
+  // 4 hollow-lipped launch tubes + visible crimson/white pointed warhead nosecones
+  const tubeGeo = getCachedGeo('gl_rt_tube', () => new THREE.CylinderGeometry(0.38, 0.38, 3.1, 10));
+  const lipGeo = getCachedGeo('gl_rt_lip', () => new THREE.TorusGeometry(0.36, 0.085, 6, 12));
+  const warheadGeo = getCachedGeo('gl_rt_warhead', () => new THREE.ConeGeometry(0.28, 0.68, 10));
+  const warheadBandGeo = getCachedGeo('gl_rt_warhead_band', () => new THREE.CylinderGeometry(0.27, 0.28, 0.28, 10));
   for (const sx of [-0.72, 0.72]) {
     for (const sy of [-0.4, 0.4]) {
-      addPart(g, tubeGeo, mats.steelDark, sx, 2.75 + sy, 0.12, Math.PI * 0.5 - 0.32, 0, 0);
+      addPart(podPivot, tubeGeo, mats.steelDark, sx, sy, -0.1, Math.PI * 0.5, 0, 0);
+      addPart(podPivot, lipGeo, mats.steelLight, sx, sy, -1.65);
+      addPart(podPivot, warheadBandGeo, mats.ceramicWhite, sx, sy, -1.62, -Math.PI * 0.5, 0, 0);
+      addPart(podPivot, warheadGeo, mats.rubyGlow, sx, sy, -2.02, -Math.PI * 0.5, 0, 0);
     }
   }
+  turret.add(podPivot);
+  g.add(turret);
+  g.userData.turret = turret;
+  g.userData.isSentryTurret = true;
   return g;
 }
 

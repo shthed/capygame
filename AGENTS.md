@@ -76,7 +76,7 @@
 - **Unit Tests**: `npm run test:ci` | `npm run test:changed` | `npm run test:unit:fast` | `npm run test:unit:core` | `npm run test:unit:universe` | `npm run test:unit:capytorio` (`CAPY_TUTORIAL_SEED=<N>`) | `npm run test:unit`.
 - **Soaks**: `npm run test:unit:tutorial:soak` | `npm run test:unit:tutorial:soak:fast` | `npm run test:unit:tutorial:soak300` | `npm run test:unit:tutorial:soak1000`.
 - **Preflight / Mirror / Analytics**: `npm run verify:playstore` | `node scripts/rebrand-persona.mjs --dry-run` | `npm run analytics:report` (`--days=7|30|90`).
-- **E2E / Gallery**: `npm run test:game` | `npm run test:pwa` | `npm run gallery:capture` | `npm run gallery:capture:zoom`.
+- **E2E / Gallery**: `npm run test:game` | `npm run test:pwa` | `npm run gallery:capture` | `npm run gallery:capture:capytorio` (`--only=<id>`) | `npm run gallery:capture:zoom`.
 
 ---
 

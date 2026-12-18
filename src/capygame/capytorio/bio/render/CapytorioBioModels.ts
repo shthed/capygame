@@ -1557,9 +1557,16 @@ export function createBioMachineModel(
       [-0.45, 1.88, -0.42],
       [0.08, 2.08, 0.34],
     ];
+    const fireflyMotes: THREE.Mesh[] = [];
     for (let i = 0; i < motes.length; i++) {
-      addPart(root, cachedGeo('bio_jar_mote', () => new THREE.SphereGeometry(0.14, 6, 6)), sparkMat, motes[i][0], motes[i][1], motes[i][2]);
+      const mote = addPart(root, cachedGeo('bio_jar_mote', () => new THREE.SphereGeometry(0.14, 6, 6)), sparkMat, motes[i][0], motes[i][1], motes[i][2]);
+      mote.castShadow = false;
+      mote.userData.moteBaseX = motes[i][0];
+      mote.userData.moteBaseY = motes[i][1];
+      mote.userData.moteBaseZ = motes[i][2];
+      fireflyMotes.push(mote);
     }
+    root.userData.fireflyMotes = fireflyMotes;
     addPart(root, cachedGeo('bio_jar_body', () => new THREE.CylinderGeometry(1.22, 1.32, 2.35, 12)), glassMat, 0, 1.32, 0);
     addPart(root, cachedGeo('bio_jar_neck', () => new THREE.CylinderGeometry(0.95, 1.05, 0.32, 12)), lidMat, 0, 2.58, 0);
     addPart(root, cachedGeo('bio_jar_cap', () => new THREE.CylinderGeometry(1.12, 1.08, 0.28, 12)), lidMat, 0, 2.82, 0);

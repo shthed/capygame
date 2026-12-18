@@ -36,6 +36,8 @@ function addPart(
   if (rx !== 0 || ry !== 0 || rz !== 0) {
     m.rotation.set(rx, ry, rz);
   }
+  m.castShadow = true;
+  m.receiveShadow = true;
   parent.add(m);
   return m;
 }
@@ -61,6 +63,15 @@ export function buildFulgoraVariantModel(
       0.18,
       0
     );
+    const baseCollar = addPart(
+      g,
+      getCachedGeo('fulg_rod_collar', () => new THREE.CylinderGeometry(0.56, 0.64, 0.22, 10)),
+      accentMat,
+      0,
+      0.42,
+      0
+    );
+    accentMeshes.push(baseCollar);
     // Ceramic insulator rings
     for (let i = 0; i < 3; i++) {
       addPart(
@@ -68,29 +79,44 @@ export function buildFulgoraVariantModel(
         getCachedGeo(`fulg_rod_ins_${i}`, () => new THREE.CylinderGeometry(0.42 - i * 0.05, 0.48 - i * 0.05, 0.24, 10)),
         mats.ceramicWhite,
         0,
-        0.5 + i * 0.34,
+        0.64 + i * 0.34,
         0
       );
     }
     // Tapered copper spire
     addPart(
       g,
-      getCachedGeo('fulg_rod_mast', () => new THREE.CylinderGeometry(0.11, 0.26, 3.4, 10)),
+      getCachedGeo('fulg_rod_mast', () => new THREE.CylinderGeometry(0.11, 0.26, 3.3, 10)),
       mats.copper,
       0,
-      2.4,
+      2.45,
       0
     );
-    // Violet corona sphere at apex
-    const orb = addPart(
+    // 4 angled copper lightning-arrestor prongs around upper spire
+    const prongGeo = getCachedGeo('fulg_rod_prong', () => new THREE.CylinderGeometry(0.035, 0.06, 0.72, 6));
+    for (let i = 0; i < 4; i++) {
+      const a = (i * Math.PI) / 2 + Math.PI / 4;
+      addPart(
+        g,
+        prongGeo,
+        mats.copper,
+        Math.cos(a) * 0.32,
+        3.82,
+        Math.sin(a) * 0.32,
+        Math.sin(a) * 0.48,
+        0,
+        -Math.cos(a) * 0.48
+      );
+    }
+    // Glowing cyan corona sphere at apex (kept emissive!)
+    addPart(
       g,
       getCachedGeo('fulg_rod_orb', () => new THREE.SphereGeometry(0.32, 12, 10)),
-      accentMat,
+      mats.cyanGlow,
       0,
       4.25,
       0
     );
-    accentMeshes.push(orb);
     return g;
   }
 
@@ -105,22 +131,32 @@ export function buildFulgoraVariantModel(
       0.275,
       0
     );
+    // Accent base trim collar (replaces tinting the glowing cyan apex orb!)
+    const trimCollar = addPart(
+      g,
+      getCachedGeo('fulg_col_trim', () => new THREE.CylinderGeometry(1.86, 1.98, 0.32, 14)),
+      accentMat,
+      0,
+      0.7,
+      0
+    );
+    accentMeshes.push(trimCollar);
     // Supercapacitor coil drum
     addPart(
       g,
       getCachedGeo('fulg_col_drum', () => new THREE.CylinderGeometry(1.55, 1.75, 1.35, 14)),
       mats.steelLight,
       0,
-      1.2,
+      1.32,
       0
     );
-    // Copper collector ring + neon violet-cyan halo
+    // Copper collector ring
     addPart(
       g,
       getCachedGeo('fulg_col_ring', () => new THREE.TorusGeometry(1.65, 0.18, 8, 20)),
       mats.copper,
       0,
-      2.2,
+      2.25,
       0,
       Math.PI / 2,
       0,
@@ -152,7 +188,8 @@ export function buildFulgoraVariantModel(
         offsets[i][1]
       );
     }
-    const crown = addPart(
+    // Glowing cyan collector apex orb (never overwritten by accentMeshes!)
+    addPart(
       g,
       getCachedGeo('fulg_col_crown', () => new THREE.SphereGeometry(0.56, 14, 12)),
       mats.cyanGlow,
@@ -160,7 +197,23 @@ export function buildFulgoraVariantModel(
       5.5,
       0
     );
-    accentMeshes.push(crown);
+    // Animated spinning plasma corona halo orbiting apex orb
+    const coronaPivot = new THREE.Group();
+    coronaPivot.position.set(0, 5.5, 0);
+    addPart(
+      coronaPivot,
+      getCachedGeo('fulg_col_corona', () => new THREE.TorusGeometry(1.02, 0.09, 8, 20)),
+      mats.cyanGlow,
+      0,
+      0,
+      0,
+      0.48,
+      0,
+      0
+    );
+    g.add(coronaPivot);
+    g.userData.spinPart = coronaPivot;
+    g.userData.spinSpeed = 2.6;
     return g;
   }
 
@@ -175,7 +228,7 @@ export function buildFulgoraVariantModel(
       0.36,
       0
     );
-    // Heavy copper-enamel coil housing
+    // Heavy coil housing + accent trim band
     addPart(
       g,
       getCachedGeo('fulg_emp_body', () => chamferedBox(W - 1.2, 1.9, W - 1.2, 0.2)),
@@ -184,40 +237,36 @@ export function buildFulgoraVariantModel(
       1.65,
       0
     );
-    // Twin vertical toroidal magnetic rings framing levitating core
-    addPart(
+    const accentBand = addPart(
       g,
-      getCachedGeo('fulg_emp_torus', () => new THREE.TorusGeometry(2.55, 0.36, 10, 22)),
-      mats.copper,
-      0,
-      3.8,
-      0,
-      0,
-      Math.PI / 4,
-      0
-    );
-    addPart(
-      g,
-      getCachedGeo('fulg_emp_torus', () => new THREE.TorusGeometry(2.55, 0.36, 10, 22)),
-      mats.copper,
-      0,
-      3.8,
-      0,
-      0,
-      -Math.PI / 4,
-      0
-    );
-    // Levitating plasma core
-    const core = addPart(
-      g,
-      getCachedGeo('fulg_emp_core', () => new THREE.OctahedronGeometry(1.15, 1)),
+      getCachedGeo('fulg_emp_band', () => chamferedBox(W - 0.9, 0.45, W - 0.9, 0.12)),
       accentMat,
       0,
-      3.8,
+      1.75,
       0
     );
-    accentMeshes.push(core);
-    // 4 corner supercapacitor pylons
+    accentMeshes.push(accentBand);
+
+    // Twin counter-rotating crossed copper toroidal magnetic coils framing levitating core
+    const torusGeo = getCachedGeo('fulg_emp_torus', () => new THREE.TorusGeometry(2.55, 0.34, 10, 22));
+    const ringA = addPart(g, torusGeo, mats.copper, 0, 4.15, 0, 0.55, Math.PI / 4, 0);
+    const ringB = addPart(g, torusGeo, mats.copper, 0, 4.15, 0, 0, -Math.PI / 4, -0.55);
+
+    // Emissive levitating plasma core (rotates continuously via isBeaconAntennas)
+    const core = addPart(
+      g,
+      getCachedGeo('fulg_emp_core', () => new THREE.OctahedronGeometry(1.18, 1)),
+      mats.cyanGlow,
+      0,
+      4.15,
+      0
+    );
+    g.userData.labRingA = ringA;
+    g.userData.labRingB = ringB;
+    g.userData.spinPart = core;
+    g.userData.isBeaconAntennas = true;
+
+    // 4 corner supercapacitor pylons with glowing cyan caps (kept emissive!)
     const pOff = 3.55;
     const corners = [
       [-pOff, -pOff],
@@ -234,15 +283,14 @@ export function buildFulgoraVariantModel(
         2.25,
         corners[i][1]
       );
-      const cap = addPart(
+      addPart(
         g,
-        getCachedGeo('fulg_emp_cap', () => new THREE.SphereGeometry(0.32, 10, 8)),
+        getCachedGeo('fulg_emp_cap', () => new THREE.SphereGeometry(0.34, 10, 8)),
         mats.cyanGlow,
         corners[i][0],
         3.95,
         corners[i][1]
       );
-      accentMeshes.push(cap);
     }
     return g;
   }
@@ -258,13 +306,23 @@ export function buildFulgoraVariantModel(
       0.39,
       0
     );
+    // Accent base collar (keeps cyan arc crown emissive!)
+    const pedCollar = addPart(
+      g,
+      getCachedGeo('fulg_tesla_collar', () => new THREE.CylinderGeometry(3.45, 3.92, 0.42, 12)),
+      accentMat,
+      0,
+      0.98,
+      0
+    );
+    accentMeshes.push(pedCollar);
     // Armored Faraday pedestal
     addPart(
       g,
-      getCachedGeo('fulg_tesla_ped', () => new THREE.CylinderGeometry(3.1, 3.8, 1.45, 12)),
+      getCachedGeo('fulg_tesla_ped', () => new THREE.CylinderGeometry(3.1, 3.6, 1.35, 12)),
       mats.steelLight,
       0,
-      1.5,
+      1.68,
       0
     );
     // Stacked copper Tesla resonator coil rings
@@ -274,7 +332,7 @@ export function buildFulgoraVariantModel(
         getCachedGeo(`fulg_tesla_ring_${i}`, () => new THREE.TorusGeometry(2.1 - i * 0.25, 0.24, 8, 18)),
         mats.copper,
         0,
-        2.6 + i * 0.65,
+        2.68 + i * 0.65,
         0,
         Math.PI / 2,
         0,
@@ -287,11 +345,11 @@ export function buildFulgoraVariantModel(
       getCachedGeo('fulg_tesla_core', () => new THREE.CylinderGeometry(0.42, 0.78, 3.2, 10)),
       mats.brass,
       0,
-      3.8,
+      3.85,
       0
     );
-    // High-voltage arc crown orb
-    const orb = addPart(
+    // Glowing high-voltage arc crown orb (kept pure cyanGlow!)
+    addPart(
       g,
       getCachedGeo('fulg_tesla_orb', () => new THREE.SphereGeometry(0.95, 14, 12)),
       mats.cyanGlow,
@@ -299,7 +357,23 @@ export function buildFulgoraVariantModel(
       5.95,
       0
     );
-    accentMeshes.push(orb);
+    // Animated spinning plasma corona ring encircling the arc orb
+    const coronaPivot = new THREE.Group();
+    coronaPivot.position.set(0, 5.95, 0);
+    addPart(
+      coronaPivot,
+      getCachedGeo('fulg_tesla_corona', () => new THREE.TorusGeometry(1.55, 0.12, 8, 22)),
+      mats.cyanGlow,
+      0,
+      0,
+      0,
+      0.52,
+      0,
+      0
+    );
+    g.add(coronaPivot);
+    g.userData.spinPart = coronaPivot;
+    g.userData.spinSpeed = 3.2;
     return g;
   }
 

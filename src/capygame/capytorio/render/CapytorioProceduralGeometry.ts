@@ -38,6 +38,16 @@ export function freezeStaticMachineGroupMatrices(group: THREE.Group): void {
   addPart(ud.siloRocketGroup);
   addPart(ud.splitRotorL);
   addPart(ud.splitRotorR);
+  addPart(ud.ladleTrolley);
+  addPart(ud.thrusterPlume);
+  const steamPuffs = ud.steamPuffs as THREE.Object3D[] | undefined;
+  if (steamPuffs) {
+    for (let i = 0; i < steamPuffs.length; i++) addPart(steamPuffs[i]);
+  }
+  const fireflyMotes = ud.fireflyMotes as THREE.Object3D[] | undefined;
+  if (fireflyMotes) {
+    for (let i = 0; i < fireflyMotes.length; i++) addPart(fireflyMotes[i]);
+  }
   const solarTiltHeads = ud.solarTiltHeads as THREE.Object3D[] | undefined;
   if (solarTiltHeads) {
     for (let i = 0; i < solarTiltHeads.length; i++) addPart(solarTiltHeads[i]);
