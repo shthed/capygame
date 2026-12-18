@@ -666,9 +666,27 @@ export class CapytorioBioWorkshopRenderer {
         );
         _euler.set(headNod, headYaw, 0);
         _quat.setFromEuler(_euler);
-        _scale.set(mScale, mScale, mScale);
+        if (profile.isPenguinBody) {
+          _scale.set(0.001, 0.001, 0.001);
+        } else {
+          _scale.set(mScale, mScale, mScale);
+        }
         _mat4.compose(_pos, _quat, _scale);
         this.noseMesh.setMatrixAt(dogCount, _mat4);
+
+        // Snowy tuxedo chest bib on Penguin World drill crews
+        if (profile.isPenguinBody && bellyCount < MAX_WORKSHOP_DOGS) {
+          _pos.set(
+            hx + sinH * 0.10 * mScale,
+            hy - 0.22 * mScale,
+            hz + cosH * 0.10 * mScale
+          );
+          _euler.set(-0.24, headYaw, 0);
+          _quat.setFromEuler(_euler);
+          _scale.set(mScale * 1.04, mScale * 1.05, mScale * 0.96);
+          _mat4.compose(_pos, _quat, _scale);
+          this.bellyMesh.setMatrixAt(bellyCount++, _mat4);
+        }
 
         if (profile.wearsSpaceHelmet && helmetCount < MAX_WORKSHOP_DOGS) {
           _pos.set(
@@ -681,6 +699,13 @@ export class CapytorioBioWorkshopRenderer {
           _scale.set(mScale * 1.08, mScale * 1.08, mScale * 1.08);
           _mat4.compose(_pos, _quat, _scale);
           this.helmetMesh.setMatrixAt(helmetCount++, _mat4);
+        } else if (planetAccKind && planetGearCount < MAX_WORKSHOP_DOGS) {
+          _pos.set(hx, hy, hz);
+          _euler.set(headNod, headYaw, 0);
+          _quat.setFromEuler(_euler);
+          _scale.set(mScale, mScale, mScale);
+          _mat4.compose(_pos, _quat, _scale);
+          this.planetGearMesh.setMatrixAt(planetGearCount++, _mat4);
         }
 
         const earBob = isWorking ? Math.sin(safeTimeSec * 14 + m.id) * 0.18 : 0;
@@ -698,14 +723,25 @@ export class CapytorioBioWorkshopRenderer {
             this.eyeMesh.setMatrixAt(eyeCount++, _mat4);
           }
           if (earCount < MAX_WORKSHOP_EARS) {
-            _pos.set(
-              hx + rightHX * side * 0.26 * mScale - sinH * 0.04 * mScale,
-              hy - 0.06 * mScale,
-              hz + rightHZ * side * 0.26 * mScale - cosH * 0.04 * mScale
-            );
-            _euler.set(headNod, headYaw, side * (0.3 + earBob));
-            _quat.setFromEuler(_euler);
-            _scale.set(mScale, mScale, mScale);
+            if (profile.isPenguinBody) {
+              _pos.set(
+                hx + rightHX * side * 0.34 * mScale - sinH * 0.14 * mScale,
+                hy - 0.18 * mScale,
+                hz + rightHZ * side * 0.34 * mScale - cosH * 0.14 * mScale
+              );
+              _euler.set(0.32, headYaw, side * (0.58 + earBob));
+              _quat.setFromEuler(_euler);
+              _scale.set(mScale * 1.08, mScale * 1.58, mScale * 0.90);
+            } else {
+              _pos.set(
+                hx + rightHX * side * 0.26 * mScale - sinH * 0.04 * mScale,
+                hy - 0.06 * mScale,
+                hz + rightHZ * side * 0.26 * mScale - cosH * 0.04 * mScale
+              );
+              _euler.set(headNod, headYaw, side * (0.3 + earBob));
+              _quat.setFromEuler(_euler);
+              _scale.set(mScale, mScale, mScale);
+            }
             _mat4.compose(_pos, _quat, _scale);
             this.earMesh.setMatrixAt(earCount++, _mat4);
           }

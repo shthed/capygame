@@ -1676,7 +1676,21 @@ export function createBioMachineModel(
     addPart(excavatorRig, cachedGeo('bio_big_miner_hub', () => new THREE.CylinderGeometry(0.68, 0.52, 0.56, 10)), ringMat, 0, -0.58, 0);
     for (let bi = 0; bi < 4; bi++) {
       const ba = (bi / 4) * Math.PI * 2;
-      addPart(excavatorRig, cachedGeo('bio_big_miner_claw', () => new THREE.BoxGeometry(0.24, 0.82, 0.95)), steelMat, Math.cos(ba) * 0.88, -0.82, Math.sin(ba) * 0.88, 0.26, -ba, 0);
+      addPart(
+        excavatorRig,
+        cachedGeo('bio_big_miner_claw', () => {
+          const g = new THREE.BoxGeometry(0.24, 0.82, 0.95);
+          g.rotateX(0.26);
+          return g;
+        }),
+        steelMat,
+        Math.cos(ba) * 0.88,
+        -0.82,
+        Math.sin(ba) * 0.88,
+        0,
+        -ba,
+        0
+      );
     }
     root.add(excavatorRig);
     root.userData.spinPart = excavatorRig;
@@ -1899,11 +1913,11 @@ export function createBioMachineModel(
       // Recessed dark burrow tunnel vault + sloped subterranean pit ramp + twin timber arch posts opening toward openDirZ
       addPart(roleRoot, cachedGeo('bio_burrow_vault', () => new THREE.CylinderGeometry(0.68, 0.68, 0.66, 10, 1, false, -Math.PI * 0.5, Math.PI)), darkMat, 0, 0.06, openDirZ * 0.20, -Math.PI * 0.5, 0, 0);
       addPart(roleRoot, cachedGeo('bio_burrow_throat', () => new THREE.BoxGeometry(1.18, 0.62, 0.52)), darkMat, 0, 0.34, openDirZ * 0.22);
-      // Sloped subterranean entry ramp descending cleanly into the dark tunnel mouth with timber threshold curb
-      addPart(roleRoot, cachedGeo('bio_burrow_ramp', () => new THREE.BoxGeometry(1.16, 0.12, 0.88)), darkMat, 0, 0.06, openDirZ * 0.56, openDirZ * 0.24, 0, 0);
+      // Sloped subterranean entry ramp descending cleanly from sill into the dark tunnel throat
+      addPart(roleRoot, cachedGeo('bio_burrow_ramp', () => new THREE.BoxGeometry(1.16, 0.12, 0.76)), darkMat, 0, 0.03, openDirZ * 0.54, -openDirZ * 0.16, 0, 0);
       addPart(roleRoot, cachedGeo('bio_burrow_sill', () => new THREE.BoxGeometry(1.48, 0.14, 0.18)), timberMat, 0, 0.07, openDirZ * 0.88);
       for (const rz of [0.36, 0.62]) {
-        addPart(roleRoot, cachedGeo('bio_burrow_step', () => new THREE.BoxGeometry(1.06, 0.06, 0.10)), timberMat, 0, 0.10 - (0.62 - rz) * 0.16, openDirZ * rz);
+        addPart(roleRoot, cachedGeo('bio_burrow_step', () => new THREE.BoxGeometry(1.06, 0.06, 0.10)), timberMat, 0, 0.13 - (0.62 - rz) * 0.16, openDirZ * rz);
       }
       addPart(roleRoot, cachedGeo('bio_burrow_post', () => new THREE.CylinderGeometry(0.11, 0.14, 0.76, 7)), timberMat, -0.74, 0.38, openDirZ * 0.54);
       addPart(roleRoot, cachedGeo('bio_burrow_post', () => new THREE.CylinderGeometry(0.11, 0.14, 0.76, 7)), timberMat, 0.74, 0.38, openDirZ * 0.54);

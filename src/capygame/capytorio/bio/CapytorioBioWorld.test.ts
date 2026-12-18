@@ -4344,10 +4344,10 @@ test('41. Living Bio-World Wave 6: distinct Bio Assemblers 1/2/3, 4-way Briar wa
   assert.ok(h2 > h1 + 0.08, `Bio assembling_machine_2 gantry height (${h2.toFixed(2)}) must exceed Tier 1 (${h1.toFixed(2)})`);
   assert.ok(h3 > h2 + 0.25, `Bio assembling_machine_3 gabled pergola height (${h3.toFixed(2)}) must exceed Tier 2 (${h2.toFixed(2)})`);
 
-  // 2. Bio Birch gate clears Bio Caterpillar locomotives (>= 4.4m lintel) and Briar wall is 4-way symmetric
+  // 2. Bio Birch gate clears 4.36m Bio Caterpillar locomotives (>= 4.50m lintel bottom, >= 5.0m crown) and Briar wall is 4-way symmetric
   const bioGate = createBioMachineModel('gate')!;
   const bioGateBox = new THREE.Box3().setFromObject(bioGate);
-  assert.ok(bioGateBox.max.y >= 4.6, `Bio Birch gate must reach >= 4.6m for rail clearance (got ${bioGateBox.max.y.toFixed(2)})`);
+  assert.ok(bioGateBox.max.y >= 5.0, `Bio Birch gate must reach >= 5.0m for Bio locomotive clearance (got ${bioGateBox.max.y.toFixed(2)})`);
   const bioWall = createBioMachineModel('stone_wall')!;
   const bioWallBox = new THREE.Box3().setFromObject(bioWall);
   assert.ok(
@@ -4401,7 +4401,7 @@ test('41. Living Bio-World Wave 6: distinct Bio Assemblers 1/2/3, 4-way Briar wa
     renderer.sync(eng, 0, 0, 0.25, 1.8, true, 50);
     assert.notEqual((hubGrp.userData.spinPart as THREE.Object3D).rotation.y, ringBefore, 'Bio space_platform_hub orbital ring must rotate over time');
 
-    // 7. True Penguin World crews (belts + workshops + miners) & Lava/Swamp/Zappy planet headwear
+    // 7. True Penguin World crews (belts + workshops + drills + miners) & Lava/Swamp/Zappy planet headwear
     const dogSys = new CapytorioDogMinerSystem();
     dogSys.heroLeashedDog = {
       dogId: 777,
@@ -4429,11 +4429,37 @@ test('41. Living Bio-World Wave 6: distinct Bio Assemblers 1/2/3, 4-way Briar wa
       inputBuffer: { iron_plate: 4 },
       outputBuffer: { iron_gear_wheel: 1 },
     };
+    const sampleDrill = {
+      id: 302,
+      type: 'drill',
+      variantItemId: 'electric_mining_drill',
+      gx: -4,
+      gz: 2,
+      dir: 0 as const,
+      craftProgress: 0.5,
+      inputBuffer: {},
+      outputBuffer: { iron_ore: 2 },
+    };
     const sampleBelts = [
       { id: 401, type: 'belt' as const, variantItemId: 'transport_belt', gx: 1, gz: 4, dir: 1 as const },
       { id: 402, type: 'belt' as const, variantItemId: 'turbo_transport_belt', gx: 1, gz: 5, dir: 1 as const },
     ];
     const dummyPool = { pushItemInstance: () => {} };
+
+    workshop.sync({
+      machines: [sampleAsm, sampleDrill],
+      dogMinerSystem: dogSys,
+      itemPoolWriter: dummyPool,
+      camX: CAPYTORIO_WORLD_ORIGIN_X,
+      camZ: CAPYTORIO_WORLD_ORIGIN_Z,
+      timeSec: 1.0,
+      dogWorkShiftsEnabled: true,
+      hasNativeKennels: false,
+      getMachineFootprint: () => ({ width: 3, height: 3 }),
+      getTerrainYAtLocal: () => 0,
+      surfaceId: 'penguin_world',
+    });
+    assert.equal(workshop.lastActivePenguinBellyCount, 2, 'penguin_world workshop + drill crews must both emit snowy penguin bibs');
 
     beltRenderer.sync({
       machines: sampleBelts,
@@ -4462,7 +4488,7 @@ test('41. Living Bio-World Wave 6: distinct Bio Assemblers 1/2/3, 4-way Briar wa
 
     for (const sid of ['lava_world', 'swamp_world', 'zappy_world'] as const) {
       workshop.sync({
-        machines: [sampleAsm],
+        machines: [sampleAsm, sampleDrill],
         dogMinerSystem: dogSys,
         itemPoolWriter: dummyPool,
         camX: CAPYTORIO_WORLD_ORIGIN_X,
@@ -4474,7 +4500,7 @@ test('41. Living Bio-World Wave 6: distinct Bio Assemblers 1/2/3, 4-way Briar wa
         getTerrainYAtLocal: () => 0,
         surfaceId: sid,
       });
-      assert.equal(workshop.lastActivePlanetGearCount, 1, `${sid} workshop crew must wear planet-specific headwear`);
+      assert.equal(workshop.lastActivePlanetGearCount, 2, `${sid} workshop + drill crews must both wear planet-specific headwear`);
 
       beltRenderer.sync({
         machines: sampleBelts,

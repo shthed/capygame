@@ -351,9 +351,9 @@ export function buildBioRailRampGeometry(
     // Carved side oak guard-curbs
     box(0.36, 0.72, len, -2.28, 0.08, 0),
     box(0.36, 0.72, len, 2.28, 0.08, 0),
-    // Twin continuous wooden-capped timber guide rails embedded atop the ramp deck
-    box(0.20, 0.18, len, -1.02, 0.28, 0),
-    box(0.20, 0.18, len, 1.02, 0.28, 0),
+    // Twin continuous wooden-capped timber guide rails embedded atop the ramp deck (canonical ±0.88m gauge)
+    box(0.20, 0.18, len, -0.88, 0.28, 0),
+    box(0.20, 0.18, len, 0.88, 0.28, 0),
   ];
   // Embedded oak sleepers spaced evenly along the sloped deck
   const sleeperCount = Math.max(8, Math.round(len / 2.2));

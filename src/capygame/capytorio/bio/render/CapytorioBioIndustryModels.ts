@@ -1156,7 +1156,7 @@ export function createBioIndustryMachineModel(variantItemId: string): THREE.Grou
 
   // =========================================================================
   // 12. RETRACTING VINE-TRELLIS BIRCH GATE (`gate`, 1x1 native [1,1,1])
-  // Tall rail-clearance archway (lintel at y=4.42m, bottom clearance 4.26m > Bio Caterpillar Loco!)
+  // Tall rail-clearance archway (lintel at y=4.66m, bottom clearance 4.50m > 4.36m Bio Caterpillar Loco!)
   // =========================================================================
   if (variantItemId === 'gate') {
     const birchMat = cachedMat('ind_gate_birch', { color: 0xe7dfd1, roughness: 0.72 });
@@ -1170,24 +1170,24 @@ export function createBioIndustryMachineModel(variantItemId: string): THREE.Grou
       roughness: 0.28,
     });
 
-    // Twin tall mossy oak/birch gateposts grounded directly on grass (y = 0..4.36m)
+    // Twin tall mossy oak/birch gateposts grounded directly on grass (y = 0..4.64m)
     for (const px of [-1.02, 1.02]) {
-      addPart(root, cachedGeo('ind_gate_post_tall', () => new THREE.CylinderGeometry(0.22, 0.30, 4.36, 8)), barkMat, px, 2.18, 0);
+      addPart(root, cachedGeo('ind_gate_post_tall', () => new THREE.CylinderGeometry(0.22, 0.30, 4.64, 8)), barkMat, px, 2.32, 0);
       addPart(root, cachedGeo('ind_gate_pmoss', () => new THREE.SphereGeometry(0.38, 7, 5, 0, Math.PI * 2, 0, Math.PI * 0.55)), mossMat, px, 0.02, 0, 0, 0, 0, 1.05, 0.72, 1.25);
       // Climbing vine rings spiraling up each gatepost
-      for (const vy of [1.55, 2.75, 3.85]) {
+      for (const vy of [1.55, 2.85, 4.10]) {
         addPart(root, cachedGeo('ind_gate_vine_ring', () => new THREE.TorusGeometry(0.26, 0.055, 6, 10)), vineMat, px, vy, 0, Math.PI * 0.5 + 0.22, 0, px > 0 ? 0.2 : -0.2);
       }
-      // Corner timber knee-braces near top of archway (staying above y=3.95m!)
-      addPart(root, cachedGeo('ind_gate_brace', () => new THREE.BoxGeometry(0.14, 0.52, 0.16)), barkMat, px * 0.82, 4.16, 0, 0, 0, px > 0 ? 0.72 : -0.72);
+      // Compact upper corner knee-braces tucked near the posts (bottom >= 4.38m, clear of 4.36m Bio Locomotive!)
+      addPart(root, cachedGeo('ind_gate_brace', () => new THREE.BoxGeometry(0.14, 0.36, 0.16)), barkMat, px * 0.86, 4.50, 0, 0, 0, px > 0 ? 0.72 : -0.72);
     }
-    // High overhead leafy vine-draped timber arch (bottom edge y = 4.26m -> full locomotive rail clearance!)
-    addPart(root, cachedGeo('ind_gate_lintel', () => new THREE.CylinderGeometry(0.16, 0.16, 2.44, 8)), barkMat, 0, 4.42, 0, 0, 0, Math.PI * 0.5);
+    // High overhead leafy vine-draped timber arch (bottom edge y = 4.50m -> full Bio Locomotive rail clearance!)
+    addPart(root, cachedGeo('ind_gate_lintel', () => new THREE.CylinderGeometry(0.16, 0.16, 2.44, 8)), barkMat, 0, 4.66, 0, 0, 0, Math.PI * 0.5);
     for (const vx of [-0.68, 0, 0.68]) {
-      addPart(root, cachedGeo('ind_gate_archleaf', () => new THREE.SphereGeometry(0.32, 7, 5)), mossMat, vx, 4.60, 0, 0, 0, 0, 1.35, 0.55, 0.85);
+      addPart(root, cachedGeo('ind_gate_archleaf', () => new THREE.SphereGeometry(0.32, 7, 5)), mossMat, vx, 4.84, 0, 0, 0, 0, 1.35, 0.55, 0.85);
     }
     // Warm meadow beacon lantern perched cleanly atop the archway crown (never obstructs train clearance!)
-    const gateGlow = addPart(root, cachedGeo('ind_gate_glow', () => new THREE.SphereGeometry(0.17, 8, 6)), lanternMat, 0, 4.82, 0);
+    const gateGlow = addPart(root, cachedGeo('ind_gate_glow', () => new THREE.SphereGeometry(0.17, 8, 6)), lanternMat, 0, 5.06, 0);
     gateGlow.castShadow = false;
 
     // Retractable sliding birch-slat & climbing-vine trellis leaf (`userData.gateLeaf`)
@@ -1258,11 +1258,11 @@ export function createBioIndustryMachineModel(variantItemId: string): THREE.Grou
     // Rotating organic hollowed-oak quad pinecone pod launcher (`turret` + `isSentryTurret`)
     const turret = new THREE.Group();
     turret.position.set(0, 1.35, 0);
-    // Sculpted tapered hollowed-oak drum housing + mossy shoulder cowl + woven rattan binding hoops (zero boxy cradle!)
-    addPart(turret, cachedGeo('ind_rt_housing', () => new THREE.CylinderGeometry(1.18, 1.36, 2.35, 12)), barkMat, 0, 0.92, 0.12, Math.PI * 0.5 - 0.14, 0, 0);
-    addPart(turret, cachedGeo('ind_rt_cowl', () => new THREE.SphereGeometry(1.32, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.55)), mossMat, 0, 1.18, 0.36, -0.18, 0, 0, 1.08, 0.72, 1.18);
+    // Sculpted tapered hollowed-oak drum housing + mossy shoulder cowl + coaxial brass binding hoops (aligned upward-forward toward -Z!)
+    addPart(turret, cachedGeo('ind_rt_housing', () => new THREE.CylinderGeometry(1.18, 1.36, 2.35, 12)), barkMat, 0, 0.92, 0.12, -Math.PI * 0.5 + 0.14, 0, 0);
+    addPart(turret, cachedGeo('ind_rt_cowl', () => new THREE.SphereGeometry(1.32, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.55)), mossMat, 0, 1.18, 0.36, 0.14, 0, 0, 1.08, 0.72, 1.18);
     for (const hz of [-0.55, 0.65]) {
-      addPart(turret, cachedGeo('ind_rt_hoop', () => new THREE.TorusGeometry(1.26, 0.09, 7, 16)), brassBandMat, 0, 0.92 - hz * 0.12, hz, -0.14, 0, 0);
+      addPart(turret, cachedGeo('ind_rt_hoop', () => new THREE.TorusGeometry(1.26, 0.09, 7, 16)), brassBandMat, 0, 0.92 - (hz - 0.12) * 0.14, hz, 0.14, 0, 0);
     }
     // Flanking curved oak-leaf cheek shields
     for (const sx of [-1.42, 1.42]) {
