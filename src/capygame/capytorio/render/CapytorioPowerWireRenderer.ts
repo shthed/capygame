@@ -336,7 +336,7 @@ export class CapytorioPowerWireRenderer {
     // 3. Live ghost pole supply area + wire preview lines while holding an electric pole tool
     if (holdingPole) {
       const poleSpec = getCapytorioElectricPoleSpec(engine.selectedTool);
-      const previewKey = `${engine.selectedTool}|${engine.hoveredGx}|${engine.hoveredGz}|${engine.selectedDir}|${net.revision}`;
+      const previewKey = `${engine.selectedTool}|${engine.hoveredGx}|${engine.hoveredGz}|${engine.selectedDir}|${net.revision}|${engine.groundHeightRevision}`;
       if (poleSpec && previewKey !== this.lastPreviewKey) {
         this.lastPreviewKey = previewKey;
         const fp = getCapytorioFootprint('chest', engine.selectedTool, engine.selectedDir);
@@ -352,9 +352,10 @@ export class CapytorioPowerWireRenderer {
         const tilesH = _boundsScratch.maxGz - _boundsScratch.minGz + 1;
         const centerGx = (_boundsScratch.minGx + _boundsScratch.maxGx) * 0.5;
         const centerGz = (_boundsScratch.minGz + _boundsScratch.maxGz) * 0.5;
+        const ghostGroundY = engine.sampleGroundHeightContinuous(centerGx, centerGz);
         this.ghostSupplyMesh.position.set(
           CAPYTORIO_WORLD_ORIGIN_X + centerGx * CAPYTORIO_TILE_SIZE,
-          0.115,
+          ghostGroundY + 0.14,
           CAPYTORIO_WORLD_ORIGIN_Z + centerGz * CAPYTORIO_TILE_SIZE
         );
         this.ghostSupplyMesh.scale.set(
@@ -375,10 +376,13 @@ export class CapytorioPowerWireRenderer {
         let pVerts = 0;
         const ax = CAPYTORIO_WORLD_ORIGIN_X + _boundsScratch.cx * CAPYTORIO_TILE_SIZE;
         const az = CAPYTORIO_WORLD_ORIGIN_Z + _boundsScratch.cz * CAPYTORIO_TILE_SIZE;
-        const ay = poleSpec.wireAnchorY;
+        const ay =
+          poleSpec.wireAnchorY +
+          engine.sampleGroundHeightContinuous(_boundsScratch.cx, _boundsScratch.cz);
         const limit = Math.min(_previewTargetsScratch.length, MAX_PREVIEW_WIRES);
         for (let i = 0; i < limit; i++) {
           const t = _previewTargetsScratch[i];
+          const tGroundY = engine.sampleGroundHeightContinuous(t.cx, t.cz);
           pVerts = writeCatenaryEdge(
             this.previewPositions,
             pVerts,
@@ -386,7 +390,7 @@ export class CapytorioPowerWireRenderer {
             ay,
             az,
             CAPYTORIO_WORLD_ORIGIN_X + t.cx * CAPYTORIO_TILE_SIZE,
-            t.wireAnchorY,
+            t.wireAnchorY + tGroundY,
             CAPYTORIO_WORLD_ORIGIN_Z + t.cz * CAPYTORIO_TILE_SIZE
           );
         }

@@ -141,6 +141,9 @@ export function buildVulcanusVariantModel(
       0.06,
       0
     );
+    const yokeGeo = getCachedGeo('vulc_foundry_yoke', () => new THREE.CylinderGeometry(0.08, 0.08, 0.78, 7));
+    addMesh(ladleTrolley, yokeGeo, mats.steelDark, -0.56, -0.28, 0);
+    addMesh(ladleTrolley, yokeGeo, mats.steelDark, 0.56, -0.28, 0);
     addMesh(
       ladleTrolley,
       getCachedGeo('vulc_foundry_ladle', () => new THREE.CylinderGeometry(0.62, 0.48, 0.85, 10)),

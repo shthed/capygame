@@ -1706,7 +1706,7 @@ export function buildDedicatedVariantModel(
 
     const dish = addCastReceive(
       new THREE.Mesh(
-        getCachedGeo('var_radar_dish', () => {
+        getCachedGeo('var_radar_dish_v2', () => {
           const pts = [
             new THREE.Vector2(0.01, 0.0),
             new THREE.Vector2(0.32, 0.06),
@@ -1718,15 +1718,15 @@ export function buildDedicatedVariantModel(
             new THREE.Vector2(0.01, 0.06),
           ];
           const bowl = new THREE.LatheGeometry(pts, 14);
-          bowl.rotateX(Math.PI * 0.36);
+          bowl.rotateX(-Math.PI * 0.36);
           bowl.scale(1, 1.38, 1);
           bowl.translate(0, 0.34, 0.12);
-          const feedRod = new THREE.CylinderGeometry(0.04, 0.05, 0.72, 6);
-          feedRod.rotateX(Math.PI * 0.36);
-          feedRod.translate(0, 0.56, -0.24);
+          const feedRod = new THREE.CylinderGeometry(0.04, 0.05, 0.78, 6);
+          feedRod.rotateX(-Math.PI * 0.36);
+          feedRod.translate(0, 0.57, -0.23);
           const feedHead = new THREE.SphereGeometry(0.11, 8, 6);
-          feedHead.scale(1, 1.45, 1);
-          feedHead.translate(0, 0.72, -0.52);
+          feedHead.scale(1, 1.25, 1);
+          feedHead.translate(0, 0.78, -0.56);
           return mergeGeos([bowl, feedRod, feedHead]);
         }),
         mats.steelLight
@@ -1736,11 +1736,11 @@ export function buildDedicatedVariantModel(
 
     const dishRim = addCastReceive(
       new THREE.Mesh(
-        getCachedGeo('var_radar_rim', () => {
+        getCachedGeo('var_radar_rim_v2', () => {
           const rim = new THREE.TorusGeometry(0.85, 0.048, 6, 16);
-          rim.rotateX(Math.PI * 0.86);
+          rim.rotateX(Math.PI * 0.14);
           rim.scale(1, 1.38, 1);
-          rim.translate(0, 0.6, -0.18);
+          rim.translate(0, 0.59, -0.27);
           return rim;
         }),
         accentMat
@@ -2669,7 +2669,7 @@ export function buildDedicatedVariantModel(
             parts.push(bandA, bandB);
           }
           for (const sz of [2.4, 3.4, 4.4]) {
-            const r = 1.85 + (sz - 1.8) * 0.36;
+            const r = 1.68 + (sz - 1.5) * 0.361;
             const ring = new THREE.TorusGeometry(r, 0.14, 7, 18);
             ring.translate(0, 1.88, sz);
             parts.push(ring);
@@ -2681,11 +2681,11 @@ export function buildDedicatedVariantModel(
     );
     g.add(feedPipes);
 
-    // Dark heat-shielded ribbed titanium nozzle bell
+    // Dark heat-shielded ribbed titanium nozzle bell (narrow 1.65 m throat at +1.5 m -> wide 2.95 m exhaust at +5.1 m)
     const nozzle = addCastReceive(
       new THREE.Mesh(
-        getCachedGeo('var_thruster_nozzle', () => {
-          const bell = new THREE.CylinderGeometry(1.65, 2.95, 3.6, 16, 1, false);
+        getCachedGeo('var_thruster_nozzle_v2', () => {
+          const bell = new THREE.CylinderGeometry(2.95, 1.65, 3.6, 16, 1, false);
           bell.rotateX(Math.PI / 2);
           bell.translate(0, 1.88, 3.3);
           return bell;

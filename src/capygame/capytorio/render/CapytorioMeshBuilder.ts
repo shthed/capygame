@@ -6779,20 +6779,32 @@ export class Capytorio3DRenderer {
             }
           }
         } else if (group.userData.isBeaconAntennas) {
-          const beaconRate = Math.max(0.25, engine.powerEfficiency);
-          const ringA = group.userData.labRingA as THREE.Object3D | undefined;
-          const ringB = group.userData.labRingB as THREE.Object3D | undefined;
-          const emitter = group.userData.spinPart as THREE.Object3D | undefined;
-          if (ringA) {
-            ringA.rotation.x = 0.55;
-            ringA.rotation.y = timeSec * 2.4 * beaconRate;
-          }
-          if (ringB) {
-            ringB.rotation.z = -0.55;
-            ringB.rotation.y = -timeSec * 3.1 * beaconRate;
-          }
-          if (emitter) {
-            emitter.rotation.y = timeSec * 2.0 * beaconRate;
+          const pSat = m.powerSatisfaction01 ?? engine.powerEfficiency;
+          const isEmPlant = m.variantItemId === 'electromagnetic_plant';
+          const beaconRate =
+            pSat <= 0.02
+              ? 0
+              : isEmPlant
+                ? (m.craftProgress > 0.005 ? 1.15 : 0.35) * pSat
+                : Math.max(0.25, pSat);
+          if (beaconRate > 0) {
+            const animDt = Math.min(0.1, Math.max(0, dt));
+            const phase = ((group.userData.beaconPhase as number) || 0) + animDt * beaconRate;
+            group.userData.beaconPhase = phase;
+            const ringA = group.userData.labRingA as THREE.Object3D | undefined;
+            const ringB = group.userData.labRingB as THREE.Object3D | undefined;
+            const emitter = group.userData.spinPart as THREE.Object3D | undefined;
+            if (ringA) {
+              ringA.rotation.x = 0.55;
+              ringA.rotation.y = phase * 2.4;
+            }
+            if (ringB) {
+              ringB.rotation.z = -0.55;
+              ringB.rotation.y = -phase * 3.1;
+            }
+            if (emitter) {
+              emitter.rotation.y = phase * 2.0;
+            }
           }
         } else if (m.type === 'drill' && (group.userData.spinPart || group.userData.hearthMesh)) {
           const animDt = Math.min(0.1, Math.max(0, dt));

@@ -1024,11 +1024,18 @@ export function createBioIndustryMachineModel(variantItemId: string): THREE.Grou
     }
     root.add(coreGroup);
 
-    // Orbiting crystalline stamen ring (`spinPart`)
+    // Orbiting crystalline stamen ring (`spinPart`) with 6 luminous stamen nodes so orbital spin is visibly distinct
     const stamenRing = new THREE.Group();
     stamenRing.position.set(0, 3.65, 0);
+    stamenRing.rotation.x = 0.14;
     const ringMesh = addPart(stamenRing, cachedGeo('ind_fr_sring', () => new THREE.TorusGeometry(3.25, 0.16, 8, 24)), plasmaCoreMat, 0, 0, 0, Math.PI * 0.5, 0, 0);
     ringMesh.castShadow = false;
+    const stamenNodeGeo = cachedGeo('ind_fr_snode', () => new THREE.OctahedronGeometry(0.38, 0));
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2;
+      const node = addPart(stamenRing, stamenNodeGeo, petalInnerMat, Math.cos(a) * 3.25, 0, Math.sin(a) * 3.25);
+      node.castShadow = false;
+    }
     root.add(stamenRing);
 
     const statusLamp = addPart(root, cachedGeo('ind_fr_lamp', () => new THREE.SphereGeometry(0.46, 8, 6)), plasmaCoreMat, 0, 6.25, 0);

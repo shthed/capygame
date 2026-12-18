@@ -114,9 +114,13 @@ function buildFusionReactorModel(ctx: CapytorioVariantBuildContext): THREE.Group
   addMesh(g, ctx.getCachedGeo('penguin_fusion_deck_a', () => ctx.chamferedBox(s * 0.9, 0.7, s * 0.9)), ctx.mats.steelDark, 0, 0.35, 0);
   addMesh(g, ctx.getCachedGeo('penguin_fusion_deck_b', () => ctx.chamferedBox(s * 0.8, 0.4, s * 0.8)), ctx.mats.steelLight, 0, 0.9, 0);
 
-  // Pulsing glowing plasma containment torus
-  const torusGeo = ctx.getCachedGeo('penguin_world_fusion_torus', () => new THREE.TorusGeometry(3.8, 1.15, 14, 28));
-  const plasmaTorus = addMesh(g, torusGeo, ctx.mats.cyanGlow, 0, 2.9, 0, Math.PI / 2, 0, 0);
+  // Pulsing glowing plasma containment torus (rotation baked into geometry so radial XZ pulse stays circular)
+  const torusGeo = ctx.getCachedGeo('penguin_world_fusion_torus_v2', () => {
+    const geo = new THREE.TorusGeometry(3.8, 1.15, 14, 28);
+    geo.rotateX(Math.PI / 2);
+    return geo;
+  });
+  const plasmaTorus = addMesh(g, torusGeo, ctx.mats.cyanGlow, 0, 2.9, 0, 0, 0, 0);
   g.userData.nuclearCore = plasmaTorus;
 
   // 8 Superconducting D-shaped magnetic field coils wrapping the torus
