@@ -2143,25 +2143,25 @@ export const CAPYTORIO_ELECTRIC_POLE_SPECS: Readonly<Record<string, CapytorioEle
     variantId: 'small_electric_pole',
     supplyAreaDistance: 2.5,
     maxWireDistance: 7.5,
-    wireAnchorY: 2.95,
+    wireAnchorY: 2.38,
   },
   medium_electric_pole: {
     variantId: 'medium_electric_pole',
     supplyAreaDistance: 3.5,
     maxWireDistance: 9.0,
-    wireAnchorY: 3.45,
+    wireAnchorY: 2.85,
   },
   big_electric_pole: {
     variantId: 'big_electric_pole',
     supplyAreaDistance: 2.0,
     maxWireDistance: 32.0,
-    wireAnchorY: 4.85,
+    wireAnchorY: 4.38,
   },
   substation: {
     variantId: 'substation',
     supplyAreaDistance: 9.0,
     maxWireDistance: 18.0,
-    wireAnchorY: 4.15,
+    wireAnchorY: 2.32,
   },
 };
 

@@ -13,6 +13,7 @@
 import * as THREE from 'three';
 import {
   mergeStaticParts,
+  pushRailwayBogies,
   type CapytronGeometrySet,
   type CarGeometrySet,
   type CargoWagonGeometrySet,
@@ -142,9 +143,12 @@ export function buildBioLocomotiveGeometries(): LocomotiveGeometrySet {
   pushBioTimberBogies(darkParts, [-5.35, -4.15, -2.95, 2.95, 4.15, 5.35]);
 
   const trimParts: StaticGeoPart[] = [
-    // Brass collar ring behind head & dangling collar bell
+    // Brass collar ring behind head + crown train bell mounted atop collar + twin side harness bells
     { geo: new THREE.TorusGeometry(1.58, 0.14, 7, 16), x: 0, y: 1.92, z: -3.35 },
-    sph(0.32, 8, 8, 0, 0.95, -5.45),
+    cyl(0.07, 0.09, 0.32, 8, 0, 3.58, -3.35),
+    cyl(0.16, 0.3, 0.38, 10, 0, 3.82, -3.35),
+    sph(0.24, 8, 8, -1.68, 1.82, -3.35),
+    sph(0.24, 8, 8, 1.68, 1.82, -3.35),
     // Golden harness straps banding each caterpillar segment
     { geo: new THREE.TorusGeometry(1.66, 0.11, 7, 16), x: 0, y: 1.92, z: -0.85 },
     { geo: new THREE.TorusGeometry(1.72, 0.11, 7, 16), x: 0, y: 2.02, z: 1.75 },
@@ -506,7 +510,7 @@ export function buildClassicArtilleryWagonGeometries(): CargoWagonGeometrySet {
     cyl(0.18, 0.18, 2.4, 8, -0.58, 2.45, -1.75, Math.PI * 0.5 + 0.18, 0, 0),
     cyl(0.18, 0.18, 2.4, 8, 0.58, 2.45, -1.75, Math.PI * 0.5 + 0.18, 0, 0),
   ];
-  pushBioTimberBogies(darkParts, [-5.1, -3.7, 3.7, 5.1]);
+  pushRailwayBogies(darkParts, [-5.1, -3.7, 3.7, 5.1]);
   const trimParts: StaticGeoPart[] = [
     box(0.16, 0.18, 12.6, -1.82, 1.05, 0),
     box(0.16, 0.18, 12.6, 1.82, 1.05, 0),

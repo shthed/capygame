@@ -514,15 +514,38 @@ export function createBioFrontierMachineModel(variantItemId: string): THREE.Grou
       const a = (i / 10) * Math.PI * 2;
       addPart(root, cachedGeo('frt_dk_stone_g', () => new THREE.DodecahedronGeometry(0.72, 0)), stoneMat, Math.cos(a) * 4.85, 0.38, Math.sin(a) * 4.65, 0, a, 0, 1.2, 0.62, 1.0);
     }
-    // Cozy timber cabin walls
+    // Cozy timber cabin walls + enclosed triangular A-frame gable end-walls (closes hollow attic holes!)
     addPart(root, cachedGeo('frt_dk_walls', () => new THREE.BoxGeometry(7.2, 3.2, 7.6)), timberMat, 0, 1.6, 0.4);
+    const gableGeo = cachedGeo('frt_dk_gable', () => {
+      const shape = new THREE.Shape();
+      shape.moveTo(-3.55, 0);
+      shape.lineTo(3.55, 0);
+      shape.lineTo(0, 2.55);
+      shape.closePath();
+      const geo = new THREE.ExtrudeGeometry(shape, { depth: 0.36, bevelEnabled: false });
+      geo.translate(0, 0, -0.18);
+      return geo;
+    });
+    addPart(root, gableGeo, timberMat, 0, 3.16, -3.22);
+    addPart(root, gableGeo, timberMat, 0, 3.16, 4.02);
     // Moss-shingled pitched A-frame gable roof
     addPart(root, cachedGeo('frt_dk_roof_l', () => new THREE.BoxGeometry(5.35, 0.46, 8.85)), roofMossMat, -2.15, 4.35, 0.4, 0, 0, 0.62);
     addPart(root, cachedGeo('frt_dk_roof_r', () => new THREE.BoxGeometry(5.35, 0.46, 8.85)), roofMossMat, 2.15, 4.35, 0.4, 0, 0, -0.62);
     addPart(root, cachedGeo('frt_dk_ridge', () => new THREE.CylinderGeometry(0.32, 0.32, 9.1, 8)), timberMat, 0, 5.82, 0.4, Math.PI * 0.5, 0, 0);
-    // Warm arched doghouse entryway on front (-Z)
+    // Warm arched doghouse entryway on front (-Z) + peeking cozy Sausage Dog!
     addPart(root, cachedGeo('frt_dk_arch', () => new THREE.CylinderGeometry(1.45, 1.45, 0.45, 12)), darkDoorMat, 0, 1.35, -3.35, Math.PI * 0.5, 0, 0);
     addPart(root, cachedGeo('frt_dk_door_b', () => new THREE.BoxGeometry(2.9, 1.35, 0.45)), darkDoorMat, 0, 0.68, -3.35);
+    const dogCoatMat = cachedMat('frt_dk_dog_coat', { color: 0xc27834, roughness: 0.72 });
+    const dogEarMat = cachedMat('frt_dk_dog_ear', { color: 0x6b3a17, roughness: 0.78 });
+    addPart(root, cachedGeo('frt_dk_dog_head', () => new THREE.SphereGeometry(0.68, 10, 8)), dogCoatMat, 0, 1.18, -3.55, 0, 0, 0, 0.96, 0.9, 1.1);
+    addPart(root, cachedGeo('frt_dk_dog_snout', () => new THREE.SphereGeometry(0.36, 8, 6)), dogCoatMat, 0, 1.02, -4.18, 0, 0, 0, 0.92, 0.72, 1.25);
+    addPart(root, cachedGeo('frt_dk_dog_nose', () => new THREE.SphereGeometry(0.14, 7, 6)), darkDoorMat, 0, 1.08, -4.58);
+    const dogEarGeo = cachedGeo('frt_dk_dog_ear_g', () => new THREE.SphereGeometry(0.28, 7, 6));
+    addPart(root, dogEarGeo, dogEarMat, -0.62, 0.96, -3.52, 0.1, 0, 0.25, 0.5, 1.45, 0.75);
+    addPart(root, dogEarGeo, dogEarMat, 0.62, 0.96, -3.52, 0.1, 0, -0.25, 0.5, 1.45, 0.75);
+    const dogPawGeo = cachedGeo('frt_dk_dog_paw', () => new THREE.SphereGeometry(0.24, 7, 6));
+    addPart(root, dogPawGeo, dogCoatMat, -0.45, 0.22, -3.88, 0, 0, 0, 0.95, 0.62, 1.25);
+    addPart(root, dogPawGeo, dogCoatMat, 0.45, 0.22, -3.88, 0, 0, 0, 0.95, 0.62, 1.25);
     // Glowing heart-lantern hanging under the front eave!
     const heart = addPart(root, cachedGeo('frt_dk_lantern', () => new THREE.SphereGeometry(0.55, 10, 8)), heartLanternMat, 0, 3.65, -3.95, 0, 0, 0, 1.05, 1.15, 0.72);
     heart.castShadow = false;

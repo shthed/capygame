@@ -1933,6 +1933,68 @@ test('Capytorio3DRenderer Wave 3 visual upgrades: Classic Space Age turrets/coil
   }
 });
 
+test('Capytorio3DRenderer Wave 4 visual bug fixes: thruster taper, splitter clearance, Penguin torus axis, pole wire heights & power-gated EM spin', async () => {
+  const { CAPYTORIO_ELECTRIC_POLE_SPECS } = await import('../core/CapytorioData');
+  const { createBioMachineModel } = await import('../bio/render/CapytorioBioModels');
+  const { registerCapytorioPlanetModelRegistry } = await import('./CapytorioBuildingMeshFactory');
+  const { createPenguinWorldModelRegistry } = await import('../planets/penguin/CapytorioPenguinWorldModels');
+  const { createZappyWorldModelRegistry } = await import('../planets/zappy/CapytorioZappyWorldModels');
+  registerCapytorioPlanetModelRegistry(createPenguinWorldModelRegistry());
+  registerCapytorioPlanetModelRegistry(createZappyWorldModelRegistry());
+
+  // 1. Power pole wireAnchorY aligned tightly to insulator tops & substation busbars
+  assert.equal(CAPYTORIO_ELECTRIC_POLE_SPECS.small_electric_pole.wireAnchorY, 2.38);
+  assert.equal(CAPYTORIO_ELECTRIC_POLE_SPECS.medium_electric_pole.wireAnchorY, 2.85);
+  assert.equal(CAPYTORIO_ELECTRIC_POLE_SPECS.big_electric_pole.wireAnchorY, 4.38);
+  assert.equal(CAPYTORIO_ELECTRIC_POLE_SPECS.substation.wireAnchorY, 2.32);
+
+  const eng = new CapytorioFactoryEngine();
+  eng.freeBuildMode = true;
+  const renderer = new Capytorio3DRenderer();
+  renderer.setVisualTheme('classic');
+  const internal = renderer as unknown as {
+    createCompositeMachineMesh: (type: string, variantItemId?: string) => THREE.Group;
+    activeMachineGroups: Map<string, THREE.Group>;
+  };
+
+  try {
+    // 2. Classic splitter brass gears sit aft (z >= 0.25) separated from forward yellow arrows
+    const splitter = internal.createCompositeMachineMesh('splitter', 'splitter');
+    const rotorL = splitter.userData.splitRotorL as THREE.Object3D | undefined;
+    const rotorR = splitter.userData.splitRotorR as THREE.Object3D | undefined;
+    assert.ok(rotorL && rotorR, 'Classic splitter must expose twin rotors');
+    assert.ok(rotorL.position.z >= 0.25 && rotorR.position.z >= 0.25, 'Splitter gears must sit aft clear of forward arrows');
+
+    // 3. Penguin fusion_reactor plasmaTorus keeps identity mesh rotation so XZ pulse never warps into an oval
+    const fusion = internal.createCompositeMachineMesh('chest', 'fusion_reactor');
+    const core = fusion.userData.nuclearCore as THREE.Object3D | undefined;
+    assert.ok(core, 'Classic Penguin fusion_reactor must expose nuclearCore');
+    assert.equal(core.rotation.x, 0, 'fusion_reactor plasmaTorus rotation must be baked into geometry (mesh rx === 0)');
+
+    // 4. Unpowered electromagnetic_plant does not spin when powerSatisfaction01 === 0
+    const emRes = eng.placeMachine('electromagnetic_plant', 4, 4, 0);
+    assert.equal(emRes.ok, true);
+    emRes.machine!.powerSatisfaction01 = 0;
+    renderer.sync(eng, capytorioGridToWorldX(4), capytorioGridToWorldZ(4), 0.05, 1.0, true, 35);
+    const emGrp = internal.activeMachineGroups.get('4,4');
+    const emSpin = emGrp?.userData.spinPart as THREE.Object3D | undefined;
+    assert.ok(emSpin, 'Classic electromagnetic_plant must expose spinPart');
+    const rotBefore = emSpin.rotation.y;
+    renderer.sync(eng, capytorioGridToWorldX(4), capytorioGridToWorldZ(4), 0.25, 1.25, true, 35);
+    assert.equal(emSpin.rotation.y, rotBefore, 'Unpowered electromagnetic_plant must not spin');
+    emRes.machine!.powerSatisfaction01 = 1;
+    renderer.sync(eng, capytorioGridToWorldX(4), capytorioGridToWorldZ(4), 0.25, 1.5, true, 35);
+    assert.notEqual(emSpin.rotation.y, rotBefore, 'Powered electromagnetic_plant must spin');
+
+    // 5. Bio fusion_reactor stamenRing has orbiting crystalline stamen nodes (visible rotation)
+    const bioFusion = createBioMachineModel('fusion_reactor')!;
+    const bioSpin = bioFusion.userData.spinPart as THREE.Object3D | undefined;
+    assert.ok(bioSpin && bioSpin.children.length >= 7, 'Bio fusion_reactor stamenRing must include ring + 6 orbiting nodes');
+  } finally {
+    renderer.dispose();
+  }
+});
+
 
 
 

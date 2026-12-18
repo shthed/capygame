@@ -152,7 +152,7 @@ function sph(
   return { geo: new THREE.SphereGeometry(r, ws, hs), x, y, z, sx, sy, sz };
 }
 
-function pushRailwayBogies(
+export function pushRailwayBogies(
   parts: StaticGeoPart[],
   wheelZOffsets: readonly number[]
 ): void {

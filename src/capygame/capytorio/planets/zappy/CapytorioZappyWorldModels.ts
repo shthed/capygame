@@ -150,7 +150,7 @@ export function buildFulgoraVariantModel(
       1.32,
       0
     );
-    // Copper collector ring
+    // Copper collector ring + 4 angled insulator support struts anchoring it to the supercapacitor drum
     addPart(
       g,
       getCachedGeo('fulg_col_ring', () => new THREE.TorusGeometry(1.65, 0.18, 8, 20)),
@@ -162,6 +162,21 @@ export function buildFulgoraVariantModel(
       0,
       0
     );
+    const colStrutGeo = getCachedGeo('fulg_col_strut', () => new THREE.CylinderGeometry(0.11, 0.13, 0.72, 7));
+    for (let i = 0; i < 4; i++) {
+      const a = (i * Math.PI) / 2;
+      addPart(
+        g,
+        colStrutGeo,
+        mats.steelDark,
+        Math.cos(a) * 1.48,
+        1.96,
+        Math.sin(a) * 1.48,
+        Math.sin(a) * 0.24,
+        0,
+        -Math.cos(a) * 0.24
+      );
+    }
     // Central high-voltage collector mast
     addPart(
       g,
@@ -325,7 +340,7 @@ export function buildFulgoraVariantModel(
       1.68,
       0
     );
-    // Stacked copper Tesla resonator coil rings
+    // Stacked copper Tesla resonator coil rings + 4 tapered steel insulator support stanchions
     for (let i = 0; i < 4; i++) {
       addPart(
         g,
@@ -337,6 +352,21 @@ export function buildFulgoraVariantModel(
         Math.PI / 2,
         0,
         0
+      );
+    }
+    const teslaStrutGeo = getCachedGeo('fulg_tesla_strut', () => new THREE.CylinderGeometry(0.14, 0.19, 2.75, 7));
+    for (let i = 0; i < 4; i++) {
+      const a = (i * Math.PI) / 2 + Math.PI / 4;
+      addPart(
+        g,
+        teslaStrutGeo,
+        mats.steelDark,
+        Math.cos(a) * 1.78,
+        3.45,
+        Math.sin(a) * 1.78,
+        -Math.sin(a) * 0.36,
+        0,
+        Math.cos(a) * 0.36
       );
     }
     // Central discharge spire
