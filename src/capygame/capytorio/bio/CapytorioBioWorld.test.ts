@@ -4116,6 +4116,82 @@ test('38. Classic Mechanical visualTheme removes Starter Companion Bees and plac
   }
 });
 
+test('40. Wave 2 Bio-World visual upgrades: HiDPI mycelium ribbons, Sausage-Dog saddle harnesses, sculpted Dog Miners, animated Beacon & chimney-free Electric Furnace', async () => {
+  const { Capytorio3DRenderer } = await import('../render/CapytorioMeshBuilder');
+  const renderer = new Capytorio3DRenderer();
+  try {
+    renderer.setVisualTheme('bio');
+    // 1. Mycelium renderer uses triangle ribbon Meshes (not 1px LineSegments) for HiDPI visibility
+    const myc = renderer.myceliumRenderer as unknown as {
+      veinLines: THREE.Mesh;
+      previewLines: THREE.Mesh;
+    };
+    assert.equal(myc.veinLines.isMesh, true, 'Bio mycelium veinLines must be a triangle ribbon THREE.Mesh');
+    assert.equal(myc.previewLines.isMesh, true, 'Bio mycelium previewLines must be a triangle ribbon THREE.Mesh');
+
+    // 2. Sausage-Dog Belt Renderer mounts tier-colored saddle harnesses while keeping natural planet coats
+    const beltRenderer = new CapytorioSausageDogBeltRenderer();
+    try {
+      const beltInternal = beltRenderer as unknown as { harnessMesh: THREE.InstancedMesh };
+      assert.ok(beltInternal.harnessMesh && beltInternal.harnessMesh.isInstancedMesh, 'Belt renderer must expose harnessMesh');
+      beltRenderer.sync({
+        machines: [
+          { id: 1, type: 'belt', variantItemId: 'fast_transport_belt', gx: 0, gz: 0, dir: 0 },
+          { id: 2, type: 'belt', variantItemId: 'express_transport_belt', gx: 2, gz: 0, dir: 0 },
+          { id: 3, type: 'belt', variantItemId: 'turbo_transport_belt', gx: 4, gz: 0, dir: 0 },
+        ],
+        topologyRevision: 1,
+        timeSec: 0.5,
+        getTerrainYAtTile: () => 0,
+        surfaceId: 'capys_world',
+      });
+      assert.ok(beltInternal.harnessMesh.count >= 5, 'Straight twin-lane & Mega-Dog belts must render saddle harnesses');
+      const tmpCol = new THREE.Color();
+      beltInternal.harnessMesh.getColorAt(0, tmpCol);
+      assert.equal(tmpCol.getHex(), 0xef4444, 'Fast belt saddle harness must be vivid red (0xef4444)');
+    } finally {
+      beltRenderer.dispose();
+    }
+
+    // 3. Dog Miner Renderer includes sculpted heads, dark features, paws, paw badge & belly-rub sparkles
+    const minerInternal = renderer.dogMinerRenderer as unknown as {
+      headMesh: THREE.InstancedMesh;
+      darkFeatMesh: THREE.InstancedMesh;
+      pawMesh: THREE.InstancedMesh;
+      sparkleMesh: THREE.InstancedMesh;
+    };
+    assert.ok(minerInternal.headMesh?.isInstancedMesh, 'DogMinerRenderer must include sculpted headMesh');
+    assert.ok(minerInternal.darkFeatMesh?.isInstancedMesh, 'DogMinerRenderer must include sculpted darkFeatMesh');
+    assert.ok(minerInternal.pawMesh?.isInstancedMesh, 'DogMinerRenderer must include sculpted pawMesh');
+    assert.ok(minerInternal.sparkleMesh?.isInstancedMesh, 'DogMinerRenderer must include belly-rub sparkleMesh');
+
+    // 4. Bio Beacon exposes live animated dual rings + isBeaconAntennas inside un-sheared normalized group
+    const beacon = createBioMachineModel('beacon', 'normal')!;
+    assert.equal(beacon.userData.isBeaconAntennas, true, 'Bio beacon must set isBeaconAntennas = true');
+    assert.ok(beacon.userData.labRingA && beacon.userData.labRingB, 'Bio beacon must expose dual animated spore rings');
+    assert.ok((beacon.userData.labRingA as THREE.Object3D).parent !== beacon, 'Bio beacon rings must reside inside normalized group');
+
+    // 5. Bio Electric Furnace has zero coal chimney (open-top glowing induction crucible)
+    const bioElecFurn = createBioMachineModel('electric_furnace')!;
+    let elecMeshCount = 0;
+    bioElecFurn.traverse((n) => {
+      if (n instanceof THREE.Mesh) elecMeshCount++;
+    });
+    assert.ok(bioElecFurn.userData.hearthMesh, 'Bio electric_furnace must expose hearthMesh');
+    assert.ok(elecMeshCount >= 10, `Bio electric_furnace induction crucible must compose rich coils/arcs (got ${elecMeshCount})`);
+
+    // 6. Bio dog_shift_kennel upgraded from 4 primitives to rich artisan cottage (>= 15 sub-meshes)
+    const kennel = createBioMachineModel('dog_shift_kennel')!;
+    let kennelMeshCount = 0;
+    kennel.traverse((n) => {
+      if (n instanceof THREE.Mesh) kennelMeshCount++;
+    });
+    assert.ok(kennelMeshCount >= 15, `Bio dog_shift_kennel must have artisan cottage detail (got ${kennelMeshCount})`);
+  } finally {
+    renderer.dispose();
+  }
+});
+
 
 
 

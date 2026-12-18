@@ -117,8 +117,8 @@ export function classifyBioSausageDogBelt(
     return {
       isMegaDualLane: true,
       laneCount: 1,
-      coatColorHex: variantItemId === 'turbo_transport_belt' ? 0x65a30d : 0xf59e0b,
-      collarColorHex: 0xfacc15,
+      coatColorHex: 0xc87428,
+      collarColorHex: variantItemId === 'turbo_transport_belt' ? 0x22c55e : 0xfacc15,
       bellyGlowHex: 0xfef08a,
       rippleSpeed: 11.5,
     };
@@ -127,8 +127,8 @@ export function classifyBioSausageDogBelt(
     return {
       isMegaDualLane: false,
       laneCount: 2,
-      coatColorHex: 0x3b82f6,
-      collarColorHex: 0x38bdf8,
+      coatColorHex: 0xc87428,
+      collarColorHex: 0x3b82f6,
       bellyGlowHex: 0x93c5fd,
       rippleSpeed: 8.5,
     };
@@ -137,7 +137,7 @@ export function classifyBioSausageDogBelt(
     return {
       isMegaDualLane: false,
       laneCount: 2,
-      coatColorHex: 0xc2410c,
+      coatColorHex: 0xc87428,
       collarColorHex: 0xef4444,
       bellyGlowHex: 0xfca5a5,
       rippleSpeed: 6.2,
@@ -147,15 +147,13 @@ export function classifyBioSausageDogBelt(
     isMegaDualLane: false,
     laneCount: 2,
     coatColorHex: 0xd97706,
-    collarColorHex: 0xdc2626,
+    collarColorHex: 0xfacc15,
     bellyGlowHex: 0xfde68a,
     rippleSpeed: 4.2,
   };
 }
 
-const _beltColorA = new THREE.Color();
-const _beltColorB = new THREE.Color();
-const _beltPaletteScratch = { coatHex: 0xd97706, collarHex: 0xdc2626 };
+const _beltPaletteScratch = { coatHex: 0xd97706, collarHex: 0xfacc15 };
 
 function resolveBioBeltSurfacePalette(
   baseCls: BioBeltDogClassification,
@@ -172,26 +170,13 @@ function resolveBioBeltSurfacePalette(
     profile.surfaceId === 'penguin_world' &&
     (variantItemId === 'turbo_transport_belt' || variantItemId === 'turbo_splitter')
   ) {
-    // Tuxedo-black arctic Mega-Dog coat with crimson scarf/collar matching Penguin World belts
+    // Tuxedo-black arctic Mega-Dog coat with crimson arctic collar/saddle blanket matching Penguin World contract
     out.coatHex = 0x111827;
     out.collarHex = 0xdc2626;
     return;
   }
-  const isStandard =
-    !baseCls.isMegaDualLane &&
-    variantItemId !== 'fast_transport_belt' &&
-    variantItemId !== 'express_transport_belt' &&
-    variantItemId !== 'fast_splitter' &&
-    variantItemId !== 'express_splitter';
-  if (isStandard) {
-    out.coatHex = profile.coatHex;
-    out.collarHex = profile.collarHex;
-    return;
-  }
-  _beltColorA.setHex(profile.coatHex);
-  _beltColorB.setHex(baseCls.coatColorHex);
-  _beltColorA.lerp(_beltColorB, 0.4);
-  out.coatHex = _beltColorA.getHex();
+  // Keep every planet crew's natural fur coat while showing belt speed tier via high-contrast saddle harness & collar!
+  out.coatHex = profile.coatHex;
   out.collarHex = baseCls.collarColorHex;
 }
 
@@ -232,6 +217,16 @@ export class CapytorioSausageDogBeltRenderer {
   private readonly noseGeo = new THREE.SphereGeometry(0.056, 7, 6);
   private readonly eyeGeo = new THREE.SphereGeometry(0.04, 6, 5);
   private readonly collarGeo = new THREE.TorusGeometry(0.22, 0.044, 6, 12);
+  private readonly harnessGeo = new THREE.CylinderGeometry(
+    0.228,
+    0.228,
+    0.84,
+    10,
+    1,
+    false,
+    -Math.PI * 0.62,
+    Math.PI * 1.24
+  );
   private readonly earGeo = new THREE.CapsuleGeometry(0.058, 0.145, 4, 6);
   private readonly legGeo = new THREE.CapsuleGeometry(0.058, 0.19, 4, 6);
   private readonly pawGeo = new THREE.SphereGeometry(0.068, 6, 5);
@@ -274,6 +269,7 @@ export class CapytorioSausageDogBeltRenderer {
   private readonly noseMesh: THREE.InstancedMesh;
   private readonly eyeMesh: THREE.InstancedMesh;
   private readonly collarMesh: THREE.InstancedMesh;
+  private readonly harnessMesh: THREE.InstancedMesh;
   private readonly earMesh: THREE.InstancedMesh;
   private readonly legMesh: THREE.InstancedMesh;
   private readonly pawMesh: THREE.InstancedMesh;
@@ -303,6 +299,7 @@ export class CapytorioSausageDogBeltRenderer {
     this.root.name = 'CapytorioSausageDogBeltRenderer';
     this.bodyGeo.rotateX(Math.PI * 0.5);
     this.arcBodyGeo.rotateX(Math.PI * 0.5);
+    this.harnessGeo.rotateX(-Math.PI * 0.5);
     this.headGeo.scale(0.92, 0.88, 1.12);
     this.snoutGeo.rotateX(Math.PI * 0.5);
     this.earGeo.scale(0.55, 1.15, 1.15);
@@ -340,6 +337,7 @@ export class CapytorioSausageDogBeltRenderer {
     this.noseMesh = makeInst(this.noseGeo, this.noseEyeMat, MAX_DOG_BELT_HEADS, false, false);
     this.eyeMesh = makeInst(this.eyeGeo, this.noseEyeMat, MAX_DOG_BELT_EARS, false, false);
     this.collarMesh = makeInst(this.collarGeo, this.collarMat, MAX_DOG_BELT_HEADS, false, false);
+    this.harnessMesh = makeInst(this.harnessGeo, this.collarMat, MAX_DOG_BELT_SEGMENTS, false, true);
     this.earMesh = makeInst(this.earGeo, this.darkFurMat, MAX_DOG_BELT_EARS, false, false);
     this.legMesh = makeInst(this.legGeo, this.darkFurMat, MAX_DOG_BELT_LEGS, true, false);
     this.pawMesh = makeInst(this.pawGeo, this.pawMat, MAX_DOG_BELT_LEGS, false, false);
@@ -355,6 +353,7 @@ export class CapytorioSausageDogBeltRenderer {
       this.noseMesh,
       this.eyeMesh,
       this.collarMesh,
+      this.harnessMesh,
       this.earMesh,
       this.legMesh,
       this.pawMesh,
@@ -369,6 +368,7 @@ export class CapytorioSausageDogBeltRenderer {
       this.noseGeo,
       this.eyeGeo,
       this.collarGeo,
+      this.harnessGeo,
       this.earGeo,
       this.legGeo,
       this.pawGeo,
@@ -517,6 +517,7 @@ export class CapytorioSausageDogBeltRenderer {
 
     let bodyIdx = 0;
     let curvedBodyIdx = 0;
+    let harnessIdx = 0;
     let headIdx = 0;
     let eyeIdx = 0;
     let earIdx = 0;
@@ -574,6 +575,15 @@ export class CapytorioSausageDogBeltRenderer {
             _color.setHex(e.coatHex);
             this.curvedBodyMesh.setColorAt(curvedBodyIdx, _color);
             curvedBodyIdx++;
+
+            if (k === 4 && harnessIdx < MAX_DOG_BELT_SEGMENTS) {
+              _scale.set(3.42 * segBulge, 1.08 * segBulge, 0.85);
+              _mat4.compose(_pos, _quat, _scale);
+              this.harnessMesh.setMatrixAt(harnessIdx, _mat4);
+              _color.setHex(e.collarHex);
+              this.harnessMesh.setColorAt(harnessIdx, _color);
+              harnessIdx++;
+            }
           }
 
           // 2 pairs of stout standing corner legs & flat paws planted cleanly around the bend!
@@ -636,6 +646,15 @@ export class CapytorioSausageDogBeltRenderer {
             _color.setHex(e.coatHex);
             this.bodyMesh.setColorAt(bodyIdx, _color);
             bodyIdx++;
+
+            if (harnessIdx < MAX_DOG_BELT_SEGMENTS) {
+              _scale.set(3.42 * bulge, 1.08 * bulge, 1.15);
+              _mat4.compose(_pos, _quat, _scale);
+              this.harnessMesh.setMatrixAt(harnessIdx, _mat4);
+              _color.setHex(e.collarHex);
+              this.harnessMesh.setColorAt(harnessIdx, _color);
+              harnessIdx++;
+            }
           }
 
           // 4 stout standing dachshund legs + flat paws planted firmly on the grass!
@@ -677,7 +696,7 @@ export class CapytorioSausageDogBeltRenderer {
             const hy = groundY + 0.62;
             const hz = baseZ - fwdZ * 1.12;
 
-            // Red/gold collar around neck
+            // Tier-colored collar around neck
             _pos.set(baseX - fwdX * 0.92, groundY + 0.48, baseZ - fwdZ * 0.92);
             _euler.set(0.28, headYaw, 0);
             _quat.setFromEuler(_euler);
@@ -779,6 +798,7 @@ export class CapytorioSausageDogBeltRenderer {
           const radius = isInner ? BIO_DOG_BELT_CURVE_INNER_R : BIO_DOG_BELT_CURVE_OUTER_R;
           const segCount = isInner ? 5 : 7;
           const segScaleZ = isInner ? 0.85 : 1.15;
+          const midSeg = Math.floor(segCount / 2);
 
           for (let k = 0; k < segCount; k++) {
             if (curvedBodyIdx >= MAX_DOG_BELT_CURVE_SEGMENTS) break;
@@ -808,6 +828,15 @@ export class CapytorioSausageDogBeltRenderer {
             _color.setHex(e.coatHex);
             this.curvedBodyMesh.setColorAt(curvedBodyIdx, _color);
             curvedBodyIdx++;
+
+            if (k === midSeg && harnessIdx < MAX_DOG_BELT_SEGMENTS) {
+              _scale.set(1.03 * laneBulge, 0.99 * laneBulge, 0.72);
+              _mat4.compose(_pos, _quat, _scale);
+              this.harnessMesh.setMatrixAt(harnessIdx, _mat4);
+              _color.setHex(e.collarHex);
+              this.harnessMesh.setColorAt(harnessIdx, _color);
+              harnessIdx++;
+            }
           }
 
           // Corner dachshund legs & flat paws planted along the curved arc!
@@ -898,6 +927,15 @@ export class CapytorioSausageDogBeltRenderer {
             _color.setHex(e.coatHex);
             this.bodyMesh.setColorAt(bodyIdx, _color);
             bodyIdx++;
+
+            if (harnessIdx < MAX_DOG_BELT_SEGMENTS) {
+              _scale.set(1.03 * laneBulge, 0.99 * laneBulge, 1.0);
+              _mat4.compose(_pos, _quat, _scale);
+              this.harnessMesh.setMatrixAt(harnessIdx, _mat4);
+              _color.setHex(e.collarHex);
+              this.harnessMesh.setColorAt(harnessIdx, _color);
+              harnessIdx++;
+            }
           }
 
           // Cute short standing dachshund legs + flat paws directly on the green grass (2 pairs per tile)!
@@ -1044,6 +1082,7 @@ export class CapytorioSausageDogBeltRenderer {
 
     this.commitInstanced(this.bodyMesh, bodyIdx, true);
     this.commitInstanced(this.curvedBodyMesh, curvedBodyIdx, true);
+    this.commitInstanced(this.harnessMesh, harnessIdx, true);
     this.commitInstanced(this.headMesh, headIdx, true);
     this.commitInstanced(this.snoutMesh, headIdx, true);
     this.commitInstanced(this.noseMesh, headIdx, false);
