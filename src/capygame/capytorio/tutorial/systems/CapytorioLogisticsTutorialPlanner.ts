@@ -602,20 +602,23 @@ export function planCapytorioLogisticsTutorial(
         relayReserved
       );
       if (relayPoles && relayPoles.length > 0) {
-        for (let i = 0; i < relayPoles.length; i++) {
-          const p = relayPoles[i];
-          if (!isRectClearOfOrePatches({ gx: p.gx, gz: p.gz, width: 1, height: 1 }, oreZones, 0)) {
-            continue;
+        const allRelayOreClear = relayPoles.every((p) => {
+          const dim = p.toolId === 'big_electric_pole' || p.toolId === 'substation' ? 2 : 1;
+          return isRectClearOfOrePatches({ gx: p.gx, gz: p.gz, width: dim, height: dim }, oreZones, 0);
+        });
+        if (allRelayOreClear) {
+          for (let i = 0; i < relayPoles.length; i++) {
+            const p = relayPoles[i];
+            powerBuilds.push({
+              kind: 'place_machine',
+              gx: p.gx,
+              gz: p.gz,
+              dir: 0,
+              machineType: 'chest',
+              toolId: p.toolId,
+              label: `Main Grid Tie-In Pole #${i + 1} (Beeport grid)`,
+            });
           }
-          powerBuilds.push({
-            kind: 'place_machine',
-            gx: p.gx,
-            gz: p.gz,
-            dir: 0,
-            machineType: 'chest',
-            toolId: p.toolId,
-            label: `Main Grid Tie-In Pole #${i + 1} (Beeport grid)`,
-          });
         }
       }
     }

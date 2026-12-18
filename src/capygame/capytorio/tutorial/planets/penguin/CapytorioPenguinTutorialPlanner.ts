@@ -1669,7 +1669,7 @@ export function buildPenguinWorldTutorialPlan(
     );
     registerBuild(
       fusionAndScienceBatch,
-      buildMachine('chest', 'substation', ox + 20, oz - 2, 0)
+      buildMachine('pole', 'substation', ox + 20, oz - 2, 0)
     );
   }
 

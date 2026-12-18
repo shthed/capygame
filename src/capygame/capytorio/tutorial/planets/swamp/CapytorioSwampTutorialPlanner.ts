@@ -1186,9 +1186,34 @@ export function buildSwampWorldTutorialPlan(
       exportSiloBuilds.push(
         buildMachine('assembler', 'rocket_silo', directSiloGx, directSiloGz, 0, 'rocket_part'),
         buildMachine('inserter', 'long_handed_inserter', directInsGx, directInsGz, 1),
-        buildMachine('chest', 'substation', directSubGx, directSubGz, 0)
+        buildMachine('pole', 'substation', directSubGx, directSubGz, 0)
       );
       addInsCfg(directInsGx, directInsGz, ['agricultural_science_pack']);
+    } else {
+      // Multi-seed fallback if cliffs, ore, or offshore pump halo occupy the direct east slot
+      const fallbackSlots: ReadonlyArray<{ sx: number; sz: number; subX: number; subZ: number }> = [
+        { sx: ox + 39, sz: oz + 0, subX: ox + 38, subZ: oz + 9 },
+        { sx: ox + 39, sz: oz + 18, subX: ox + 38, subZ: oz + 16 },
+        { sx: ox + 26, sz: oz - 10, subX: ox + 26, subZ: oz - 1 },
+        { sx: ox + 14, sz: oz - 10, subX: ox + 14, subZ: oz - 1 },
+        { sx: ox - 11, sz: oz + 8, subX: ox - 2, subZ: oz + 8 },
+      ];
+      for (const slot of fallbackSlots) {
+        siloLandfill.length = 0;
+        if (
+          canPlaceOrLandfillRect(slot.sx, slot.sz, 9, 9, siloLandfill) &&
+          canPlaceOrLandfillRect(slot.subX, slot.subZ, 2, 2, siloLandfill)
+        ) {
+          reserveRect(reserved, slot.sx, slot.sz, 9, 9);
+          reserveRect(reserved, slot.subX, slot.subZ, 2, 2);
+          exportSiloBuilds.push(
+            buildMachine('assembler', 'rocket_silo', slot.sx, slot.sz, 0, 'rocket_part'),
+            buildMachine('pole', 'substation', slot.subX, slot.subZ, 0)
+          );
+          break;
+        }
+      }
+      if (exportSiloBuilds.length === 0) siloLandfill.length = 0;
     }
 
     if (exportSiloBuilds.length > 0) {

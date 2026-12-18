@@ -1836,14 +1836,15 @@ export function buildLavaWorldTutorialPlan(engine: CapytorioFactoryEngine): Lava
       return true;
     };
 
-    // Preferred direct-fed site: silo at (bx+18, bz+4) fed by fast_inserter at (bx+17, bz+8, dir=1) from scienceChest (bx+16, bz+8)
-    // powered by substation at (bx+17, bz+5) (dist 10.77 <= 18 from padBSubstation at (bx+7, bz+9))
+    // Preferred direct-fed site: silo at (bx+18, bz+4) [9x9: x=bx+18..26, z=bz+4..12] fed by
+    // fast_inserter at (bx+17, bz+8, dir=1) from scienceChest (bx+16, bz+8), powered by disjoint
+    // substation at (bx+18, bz+2) [2x2: x=bx+18..19, z=bz+2..3] (dist 13.04 <= 18 from padBSubstation (bx+7, bz+9))
     const directSiloGx = bx + 18;
     const directSiloGz = bz + 4;
     const directInsGx = bx + 17;
     const directInsGz = bz + 8;
-    const directSubGx = bx + 17;
-    const directSubGz = bz + 5;
+    const directSubGx = bx + 18;
+    const directSubGz = bz + 2;
     if (
       isClearOreFreeDry(directSiloGx, directSiloGz, 9, 9) &&
       isClearOreFreeDry(directInsGx, directInsGz, 1, 1) &&

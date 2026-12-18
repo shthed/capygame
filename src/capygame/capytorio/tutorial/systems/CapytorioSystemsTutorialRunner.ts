@@ -794,12 +794,15 @@ export class CapytorioSystemsTutorialRunner implements CapytorioAutopilotRunner 
               Math.abs(m.gz - bp.gz) <= 12
           );
         if (!existingLampsNear && snap.pendingGhosts === 0) {
-          // Prefer a tile aligned with the Beeport/chest row so Spine-snapped setbacks stay strictly inside the 4-tile band
+          // Prefer midpoint between buffer & requester chests (strictly inside the 4-tile Spine setback
+          // for all 4 orientations and guaranteed open in standalone mode) before adjacent fallbacks.
           const req = this.logisticsPlan.requesterPos;
+          const buf = this.logisticsPlan.bufferPos;
           const ghostCandidates: Array<{ gx: number; gz: number }> = [
-            { gx: req.gx, gz: req.gz + 1 },
+            { gx: Math.round((req.gx + buf.gx) * 0.5), gz: Math.round((req.gz + buf.gz) * 0.5) },
             { gx: req.gx + 1, gz: req.gz },
             { gx: req.gx - 1, gz: req.gz },
+            { gx: req.gx, gz: req.gz + 1 },
             { gx: req.gx, gz: req.gz - 1 },
             { gx: bp.gx, gz: bp.gz - 1 },
             { gx: bp.gx + 4, gz: bp.gz },

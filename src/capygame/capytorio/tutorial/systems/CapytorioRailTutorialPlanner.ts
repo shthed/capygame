@@ -256,11 +256,12 @@ function isOvalSiteValid(
   // North load pad: [x0 + 5 .. x0 + 16, z0 - 6 .. z0 - 2] (solar, substation, chests, inserters)
   // South unload pad: [x0 + 8 .. x0 + 18, z0 + 28 .. z0 + 32] (inserters, chests, substation, solar)
   // Train stops: (x0 + 14, z0 + 2) [2x2] and (x0 + 4, z0 + 24) [2x2]
-  // Rail signals: (x0 + 16, z0 + 2) and (x0 + 2, z0 + 24)
+  // Rail signals: (x0 + 16, z0 + 2), (x0 + 4, z0 + 2) [Chain], and (x0 + 2, z0 + 24)
   const pads: WorldRect[] = [
     { gx: x0 + 4, gz: z0 - 6, width: 14, height: 5 },
     { gx: x0 + 6, gz: z0 + 28, width: 11, height: 5 },
     { gx: x0 + 13, gz: z0 + 1, width: 5, height: 3 },
+    { gx: x0 + 3, gz: z0 + 1, width: 3, height: 3 },
     { gx: x0 + 1, gz: z0 + 23, width: 5, height: 3 },
   ];
 
@@ -707,7 +708,8 @@ export function planCapytorioRailTutorial(
   const mainGridNodes = getMainGridNodes(engine);
   if (mainGridNodes.length > 0) {
     const relayReserved = new Set<string>();
-    reserveRect(relayReserved, x0 - 8, z0 - 6, 34, 39);
+    // Reserve full Radius-13 curved West/East oval footprint (x0-14..x0+32, z0-6..z0+33) + 1-tile shoulders
+    reserveRect(relayReserved, x0 - 14, z0 - 6, 47, 40);
     for (const m of engine.getMachineListReadonly()) {
       const fp = engine.getMachineFootprint(m);
       reserveRect(relayReserved, m.gx, m.gz, fp.width, fp.height);
@@ -719,20 +721,23 @@ export function planCapytorioRailTutorial(
       relayReserved
     );
     if (relayPoles && relayPoles.length > 0) {
-      for (let i = 0; i < relayPoles.length; i++) {
-        const p = relayPoles[i];
-        if (!isRectClearOfOrePatches({ gx: p.gx, gz: p.gz, width: 1, height: 1 }, oreZones, 0)) {
-          continue;
+      const allRelayOreClear = relayPoles.every((p) => {
+        const dim = p.toolId === 'big_electric_pole' || p.toolId === 'substation' ? 2 : 1;
+        return isRectClearOfOrePatches({ gx: p.gx, gz: p.gz, width: dim, height: dim }, oreZones, 0);
+      });
+      if (allRelayOreClear) {
+        for (let i = 0; i < relayPoles.length; i++) {
+          const p = relayPoles[i];
+          stationBuilds.push({
+            kind: 'place_machine',
+            gx: p.gx,
+            gz: p.gz,
+            dir: 0,
+            machineType: 'chest',
+            toolId: p.toolId,
+            label: `Main Grid Tie-In Pole #${i + 1} (Rail power)`,
+          });
         }
-        stationBuilds.push({
-          kind: 'place_machine',
-          gx: p.gx,
-          gz: p.gz,
-          dir: 0,
-          machineType: 'chest',
-          toolId: p.toolId,
-          label: `Main Grid Tie-In Pole #${i + 1} (Rail power)`,
-        });
       }
     }
   }
