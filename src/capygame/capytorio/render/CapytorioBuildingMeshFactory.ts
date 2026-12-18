@@ -77,6 +77,7 @@ export const CLASSIC_VARIANT_MESH_KEYS: ReadonlySet<string> = new Set([
   'burner_inserter',
   'bulk_inserter',
   'wooden_chest',
+  'steel_chest',
 ]);
 
 export function resolveMachineMeshKey(
@@ -134,6 +135,7 @@ export function resolveMachineVisualScale(
     variantItemId === 'capytron' ||
     variantItemId === 'heat_exchanger' ||
     variantItemId === 'heating_tower' ||
+    variantItemId === 'nuclear_reactor' ||
     variantItemId === 'recycler' ||
     variantItemId === 'arithmetic_combinator' ||
     variantItemId === 'decider_combinator' ||
@@ -406,6 +408,9 @@ export class CapytorioBuildingMeshFactory {
         if (ud.thrusterPlume) g.userData.thrusterPlume = ud.thrusterPlume;
         if (ud.thrusterPlumeAxisZ) g.userData.thrusterPlumeAxisZ = ud.thrusterPlumeAxisZ;
         if (ud.ladleTrolley) g.userData.ladleTrolley = ud.ladleTrolley;
+        if (ud.refineryFlare) g.userData.refineryFlare = ud.refineryFlare;
+        if (ud.chemVatMatL) g.userData.chemVatMatL = ud.chemVatMatL;
+        if (ud.chemVatMatR) g.userData.chemVatMatR = ud.chemVatMatR;
         if (ud.spinSpeed !== undefined) g.userData.spinSpeed = ud.spinSpeed;
         if (ud.spinSway) g.userData.spinSway = ud.spinSway;
         if (ud.gearAxisX) g.userData.gearAxisX = ud.gearAxisX;
@@ -1865,13 +1870,17 @@ export class CapytorioBuildingMeshFactory {
       g.userData.tunnelOutputRoot = outputRoot;
       g.userData.beltDeckMeshes = tunnelDeckMeshes;
     } else if (type === 'chest') {
-      // Chamfered reinforced supply chest with corner steel brackets, X-braced lid & locking clasp
+      // Chamfered reinforced supply chest: distinct Wooden plank crate, riveted Iron crate, and tall armored Steel vault strongbox
       const isWoodenChest = variantItemId === 'wooden_chest';
+      const isSteelChest = variantItemId === 'steel_chest';
+      const chestKey = isWoodenChest ? 'chest_wood' : isSteelChest ? 'chest_steel' : 'chest_iron';
       const body = new THREE.Mesh(
-        this.host.getCachedMachineGeo(isWoodenChest ? 'chest_wood_body' : 'chest_body', () => {
+        this.host.getCachedMachineGeo(`${chestKey}_body`, () => {
           const parts: THREE.BufferGeometry[] = [];
-          const crate = createChamferedBoxGeometry(1.56, 0.84, 1.56, 0.12);
-          crate.translate(0, 0.64, 0);
+          const crateH = isSteelChest ? 1.04 : 0.84;
+          const crateY = isSteelChest ? 0.74 : 0.64;
+          const crate = createChamferedBoxGeometry(1.56, crateH, 1.56, 0.12);
+          crate.translate(0, crateY, 0);
           parts.push(crate);
           if (isWoodenChest) {
             // Horizontal plank slat trims along crate sides
@@ -1880,8 +1889,20 @@ export class CapytorioBuildingMeshFactory {
               slatZ.translate(0, py, 0);
               parts.push(slatZ);
             }
+          } else if (isSteelChest) {
+            // Heavy armored waist collar + twin recessed panel ribs for heavy strongbox look
+            const waist = createChamferedBoxGeometry(1.66, 0.18, 1.66, 0.04);
+            waist.translate(0, 0.74, 0);
+            parts.push(waist);
+            for (const off of [-0.4, 0, 0.4]) {
+              const ribZ = new THREE.BoxGeometry(0.11, 0.92, 1.62);
+              ribZ.translate(off, 0.74, 0);
+              const ribX = new THREE.BoxGeometry(1.62, 0.92, 0.11);
+              ribX.translate(0, 0.74, off);
+              parts.push(ribZ, ribX);
+            }
           } else {
-            // Stamped reinforcement side ribs
+            // Stamped reinforcement side ribs for iron_chest
             for (const off of [-0.36, 0.36]) {
               const ribZ = new THREE.BoxGeometry(0.12, 0.72, 1.62);
               ribZ.translate(off, 0.64, 0);
@@ -1893,35 +1914,52 @@ export class CapytorioBuildingMeshFactory {
           }
           return mergeSimpleIndexedGeometries(parts);
         }),
-        isWoodenChest ? this.host.variantMats.timber : accentMat
+        isWoodenChest ? this.host.variantMats.timber : isSteelChest ? this.host.matSteelLight : accentMat
       );
       body.castShadow = true;
       body.receiveShadow = true;
       g.add(body);
-      if (!isWoodenChest) {
+      if (!isWoodenChest && !isSteelChest) {
         accentMeshes.push(body);
       }
 
       const brackets = new THREE.Mesh(
-        this.host.getCachedMachineGeo('chest_brackets', () => {
+        this.host.getCachedMachineGeo(`${chestKey}_brackets`, () => {
           const parts: THREE.BufferGeometry[] = [];
+          const cornerH = isSteelChest ? 1.1 : 0.88;
+          const cornerY = isSteelChest ? 0.76 : 0.65;
+          const cornerW = isSteelChest ? 0.24 : 0.18;
           for (const cx of [-0.74, 0.74]) {
             for (const cz of [-0.74, 0.74]) {
-              const corner = new THREE.BoxGeometry(0.18, 0.88, 0.18);
-              corner.translate(cx, 0.65, cz);
+              const corner = new THREE.BoxGeometry(cornerW, cornerH, cornerW);
+              corner.translate(cx, cornerY, cz);
               parts.push(corner);
             }
           }
+          const strapY = isSteelChest ? 1.49 : 1.29;
           // Heavy dark-steel lid cross-straps + central lock plate visible from overhead
-          const strapX = new THREE.BoxGeometry(1.64, 0.08, 0.22);
-          strapX.translate(0, 1.29, 0);
+          const strapX = new THREE.BoxGeometry(1.68, 0.08, 0.22);
+          strapX.translate(0, strapY, 0);
           parts.push(strapX);
-          const strapZ = new THREE.BoxGeometry(0.22, 0.08, 1.64);
-          strapZ.translate(0, 1.29, 0);
+          const strapZ = new THREE.BoxGeometry(0.22, 0.08, 1.68);
+          strapZ.translate(0, strapY, 0);
           parts.push(strapZ);
-          const centerPlate = createChamferedBoxGeometry(0.46, 0.1, 0.46, 0.06);
-          centerPlate.translate(0, 1.31, 0);
+          const centerPlate = createChamferedBoxGeometry(0.5, 0.11, 0.5, 0.06);
+          centerPlate.translate(0, strapY + 0.02, 0);
           parts.push(centerPlate);
+          if (isSteelChest) {
+            // Twin forged top lifting handles flanking the central vault dial
+            for (const hx of [-0.52, 0.52]) {
+              const bar = new THREE.CylinderGeometry(0.045, 0.045, 0.44, 7);
+              bar.rotateX(Math.PI * 0.5);
+              bar.translate(hx, strapY + 0.12, 0);
+              const postA = new THREE.BoxGeometry(0.08, 0.14, 0.08);
+              postA.translate(hx, strapY + 0.06, -0.18);
+              const postB = new THREE.BoxGeometry(0.08, 0.14, 0.08);
+              postB.translate(hx, strapY + 0.06, 0.18);
+              parts.push(bar, postA, postB);
+            }
+          }
           return mergeSimpleIndexedGeometries(parts);
         }),
         this.host.matSteelDark
@@ -1929,25 +1967,26 @@ export class CapytorioBuildingMeshFactory {
       g.add(brackets);
 
       const lid = new THREE.Mesh(
-        this.host.getCachedMachineGeo(isWoodenChest ? 'chest_wood_lid' : 'chest_lid', () => {
+        this.host.getCachedMachineGeo(`${chestKey}_lid`, () => {
           const parts: THREE.BufferGeometry[] = [];
-          const cap = createChamferedBoxGeometry(1.66, 0.22, 1.66, 0.14);
-          cap.translate(0, 1.16, 0);
+          const lidY = isSteelChest ? 1.36 : 1.16;
+          const cap = createChamferedBoxGeometry(1.68, 0.24, 1.68, 0.14);
+          cap.translate(0, lidY, 0);
           parts.push(cap);
-          // Front locking clasp latch
-          const clasp = new THREE.BoxGeometry(0.28, 0.28, 0.14);
-          clasp.translate(0, 1.04, -0.84);
+          // Front locking clasp latch (heavy vault dial on steel_chest)
+          const clasp = new THREE.BoxGeometry(isSteelChest ? 0.36 : 0.28, isSteelChest ? 0.36 : 0.28, 0.16);
+          clasp.translate(0, lidY - 0.12, -0.84);
           parts.push(clasp);
           // Twin rear hinge knuckles
           for (const hx of [-0.46, 0.46]) {
             const hinge = new THREE.CylinderGeometry(0.07, 0.07, 0.22, 8);
             hinge.rotateZ(Math.PI * 0.5);
-            hinge.translate(hx, 1.12, 0.84);
+            hinge.translate(hx, lidY - 0.04, 0.84);
             parts.push(hinge);
           }
           return mergeSimpleIndexedGeometries(parts);
         }),
-        isWoodenChest ? this.host.variantMats.timber : this.host.matBrass
+        isWoodenChest ? this.host.variantMats.timber : isSteelChest ? this.host.matSteelLight : this.host.matBrass
       );
       lid.castShadow = true;
       g.add(lid);

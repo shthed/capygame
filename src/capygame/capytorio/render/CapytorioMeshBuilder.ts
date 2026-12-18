@@ -16,11 +16,13 @@ import {
 
 const BIO_BOT_QUALITY_IDS = ['normal', 'uncommon', 'rare', 'epic', 'legendary'] as const;
 import {
+  CAPYTORIO_FLUID_SPECS,
   CAPYTORIO_ITEM_SHAPES,
   CAPYTORIO_MACHINE_SPECS,
   CAPYTORIO_TILE_SIZE,
   CAPYTORIO_WORLD_ORIGIN_X,
   CAPYTORIO_WORLD_ORIGIN_Z,
+  RECIPE_BY_ID,
   getCapytorioAccumulatorCapacityMj,
   getCapytorioInserterReach,
   getCapytorioItemMeta,
@@ -145,6 +147,7 @@ import {
   UNDERGROUND_RAMP_DROP_M,
   createBeltBucketScoopGeometry,
   createBrushedSteelTexture,
+  createChamferedBoxGeometry,
   createCurvedArcBandGeometry,
   createCurvedBeltDeckGeometry,
   createDeckBumpTexture,
@@ -998,8 +1001,17 @@ export class Capytorio3DRenderer {
   private matCyanGlow: THREE.MeshStandardMaterial;
   private matEmeraldGlow: THREE.MeshStandardMaterial;
   private matRubyGlow: THREE.MeshStandardMaterial;
+  private matPurpleGlow: THREE.MeshStandardMaterial;
   private matConcrete: THREE.MeshStandardMaterial;
   private readonly variantMats: CapytorioVariantMaterials;
+  private readonly wallConnectorClassicGeo: THREE.BufferGeometry;
+  private readonly wallConnectorBioGeo: THREE.BufferGeometry;
+  private readonly wallConnectorBioMat: THREE.MeshStandardMaterial;
+  private readonly wallConnectorMesh: THREE.InstancedMesh;
+  private lastWallConnEngine: CapytorioFactoryEngine | null = null;
+  private lastWallConnTopoRev = -1;
+  private lastWallConnGroundRev = -1;
+  private lastWallConnTheme: CapytorioVisualTheme | '' = '';
   private industrialPlateBumpTex: THREE.CanvasTexture | null = null;
   private paintedEnamelTex: THREE.CanvasTexture | null = null;
   private beaconOrb: THREE.Object3D | null = null;
@@ -1336,6 +1348,14 @@ export class Capytorio3DRenderer {
       metalness: 0.14,
       envMapIntensity: 0.45,
     });
+    this.matPurpleGlow = new THREE.MeshStandardMaterial({
+      color: 0xd946ef,
+      emissive: 0xa21caf,
+      emissiveIntensity: 1.45,
+      roughness: 0.2,
+      metalness: 0.14,
+      envMapIntensity: 0.45,
+    });
     this.matConcrete = new THREE.MeshStandardMaterial({
       color: concreteTex ? 0xffffff : 0x7a8594,
       map: concreteTex ?? null,
@@ -1363,8 +1383,45 @@ export class Capytorio3DRenderer {
       cyanGlow: this.matCyanGlow,
       emeraldGlow: this.matEmeraldGlow,
       rubyGlow: this.matRubyGlow,
+      purpleGlow: this.matPurpleGlow,
       concrete: this.matConcrete,
     };
+    this.wallConnectorClassicGeo = (() => {
+      const foot = createChamferedBoxGeometry(1.18, 0.26, 1.48, 0.06);
+      foot.translate(0, 0.13, 0);
+      const wall = createChamferedBoxGeometry(1.24, 1.12, 1.18, 0.08);
+      wall.translate(0, 0.82, 0);
+      const cap = new THREE.BoxGeometry(1.24, 0.14, 1.06);
+      cap.translate(0, 1.42, 0);
+      return mergeSimpleIndexedGeometries([foot, wall, cap]);
+    })();
+    this.wallConnectorBioGeo = (() => {
+      const cobble = new THREE.DodecahedronGeometry(0.46, 0);
+      cobble.scale(1.38, 0.72, 1.32);
+      cobble.translate(0, 0.3, 0);
+      const hedge = new THREE.DodecahedronGeometry(0.58, 1);
+      hedge.scale(1.32, 1.02, 1.16);
+      hedge.translate(0, 0.96, 0);
+      return mergeSimpleIndexedGeometries([cobble, hedge]);
+    })();
+    this.wallConnectorBioMat = new THREE.MeshStandardMaterial({
+      color: 0x2f7d32,
+      roughness: 0.84,
+      metalness: 0.02,
+      envMapIntensity: 0.32,
+    });
+    this.wallConnectorMesh = new THREE.InstancedMesh(
+      this.wallConnectorClassicGeo,
+      this.matConcrete,
+      2048
+    );
+    this.wallConnectorMesh.count = 0;
+    this.wallConnectorMesh.castShadow = true;
+    this.wallConnectorMesh.receiveShadow = true;
+    this.wallConnectorMesh.frustumCulled = false;
+    this.wallConnectorMesh.visible = false;
+    this.root.add(this.wallConnectorMesh);
+    this.sharedGeometries.push(this.wallConnectorClassicGeo, this.wallConnectorBioGeo);
     this.sharedMaterials.push(
       this.matSteelDark,
       this.matSteelLight,
@@ -1388,6 +1445,8 @@ export class Capytorio3DRenderer {
       this.matCyanGlow,
       this.matEmeraldGlow,
       this.matRubyGlow,
+      this.matPurpleGlow,
+      this.wallConnectorBioMat,
       this.matConcrete
     );
 
@@ -3573,6 +3632,16 @@ export class Capytorio3DRenderer {
       speakerBeaconMat.dispose();
       delete group.userData.speakerBeaconMat;
     }
+    const chemVatMatL = group.userData.chemVatMatL as THREE.Material | undefined;
+    if (chemVatMatL && !chemVatMatL.userData?.sharedAsset) {
+      chemVatMatL.dispose();
+      delete group.userData.chemVatMatL;
+    }
+    const chemVatMatR = group.userData.chemVatMatR as THREE.Material | undefined;
+    if (chemVatMatR && !chemVatMatR.userData?.sharedAsset) {
+      chemVatMatR.dispose();
+      delete group.userData.chemVatMatR;
+    }
   }
 
   private releaseMachineGroup(meshKey: string, group: THREE.Group): void {
@@ -4534,6 +4603,83 @@ export class Capytorio3DRenderer {
     this.fluidPipeRenderer.root.visible = showFluidPipes;
     if (showFluidPipes) {
       this.fluidPipeRenderer.sync(engine, camX, camZ, Infinity, timeSec);
+    }
+    // 1d-ii. Neighbor-aware auto-tiling wall connector spans (bridges adjacent stone_wall/gate pairs along X & Z in 1 draw call!)
+    if (
+      engine !== this.lastWallConnEngine ||
+      engine.topologyRevision !== this.lastWallConnTopoRev ||
+      engine.groundHeightRevision !== this.lastWallConnGroundRev ||
+      this.visualTheme !== this.lastWallConnTheme
+    ) {
+      this.lastWallConnEngine = engine;
+      this.lastWallConnTopoRev = engine.topologyRevision;
+      this.lastWallConnGroundRev = engine.groundHeightRevision;
+      this.lastWallConnTheme = this.visualTheme;
+      const useBioWall = this.visualTheme === 'bio';
+      this.wallConnectorMesh.geometry = useBioWall
+        ? this.wallConnectorBioGeo
+        : this.wallConnectorClassicGeo;
+      this.wallConnectorMesh.material = useBioWall
+        ? this.wallConnectorBioMat
+        : this.matConcrete;
+      let wc = 0;
+      const maxWc = 2048;
+      for (const m of engine.machines.values()) {
+        const mVar = m.variantItemId;
+        const mIsWall = mVar === 'stone_wall';
+        const mIsGate = mVar === 'gate';
+        if (!mIsWall && !mIsGate) continue;
+        const gA = engine.getMachineGroundHeight(m);
+        // Check +X neighbor (East): skip if either endpoint is an E-W doorway gate (dir % 2 === 1) or both are gates
+        if (wc < maxWc && (!mIsGate || m.dir % 2 === 0)) {
+          const nbE = engine.getMachineAt(m.gx + 1, m.gz);
+          if (nbE && nbE !== m) {
+            const nbVar = nbE.variantItemId;
+            const nbIsWall = nbVar === 'stone_wall';
+            const nbIsGate = nbVar === 'gate' && nbE.dir % 2 === 0;
+            if ((nbIsWall || nbIsGate) && !(mIsGate && nbIsGate)) {
+              const gB = engine.getMachineGroundHeight(nbE);
+              const touchesGate = mIsGate || nbIsGate;
+              const shiftX = touchesGate ? (mIsWall ? -0.185 : 0.185) : 0;
+              _dummy.position.set(
+                CAPYTORIO_WORLD_ORIGIN_X + (m.gx + 0.5) * CAPYTORIO_TILE_SIZE + shiftX,
+                (gA + gB) * 0.5,
+                CAPYTORIO_WORLD_ORIGIN_Z + m.gz * CAPYTORIO_TILE_SIZE
+              );
+              _dummy.rotation.set(0, 0, 0);
+              _dummy.scale.set(touchesGate ? 0.62 : 1, 1, 1);
+              _dummy.updateMatrix();
+              this.wallConnectorMesh.setMatrixAt(wc++, _dummy.matrix);
+            }
+          }
+        }
+        // Check +Z neighbor (South): skip if either endpoint is an N-S doorway gate (dir % 2 === 0) or both are gates
+        if (wc < maxWc && (!mIsGate || m.dir % 2 === 1)) {
+          const nbS = engine.getMachineAt(m.gx, m.gz + 1);
+          if (nbS && nbS !== m) {
+            const nbVar = nbS.variantItemId;
+            const nbIsWall = nbVar === 'stone_wall';
+            const nbIsGate = nbVar === 'gate' && nbS.dir % 2 === 1;
+            if ((nbIsWall || nbIsGate) && !(mIsGate && nbIsGate)) {
+              const gB = engine.getMachineGroundHeight(nbS);
+              const touchesGate = mIsGate || nbIsGate;
+              const shiftZ = touchesGate ? (mIsWall ? -0.185 : 0.185) : 0;
+              _dummy.position.set(
+                CAPYTORIO_WORLD_ORIGIN_X + m.gx * CAPYTORIO_TILE_SIZE,
+                (gA + gB) * 0.5,
+                CAPYTORIO_WORLD_ORIGIN_Z + (m.gz + 0.5) * CAPYTORIO_TILE_SIZE + shiftZ
+              );
+              _dummy.rotation.set(0, Math.PI * 0.5, 0);
+              _dummy.scale.set(touchesGate ? 0.62 : 1, 1, 1);
+              _dummy.updateMatrix();
+              this.wallConnectorMesh.setMatrixAt(wc++, _dummy.matrix);
+            }
+          }
+        }
+      }
+      this.wallConnectorMesh.count = wc;
+      this.wallConnectorMesh.visible = wc > 0;
+      if (wc > 0) this.wallConnectorMesh.instanceMatrix.needsUpdate = true;
     }
     this.beltOverlayRenderer.sync(engine, timeSec, altitudeRadius);
     profSubEnd('capy_sync_wires_pipes');
@@ -6635,15 +6781,17 @@ export class Capytorio3DRenderer {
             head.rotation.y = hi * 0.4 + Math.sin(timeSec * 0.75 + m.id * 0.5 + hi) * 0.08;
           }
         }
-        // Secondary living motion: rising steam puffs (`boiler` / `heat_exchanger`, zero allocations)
+        // Secondary living motion: rising steam/smoke puffs (`boiler` / `heat_exchanger` / `heating_tower`, zero allocations)
         const steamPuffs = group.userData.steamPuffs as THREE.Object3D[] | undefined;
         if (steamPuffs && steamPuffs.length > 0) {
           const steamActive =
             m.variantItemId === 'heat_exchanger'
               ? engine.heatNetwork.getMachineTemperatureC(m.id) > 200 || (m.steamSupplyMw ?? 0) > 0.001
-              : m.hasSteamConnection
-                ? (m.steamSupplyMw ?? 0) > 0.001 || m.fuelTimer > 0
-                : m.fuelTimer > 0;
+              : m.variantItemId === 'heating_tower'
+                ? engine.heatNetwork.getMachineTemperatureC(m.id) > 120 || m.fuelTimer > 0
+                : m.hasSteamConnection
+                  ? (m.steamSupplyMw ?? 0) > 0.001 || m.fuelTimer > 0
+                  : m.fuelTimer > 0;
           const safeT = Number.isFinite(timeSec) ? timeSec : 0;
           for (let pi = 0; pi < steamPuffs.length; pi++) {
             const puff = steamPuffs[pi];
@@ -6663,6 +6811,45 @@ export class Capytorio3DRenderer {
             );
             const s = 0.45 + Math.sin(phase * Math.PI) * 0.85;
             puff.scale.set(s, s * 0.88, s);
+          }
+        }
+        // Secondary living motion: flickering oil_refinery flare stack (bright tall flame while crafting, low pilot while idle)
+        const refineryFlare = group.userData.refineryFlare as THREE.Object3D | undefined;
+        if (refineryFlare) {
+          const safeT = Number.isFinite(timeSec) ? timeSec : 0;
+          const crafting = m.craftProgress > 0.005;
+          const baseScale = crafting ? 1.05 : 0.45;
+          const flickY =
+            baseScale +
+            Math.sin(safeT * 13.5 + m.id * 1.9) * (crafting ? 0.24 : 0.07) +
+            Math.cos(safeT * 19.2 + m.id) * (crafting ? 0.14 : 0.04);
+          const flickXZ =
+            (crafting ? 1.0 : 0.68) + Math.sin(safeT * 11.2 + m.id * 2.3) * (crafting ? 0.14 : 0.04);
+          refineryFlare.scale.set(flickXZ, Math.max(0.25, flickY), flickXZ);
+        }
+        // Recipe-tinted chemical_plant liquid vats (updated only when activeRecipeId changes, zero per-frame allocations)
+        const chemVatMatL = group.userData.chemVatMatL as THREE.MeshStandardMaterial | undefined;
+        const chemVatMatR = group.userData.chemVatMatR as THREE.MeshStandardMaterial | undefined;
+        if (chemVatMatL && chemVatMatR) {
+          const rid = m.recipeId ?? '';
+          if (group.userData.lastChemRecipeId !== rid) {
+            group.userData.lastChemRecipeId = rid;
+            const rec = rid ? RECIPE_BY_ID.get(rid) : undefined;
+            const primaryId = rec?.result ?? '';
+            const secondaryId = rec?.ingredients?.[0]?.item ?? primaryId;
+            const fluidMap = CAPYTORIO_FLUID_SPECS as Record<string, { colorHex: number } | undefined>;
+            const colorL =
+              fluidMap[primaryId]?.colorHex ??
+              (primaryId ? getCapytorioItemMeta(primaryId)?.colorHex : undefined) ??
+              0x22d3ee;
+            const colorR =
+              fluidMap[secondaryId]?.colorHex ??
+              (secondaryId ? getCapytorioItemMeta(secondaryId)?.colorHex : undefined) ??
+              0x34d399;
+            chemVatMatL.color.setHex(colorL);
+            chemVatMatL.emissive.setHex(colorL);
+            chemVatMatR.color.setHex(colorR);
+            chemVatMatR.emissive.setHex(colorR);
           }
         }
         // Secondary living motion: bobbing firefly motes inside Bio `accumulator` jar (zero allocations)
@@ -9035,6 +9222,7 @@ export class Capytorio3DRenderer {
     this.renderSpatialEngine = null;
     this.lastStaticBatchEngine = null;
     this.lastDropArrowEngine = null;
+    this.lastWallConnEngine = null;
     this.root.traverse((obj) => {
       if ((obj as THREE.InstancedMesh).isInstancedMesh) {
         (obj as THREE.InstancedMesh).dispose();

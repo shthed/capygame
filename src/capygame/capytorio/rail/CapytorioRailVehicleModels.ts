@@ -250,11 +250,6 @@ export function buildLocomotiveGeometries(): LocomotiveGeometrySet {
     cyl(0.24, 0.24, 0.26, 10, 1.32, 0.68, -7.28, Math.PI * 0.5, 0, 0),
     cyl(0.24, 0.24, 0.26, 10, -1.32, 0.68, 7.28, Math.PI * 0.5, 0, 0),
     cyl(0.24, 0.24, 0.26, 10, 1.32, 0.68, 7.28, Math.PI * 0.5, 0, 0),
-    // Cooling fan hub & blades inside roof cowlings
-    box(1.55, 0.08, 0.22, 0, 2.74, -1.75),
-    box(0.22, 0.08, 1.55, 0, 2.74, -1.75),
-    box(1.55, 0.08, 0.22, 0, 2.74, 0.65),
-    box(0.22, 0.08, 1.55, 0, 2.74, 0.65),
     // Cab roof brass horn & beacon mast
     cyl(0.16, 0.10, 0.52, 8, -0.55, 3.46, 3.35, Math.PI * 0.5, 0, 0),
     cyl(0.16, 0.10, 0.52, 8, 0.55, 3.46, 3.35, Math.PI * 0.5, 0, 0),
@@ -291,6 +286,9 @@ export interface CargoWagonGeometrySet {
   body: THREE.BufferGeometry;
   dark: THREE.BufferGeometry;
   trim: THREE.BufferGeometry;
+  turretBody?: THREE.BufferGeometry;
+  turretDark?: THREE.BufferGeometry;
+  turretTrim?: THREE.BufferGeometry;
 }
 
 /**
@@ -409,12 +407,13 @@ export interface CarGeometrySet {
   dark: THREE.BufferGeometry;
   glass: THREE.BufferGeometry;
   trim: THREE.BufferGeometry;
+  turret?: THREE.BufferGeometry;
 }
 
 /**
  * Rugged Factorio-inspired Off-Road Factory Car (`2x2`, ~3.0m x 4.9m, `-Z` forward):
  * 4 chunky rubber tires with bright alloy hubcaps, sloped hood, front bullbar,
- * tinted windshield, tubular roll cage, rear spare tire & exhausts, and roof SMG turret.
+ * tinted windshield, tubular roll cage, rear spare tire & exhausts, and rotating roof SMG turret.
  */
 export function buildCarGeometries(): CarGeometrySet {
   const bodyParts: StaticGeoPart[] = [
@@ -455,11 +454,16 @@ export function buildCarGeometries(): CarGeometrySet {
     cyl(0.06, 0.06, 0.84, 6, 0.92, 1.54, -0.22, -0.34, 0, 0),
     cyl(0.06, 0.06, 0.76, 6, -0.92, 1.54, 1.08),
     cyl(0.06, 0.06, 0.76, 6, 0.92, 1.54, 1.08),
-    // Roof-mounted twin-barrel submachine gun turret pointing forward (-Z)
-    cyl(0.28, 0.34, 0.24, 10, 0, 2.08, 0.32),
-    box(0.44, 0.28, 0.58, 0, 2.24, 0.22),
-    cyl(0.055, 0.055, 1.15, 8, -0.10, 2.26, -0.52, Math.PI * 0.5, 0, 0),
-    cyl(0.055, 0.055, 1.15, 8, 0.10, 2.26, -0.52, Math.PI * 0.5, 0, 0),
+    // Fixed turret mounting ring on roof
+    cyl(0.32, 0.38, 0.14, 10, 0, 2.02, 0.32),
+  ];
+
+  // Independently rotating twin-barrel roof SMG turret (pivots at (0, 2.1, 0.32) by v.turretYaw)
+  const turretParts: StaticGeoPart[] = [
+    cyl(0.24, 0.28, 0.18, 10, 0, 0.06, 0),
+    box(0.44, 0.28, 0.58, 0, 0.2, -0.08),
+    cyl(0.055, 0.055, 1.15, 8, -0.10, 0.22, -0.82, Math.PI * 0.5, 0, 0),
+    cyl(0.055, 0.055, 1.15, 8, 0.10, 0.22, -0.82, Math.PI * 0.5, 0, 0),
   ];
 
   const glassParts: StaticGeoPart[] = [
@@ -487,6 +491,7 @@ export function buildCarGeometries(): CarGeometrySet {
     dark: mergeStaticParts(darkParts),
     glass: mergeStaticParts(glassParts),
     trim: mergeStaticParts(trimParts),
+    turret: mergeStaticParts(turretParts),
   };
 }
 
@@ -659,24 +664,33 @@ export interface TrainStopGeometrySet {
 }
 
 /**
- * Industrial Railway Train Stop gantry mast + glowing amber station beacon sign.
+ * Industrial Railway Train Stop gantry mast, cantilevered canopy shelter, platform curb & glowing amber station beacon sign.
  */
 export function buildTrainStopGeometries(): TrainStopGeometrySet {
   const frameParts: StaticGeoPart[] = [
-    // Concrete & steel base pad
-    box(2.1, 0.34, 2.1, 0, 0.17, 0),
-    // Tall steel gantry mast
-    box(0.46, 4.1, 0.46, 0, 2.15, 0),
-    // Cantilevered signal arm
-    box(1.55, 0.28, 0.34, 0.65, 3.85, 0),
-    // Signal lamp hood
-    box(0.55, 0.85, 0.55, 1.25, 3.65, 0),
+    // Concrete & steel station platform base pad + raised boarding deck
+    box(2.35, 0.34, 4.2, 0, 0.17, 0),
+    box(0.28, 0.42, 4.2, 1.06, 0.21, 0),
+    // Tall twin steel canopy support masts + cross-brace
+    box(0.42, 4.15, 0.42, -0.42, 2.18, -1.15),
+    box(0.42, 4.15, 0.42, -0.42, 2.18, 1.15),
+    box(0.24, 0.26, 2.55, -0.42, 3.65, 0),
+    // Cantilevered corrugated steel station canopy roof sloping gently away from track
+    box(2.55, 0.22, 3.95, 0.18, 4.28, 0, 0, 0, 0.08),
+    box(0.18, 0.32, 3.95, 1.42, 4.34, 0),
+    // Trackside cantilevered signal arm + signal lamp hood
+    box(1.55, 0.26, 0.34, 0.65, 3.82, 0),
+    box(0.55, 0.85, 0.55, 1.28, 3.58, 0),
+    // Framed station signboard housing mounted under front canopy eaves
+    box(1.95, 0.82, 0.24, 0.18, 4.78, 0),
   ];
 
   const beaconParts: StaticGeoPart[] = [
-    // Amber station header board & beacon lantern
-    box(1.85, 0.72, 0.38, 0.18, 4.32, 0),
-    sph(0.34, 10, 8, 1.25, 3.65, -0.18),
+    // Glowing amber station signboard face, trackside signal lantern & twin warm platform canopy lamps
+    box(1.76, 0.64, 0.3, 0.18, 4.78, 0),
+    sph(0.34, 10, 8, 1.28, 3.58, -0.18),
+    sph(0.2, 8, 6, 0.62, 4.08, -1.15),
+    sph(0.2, 8, 6, 0.62, 4.08, 1.15),
   ];
 
   return {

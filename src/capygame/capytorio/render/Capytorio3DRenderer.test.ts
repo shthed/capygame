@@ -1995,6 +1995,95 @@ test('Capytorio3DRenderer Wave 4 visual bug fixes: thruster taper, splitter clea
   }
 });
 
+test('Capytorio3DRenderer Wave 5 Classic mechanical upgrades: auto-tiling walls, tall rail gate, native 5x5 nuclear reactor, refinery flare, recipe-tinted chem vats & rotating turrets', async () => {
+  const { resolveMachineVisualScale } = await import('./CapytorioBuildingMeshFactory');
+  const { buildCarGeometries, buildTrainStopGeometries } = await import('../rail/CapytorioRailVehicleModels');
+  const { buildClassicArtilleryWagonGeometries } = await import('../rail/CapytorioRailBioModels');
+
+  // 1. nuclear_reactor runs at native [1,1,1] scale (zero 2:1 squash)
+  const scaleOut: [number, number, number] = [0, 0, 0];
+  resolveMachineVisualScale('generator', 'nuclear_reactor', 5, 5, scaleOut);
+  assert.deepEqual(scaleOut, [1, 1, 1], 'nuclear_reactor must use native [1,1,1] scale');
+
+  // 2. Classic car & artillery_wagon expose dedicated rotating turret geometries + upgraded train_stop canopy
+  const carGeos = buildCarGeometries();
+  assert.ok(carGeos.turret && carGeos.turret.getAttribute('position').count > 0, 'Classic car must expose rotating turret geometry');
+  const artGeos = buildClassicArtilleryWagonGeometries();
+  assert.ok(artGeos.turretBody && artGeos.turretDark && artGeos.turretTrim, 'Classic artillery_wagon must expose slewing turret geometries');
+  const stopGeos = buildTrainStopGeometries();
+  assert.ok(stopGeos.frame.getAttribute('position').count > 100, 'Classic train_stop must include canopy shelter & platform geometry');
+
+  const eng = new CapytorioFactoryEngine();
+  eng.freeBuildMode = true;
+  const renderer = new Capytorio3DRenderer();
+  renderer.setVisualTheme('classic');
+  const internal = renderer as unknown as {
+    createCompositeMachineMesh: (type: string, variantItemId?: string) => THREE.Group;
+    activeMachineGroups: Map<string, THREE.Group>;
+    wallConnectorMesh: THREE.InstancedMesh;
+  };
+
+  try {
+    // 3. Classic gate clears >= 3.9m tall trains
+    const gate = internal.createCompositeMachineMesh('chest', 'gate');
+    const gateBox = new THREE.Box3().setFromObject(gate);
+    assert.ok(gateBox.max.y >= 4.2, `Classic gate gantry must reach >= 4.2m for rail clearance (got ${gateBox.max.y.toFixed(2)})`);
+
+    // 4. Native 5x5 Classic nuclear_reactor fits 12.5m footprint & stands > 5.5m tall
+    const nuc = internal.createCompositeMachineMesh('generator', 'nuclear_reactor');
+    const nucBox = new THREE.Box3().setFromObject(nuc);
+    assert.ok(nucBox.max.y >= 5.5, `Native nuclear_reactor height must be >= 5.5m (got ${nucBox.max.y.toFixed(2)})`);
+    assert.ok(nucBox.max.x >= 6.0 && nucBox.max.z >= 6.0, 'Native nuclear_reactor must span full 5x5 heat ports');
+
+    // 5. Classic steel_chest strongbox has dedicated meshKey and is taller than iron_chest
+    const { resolveMachineMeshKey } = await import('./CapytorioBuildingMeshFactory');
+    assert.equal(resolveMachineMeshKey('chest', 'steel_chest', 'classic'), 'steel_chest');
+    assert.equal(resolveMachineMeshKey('chest', 'iron_chest', 'classic'), 'chest');
+    const ironChest = internal.createCompositeMachineMesh('chest', 'iron_chest');
+    const steelChest = internal.createCompositeMachineMesh('chest', 'steel_chest');
+    assert.ok(
+      new THREE.Box3().setFromObject(steelChest).max.y > new THREE.Box3().setFromObject(ironChest).max.y + 0.15,
+      'steel_chest strongbox must have a taller distinct silhouette than iron_chest'
+    );
+
+    // 6. Auto-tiling wallConnectorMesh bridges E-W and N-S walls and pier-aligned gate sides, leaving gate doorway open
+    eng.placeMachine('stone_wall', 0, 0, 0);
+    eng.placeMachine('stone_wall', 1, 0, 0);
+    eng.placeMachine('stone_wall', 0, 1, 0);
+    eng.placeMachine('gate', 1, 1, 0); // dir=0 -> piers on -X/+X, open doorway along N-S
+
+    // 7. Live refinery flare, recipe-tinted chemical plant vats, and heating tower smoke puffs
+    const refRes = eng.placeMachine('oil_refinery', 6, 0, 0);
+    assert.equal(refRes.ok, true);
+    refRes.machine!.craftProgress = 0.5;
+    const chemRes = eng.placeMachine('chemical_plant', 12, 0, 0);
+    assert.equal(chemRes.ok, true);
+    chemRes.machine!.recipeId = 'sulfur';
+    const htRes = eng.placeMachine('heating_tower', 16, 0, 0);
+    assert.equal(htRes.ok, true);
+    htRes.machine!.fuelTimer = 20;
+
+    renderer.sync(eng, capytorioGridToWorldX(6), capytorioGridToWorldZ(0), 0.05, 1.0, true, 40);
+    // (0,0)-(1,0) E-W wall, (0,0)-(0,1) N-S wall, (0,1)-(1,1) wall-to-gate pier = 3 spans; (1,0)-(1,1) N-S doorway MUST stay open!
+    assert.equal(internal.wallConnectorMesh.count, 3, '2x2 wall/gate quad must generate 3 spans and leave the gate N-S doorway open');
+
+    const refGrp = internal.activeMachineGroups.get('6,0');
+    assert.ok(refGrp?.userData.refineryFlare, 'Classic oil_refinery must expose animated refineryFlare');
+    const chemGrp = internal.activeMachineGroups.get('12,0');
+    assert.ok(chemGrp?.userData.chemVatMatL && chemGrp?.userData.chemVatMatR, 'Classic chemical_plant must expose recipe-tinted vat materials');
+    const htGrp = internal.activeMachineGroups.get('16,0');
+    const htPuffs = htGrp?.userData.steamPuffs as THREE.Object3D[] | undefined;
+    assert.ok(htPuffs && htPuffs.length === 3 && htPuffs[0].visible, 'Active Classic heating_tower must emit 3 visible smoke puffs');
+
+    // 8. Beeport hovering drones are multi-part striped winged bee groups
+    const bp = internal.createCompositeMachineMesh('chest', 'beeport');
+    const drones = bp.userData.roboDrones as THREE.Object3D[] | undefined;
+    assert.ok(drones && drones.length === 6 && drones[0].children.length >= 3, 'Classic beeport bees must have body, stripes, and wings');
+  } finally {
+    renderer.dispose();
+  }
+});
+
 
 
 

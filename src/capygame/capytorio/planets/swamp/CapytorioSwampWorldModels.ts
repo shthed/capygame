@@ -368,9 +368,17 @@ export function buildGlebaVariantModel(
     for (let i = 0; i < 3; i++) {
       addPart(g, cageRibGeo, mats.steelDark, 0, 2.05, 0, 0, (i * Math.PI) / 3, 0);
     }
-    // Glowing inner bio-habitat core visible through glass dome
-    const innerBio = addPart(g, getCachedGeo('gl_ck_inner', () => new THREE.SphereGeometry(2.15, 12, 10)), mats.emeraldGlow, 0, 2.85, 0);
+    // Glowing inner bio-habitat core + cozy resting Sausage Dog visible through the glass dome
+    const innerBio = addPart(g, getCachedGeo('gl_ck_inner', () => new THREE.SphereGeometry(1.45, 12, 10)), mats.emeraldGlow, 0, 2.65, -0.85);
     g.userData.nuclearCore = innerBio;
+    // Sculpted resting Sausage Dog inside the containment habitat
+    addPart(g, getCachedGeo('gl_ck_dog_body', () => new THREE.CapsuleGeometry(0.62, 1.85, 6, 10)), mats.timber, 0, 2.38, 1.05, 0, 0, Math.PI * 0.5);
+    addPart(g, getCachedGeo('gl_ck_dog_head', () => new THREE.SphereGeometry(0.62, 10, 8)), mats.timber, 1.32, 2.75, 1.22);
+    addPart(g, getCachedGeo('gl_ck_dog_snout', () => new THREE.SphereGeometry(0.32, 8, 6)), mats.timber, 1.72, 2.62, 1.65);
+    addPart(g, getCachedGeo('gl_ck_dog_nose', () => new THREE.SphereGeometry(0.14, 7, 5)), mats.steelDark, 1.92, 2.68, 1.92);
+    const dogEarGeo = getCachedGeo('gl_ck_dog_ear', () => new THREE.SphereGeometry(0.26, 7, 6));
+    addPart(g, dogEarGeo, mats.brick, 0.96, 2.52, 1.32, 0, 0, 0.28);
+    addPart(g, dogEarGeo, mats.brick, 1.62, 2.52, 0.92, 0, 0, -0.28);
 
     // Twin side bio-nectar pressurization tanks with copper caps
     const tankGeo = getCachedGeo('gl_ck_tank', () => new THREE.CylinderGeometry(0.95, 0.95, 3.1, 12));

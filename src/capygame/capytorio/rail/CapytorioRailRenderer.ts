@@ -101,6 +101,8 @@ const SPIDER_HIP_ANGLES: readonly number[] = [
   0.42, -0.42, 1.02, -1.02, 1.68, -1.68, 2.28, -2.28,
 ];
 const SPIDER_HIP_RADIUS = 1.65;
+// Classic locomotive roof cooling fan forward offsets along local -Z (matches cowlings at z = -1.75, +0.65)
+const LOCO_FAN_FWD_OFFSETS: readonly number[] = [1.75, -0.65];
 
 // Distinct high-contrast palette for Signal Block debug lines
 const BLOCK_DEBUG_COLORS: readonly number[] = [
@@ -366,12 +368,17 @@ export class CapytorioRailRenderer implements CapytorioRailRendererHandle {
   private readonly locoTrimInstanced: THREE.InstancedMesh;
   private readonly locoGlassInstanced: THREE.InstancedMesh;
   private readonly locoGlowInstanced: THREE.InstancedMesh;
+  private readonly locoHeadlightInstanced: THREE.InstancedMesh;
+  private readonly locoFanInstanced: THREE.InstancedMesh;
   private readonly cargoWagonInstanced: THREE.InstancedMesh;
   private readonly cargoDarkInstanced: THREE.InstancedMesh;
   private readonly cargoTrimInstanced: THREE.InstancedMesh;
   private readonly artilleryWagonInstanced: THREE.InstancedMesh;
   private readonly artilleryDarkInstanced: THREE.InstancedMesh;
   private readonly artilleryTrimInstanced: THREE.InstancedMesh;
+  private readonly artilleryTurretBodyInstanced: THREE.InstancedMesh;
+  private readonly artilleryTurretDarkInstanced: THREE.InstancedMesh;
+  private readonly artilleryTurretTrimInstanced: THREE.InstancedMesh;
   private readonly fluidWagonInstanced: THREE.InstancedMesh;
   private readonly fluidTankInstanced: THREE.InstancedMesh;
   private readonly fluidTrimInstanced: THREE.InstancedMesh;
@@ -382,6 +389,7 @@ export class CapytorioRailRenderer implements CapytorioRailRendererHandle {
   private readonly carDarkInstanced: THREE.InstancedMesh;
   private readonly carGlassInstanced: THREE.InstancedMesh;
   private readonly carTrimInstanced: THREE.InstancedMesh;
+  private readonly carTurretInstanced: THREE.InstancedMesh;
   private readonly tankHullInstanced: THREE.InstancedMesh;
   private readonly tankHullDarkInstanced: THREE.InstancedMesh;
   private readonly tankTurretInstanced: THREE.InstancedMesh;
@@ -885,6 +893,21 @@ export class CapytorioRailRenderer implements CapytorioRailRendererHandle {
     this.locoTrimInstanced = this.createPool(this.classicLocoGeos.trim, chromeTrimMat, CAP_LOCOS, false, true);
     this.locoGlassInstanced = this.createPool(this.classicLocoGeos.glass, glassMat, CAP_LOCOS, false, false);
     this.locoGlowInstanced = this.createPool(this.classicLocoGeos.glow, headlightMat, CAP_LOCOS, false, false);
+    const headlightBeamMat = this.trackMat(
+      new THREE.MeshBasicMaterial({
+        color: 0xfef08a,
+        transparent: true,
+        opacity: 0.24,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      })
+    );
+    const beamConeGeo = new THREE.ConeGeometry(2.1, 8.8, 12, 1, true);
+    beamConeGeo.rotateX(Math.PI * 0.5);
+    beamConeGeo.translate(0, 0, -4.4);
+    this.locoHeadlightInstanced = this.createPool(beamConeGeo, headlightBeamMat, CAP_LOCOS, false, false);
+    const locoFanBladeGeo = new THREE.BoxGeometry(1.48, 0.08, 0.22);
+    this.locoFanInstanced = this.createPool(locoFanBladeGeo, chromeTrimMat, CAP_LOCOS * 4, false, false);
 
     this.classicCargoGeos = buildCargoWagonGeometries();
     this.bioCargoGeos = buildBioCargoWagonGeometries();
@@ -900,9 +923,33 @@ export class CapytorioRailRenderer implements CapytorioRailRendererHandle {
     this.trackGeo(this.bioArtilleryGeos.body);
     this.trackGeo(this.bioArtilleryGeos.dark);
     this.trackGeo(this.bioArtilleryGeos.trim);
+    if (this.bioArtilleryGeos.turretBody) this.trackGeo(this.bioArtilleryGeos.turretBody);
+    if (this.bioArtilleryGeos.turretDark) this.trackGeo(this.bioArtilleryGeos.turretDark);
+    if (this.bioArtilleryGeos.turretTrim) this.trackGeo(this.bioArtilleryGeos.turretTrim);
     this.artilleryWagonInstanced = this.createPool(this.classicArtilleryGeos.body, this.classicLocoMat, CAP_WAGONS, true, true);
     this.artilleryDarkInstanced = this.createPool(this.classicArtilleryGeos.dark, darkSteelMat, CAP_WAGONS, true, true);
     this.artilleryTrimInstanced = this.createPool(this.classicArtilleryGeos.trim, chromeTrimMat, CAP_WAGONS, false, true);
+    this.artilleryTurretBodyInstanced = this.createPool(
+      this.classicArtilleryGeos.turretBody ?? this.classicArtilleryGeos.body,
+      this.classicLocoMat,
+      CAP_WAGONS,
+      true,
+      true
+    );
+    this.artilleryTurretDarkInstanced = this.createPool(
+      this.classicArtilleryGeos.turretDark ?? this.classicArtilleryGeos.dark,
+      darkSteelMat,
+      CAP_WAGONS,
+      true,
+      true
+    );
+    this.artilleryTurretTrimInstanced = this.createPool(
+      this.classicArtilleryGeos.turretTrim ?? this.classicArtilleryGeos.trim,
+      chromeTrimMat,
+      CAP_WAGONS,
+      false,
+      true
+    );
 
     this.classicFluidGeos = buildFluidWagonGeometries();
     this.bioFluidGeos = buildBioFluidWagonGeometries();
@@ -927,10 +974,18 @@ export class CapytorioRailRenderer implements CapytorioRailRendererHandle {
     this.trackGeo(this.bioCarGeos.dark);
     this.trackGeo(this.bioCarGeos.glass);
     this.trackGeo(this.bioCarGeos.trim);
+    if (this.bioCarGeos.turret) this.trackGeo(this.bioCarGeos.turret);
     this.carInstanced = this.createPool(this.classicCarGeos.body, carMat, CAP_VEHICLES, true, true);
     this.carDarkInstanced = this.createPool(this.classicCarGeos.dark, darkSteelMat, CAP_VEHICLES, true, true);
     this.carGlassInstanced = this.createPool(this.classicCarGeos.glass, glassMat, CAP_VEHICLES, false, false);
     this.carTrimInstanced = this.createPool(this.classicCarGeos.trim, chromeTrimMat, CAP_VEHICLES, false, true);
+    this.carTurretInstanced = this.createPool(
+      this.classicCarGeos.turret ?? new THREE.BoxGeometry(0.1, 0.1, 0.1),
+      darkSteelMat,
+      CAP_VEHICLES,
+      true,
+      true
+    );
 
     this.classicTankGeos = buildTankGeometries();
     this.bioTankGeos = buildBioTankGeometries();
@@ -1206,6 +1261,12 @@ export class CapytorioRailRenderer implements CapytorioRailRendererHandle {
     this.artilleryDarkInstanced.material = isBio ? this.bioTimberMat : this.classicDarkSteelMat;
     this.artilleryTrimInstanced.geometry = artGeos.trim;
     this.artilleryTrimInstanced.material = isBio ? this.bioGoldTrimMat : this.classicTrimMat;
+    if (artGeos.turretBody) this.artilleryTurretBodyInstanced.geometry = artGeos.turretBody;
+    this.artilleryTurretBodyInstanced.material = isBio ? this.bioBambooMat : this.classicLocoMat;
+    if (artGeos.turretDark) this.artilleryTurretDarkInstanced.geometry = artGeos.turretDark;
+    this.artilleryTurretDarkInstanced.material = isBio ? this.bioTimberMat : this.classicDarkSteelMat;
+    if (artGeos.turretTrim) this.artilleryTurretTrimInstanced.geometry = artGeos.turretTrim;
+    this.artilleryTurretTrimInstanced.material = isBio ? this.bioGoldTrimMat : this.classicTrimMat;
 
     const fluidGeos = isBio ? this.bioFluidGeos : this.classicFluidGeos;
     this.fluidWagonInstanced.geometry = fluidGeos.frame;
@@ -1225,6 +1286,8 @@ export class CapytorioRailRenderer implements CapytorioRailRendererHandle {
     this.carGlassInstanced.material = isBio ? this.bioGlassMat : this.classicGlassMat;
     this.carTrimInstanced.geometry = carGeos.trim;
     this.carTrimInstanced.material = isBio ? this.bioGoldTrimMat : this.classicTrimMat;
+    if (carGeos.turret) this.carTurretInstanced.geometry = carGeos.turret;
+    this.carTurretInstanced.material = isBio ? this.bioBambooMat : this.classicDarkSteelMat;
 
     const tankGeos = isBio ? this.bioTankGeos : this.classicTankGeos;
     this.tankHullInstanced.geometry = tankGeos.hullArmor;
@@ -1274,7 +1337,7 @@ export class CapytorioRailRenderer implements CapytorioRailRendererHandle {
     }
     this.root.visible = true;
 
-    this.syncRailNetwork(railNetwork, showSignalBlocks);
+    this.syncRailNetwork(railNetwork, showSignalBlocks, _timeSec);
     this.syncPersistentGhosts(railNetwork);
     this.syncVehicles(vehicleSystem);
     this.syncPlannerPreview(plannerPreview, hoverGhost, _timeSec, railNetwork, embarkedTrainId);
@@ -1348,7 +1411,8 @@ export class CapytorioRailRenderer implements CapytorioRailRendererHandle {
 
   private syncRailNetwork(
     railNetwork: CapytorioRailNetworkHandle | null,
-    showSignalBlocks: boolean
+    showSignalBlocks: boolean,
+    timeSec = 0
   ): void {
     const topoRev = railNetwork?.topologyRevision ?? -1;
     const staticDirty =
@@ -1584,10 +1648,15 @@ export class CapytorioRailRenderer implements CapytorioRailRendererHandle {
         }
       }
 
+      let locoHeadlightCount = 0;
+      let locoFanCount = 0;
+      const isBioTheme = this.visualTheme === 'bio';
       // 6. Articulated Rolling Stock (always draw across full factory, detailed multi-layer models)
       const trains = railNetwork.getAllTrains();
       for (let t = 0; t < trains.length; t++) {
-        const cars = trains[t].cars;
+        const train = trains[t];
+        const trainSpeedAbs = Math.abs(train.speedMps);
+        const cars = train.cars;
         for (let c = 0; c < cars.length; c++) {
           const car = cars[c];
           const lx = car.lx;
@@ -1607,6 +1676,36 @@ export class CapytorioRailRenderer implements CapytorioRailRendererHandle {
             this.locoGlassInstanced.setMatrixAt(locoCount, _dummy.matrix);
             this.locoGlowInstanced.setMatrixAt(locoCount, _dummy.matrix);
             locoCount++;
+
+            // Forward headlight beam cone when locomotive is running
+            if (trainSpeedAbs > 0.15 && locoHeadlightCount < CAP_LOCOS) {
+              const fwdX = -Math.sin(renderYaw);
+              const fwdZ = -Math.cos(renderYaw);
+              _dummy.position.set(lx + fwdX * 6.55, car.ly + 1.85, lz + fwdZ * 6.55);
+              _dummy.rotation.set(renderPitch - 0.14, renderYaw, 0, 'YXZ');
+              _dummy.scale.set(1, 1, 1);
+              _dummy.updateMatrix();
+              this.locoHeadlightInstanced.setMatrixAt(locoHeadlightCount++, _dummy.matrix);
+            }
+            // Twin spinning roof cooling fan blades on Classic diesel locomotives
+            if (!isBioTheme && locoFanCount + 4 <= CAP_LOCOS * 4) {
+              const fwdX = -Math.sin(renderYaw);
+              const fwdZ = -Math.cos(renderYaw);
+              const fanRate = 3.5 + trainSpeedAbs * 0.45;
+              const fanSpin = timeSec * fanRate + t * 1.17 + c * 0.7;
+              for (let fi = 0; fi < LOCO_FAN_FWD_OFFSETS.length; fi++) {
+                const fzOff = LOCO_FAN_FWD_OFFSETS[fi];
+                const fx = lx + fwdX * fzOff;
+                const fz = lz + fwdZ * fzOff;
+                for (let b = 0; b < 2; b++) {
+                  _dummy.position.set(fx, car.ly + 2.74, fz);
+                  _dummy.rotation.set(renderPitch, renderYaw + fanSpin + b * (Math.PI * 0.5), 0, 'YXZ');
+                  _dummy.scale.set(1, 1, 1);
+                  _dummy.updateMatrix();
+                  this.locoFanInstanced.setMatrixAt(locoFanCount++, _dummy.matrix);
+                }
+              }
+            }
           } else if (car.kind === 'cargo_wagon' && cargoCount < CAP_WAGONS) {
             _dummy.position.set(lx, car.ly, lz);
             _dummy.rotation.set(renderPitch, renderYaw, 0, 'YXZ');
@@ -1624,6 +1723,20 @@ export class CapytorioRailRenderer implements CapytorioRailRendererHandle {
             this.artilleryWagonInstanced.setMatrixAt(artilleryCount, _dummy.matrix);
             this.artilleryDarkInstanced.setMatrixAt(artilleryCount, _dummy.matrix);
             this.artilleryTrimInstanced.setMatrixAt(artilleryCount, _dummy.matrix);
+
+            // Independently slewing artillery turret (scans smoothly when parked, locks forward when traveling)
+            const fwdX = -Math.sin(renderYaw);
+            const fwdZ = -Math.cos(renderYaw);
+            const pivotY = isBioTheme ? 1.15 : 1.42;
+            const scanOffset =
+              trainSpeedAbs < 0.25 ? Math.sin(timeSec * 0.45 + t * 1.3 + c * 2.1) * 0.42 : 0;
+            _dummy.position.set(lx - fwdX * 0.25, car.ly + pivotY, lz - fwdZ * 0.25);
+            _dummy.rotation.set(renderPitch, renderYaw + scanOffset, 0, 'YXZ');
+            _dummy.scale.set(1, 1, 1);
+            _dummy.updateMatrix();
+            this.artilleryTurretBodyInstanced.setMatrixAt(artilleryCount, _dummy.matrix);
+            this.artilleryTurretDarkInstanced.setMatrixAt(artilleryCount, _dummy.matrix);
+            this.artilleryTurretTrimInstanced.setMatrixAt(artilleryCount, _dummy.matrix);
             artilleryCount++;
           } else if (car.kind === 'fluid_wagon' && fluidCount < CAP_WAGONS) {
             _dummy.position.set(lx, car.ly, lz);
@@ -1668,6 +1781,11 @@ export class CapytorioRailRenderer implements CapytorioRailRendererHandle {
           }
         }
       }
+      this.commitInstancedCount(this.locoHeadlightInstanced, locoHeadlightCount);
+      this.commitInstancedCount(this.locoFanInstanced, locoFanCount);
+    } else {
+      this.commitInstancedCount(this.locoHeadlightInstanced, 0);
+      this.commitInstancedCount(this.locoFanInstanced, 0);
     }
 
     this.commitInstancedCount(this.signalPostInstanced, signalCount);
@@ -1685,6 +1803,9 @@ export class CapytorioRailRenderer implements CapytorioRailRendererHandle {
     this.commitInstancedCount(this.artilleryWagonInstanced, artilleryCount);
     this.commitInstancedCount(this.artilleryDarkInstanced, artilleryCount);
     this.commitInstancedCount(this.artilleryTrimInstanced, artilleryCount);
+    this.commitInstancedCount(this.artilleryTurretBodyInstanced, artilleryCount);
+    this.commitInstancedCount(this.artilleryTurretDarkInstanced, artilleryCount);
+    this.commitInstancedCount(this.artilleryTurretTrimInstanced, artilleryCount);
     this.commitInstancedCount(this.fluidWagonInstanced, fluidCount);
     this.commitInstancedCount(this.fluidTankInstanced, fluidCount, true);
     this.commitInstancedCount(this.fluidTrimInstanced, fluidCount);
@@ -1831,6 +1952,15 @@ export class CapytorioRailRenderer implements CapytorioRailRendererHandle {
           this.carDarkInstanced.setMatrixAt(carCount, _dummy.matrix);
           this.carGlassInstanced.setMatrixAt(carCount, _dummy.matrix);
           this.carTrimInstanced.setMatrixAt(carCount, _dummy.matrix);
+
+          // Rotating roof SMG / seed-shooter turret positioned at local (0, 2.04, 0.32)
+          const sinY = Math.sin(v.yaw);
+          const cosY = Math.cos(v.yaw);
+          _dummy.position.set(lx + sinY * 0.32, v.ly + 2.04, lz + cosY * 0.32);
+          _dummy.rotation.set(0, v.turretYaw, 0);
+          _dummy.scale.set(1, 1, 1);
+          _dummy.updateMatrix();
+          this.carTurretInstanced.setMatrixAt(carCount, _dummy.matrix);
           carCount++;
         } else if (v.kind === 'tank' && tankCount < CAP_VEHICLES) {
           _dummy.position.set(lx, v.ly, lz);
@@ -1902,6 +2032,7 @@ export class CapytorioRailRenderer implements CapytorioRailRendererHandle {
     this.commitInstancedCount(this.carDarkInstanced, carCount);
     this.commitInstancedCount(this.carGlassInstanced, carCount);
     this.commitInstancedCount(this.carTrimInstanced, carCount);
+    this.commitInstancedCount(this.carTurretInstanced, carCount);
     this.commitInstancedCount(this.tankHullInstanced, tankCount);
     this.commitInstancedCount(this.tankHullDarkInstanced, tankCount);
     this.commitInstancedCount(this.tankTurretInstanced, tankCount);

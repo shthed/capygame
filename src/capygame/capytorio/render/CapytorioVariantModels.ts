@@ -19,6 +19,7 @@ export interface CapytorioVariantMaterials {
   cyanGlow: THREE.MeshStandardMaterial;
   emeraldGlow: THREE.MeshStandardMaterial;
   rubyGlow: THREE.MeshStandardMaterial;
+  purpleGlow?: THREE.MeshStandardMaterial;
   concrete: THREE.MeshStandardMaterial;
 }
 
@@ -143,6 +144,7 @@ export function variantSkipsDefaultPlinth(variantItemId?: string): boolean {
     variantItemId === 'heat_pipe' ||
     variantItemId === 'heat_exchanger' ||
     variantItemId === 'heating_tower' ||
+    variantItemId === 'nuclear_reactor' ||
     variantItemId === 'recycler' ||
     variantItemId === 'arithmetic_combinator' ||
     variantItemId === 'decider_combinator' ||
@@ -287,7 +289,7 @@ export function buildDedicatedVariantModel(
               parts.push(leg);
             }
           }
-          // Lattice cross-rings
+          // Lattice cross-rings + diagonal steel X-bracing struts
           for (const ly of [0.68, 1.32, 1.96, 2.52]) {
             const w = 0.64 - (ly / 2.66) * 0.34;
             const ringX1 = new THREE.BoxGeometry(w, 0.055, 0.055);
@@ -299,6 +301,20 @@ export function buildDedicatedVariantModel(
             const ringZ2 = new THREE.BoxGeometry(0.055, 0.055, w);
             ringZ2.translate(w * 0.45, ly, 0);
             parts.push(ringX1, ringX2, ringZ1, ringZ2);
+            if (ly < 2.2) {
+              const diagY = ly + 0.32;
+              const diagW = 0.64 - (diagY / 2.66) * 0.34;
+              const diagLen = Math.hypot(diagW * 0.85, 0.6);
+              for (const s of [-1, 1]) {
+                const bx = new THREE.BoxGeometry(0.04, diagLen, 0.04);
+                bx.rotateZ(s * 0.52);
+                bx.translate(0, diagY, s * diagW * 0.43);
+                const bz = new THREE.BoxGeometry(0.04, diagLen, 0.04);
+                bz.rotateX(s * 0.52);
+                bz.translate(s * diagW * 0.43, diagY, 0);
+                parts.push(bx, bz);
+              }
+            }
           }
           // Dual galvanized crossarms
           const lowerArm = new THREE.BoxGeometry(1.48, 0.11, 0.14);
@@ -370,7 +386,7 @@ export function buildDedicatedVariantModel(
 
     const tower = addCastReceive(
       new THREE.Mesh(
-        getCachedGeo('var_big_pole_tower', () => {
+        getCachedGeo('var_big_pole_tower_v2', () => {
           const parts: THREE.BufferGeometry[] = [];
           // 4 tall angled galvanized truss legs meeting near top spire
           for (const sx of [-1, 1]) {
@@ -382,18 +398,38 @@ export function buildDedicatedVariantModel(
               parts.push(leg);
             }
           }
-          // Truss cross-girders
-          for (const ly of [0.74, 1.48, 2.22, 2.94]) {
-            const w = Math.max(0.34, 1.24 - (ly / 3.4) * 0.88);
-            const g1 = new THREE.BoxGeometry(w, 0.07, 0.07);
+          // Truss cross-girders + crisp open-lattice diagonal X-bracing on all 4 bays
+          const levels = [0.42, 1.12, 1.82, 2.52, 3.12];
+          for (let li = 0; li < levels.length; li++) {
+            const ly = levels[li];
+            const w = Math.max(0.32, 1.28 - (ly / 3.4) * 0.94);
+            const g1 = new THREE.BoxGeometry(w, 0.065, 0.065);
             g1.translate(0, ly, -w * 0.45);
-            const g2 = new THREE.BoxGeometry(w, 0.07, 0.07);
+            const g2 = new THREE.BoxGeometry(w, 0.065, 0.065);
             g2.translate(0, ly, w * 0.45);
-            const g3 = new THREE.BoxGeometry(0.07, 0.07, w);
+            const g3 = new THREE.BoxGeometry(0.065, 0.065, w);
             g3.translate(-w * 0.45, ly, 0);
-            const g4 = new THREE.BoxGeometry(0.07, 0.07, w);
+            const g4 = new THREE.BoxGeometry(0.065, 0.065, w);
             g4.translate(w * 0.45, ly, 0);
             parts.push(g1, g2, g3, g4);
+            if (li < levels.length - 1) {
+              const midY = (ly + levels[li + 1]) * 0.5;
+              const bayH = levels[li + 1] - ly;
+              const midW = Math.max(0.32, 1.28 - (midY / 3.4) * 0.94);
+              const diagLen = Math.hypot(midW * 0.84, bayH);
+              const tilt = Math.atan2(midW * 0.84, bayH);
+              for (const side of [-1, 1]) {
+                for (const dir of [-1, 1]) {
+                  const dx = new THREE.BoxGeometry(0.045, diagLen, 0.045);
+                  dx.rotateZ(dir * tilt);
+                  dx.translate(0, midY, side * midW * 0.44);
+                  const dz = new THREE.BoxGeometry(0.045, diagLen, 0.045);
+                  dz.rotateX(dir * tilt);
+                  dz.translate(side * midW * 0.44, midY, 0);
+                  parts.push(dx, dz);
+                }
+              }
+            }
           }
           // Wide twin transmission truss arms + lightning spire
           const armMain = new THREE.BoxGeometry(2.14, 0.15, 0.18);
@@ -433,12 +469,19 @@ export function buildDedicatedVariantModel(
     );
     g.add(bells);
 
+    // Sleek yellow hazard safety collars on the 4 corner concrete footings (keeps lattice interior completely open!)
     const hazardBand = addCastReceive(
       new THREE.Mesh(
-        getCachedGeo('var_big_pole_hazard', () => {
-          const band = new THREE.BoxGeometry(0.92, 0.22, 0.92);
-          band.translate(0, 0.62, 0);
-          return band;
+        getCachedGeo('var_big_pole_hazard_v2', () => {
+          const parts: THREE.BufferGeometry[] = [];
+          for (const sx of [-0.66, 0.66]) {
+            for (const sz of [-0.66, 0.66]) {
+              const collar = new THREE.BoxGeometry(0.42, 0.08, 0.42);
+              collar.translate(sx, 0.25, sz);
+              parts.push(collar);
+            }
+          }
+          return mergeGeos(parts);
         }),
         mats.hazardYellow
       )
@@ -590,33 +633,26 @@ export function buildDedicatedVariantModel(
   }
 
   if (variantItemId === 'stone_wall') {
+    // Symmetric square corner bastion pillar paired with neighbor-aware instanced wall connectors (closes all N-S & E-W gaps!)
     const masonry = addCastReceive(
       new THREE.Mesh(
-        getCachedGeo('var_stone_wall_body', () => {
+        getCachedGeo('var_stone_wall_body_v2', () => {
           const parts: THREE.BufferGeometry[] = [];
-          // Wide base footing spanning full tile so walls connect cleanly
-          const foot = chamferedBox(2.44, 0.28, 2.02, 0.1);
+          const foot = chamferedBox(1.94, 0.28, 1.94, 0.1);
           foot.translate(0, 0.14, 0);
           parts.push(foot);
-          // Main beveled battlement core
-          const wall = chamferedBox(2.38, 1.12, 1.62, 0.12);
-          wall.translate(0, 0.82, 0);
+          const wall = chamferedBox(1.66, 1.16, 1.66, 0.12);
+          wall.translate(0, 0.84, 0);
           parts.push(wall);
-          // 4 reinforced corner buttresses
-          for (const bx of [-0.94, 0.94]) {
-            for (const bz of [-0.74, 0.74]) {
-              const butt = chamferedBox(0.38, 1.04, 0.36, 0.06);
+          // 4 reinforced corner buttresses + top crenelation merlons
+          for (const bx of [-0.72, 0.72]) {
+            for (const bz of [-0.72, 0.72]) {
+              const butt = chamferedBox(0.38, 1.06, 0.38, 0.06);
               butt.translate(bx, 0.66, bz);
-              parts.push(butt);
+              const merlon = chamferedBox(0.46, 0.28, 0.46, 0.05);
+              merlon.translate(bx * 0.86, 1.54, bz * 0.86);
+              parts.push(butt, merlon);
             }
-          }
-          // Top crenelation merlons
-          for (const mx of [-0.82, 0, 0.82]) {
-            const merlonF = chamferedBox(0.56, 0.26, 0.28, 0.05);
-            merlonF.translate(mx, 1.5, -0.56);
-            const merlonB = chamferedBox(0.56, 0.26, 0.28, 0.05);
-            merlonB.translate(mx, 1.5, 0.56);
-            parts.push(merlonF, merlonB);
           }
           return mergeGeos(parts);
         }),
@@ -627,9 +663,9 @@ export function buildDedicatedVariantModel(
 
     const ironCaps = addCastReceive(
       new THREE.Mesh(
-        getCachedGeo('var_stone_wall_caps', () => {
-          const rail = new THREE.BoxGeometry(2.36, 0.1, 0.94);
-          rail.translate(0, 1.4, 0);
+        getCachedGeo('var_stone_wall_caps_v2', () => {
+          const rail = new THREE.BoxGeometry(1.52, 0.1, 1.52);
+          rail.translate(0, 1.44, 0);
           return rail;
         }),
         mats.steelDark
@@ -640,22 +676,25 @@ export function buildDedicatedVariantModel(
   }
 
   if (variantItemId === 'gate') {
+    // Tall rail-clearance armored security gate (overhead gantry at y = 4.18 m clears ~3.5 m locomotives & wagons!)
     const frame = addCastReceive(
       new THREE.Mesh(
-        getCachedGeo('var_gate_frame', () => {
+        getCachedGeo('var_gate_frame_v2', () => {
           const parts: THREE.BufferGeometry[] = [];
-          const track = new THREE.BoxGeometry(2.42, 0.14, 1.68);
+          const track = new THREE.BoxGeometry(2.44, 0.14, 1.68);
           track.translate(0, 0.07, 0);
           parts.push(track);
-          // Twin armored side piers
-          for (const px of [-0.98, 0.98]) {
-            const pier = chamferedBox(0.46, 1.56, 1.48, 0.08);
-            pier.translate(px, 0.86, 0);
-            parts.push(pier);
+          // Twin tall armored side piers rising to 4.15 m
+          for (const px of [-1.02, 1.02]) {
+            const lowerPier = chamferedBox(0.44, 1.62, 1.56, 0.08);
+            lowerPier.translate(px, 0.88, 0);
+            const upperPier = chamferedBox(0.32, 2.52, 0.68, 0.06);
+            upperPier.translate(px, 2.86, 0);
+            parts.push(lowerPier, upperPier);
           }
-          // Overhead gantry arch
-          const header = chamferedBox(2.4, 0.26, 1.02, 0.06);
-          header.translate(0, 1.68, 0);
+          // High rail-clearance overhead gantry arch (bottom clearance y = 4.02 m > 3.5 m trains)
+          const header = chamferedBox(2.44, 0.3, 0.86, 0.06);
+          header.translate(0, 4.18, 0);
           parts.push(header);
           return mergeGeos(parts);
         }),
@@ -686,12 +725,20 @@ export function buildDedicatedVariantModel(
 
     const hazard = addCastReceive(
       new THREE.Mesh(
-        getCachedGeo('var_gate_hazard', () => {
-          const barF = new THREE.BoxGeometry(1.56, 0.2, 0.12);
-          barF.translate(0, 1.54, -0.52);
-          const barB = new THREE.BoxGeometry(1.56, 0.2, 0.12);
-          barB.translate(0, 1.54, 0.52);
-          return mergeGeos([barF, barB]);
+        getCachedGeo('var_gate_hazard_v2', () => {
+          const parts: THREE.BufferGeometry[] = [];
+          // High gantry clearance warning stripes + lower pier bumpers
+          const barF = new THREE.BoxGeometry(1.76, 0.2, 0.12);
+          barF.translate(0, 4.08, -0.44);
+          const barB = new THREE.BoxGeometry(1.76, 0.2, 0.12);
+          barB.translate(0, 4.08, 0.44);
+          parts.push(barF, barB);
+          for (const px of [-1.02, 1.02]) {
+            const band = new THREE.BoxGeometry(0.48, 0.16, 1.6);
+            band.translate(px, 1.56, 0);
+            parts.push(band);
+          }
+          return mergeGeos(parts);
         }),
         mats.hazardYellow
       )
@@ -1112,19 +1159,21 @@ export function buildDedicatedVariantModel(
   }
 
   if (variantItemId === 'nuclear_reactor') {
+    // True native 5x5 (12.5m x 12.5m) nuclear reactor: octagonal concrete containment, 4 radiation buttresses,
+    // louvered radiator skirt, overhead fuel-rod loading gantry, pulsing Cherenkov core & 12 ground copper heat ports
     const containment = addCastReceive(
       new THREE.Mesh(
-        getCachedGeo('var_nuclear_pad', () => {
+        getCachedGeo('var_nuclear_pad_5x5', () => {
           const parts: THREE.BufferGeometry[] = [];
-          const octPad = new THREE.CylinderGeometry(0.98, 1.06, 0.38, 8);
-          octPad.translate(0, 0.42, 0);
+          const octPad = new THREE.CylinderGeometry(4.95, 5.35, 0.96, 8);
+          octPad.translate(0, 0.48, 0);
           parts.push(octPad);
-          // 4 heavy concrete shielding corner buttresses
+          // 4 massive concrete shielding corner buttresses
           for (let i = 0; i < 4; i++) {
             const ang = (i * Math.PI) / 2 + Math.PI / 4;
-            const shield = chamferedBox(0.42, 1.18, 0.42, 0.06);
+            const shield = chamferedBox(2.05, 3.35, 2.05, 0.16);
             shield.rotateY(-ang);
-            shield.translate(Math.cos(ang) * 0.78, 1.02, Math.sin(ang) * 0.78);
+            shield.translate(Math.cos(ang) * 3.72, 1.98, Math.sin(ang) * 3.72);
             parts.push(shield);
           }
           return mergeGeos(parts);
@@ -1136,15 +1185,32 @@ export function buildDedicatedVariantModel(
 
     const shroud = addCastReceive(
       new THREE.Mesh(
-        getCachedGeo('var_nuclear_shroud', () => {
+        getCachedGeo('var_nuclear_shroud_5x5', () => {
           const parts: THREE.BufferGeometry[] = [];
-          const lowerRing = new THREE.CylinderGeometry(0.76, 0.84, 0.34, 12);
-          lowerRing.translate(0, 0.72, 0);
-          const upperDome = new THREE.CylinderGeometry(0.56, 0.78, 0.36, 12);
-          upperDome.translate(0, 1.62, 0);
-          const crown = new THREE.CylinderGeometry(0.32, 0.42, 0.24, 10);
-          crown.translate(0, 1.9, 0);
-          parts.push(lowerRing, upperDome, crown);
+          const lowerRing = new THREE.CylinderGeometry(3.55, 3.95, 1.05, 16);
+          lowerRing.translate(0, 1.48, 0);
+          // 8 heavy cooling radiator louver ribs around lower pressure skirt
+          for (let i = 0; i < 8; i++) {
+            const a = (i / 8) * Math.PI * 2;
+            const louver = chamferedBox(0.45, 2.25, 0.95, 0.05);
+            louver.rotateY(-a);
+            louver.translate(Math.cos(a) * 3.45, 2.45, Math.sin(a) * 3.45);
+            parts.push(louver);
+          }
+          const upperDome = new THREE.CylinderGeometry(2.65, 3.65, 1.15, 16);
+          upperDome.translate(0, 4.18, 0);
+          const crown = new THREE.CylinderGeometry(1.55, 2.05, 0.85, 12);
+          crown.translate(0, 5.15, 0);
+          // Overhead steel fuel-rod loading gantry bridge spanning across the containment crown
+          const gantryL = chamferedBox(0.56, 4.95, 0.65, 0.06);
+          gantryL.translate(-4.05, 3.35, 0);
+          const gantryR = chamferedBox(0.56, 4.95, 0.65, 0.06);
+          gantryR.translate(4.05, 3.35, 0);
+          const gantryBeam = chamferedBox(8.75, 0.52, 0.92, 0.06);
+          gantryBeam.translate(0, 5.82, 0);
+          const hoistHead = chamferedBox(1.45, 0.72, 1.15, 0.06);
+          hoistHead.translate(0, 5.42, 0);
+          parts.push(lowerRing, upperDome, crown, gantryL, gantryR, gantryBeam, hoistHead);
           return mergeGeos(parts);
         }),
         mats.steelDark
@@ -1154,12 +1220,12 @@ export function buildDedicatedVariantModel(
 
     const coreGlow = addCastReceive(
       new THREE.Mesh(
-        getCachedGeo('var_nuclear_core', () => {
-          const core = new THREE.CylinderGeometry(0.62, 0.62, 0.64, 12);
-          core.translate(0, 1.18, 0);
-          const halo = new THREE.TorusGeometry(0.46, 0.06, 8, 16);
+        getCachedGeo('var_nuclear_core_5x5', () => {
+          const core = new THREE.CylinderGeometry(2.85, 2.85, 1.95, 16);
+          core.translate(0, 2.92, 0);
+          const halo = new THREE.TorusGeometry(2.15, 0.22, 8, 22);
           halo.rotateX(Math.PI * 0.5);
-          halo.translate(0, 1.82, 0);
+          halo.translate(0, 4.86, 0);
           return mergeGeos([core, halo]);
         }),
         mats.emeraldGlow
@@ -1172,63 +1238,56 @@ export function buildDedicatedVariantModel(
 
     const heatPipes = addCastReceive(
       new THREE.Mesh(
-        getCachedGeo('var_nuclear_pipes', () => {
+        getCachedGeo('var_nuclear_pipes_5x5', () => {
           const parts: THREE.BufferGeometry[] = [];
-          // Local scale for 5x5 nuclear_reactor is [4.72, 2.35, 4.72]:
-          // World ground heat pipe height 0.16m centered at y=0.08m -> local h=0.068, y=0.034
-          // World pipe width 0.82m -> local w=0.174; corner tile center ±5.0m -> local ±1.059; edge ±6.25m -> local ±1.324
-          const portY = 0.036;
-          const portH = 0.072;
-          const portW = 0.175;
-          const cornerPos = 1.059;
-          const edgePos = 1.305;
+          // Native 5x5 (12.5m x 12.5m): ground heat pipe y = 0.085m, h = 0.17m, w = 0.82m;
+          // corner tile center = ±5.0m (±2 tiles); outer 5x5 boundary = ±6.25m (flange at ±6.16m)
+          const portY = 0.085;
+          const portH = 0.17;
+          const portW = 0.82;
+          const cornerPos = 5.0;
+          const edgePos = 6.16;
 
           // 4 mid-edge ground-level copper heat channels + coupling flanges (N/E/S/W)
           for (let i = 0; i < 4; i++) {
             const ang = (i * Math.PI) / 2;
             const c = Math.cos(ang);
             const s = Math.sin(ang);
-            // Flat ground-level feeder running from reactor pad out to edge port
-            const channel = new THREE.BoxGeometry(0.46, portH, portW);
+            const channel = new THREE.BoxGeometry(2.18, portH, portW);
             channel.rotateY(-ang);
-            channel.translate(c * 1.08, portY, s * 1.08);
+            channel.translate(c * 5.1, portY, s * 5.1);
             parts.push(channel);
-            // Bolted ground-level copper coupling flange right at the 5x5 tile boundary
-            const flange = new THREE.BoxGeometry(0.06, portH * 1.18, portW * 1.2);
+            const flange = new THREE.BoxGeometry(0.28, portH * 1.18, portW * 1.2);
             flange.rotateY(-ang);
-            flange.translate(c * edgePos, portY + 0.004, s * edgePos);
+            flange.translate(c * edgePos, portY + 0.01, s * edgePos);
             parts.push(flange);
           }
 
           // 4 corner ground-level heat-pipe manifolds (each corner exposes 2 orthogonal edge ports = 8 corner ports)
           for (let sx = -1; sx <= 1; sx += 2) {
             for (let sz = -1; sz <= 1; sz += 2) {
-              // Square copper corner manifold plate centered on the corner tile (±2 tiles = ±1.059 local)
-              const pad = new THREE.BoxGeometry(0.24, portH * 1.08, 0.24);
-              pad.translate(sx * cornerPos, portY + 0.002, sz * cornerPos);
+              const pad = new THREE.BoxGeometry(1.12, portH * 1.08, 1.12);
+              pad.translate(sx * cornerPos, portY + 0.005, sz * cornerPos);
               parts.push(pad);
 
-              // Diagonal ground-level feeder conduit linking octagonal reactor core to corner manifold
-              const diag = new THREE.BoxGeometry(0.54, portH * 0.92, portW * 0.85);
+              const diag = new THREE.BoxGeometry(2.55, portH * 0.92, portW * 0.85);
               const diagAng = Math.atan2(sz, sx);
               diag.rotateY(-diagAng);
-              diag.translate(sx * 0.87, portY - 0.002, sz * 0.87);
+              diag.translate(sx * 4.1, portY - 0.004, sz * 4.1);
               parts.push(diag);
 
-              // X-facing corner stub + flange flush to East/West edge
-              const stubX = new THREE.BoxGeometry(0.24, portH, portW);
-              stubX.translate(sx * 1.19, portY, sz * cornerPos);
+              const stubX = new THREE.BoxGeometry(1.14, portH, portW);
+              stubX.translate(sx * 5.62, portY, sz * cornerPos);
               parts.push(stubX);
-              const flangeX = new THREE.BoxGeometry(0.055, portH * 1.18, portW * 1.2);
-              flangeX.translate(sx * edgePos, portY + 0.004, sz * cornerPos);
+              const flangeX = new THREE.BoxGeometry(0.26, portH * 1.18, portW * 1.2);
+              flangeX.translate(sx * edgePos, portY + 0.01, sz * cornerPos);
               parts.push(flangeX);
 
-              // Z-facing corner stub + flange flush to North/South edge
-              const stubZ = new THREE.BoxGeometry(portW, portH, 0.24);
-              stubZ.translate(sx * cornerPos, portY, sz * 1.19);
+              const stubZ = new THREE.BoxGeometry(portW, portH, 1.14);
+              stubZ.translate(sx * cornerPos, portY, sz * 5.62);
               parts.push(stubZ);
-              const flangeZ = new THREE.BoxGeometry(portW * 1.2, portH * 1.18, 0.055);
-              flangeZ.translate(sx * cornerPos, portY + 0.004, sz * edgePos);
+              const flangeZ = new THREE.BoxGeometry(portW * 1.2, portH * 1.18, 0.26);
+              flangeZ.translate(sx * cornerPos, portY + 0.01, sz * edgePos);
               parts.push(flangeZ);
             }
           }
@@ -1539,7 +1598,7 @@ export function buildDedicatedVariantModel(
 
     const elbow = addCastReceive(
       new THREE.Mesh(
-        getCachedGeo('var_offshore_pump_elbow', () => {
+        getCachedGeo('var_offshore_pump_elbow_v2', () => {
           const curve = new THREE.CatmullRomCurve3([
             new THREE.Vector3(0, 0.52, -0.14),
             new THREE.Vector3(0, 0.62, -0.62),
@@ -1549,7 +1608,16 @@ export function buildDedicatedVariantModel(
           const flange = new THREE.CylinderGeometry(0.32, 0.32, 0.12, 10);
           flange.rotateX(Math.PI * 0.5);
           flange.translate(0, 0.54, -1.19);
-          return mergeGeos([tube, flange]);
+          // Perforated brass underwater intake strainer basket + side pressure dial
+          const strainer = new THREE.CylinderGeometry(0.36, 0.38, 0.34, 10);
+          strainer.translate(0, -0.58, 0.32);
+          const strainerRim = new THREE.TorusGeometry(0.37, 0.05, 6, 12);
+          strainerRim.rotateX(Math.PI * 0.5);
+          strainerRim.translate(0, -0.44, 0.32);
+          const dial = new THREE.CylinderGeometry(0.14, 0.14, 0.08, 10);
+          dial.rotateZ(Math.PI * 0.5);
+          dial.translate(0.52, 0.58, 0.12);
+          return mergeGeos([tube, flange, strainer, strainerRim, dial]);
         }),
         mats.copper
       )
@@ -3037,11 +3105,18 @@ export function buildDedicatedVariantModel(
 
     const hazardRing = addCastReceive(
       new THREE.Mesh(
-        getCachedGeo('var_ug_pipe_hazard', () => {
+        getCachedGeo('var_ug_pipe_hazard_v2', () => {
           const ring = new THREE.TorusGeometry(0.54, 0.06, 6, 14);
           ring.rotateX(Math.PI * 0.5);
           ring.translate(0, 0.24, -0.24);
-          return ring;
+          // Raised directional flow chevron atop elbow showing above-ground connection direction (+Z)
+          const head = new THREE.ConeGeometry(0.2, 0.34, 3);
+          head.scale(1.0, 1.0, 0.25);
+          head.rotateX(Math.PI * 0.5);
+          head.translate(0, 0.89, 0.58);
+          const shaft = new THREE.BoxGeometry(0.11, 0.05, 0.28);
+          shaft.translate(0, 0.89, 0.28);
+          return mergeGeos([ring, head, shaft]);
         }),
         mats.hazardYellow
       )
@@ -3051,16 +3126,19 @@ export function buildDedicatedVariantModel(
   }
 
   if (variantItemId === 'pump') {
-    // Native 1x2 tile inline directional pump (2.5m wide X by 5.0m long Z)
+    // Native 1x2 tile inline directional pump (2.5m wide X by 5.0m long Z) with enclosed volute collar & flow chevron
     const body = addCastReceive(
       new THREE.Mesh(
-        getCachedGeo('var_inline_pump_body_1x2', () => {
+        getCachedGeo('var_inline_pump_body_1x2_v2', () => {
           const parts: THREE.BufferGeometry[] = [];
           const foot = chamferedBox(1.75, 0.22, 4.45, 0.08);
           foot.translate(0, 0.11, 0);
           const motor = new THREE.CylinderGeometry(0.58, 0.58, 2.8, 12);
           motor.rotateX(Math.PI * 0.5);
           motor.translate(0, 0.68, 0);
+          // Enclosed cast-iron centrifugal volute scroll housing around mid-body
+          const volute = new THREE.CylinderGeometry(0.74, 0.78, 0.92, 14);
+          volute.translate(0, 0.72, 0.2);
           const endA = new THREE.CylinderGeometry(0.46, 0.46, 0.22, 12);
           endA.rotateX(Math.PI * 0.5);
           endA.translate(0, 0.54, -2.38);
@@ -3070,7 +3148,7 @@ export function buildDedicatedVariantModel(
           const pipeCore = new THREE.CylinderGeometry(0.34, 0.34, CAPYTORIO_TILE_SIZE * 2, 10);
           pipeCore.rotateX(Math.PI * 0.5);
           pipeCore.translate(0, 0.54, 0);
-          parts.push(foot, motor, endA, endB, pipeCore);
+          parts.push(foot, motor, volute, endA, endB, pipeCore);
           return mergeGeos(parts);
         }),
         mats.steelDark
@@ -3092,6 +3170,22 @@ export function buildDedicatedVariantModel(
       false
     );
     g.add(flowBand);
+
+    const dirChevron = addCastReceive(
+      new THREE.Mesh(
+        getCachedGeo('var_inline_pump_chevron', () => {
+          const head = new THREE.ConeGeometry(0.28, 0.44, 3);
+          head.scale(1.0, 1.0, 0.25);
+          head.rotateX(-Math.PI * 0.5);
+          head.translate(0, 1.29, -0.96);
+          const shaft = new THREE.BoxGeometry(0.14, 0.06, 0.38);
+          shaft.translate(0, 1.29, -0.58);
+          return mergeGeos([head, shaft]);
+        }),
+        mats.hazardYellow
+      )
+    );
+    g.add(dirChevron);
 
     const impeller = addCastReceive(
       new THREE.Mesh(
@@ -3364,12 +3458,12 @@ export function buildDedicatedVariantModel(
 
     const flareTip = addCastReceive(
       new THREE.Mesh(
-        getCachedGeo('var_refinery_flare_tip', () => {
-          const outer = new THREE.ConeGeometry(0.18, 0.52, 8);
-          outer.translate(0.76, 3.06, 0.56);
+        getCachedGeo('var_refinery_flare_tip_v2', () => {
+          const outer = new THREE.ConeGeometry(0.18, 0.56, 8);
+          outer.translate(0, 0.28, 0);
           const crown = new THREE.SphereGeometry(0.14, 8, 6);
           crown.scale(1, 1.4, 1);
-          crown.translate(0.76, 2.92, 0.56);
+          crown.translate(0, 0.12, 0);
           return mergeGeos([outer, crown]);
         }),
         mats.rubyGlow
@@ -3377,7 +3471,9 @@ export function buildDedicatedVariantModel(
       false,
       false
     );
+    flareTip.position.set(0.76, 2.84, 0.56);
     g.add(flareTip);
+    g.userData.refineryFlare = flareTip;
     g.userData.isRefinery = true;
     return true;
   }
@@ -3405,6 +3501,24 @@ export function buildDedicatedVariantModel(
     );
     g.add(frame);
 
+    // Rear circular brass-rimmed pressure gauge dials on control console
+    const rearGauges = addCastReceive(
+      new THREE.Mesh(
+        getCachedGeo('var_chem_rear_gauges', () => {
+          const parts: THREE.BufferGeometry[] = [];
+          for (const gx of [-0.36, 0.36]) {
+            const dial = new THREE.CylinderGeometry(0.16, 0.16, 0.08, 12);
+            dial.rotateX(Math.PI * 0.5);
+            dial.translate(gx, 1.06, 0.85);
+            parts.push(dial);
+          }
+          return mergeGeos(parts);
+        }),
+        mats.ceramicWhite
+      )
+    );
+    g.add(rearGauges);
+
     const vatGlass = addCastReceive(
       new THREE.Mesh(
         getCachedGeo('var_chem_glass', () => {
@@ -3422,6 +3536,8 @@ export function buildDedicatedVariantModel(
     vatGlass.renderOrder = 3;
     g.add(vatGlass);
 
+    const chemVatMatL = mats.cyanGlow.clone();
+    chemVatMatL.userData.sharedAsset = false;
     const liquidL = addCastReceive(
       new THREE.Mesh(
         getCachedGeo('var_chem_liq_l', () => {
@@ -3429,13 +3545,15 @@ export function buildDedicatedVariantModel(
           core.translate(-0.44, 0.9, -0.26);
           return core;
         }),
-        mats.cyanGlow
+        chemVatMatL
       ),
       false,
       false
     );
     g.add(liquidL);
 
+    const chemVatMatR = mats.emeraldGlow.clone();
+    chemVatMatR.userData.sharedAsset = false;
     const liquidR = addCastReceive(
       new THREE.Mesh(
         getCachedGeo('var_chem_liq_r', () => {
@@ -3443,12 +3561,14 @@ export function buildDedicatedVariantModel(
           core.translate(0.44, 0.9, -0.26);
           return core;
         }),
-        mats.emeraldGlow
+        chemVatMatR
       ),
       false,
       false
     );
     g.add(liquidR);
+    g.userData.chemVatMatL = chemVatMatL;
+    g.userData.chemVatMatR = chemVatMatR;
 
     const coils = addCastReceive(
       new THREE.Mesh(
@@ -4338,26 +4458,51 @@ export function buildDedicatedVariantModel(
     g.userData.spinPart = mastSpin;
     g.userData.isRadarDish = true;
 
-    // 6 pooled hovering buzzing mini-bees (pre-scaled vertically to stay plump under 4x4 [3.8, 2.02, 3.8]!)
+    // 6 pooled hovering striped & winged mini-bees (pre-scaled vertically to stay plump under 4x4 [3.8, 2.02, 3.8]!)
     // Animated in sync() with zero per-frame allocations!
-    const droneBodyGeo = getCachedGeo('var_beeport_drone_body', () => {
+    const droneBodyGeo = getCachedGeo('var_beeport_drone_body_v2', () => {
       const abdomen = new THREE.SphereGeometry(0.15, 8, 6);
-      abdomen.scale(0.95, 1.62, 1.45);
-      const wingL = new THREE.BoxGeometry(0.32, 0.03, 0.14);
-      wingL.translate(-0.18, 0.18, 0.02);
-      wingL.rotateZ(0.28);
-      const wingR = new THREE.BoxGeometry(0.32, 0.03, 0.14);
-      wingR.translate(0.18, 0.18, 0.02);
-      wingR.rotateZ(-0.28);
-      return mergeGeos([abdomen, wingL, wingR]);
+      abdomen.scale(0.95, 1.62, 1.48);
+      return abdomen;
     });
-    const roboDrones: THREE.Mesh[] = [];
+    const droneStripeGeo = getCachedGeo('var_beeport_drone_stripes', () => {
+      const parts: THREE.BufferGeometry[] = [];
+      for (const sz of [-0.08, 0.06]) {
+        const band = new THREE.TorusGeometry(0.145, 0.032, 5, 10);
+        band.scale(0.95, 1.62, 1.0);
+        band.translate(0, 0, sz);
+        parts.push(band);
+      }
+      const head = new THREE.SphereGeometry(0.09, 6, 5);
+      head.scale(0.95, 1.5, 1.0);
+      head.translate(0, 0.02, -0.2);
+      parts.push(head);
+      return mergeGeos(parts);
+    });
+    const droneWingGeo = getCachedGeo('var_beeport_drone_wings', () => {
+      const wingL = new THREE.SphereGeometry(0.16, 6, 4);
+      wingL.scale(1.15, 0.16, 0.52);
+      wingL.rotateZ(0.32);
+      wingL.translate(-0.2, 0.22, 0.02);
+      const wingR = new THREE.SphereGeometry(0.16, 6, 4);
+      wingR.scale(1.15, 0.16, 0.52);
+      wingR.rotateZ(-0.32);
+      wingR.translate(0.2, 0.22, 0.02);
+      return mergeGeos([wingL, wingR]);
+    });
+    const roboDrones: THREE.Object3D[] = [];
     for (let d = 0; d < 6; d++) {
-      const drone = new THREE.Mesh(droneBodyGeo, d % 2 === 0 ? mats.hazardYellow : mats.brass);
-      drone.position.set(0, 1.9 + d * 0.2, 0);
-      drone.castShadow = false;
-      g.add(drone);
-      roboDrones.push(drone);
+      const beeGroup = new THREE.Group();
+      const body = new THREE.Mesh(droneBodyGeo, d % 2 === 0 ? mats.hazardYellow : mats.brass);
+      body.castShadow = false;
+      const stripes = new THREE.Mesh(droneStripeGeo, mats.steelDark);
+      stripes.castShadow = false;
+      const wings = new THREE.Mesh(droneWingGeo, mats.labGlass);
+      wings.castShadow = false;
+      beeGroup.add(body, stripes, wings);
+      beeGroup.position.set(0, 1.9 + d * 0.2, 0);
+      g.add(beeGroup);
+      roboDrones.push(beeGroup);
     }
     g.userData.roboDrones = roboDrones;
     return true;
@@ -4411,13 +4556,22 @@ export function buildDedicatedVariantModel(
     g.add(body);
     const coils = addCastReceive(
       new THREE.Mesh(
-        getCachedGeo('var_heat_exchanger_coils', () => {
+        getCachedGeo('var_heat_exchanger_coils_v2', () => {
           const parts: THREE.BufferGeometry[] = [];
           for (let i = -2; i <= 2; i++) {
             const ring = new THREE.TorusGeometry(0.74, 0.075, 8, 16);
             ring.rotateY(Math.PI * 0.5);
             ring.translate(i * 0.95, 1.52, 0);
             parts.push(ring);
+          }
+          // Twin brass pressure-relief valves + side pressure gauge atop steam drum
+          for (const vx of [-1.45, 1.45]) {
+            const valve = new THREE.CylinderGeometry(0.11, 0.14, 0.36, 8);
+            valve.translate(vx, 2.34, 0);
+            const wheel = new THREE.TorusGeometry(0.16, 0.035, 6, 10);
+            wheel.rotateX(Math.PI * 0.5);
+            wheel.translate(vx, 2.52, 0);
+            parts.push(valve, wheel);
           }
           // Ground-level flat copper heat-pipe coupling port on South (+Z) center face (y = 0.08m)
           const heatNozzle = new THREE.BoxGeometry(0.84, 0.18, 0.62);
@@ -4509,15 +4663,33 @@ export function buildDedicatedVariantModel(
     g.add(copperTrim);
     const heatGlowMat = mats.furnaceHearthIdle.clone();
     const ember = new THREE.Mesh(
-      getCachedGeo('var_heating_tower_ember', () => {
-        const c = new THREE.CylinderGeometry(0.92, 0.92, 0.4, 8);
-        c.translate(0, 3.62, 0);
-        return c;
+      getCachedGeo('var_heating_tower_ember_v2', () => {
+        const crownGlow = new THREE.CylinderGeometry(0.92, 0.92, 0.4, 8);
+        crownGlow.translate(0, 3.62, 0);
+        // Glowing front & rear stoker firebox grate windows on the octagonal base
+        const grateF = new THREE.BoxGeometry(1.65, 0.52, 0.18);
+        grateF.translate(0, 0.62, -CAPYTORIO_TILE_SIZE * 1.32);
+        const grateB = new THREE.BoxGeometry(1.65, 0.52, 0.18);
+        grateB.translate(0, 0.62, CAPYTORIO_TILE_SIZE * 1.32);
+        return mergeGeos([crownGlow, grateF, grateB]);
       }),
       heatGlowMat
     );
     g.add(ember);
     g.userData.heatGlowMat = heatGlowMat;
+    // Rising thermal smoke puffs above the heating tower chimney crown
+    const htPuffGeo = getCachedGeo('var_boiler_steam_puff', () => new THREE.SphereGeometry(0.32, 7, 6));
+    const htPuffs: THREE.Mesh[] = [];
+    for (let pi = 0; pi < 3; pi++) {
+      const puff = new THREE.Mesh(htPuffGeo, mats.labGlass);
+      puff.position.set(0, 3.92, 0);
+      puff.userData.puffBaseX = 0;
+      puff.userData.puffBaseY = 3.92;
+      puff.userData.puffBaseZ = 0;
+      g.add(puff);
+      htPuffs.push(puff);
+    }
+    g.userData.steamPuffs = htPuffs;
     return true;
   }
 
@@ -5175,9 +5347,11 @@ export function buildDedicatedVariantModel(
         ? mats.cyanGlow
         : variantItemId === 'buffer_chest'
           ? mats.emeraldGlow
-          : variantItemId === 'passive_provider_chest' || variantItemId === 'active_provider_chest'
-            ? mats.rubyGlow
-            : mats.hazardYellow;
+          : variantItemId === 'active_provider_chest'
+            ? (mats.purpleGlow ?? mats.rubyGlow)
+            : variantItemId === 'passive_provider_chest'
+              ? mats.rubyGlow
+              : mats.hazardYellow;
     const beaconOrb = new THREE.Mesh(
       getCachedGeo(`var_${variantItemId}_orb`, () => {
         const orb = new THREE.SphereGeometry(0.14, 8, 6);

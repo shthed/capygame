@@ -40,6 +40,7 @@ export function freezeStaticMachineGroupMatrices(group: THREE.Group): void {
   addPart(ud.splitRotorR);
   addPart(ud.ladleTrolley);
   addPart(ud.thrusterPlume);
+  addPart(ud.refineryFlare);
   const steamPuffs = ud.steamPuffs as THREE.Object3D[] | undefined;
   if (steamPuffs) {
     for (let i = 0; i < steamPuffs.length; i++) addPart(steamPuffs[i]);
