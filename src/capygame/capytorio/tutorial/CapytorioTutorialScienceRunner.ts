@@ -7,6 +7,7 @@
 // Zero Three.js dependencies — 100% unit-testable via node:test.
 
 import {
+  CAPYTORIO_LANDING_PAD_POWER_MW,
   RECIPE_BY_ID,
   TECH_BY_ID,
   type CapytorioItemId,
@@ -663,7 +664,19 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
     projectedAddedMw: number
   ): boolean {
     if (this.powerAuditAttempts >= 5) return false;
-    const audit = evaluateSciencePowerHeadroom(this.engine, projectedAddedMw);
+    const isLateGameStage =
+      nextTarget === 'purple_science_wing' ||
+      nextTarget === 'yellow_science_wing' ||
+      nextTarget === 'space_science_wing' ||
+      projectedAddedMw >= 2.4;
+    const rawNet = this.engine.getElectricNetworkSnapshot(1);
+    const surfaceGenMw = rawNet
+      ? Math.max(0, rawNet.maxCapacityMw - (this.engine.ufoDockedOnLandingPad ? CAPYTORIO_LANDING_PAD_POWER_MW : 0))
+      : 0;
+    const excludeDockedUfo =
+      isLateGameStage &&
+      Boolean(rawNet && (surfaceGenMw >= 1.5 || rawNet.totalDemandMw >= 6.0));
+    const audit = evaluateSciencePowerHeadroom(this.engine, projectedAddedMw, excludeDockedUfo);
     if (!audit.needsPowerExpansion) return false;
 
     this.powerAuditAttempts++;
@@ -672,11 +685,6 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
     this.actionThought = audit.reason;
 
     const loadSeq = this.bootstrapLoadSeq;
-    const isLateGameStage =
-      nextTarget === 'purple_science_wing' ||
-      nextTarget === 'yellow_science_wing' ||
-      nextTarget === 'space_science_wing' ||
-      projectedAddedMw >= 2.4;
     const coalNearCeiling = audit.maxCapacityMw >= 34;
     const nuclearUnlocked = this.engine.unlockedTechs.has('nuclear_power');
     const preferNuclear =

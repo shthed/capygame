@@ -45,6 +45,7 @@ import {
   reserveInstantiatedStamp,
   type InstantiatedTutorialStamp,
   type ResolvedStampPort,
+  type TutorialStampSpec,
 } from './CapytorioTutorialStampEngine';
 import {
   buildPlateSplitterTapAndBeltActions,
@@ -82,7 +83,9 @@ import {
 } from './CapytorioFactoryLibrary';
 import {
   attachSpineBehindModuleRunways,
+  searchSpacedStampPlacements,
   type BehindModuleExclusionStrip,
+  type FactoryZoneMap,
 } from './CapytorioTutorialZonePlanner';
 import {
   ensureAndExtendMainBus,
@@ -360,7 +363,7 @@ function routeBeltBetweenPorts(
   };
 }
 
-interface PlannedFluidTile {
+export interface PlannedFluidTile {
   gx: number;
   gz: number;
   fluidId: CapytorioFluidId;
@@ -1017,11 +1020,12 @@ function planLiveFluidTapIfPresent(
       (engine.fluidNetwork.getActiveFluidIdForMachine(m.id) === fluidId ||
         Boolean(m.fluidBoxes?.some((fb) => fb.fluidId === fluidId)));
     const isWaterPump = fluidId === 'water' && v === 'offshore_pump';
-    const isHeavyOilRefinery =
-      fluidId === 'heavy_oil' &&
+    const isCrudePumpjack = fluidId === 'crude_oil' && v === 'pumpjack';
+    const isAdvancedRefinery =
+      (fluidId === 'heavy_oil' || fluidId === 'light_oil' || fluidId === 'petroleum_gas') &&
       v === 'oil_refinery' &&
       m.recipeId === 'advanced_oil_processing';
-    if (!isLiveFluidCarrier && !isWaterPump && !isHeavyOilRefinery) continue;
+    if (!isLiveFluidCarrier && !isWaterPump && !isCrudePumpjack && !isAdvancedRefinery) continue;
 
     const templates = getMachineFluidBoxTemplates(
       m.type,
@@ -1184,6 +1188,266 @@ function planLiveFluidTapIfPresent(
     if (pipe) return [pipe];
   }
   return [];
+}
+
+/**
+ * 13x12 Zero-Mixing Advanced Oil Processing + Solid Fuel Complex (`allowMirror: false`):
+ * - `oil_refinery` (`5x5`, `advanced_oil_processing`) at `(4..8, 6..10)`:
+ *   - `water_in` at `(5, 11)` and `crude_oil_in` at `(7, 11)` (1-tile air gap at `(6, 11)`)
+ *   - `heavy_oil_out` along `(0..4, 5)` -> Yellow Science Lubricant
+ *   - `light_oil_out` via `(6, 5)->(6, 4)` into `solid_fuel_from_light_oil` (`6..8, 1..3`) and branch `(5, 4..0)` -> Space Rocket Fuel
+ *   - `petroleum_gas_out` along `(8..12, 5)` buffered by a 25k `storage_tank` at `(10..12, 7..9)` via `(10, 6)`
+ * - 100% air-gapped between all 5 fluids (`water`, `crude_oil`, `heavy_oil`, `light_oil`, `petroleum_gas`).
+ */
+export const ADVANCED_OIL_SOLID_FUEL_STAMP: TutorialStampSpec = {
+  id: 'science_advanced_oil_solid_fuel',
+  name: 'Advanced Oil Processing & Solid Fuel Complex',
+  width: 13,
+  height: 12,
+  allowMirror: false,
+  entries: [
+    {
+      machineType: 'assembler',
+      toolId: 'oil_refinery',
+      lx: 4,
+      lz: 6,
+      dir: 0,
+      label: 'Advanced Oil Refinery',
+      recipeId: 'advanced_oil_processing',
+      thought:
+        'Advanced Oil Processing cracks Crude Oil + Water into Heavy Oil (Lubricant), Light Oil (Solid/Rocket Fuel), and Petroleum Gas.',
+    },
+    {
+      machineType: 'assembler',
+      toolId: 'chemical_plant',
+      lx: 6,
+      lz: 1,
+      dir: 0,
+      label: 'Solid Fuel Chemical Plant (Light Oil)',
+      recipeId: 'solid_fuel_from_light_oil',
+      thought:
+        'Turning Light Oil into Solid Fuel uses the highest-yield recipe and feeds the Rocket Fuel bay automatically.',
+    },
+    {
+      machineType: 'chest',
+      toolId: 'storage_tank',
+      lx: 10,
+      lz: 7,
+      dir: 0,
+      label: 'Petroleum Gas Surge Tank',
+      thought:
+        'Buffering surplus Petroleum Gas keeps Heavy Oil and Light Oil flowing continuously.',
+    },
+    // Intake pipes (1-tile air gap at (6, 11))
+    { machineType: 'chest', toolId: 'pipe', lx: 5, lz: 11, dir: 0, label: 'Adv Oil Water Intake' },
+    { machineType: 'chest', toolId: 'pipe', lx: 7, lz: 11, dir: 0, label: 'Adv Oil Crude Intake' },
+    // Heavy oil manifold (0..4, 5)
+    { machineType: 'chest', toolId: 'pipe', lx: 4, lz: 5, dir: 0, label: 'Heavy Oil Pipe #1' },
+    { machineType: 'chest', toolId: 'pipe', lx: 3, lz: 5, dir: 0, label: 'Heavy Oil Pipe #2' },
+    { machineType: 'chest', toolId: 'pipe', lx: 2, lz: 5, dir: 0, label: 'Heavy Oil Pipe #3' },
+    { machineType: 'chest', toolId: 'pipe', lx: 1, lz: 5, dir: 0, label: 'Heavy Oil Pipe #4' },
+    { machineType: 'chest', toolId: 'pipe', lx: 0, lz: 5, dir: 0, label: 'Heavy Oil Out' },
+    // Light oil manifold (6, 5) -> (6, 4) -> chem plant in0 (6, 3) + branch (5, 4..0)
+    { machineType: 'chest', toolId: 'pipe', lx: 6, lz: 5, dir: 0, label: 'Light Oil Riser #1' },
+    { machineType: 'chest', toolId: 'pipe', lx: 6, lz: 4, dir: 0, label: 'Light Oil Riser #2' },
+    { machineType: 'chest', toolId: 'pipe', lx: 5, lz: 4, dir: 0, label: 'Light Oil Branch #1' },
+    { machineType: 'chest', toolId: 'pipe', lx: 5, lz: 3, dir: 0, label: 'Light Oil Branch #2' },
+    { machineType: 'chest', toolId: 'pipe', lx: 5, lz: 2, dir: 0, label: 'Light Oil Branch #3' },
+    { machineType: 'chest', toolId: 'pipe', lx: 5, lz: 1, dir: 0, label: 'Light Oil Branch #4' },
+    { machineType: 'chest', toolId: 'pipe', lx: 5, lz: 0, dir: 0, label: 'Light Oil Out' },
+    // Petroleum gas manifold (8..12, 5) + tank feed (10, 6)
+    { machineType: 'chest', toolId: 'pipe', lx: 8, lz: 5, dir: 0, label: 'Petroleum Gas Pipe #1' },
+    { machineType: 'chest', toolId: 'pipe', lx: 9, lz: 5, dir: 0, label: 'Petroleum Gas Pipe #2' },
+    { machineType: 'chest', toolId: 'pipe', lx: 10, lz: 5, dir: 0, label: 'Petroleum Gas Pipe #3' },
+    { machineType: 'chest', toolId: 'pipe', lx: 11, lz: 5, dir: 0, label: 'Petroleum Gas Pipe #4' },
+    { machineType: 'chest', toolId: 'pipe', lx: 12, lz: 5, dir: 0, label: 'Petroleum Gas Out' },
+    { machineType: 'chest', toolId: 'pipe', lx: 10, lz: 6, dir: 0, label: 'Petroleum Gas Tank Feed' },
+    // Solid fuel output inserter & belt (9, 2) -> (10, 2..0) -> (12, 0)
+    { machineType: 'inserter', toolId: 'fast_inserter', lx: 9, lz: 2, dir: 1, label: 'Solid Fuel Output Inserter' },
+    { machineType: 'belt', toolId: 'fast_transport_belt', lx: 10, lz: 2, dir: 0, label: 'Solid Fuel Out Belt #1' },
+    { machineType: 'belt', toolId: 'fast_transport_belt', lx: 10, lz: 1, dir: 0, label: 'Solid Fuel Out Belt #2' },
+    { machineType: 'belt', toolId: 'fast_transport_belt', lx: 10, lz: 0, dir: 1, label: 'Solid Fuel Out Belt #3' },
+    { machineType: 'belt', toolId: 'fast_transport_belt', lx: 11, lz: 0, dir: 1, label: 'Solid Fuel Out Belt #4' },
+    { machineType: 'belt', toolId: 'fast_transport_belt', lx: 12, lz: 0, dir: 1, label: 'Solid Fuel Out Belt #5' },
+    // Medium poles (7x7 supply area, 9-tile wire reach; dist = 6.08 <= 9)
+    { machineType: 'chest', toolId: 'medium_electric_pole', lx: 3, lz: 3, dir: 0, label: 'Adv Oil Pole W' },
+    { machineType: 'chest', toolId: 'medium_electric_pole', lx: 9, lz: 4, dir: 0, label: 'Adv Oil Pole E' },
+  ],
+  ports: [
+    { id: 'water_in', kind: 'pipe', flow: 'input', lx: 5, lz: 11, dir: 0 },
+    { id: 'crude_oil_in', kind: 'pipe', flow: 'input', lx: 7, lz: 11, dir: 0 },
+    { id: 'heavy_oil_out', kind: 'pipe', flow: 'output', lx: 0, lz: 5, dir: 3 },
+    { id: 'light_oil_out', kind: 'pipe', flow: 'output', lx: 5, lz: 0, dir: 0 },
+    { id: 'petroleum_gas_out', kind: 'pipe', flow: 'output', lx: 12, lz: 5, dir: 1 },
+    { id: 'solid_fuel_out', kind: 'belt', flow: 'output', lx: 12, lz: 0, dir: 1, resourceTag: 'solid_fuel' },
+    { id: 'power_in', kind: 'power', flow: 'bidirectional', lx: 3, lz: 3, dir: 0 },
+  ],
+};
+
+export interface PlannedAdvancedOilWing {
+  actions: ScienceTutorialAction[];
+  heavyOilPort: ResolvedStampPort | null;
+  lightOilPort: ResolvedStampPort | null;
+  solidFuelOutPort: ResolvedStampPort | null;
+}
+
+/**
+ * Ensures an `advanced_oil_processing` refinery and `solid_fuel_from_light_oil` plant exist on
+ * Capys World before Yellow Science (`lubricant`) or Space Science (`rocket_fuel`) tries to tap
+ * `heavy_oil`, `light_oil`, or `solid_fuel`. Places cleanly inside the spacious Petrochemical
+ * District (near existing refineries if present, or 64 tiles clear of the Main Spine).
+ */
+export function planAdvancedOilAndSolidFuelWingIfNeeded(
+  engine: CapytorioFactoryEngine,
+  zoneMap: FactoryZoneMap,
+  rootSegment: SpineSegment | null,
+  reserved: Set<string>,
+  powerNodes: PlannedPowerNode[],
+  poleBudget: ReturnType<typeof createTutorialPoleBudget>,
+  plannedPipeFluids?: Map<string, PlannedFluidTile>,
+  requireSolidFuel: boolean = true
+): PlannedAdvancedOilWing {
+  let hasAdvRefinery = false;
+  let hasSolidFuelPlant = false;
+  let existingRefineryPos: GridCoord | null = null;
+  let hasCrudeSource = false;
+
+  for (const m of engine.machines.values()) {
+    const v = m.variantItemId;
+    if (v === 'oil_refinery') {
+      if (!existingRefineryPos) existingRefineryPos = { gx: m.gx, gz: m.gz };
+      if (m.recipeId === 'advanced_oil_processing') hasAdvRefinery = true;
+    }
+    if (v === 'chemical_plant' && (m.recipeId === 'solid_fuel_from_light_oil' || m.recipeId === 'solid_fuel_from_petroleum_gas' || m.recipeId === 'solid_fuel_from_heavy_oil')) {
+      hasSolidFuelPlant = true;
+    }
+    if (v === 'pumpjack') {
+      hasCrudeSource = true;
+    }
+  }
+
+  if (hasAdvRefinery && (!requireSolidFuel || hasSolidFuelPlant)) {
+    return { actions: [], heavyOilPort: null, lightOilPort: null, solidFuelOutPort: null };
+  }
+  if (!hasCrudeSource && !existingRefineryPos) {
+    return { actions: [], heavyOilPort: null, lightOilPort: null, solidFuelOutPort: null };
+  }
+
+  const anchor: GridCoord = existingRefineryPos
+    ? { gx: existingRefineryPos.gx + 16, gz: existingRefineryPos.gz }
+    : rootSegment
+      ? spineLocalToWorld(rootSegment, Math.max(rootSegment.nextSA, rootSegment.nextSB), rootSegment.corridorWidth + 64)
+      : { gx: 64, gz: 0 };
+
+  const search = searchSpacedStampPlacements(
+    engine,
+    ADVANCED_OIL_SOLID_FUEL_STAMP,
+    anchor,
+    48,
+    reserved,
+    zoneMap,
+    {
+      preferredClearance: 10,
+      radiusSteps: [48, 76, 108],
+      clearanceFallbacks: [10, 6, 2],
+    }
+  );
+  if (search.candidates.length === 0) {
+    return { actions: [], heavyOilPort: null, lightOilPort: null, solidFuelOutPort: null };
+  }
+
+  const inst = search.candidates[0].instance;
+  reserveInstantiatedStamp(reserved, inst);
+
+  const fluidMap = plannedPipeFluids ?? new Map<string, PlannedFluidTile>();
+  const tagByLabel = (lbl: string): CapytorioFluidId | null => {
+    if (lbl.includes('Water')) return 'water';
+    if (lbl.includes('Crude')) return 'crude_oil';
+    if (lbl.includes('Heavy Oil')) return 'heavy_oil';
+    if (lbl.includes('Light Oil')) return 'light_oil';
+    if (lbl.includes('Petroleum Gas')) return 'petroleum_gas';
+    return null;
+  };
+  for (let i = 0; i < inst.machines.length; i++) {
+    const m = inst.machines[i];
+    if (m.toolId !== 'pipe' && m.toolId !== 'storage_tank') continue;
+    const fid = tagByLabel(m.label);
+    if (!fid) continue;
+    if (m.toolId === 'storage_tank') {
+      for (let dx = 0; dx < 3; dx++) {
+        for (let dz = 0; dz < 3; dz++) {
+          fluidMap.set(tileKey(m.gx + dx, m.gz + dz), { gx: m.gx + dx, gz: m.gz + dz, fluidId: fid });
+        }
+      }
+    } else {
+      fluidMap.set(tileKey(m.gx, m.gz), { gx: m.gx, gz: m.gz, fluidId: fid });
+    }
+  }
+
+  const actions: ScienceTutorialAction[] = [
+    ...convertStampToBuildActions(inst, reserved),
+    ...connectBayPowerToGrid(engine, inst, powerNodes, reserved, poleBudget),
+  ];
+
+  const waterIn = findPort(inst, 'water_in');
+  const crudeIn = findPort(inst, 'crude_oil_in');
+  const heavyOut = findPort(inst, 'heavy_oil_out');
+  const lightOut = findPort(inst, 'light_oil_out');
+  const petGasOut = findPort(inst, 'petroleum_gas_out');
+  const solidFuelOut = findPort(inst, 'solid_fuel_out');
+
+  if (waterIn) {
+    actions.push(
+      ...planLiveFluidTapIfPresent(
+        engine,
+        'water',
+        'Tap Water to Advanced Oil Refinery',
+        waterIn,
+        reserved,
+        zoneMap.runwayLogisticsAvoid,
+        fluidMap,
+        powerNodes,
+        poleBudget
+      )
+    );
+  }
+  if (crudeIn) {
+    actions.push(
+      ...planLiveFluidTapIfPresent(
+        engine,
+        'crude_oil',
+        'Tap Crude Oil to Advanced Oil Refinery',
+        crudeIn,
+        reserved,
+        zoneMap.runwayLogisticsAvoid,
+        fluidMap,
+        powerNodes,
+        poleBudget
+      )
+    );
+  }
+  if (petGasOut) {
+    actions.push(
+      ...planLiveFluidTapIfPresent(
+        engine,
+        'petroleum_gas',
+        'Link Advanced Refinery Petroleum Gas to Petrochemical Manifold',
+        petGasOut,
+        reserved,
+        zoneMap.runwayLogisticsAvoid,
+        fluidMap,
+        powerNodes,
+        poleBudget
+      )
+    );
+  }
+
+  return {
+    actions,
+    heavyOilPort: heavyOut,
+    lightOilPort: lightOut,
+    solidFuelOutPort: solidFuelOut,
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -2527,29 +2791,77 @@ export function planUtilityScienceStageForEngine(
       }
     }
 
+    const advOil = planAdvancedOilAndSolidFuelWingIfNeeded(
+      engine,
+      zoneMap,
+      rootSegment,
+      reserved,
+      powerNodes,
+      poleBudget,
+      plannedPipeFluids,
+      false
+    );
+    if (advOil.actions.length > 0) {
+      chemActions.push(...advOil.actions);
+    }
+
     if (lubePb) {
       const heavyIn = findPort(lubePb.instance, 'fluid_in_0');
       if (heavyIn) {
-        chemActions.push(
-          ...withReleasedPortAprons(
+        let heavyTap = withReleasedPortAprons(
+          reserved,
+          stage5Aprons,
+          [heavyIn],
+          () =>
+            planLiveFluidTapIfPresent(
+              engine,
+              'heavy_oil',
+              'Tap Heavy Oil to Lubricant Plant',
+              heavyIn,
+              reserved,
+              zoneMap.runwayLogisticsAvoid,
+              plannedPipeFluids,
+              powerNodes,
+              poleBudget
+            ),
+          (acts) => acts.length > 0
+        );
+        if (heavyTap.length === 0 && advOil.heavyOilPort) {
+          const directHeavy = withReleasedPortAprons(
             reserved,
             stage5Aprons,
             [heavyIn],
-            () =>
-              planLiveFluidTapIfPresent(
+            () => {
+              const pumped = buildPumpedPipeActions(
                 engine,
-                'heavy_oil',
-                'Tap Heavy Oil to Lubricant Plant',
-                heavyIn,
+                {
+                  gx: advOil.heavyOilPort!.gx + CAPYTORIO_DIR_DX[advOil.heavyOilPort!.dir],
+                  gz: advOil.heavyOilPort!.gz + CAPYTORIO_DIR_DZ[advOil.heavyOilPort!.dir],
+                },
+                { gx: heavyIn.gx, gz: heavyIn.gz },
                 reserved,
-                zoneMap.runwayLogisticsAvoid,
-                plannedPipeFluids,
                 powerNodes,
-                poleBudget
-              ),
+                poleBudget,
+                'Tap Heavy Oil to Lubricant Plant',
+                'Piping Heavy Oil from the Advanced Oil Refinery into the Lubricant Chemical Plant for Electric Engines and Yellow Science.',
+                zoneMap.runwayLogisticsAvoid,
+                'heavy_oil'
+              );
+              return pumped ?? [];
+            },
             (acts) => acts.length > 0
-          )
-        );
+          );
+          if (directHeavy.length > 0) {
+            for (let pi = 0; pi < directHeavy.length; pi++) {
+              const act = directHeavy[pi];
+              if (act.kind === 'drag_pipe_line') {
+                recordPlannedPipeDragFluids(plannedPipeFluids, act, 'heavy_oil');
+              }
+            }
+            heavyTap = directHeavy;
+          }
+        }
+        chemActions.push(...heavyTap);
       }
     }
     if (acidPb) {

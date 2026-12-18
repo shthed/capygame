@@ -848,7 +848,8 @@ export function planEndgameFlagshipDeck(): EndgameFlagshipDeckPlan {
     ],
     returnScheduleStops: [
       { planetId: 'capys_world', waitCondition: 'time_elapsed', waitSec: 20 },
-      { planetId: 'solar_system_edge', waitCondition: 'time_elapsed', waitSec: 10 },
+      { planetId: 'solar_system_edge', waitCondition: 'time_elapsed', waitSec: 5 },
+      { planetId: 'booped_planet', waitCondition: 'time_elapsed', waitSec: 15 },
     ],
     platformOrbitalRequests: [
       { itemId: 'quantum_processor', minCount: 20, importFromPlanet: 'penguin_world' },
@@ -1008,9 +1009,28 @@ export function ensureCapysWorldPromethiumDelivery(
             insRes.machine.inserterFilterMode = 'whitelist';
             insRes.machine.inserterFilters = ['promethium_science_pack'];
           }
-          // Ensure nearby power via solar + substation if not already covered by landing pad substation
+          // Ensure nearby power via solar + pole/substation so standalone Lab & inserter are powered
           if (capysEngine.canFootprintFit(labGx, labGz + 3, 3, 3, undefined, false, false)) {
             capysEngine.placeMachine('solar_panel', labGx, labGz + 3, 0);
+          }
+          const poleOffsets: ReadonlyArray<readonly [number, number]> = [
+            [3, 0],
+            [-2, 0],
+            [0, -2],
+            [3, 3],
+            [-2, 3],
+          ];
+          for (let pi = 0; pi < poleOffsets.length; pi++) {
+            const px = labGx + poleOffsets[pi][0];
+            const pz = labGz + poleOffsets[pi][1];
+            if (capysEngine.canFootprintFit(px, pz, 2, 2, undefined, false, false)) {
+              capysEngine.placeMachine('substation', px, pz, 0);
+              break;
+            }
+            if (capysEngine.canFootprintFit(px, pz, 1, 1, undefined, false, false)) {
+              capysEngine.placeMachine('medium_electric_pole', px, pz, 0);
+              break;
+            }
           }
           placedLab = true;
           break;
@@ -1021,10 +1041,10 @@ export function ensureCapysWorldPromethiumDelivery(
     if (!placedLab) {
       const fallback = findClearDryBuildPad(
         capysEngine,
+        5,
+        5,
         padPlan.landingPadGx,
         padPlan.landingPadGz,
-        5,
-        5,
         48
       );
       if (fallback) {

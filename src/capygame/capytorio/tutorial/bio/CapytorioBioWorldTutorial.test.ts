@@ -620,3 +620,67 @@ test('CapytorioBioWorldTutorialPlanner: planBioWorldTutorialSites runs cleanly a
   }
 });
 
+test('Wave A: Bio-World tutorial restores prior bioSettings on early stop and adopts existing Bio Workshop, Beehive & Drill idempotently on re-run', () => {
+  let runner: CapytorioBioWorldTutorialRunner | null = null;
+  let rerun: CapytorioBioWorldTutorialRunner | null = null;
+  try {
+    const engine = createBioTutorialEngine(424242, { peaceful: false });
+    engine.applyBioWorldSettings({ visualTheme: 'classic', beeConstruction: false, dogWorkShifts: false });
+    const { host, heroPos } = createHeadlessHost();
+    runner = new CapytorioBioWorldTutorialRunner(engine, host);
+    runner.setSpeed(4);
+    const snap0 = runner.start();
+    assert.equal(snap0.status, 'running');
+    assert.equal(engine.bioSettings.visualTheme, 'bio', 'Starting Bio tutorial temporarily enables Bio theme');
+    runner.stop();
+    assert.equal(engine.bioSettings.visualTheme, 'classic', 'Early stop must restore prior bioSettings.visualTheme');
+    assert.equal(engine.bioSettings.beeConstruction, false, 'Early stop must restore prior bioSettings.beeConstruction');
+    assert.equal(engine.bioSettings.dogWorkShifts, false, 'Early stop must restore prior bioSettings.dogWorkShifts');
+
+    // Run to full completion, then re-run and assert idempotent adoption (zero duplicate Workshop/Beehive/Drill)
+    runner = new CapytorioBioWorldTutorialRunner(engine, host);
+    runner.setSpeed(4);
+    runner.start();
+    const done1 = stepBioTutorial(runner, engine, heroPos, 1600);
+    assert.equal(done1.status, 'completed');
+
+    const countBefore = {
+      workshops: engine.getMachineListReadonly().filter((m) => m.variantItemId === 'assembling_machine_1').length,
+      beeports: engine.getMachineListReadonly().filter((m) => m.variantItemId === 'beeport').length,
+      uncommonDrills: engine
+        .getMachineListReadonly()
+        .filter((m) => m.variantItemId === 'electric_mining_drill' && m.quality === 'uncommon').length,
+    };
+
+    rerun = new CapytorioBioWorldTutorialRunner(engine, host);
+    rerun.setSpeed(4);
+    const rerunStart = rerun.start();
+    const done2 =
+      rerunStart.status === 'completed' ? rerunStart : stepBioTutorial(rerun, engine, heroPos, 400);
+    assert.equal(done2.status, 'completed', `Re-run must complete via adoption: ${done2.blockedReason ?? done2.actionDetail}`);
+    assert.equal(
+      engine.getMachineListReadonly().filter((m) => m.variantItemId === 'assembling_machine_1').length,
+      countBefore.workshops,
+      'Idempotent re-run must not duplicate Bio Workshop'
+    );
+    assert.equal(
+      engine.getMachineListReadonly().filter((m) => m.variantItemId === 'beeport').length,
+      countBefore.beeports,
+      'Idempotent re-run must not duplicate Beehive Beeport'
+    );
+    assert.equal(
+      engine
+        .getMachineListReadonly()
+        .filter((m) => m.variantItemId === 'electric_mining_drill' && m.quality === 'uncommon').length,
+      countBefore.uncommonDrills,
+      'Idempotent re-run must not duplicate Uncommon Mining Drill'
+    );
+  } finally {
+    runner?.stop();
+    rerun?.stop();
+    setActiveCapytorioPlanet('capys_world');
+    resetActiveCapytorioMapGenToDefault();
+  }
+});
+
+

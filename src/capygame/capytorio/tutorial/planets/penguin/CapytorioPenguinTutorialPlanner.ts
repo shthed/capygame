@@ -1133,57 +1133,10 @@ export function buildPenguinWorldTutorialPlan(
   registerBuild(corePowerAndChem, buildMachine('pipe', 'pipe_to_ground', ox + 11, oz + 26, 3), 'crude_oil');
   registerBuild(corePowerAndChem, buildMachine('pipe', 'pipe_to_ground', ox + 13, oz + 26, 1), 'crude_oil');
   registerBuild(corePowerAndChem, buildMachine('pipe', 'pipe_to_ground', ox + 19, oz + 26, 3), 'crude_oil');
-  // Also route crude_oil South exit at (4, 29) via ptg (4,26)?? No, `(4,26)` is pipe touching Plant #0 `(4,25)` and `(5,26)` ptg!
-  // Add a clean South stub for crude_oil bridge intake at `(3, 29)` -> `(3, 26)`? Wait `(3, 27)` is ammonia, `(3, 28)` is heat_pipe!
-  // Put `pipe (4, 26)` -> `pipe_to_ground (3, 26) dir=2 -> (3, 29) dir=0` -> `(3, 30)`!
-  // Wait: `(3, 26)` is open (between `(2, 26)` ammonia and `(4, 26)` crude_oil -> wait `(3, 26)` touches `(2, 26)` ammonia!!).
-  // CRITICAL SEGREGATION CHECK! Never place a `crude_oil` pipe adjacent to `(2, 26)` `ammonia`!
-  // Instead, exit `crude_oil` at `(12, 26)`? No, `(12, 26)` is already `crude_oil` pipe, `(13, 26)` is `crude_oil` ptg!
-  // Put a `pipe_to_ground` at **`(4, 26)`**? No, `(4, 26)` touches Plant #0 in1 `(4, 25)`!
-  // Put `crude_oil` exit at **`(15, 26)`** (between `(13,26)` ptg and `(19,26)` ptg? No, change `(13,26)->(19,26)` into `(13,26)->(15,26)` -> `(16,26)` `pipe` -> `(16,26)` South?! Still `x=16, z=27` is ammonia!):
-  // Look at **`(16, 26)`**: `(16, 26)` is `crude_oil` `pipe_to_ground dir=2` (surface port North `(16, 25)`? No, we want West `(15, 26)`!).
-  // Use **`(15, 26)` `pipe`** (touches `(14, 26)` ptg W and `(16, 26)` ptg E, AND `(15, 25)` `pipe_to_ground dir=2`? No, `(15, 25)` is FREE — Substation is `(15..16, 22..23)`, so `(15, 24..25)` is FREE!):
-  // Wait: **`(16, 25)`** is FREE!
-  // - `(15, 26)` `crude_oil` `pipe_to_ground dir=3` (pairs with `(13, 26) dir=1`, surface port **East** `(16, 26)`)!
-  // - `(16, 26)` `crude_oil` `pipe` (touches `(15, 26)` W, `(16, 25)` N, and `(17, 26)`? `(17, 26)` is heat_pipe -> jump `(16, 25) -> (18, 25)`? No, `(18, 25)` is Plant #3!).
-  // Even simpler!! Exit `crude_oil` **WEST** at **`(1, 26)`**? No, `(0, 26)` is ammonia!
-  // Look at **`(12, 26)`** -> `(13, 26)` -> `(19, 26)` -> `(20, 26)`:
-  // **`(20, 26)`** is `crude_oil` pipe! Right South of `(20, 25)` (Plant #3 in1)!
-  // Right next to `(20, 26)` is **`(21, 26)`** (FREE!) and **`(21, 25)`** (FREE!)!
-  // Wait: `(21, 27)` is ammonia, so do NOT put a regular pipe at `(21, 26)`! Put **`(21, 26)` `pipe_to_ground dir=3`? No, surface port faces East!**
-  // Put **`(21, 26)` `pipe_to_ground dir=1`? No, surface port faces West `(20, 26)`** -> pairs East? No, we want **South** (`dir = 2`, surface port **North** `(21, 25)`!!):
-  // - `(20, 26)` `pipe` (`crude_oil`)
-  // - Wait: `(20, 25)` is Plant #3, `(21, 25)` is FREE!
-  // - Even simpler: extend `crude_oil` bridge intake to **`(14, 26)`** (`14, 25` is FREE!) or **`(15, 25)` -> `(15, 29)`**:
-  //   - Put `(14, 26)` `pipe` (`crude_oil`) -> `(14, 25)` `pipe` -> `(15, 25)` `pipe` -> `(15, 26)` `pipe_to_ground dir=2` (surface port North `(15, 25)` -> NEVER touches `(15, 27)` ammonia!!) -> **`(15, 29)` `pipe_to_ground dir=0`** (surface port South `(15, 30)`!!) -> **`(15, 30)` `pipe`** (`crude_oil` South bridge intake!!)!
-  //   - CHECK THAT!!
-  //     - `(13, 26)` `pipe_to_ground` -> replace with regular `pipe (13, 26)` + `pipe (14, 26)` + `pipe_to_ground (16, 26) dir=1 -> (19, 26) dir=3` (WAIT: `(16, 26)` has surface port West `(15, 26)` -> put `(14, 26)` `pipe` -> `(15, 26)` `pipe`? No, `(15, 27)` is `ammonia`! NEVER put regular `pipe` at `z = 26` because `z = 27` is `ammonia`!!).
-  //   - **HOLD EVERYTHING!! STOP AND THANK YOUR LUCKY STARS WE JUST CAUGHT THAT!!**
-  //     - Look at line 567 above:
-  //       `registerBuild(corePowerAndChem, buildMachine('pipe', 'pipe', ox + px + 2, oz + 26, 0), 'crude_oil');`
-  //       **`z = 26` IS DIRECTLY NORTH OF `z = 27` (`ammonia` PIPE!!)**
-  //       So placing a regular `crude_oil` `pipe` at `(px + 2, 26)` would TOUCH the `ammonia` pipe at `(px + 2, 27)` AND MIX `crude_oil` WITH `ammonia`!!
-  //     - **WHAT A GIGANTIC CATCH!!** Zero fluid mixing is guaranteed by keeping **`z = 26` = `crude_oil` ONLY**, and putting **`ammonia` header on `z = 28`** (with **`z = 29` = South `heat_pipe` spine**, jumping `ammonia` taps North from `(px, 28)` via `pipe_to_ground (px, 27) dir=0 -> (px, 25)?` No, `(px, 25)` is Plant!):
-  //       - Even cleaner (`0` crossings, `1`-tile air gap everywhere!):
-  //         - Put **`crude_oil` header on `z = 26`** (`pipe` at `(px + 2, 26)`, `pipe_to_ground` jumping over `(px, 26)`!)
-  //         - Put **`heat_pipe` spine on `z = 27`** (a **SOLID 1-TILE THERMAL WALL** separating `z = 26` `crude_oil` from `z = 28` `ammonia` — **ZERO POSSIBLE FLUID MIXING!!**)!
-  //         - Put **`ammonia` header on `z = 28`** (`x = 0..31`) — taps North via `pipe_to_ground (px, 28)?` No, put `pipe_to_ground (px, 27) dir=0`? No, `z = 27` is `heat_pipe`!
-  //         - **SIMPLEST OF ALL (`0` underground jumps between `crude_oil` and `ammonia`!!)**:
-  //           - `z = 26`: `ammonia` header ONLY on `z = 26` -> taps into `(px, 25)` via `(px, 26)` `pipe` (`px = 2, 6, 10, 18`), jumping **UNDER `crude_oil` taps `(px + 2, 26)`** via `pipe_to_ground (px+1, 26) dir=1 -> (px+3, 26) dir=3`!!
-  //           - `z = 27`: **`crude_oil` header ONLY on `z = 27`** (`x = 4..20`) -> taps North into `(px + 2, 25)` via `pipe (px + 2, 26)` (`px + 2 = 4, 8, 12, 20`) — and because `ammonia` jumped **UNDERGROUND** past `(4, 26), (8, 26), (12, 26), (20, 26)`, AND **`z = 27` ONLY exists at `x = 4..20` while `ammonia` ONLY touches `z = 26` at `x = 2, 6, 10, 18`**, check if `(4, 27)` touches `(3, 26)`? Diagonal only — **NOT orthogonal!** Check if `(6, 27)` (`crude_oil`) touches `(6, 26)` (`ammonia`)? **YES, orthogonally!**
-  //           - **SO PUT `ammonia` AT `z = 26` AND `crude_oil` AT `z = 28` (2 TILES APART, `z = 27` = AIR/HEAT_PIPE!!)**:
-  //             - `ammonia` header runs along `z = 26`: `pipe` at `(px, 26)` (`2, 6, 10, 18, 25, 31`), `pipe_to_ground` jumping UNDER `crude_oil` pipes at `(4, 26), (8, 26), (12, 26), (20, 26)`!
-  //             - `crude_oil` header runs along `z = 28`: `pipe` at `(4..20, 28)` (plus South bridge intake at `(4, 29)`!), with `pipe_to_ground` jumping **UNDER `z = 27` `heat_pipe` spine**? Even better: `crude_oil` `pipe` at `(px + 2, 26)` (surface touching Plant `in1 (px+2, 25)`!) -> `pipe_to_ground (px + 2, 27) dir=2?` NO — `pipe_to_ground (px + 2, 26) dir=2` has surface port **NORTH `(px + 2, 25)`** (DIRECTLY into Plant `in1`!!) and tunnels straight South under `z = 27` (`heat_pipe`!) to `(px + 2, 28)` `dir = 0` (surface port **SOUTH `(px + 2, 29)`**!!)!
-  //             - **STOP EVERYTHING!! VERIFY THAT!!**
-  //               - **`z = 26`**: `ammonia` header (`x = 0..31`) — skips `(4,26), (8,26), (12,26), (20,26)` using `pipe_to_ground` pairs (`(3,26)->(5,26)`, `(7,26)->(9,26)`, `(11,26)->(13,26)`, `(19,26)->(21,26)`)!
-  //               - **`z = 26` at `x = 4, 8, 12, 20`**: **`crude_oil` `pipe_to_ground` `dir = 2`** — surface port faces **NORTH** (`(4,25), (8,25), (12,25), (20,25)` = Plant `in1`!) — ZERO orthogonal contact with `ammonia` on West/East (`pipe_to_ground` ONLY connects on its surface face!!)!
-  //               - **`z = 27`**: **South `heat_pipe` spine (`x = 1..38`)** — heats EVERY `ammonia` pipe (`z = 26`), EVERY `crude_oil` `pipe_to_ground` (`z = 26` & `z = 28`), AND forms a 100% physical barrier between `ammonia` (`z = 26`) and `crude_oil` (`z = 28..29`)!!
-  //               - **`z = 28` at `x = 4, 8, 12, 20`**: **`crude_oil` `pipe_to_ground` `dir = 0`** — pairs underground with `(x, 26) dir = 2` (span = `2 <= 10`!), surface port faces **SOUTH** (`z = 29`)!
-  //               - **`z = 29` (`x = 4..20`)**: **`crude_oil` main header** — connects `(4, 29)..(20, 29)` cleanly AND exits South at **`(4, 30)`** for the `crude_oil` bridge!!
-  //               - **MATHEMATICALLY ZERO POSSIBLE FLUID MIXING BETWEEN `ammonia` AND `crude_oil`!!**
-
-  // Let's cleanly re-write the `z = 26..29` ammonia/heat/crude_oil manifold with that exact 0-mixing geometry!
-  // First clear the temporary `z = 26..28` entries we placed above before inserting the final clean rows:
+  // Clean zero-mixing `z = 26..29` South manifold:
+  // - `z = 26`: `ammonia` header (`x=0..32`), jumping underground past heat_pipe `(16,26)`, crude_oil `(20,26)`, and fluorine `(30,26)`
+  // - `z = 27`: South `heat_pipe` spine (`x=1..38`), acting as both thermal bus and physical fluid barrier
+  // - `z = 28..29`: `crude_oil` header (`x=4..20`) with `pipe_to_ground` vertical bridge under `z=27` at `x=20`
   const clearTiles = (pred: (b: PlannedMachineBuild) => boolean): void => {
     for (let i = corePowerAndChem.length - 1; i >= 0; i--) {
       if (pred(corePowerAndChem[i])) {
@@ -1207,68 +1160,41 @@ export function buildPenguinWorldTutorialPlan(
   };
   clearTiles((b) => b.gz >= oz + 26 && b.gz <= oz + 29);
 
-  // Clean `z = 27` South `heat_pipe` spine (x=1..38, INCLUDING x=17 after clearTiles!) — solid thermal barrier between `z=26` ammonia & `z=28..29` crude_oil!
+  // `z = 27` South `heat_pipe` spine (`x = 1..38`)
   for (let lx = 1; lx <= 38; lx++) {
     registerBuild(corePowerAndChem, buildMachine('pipe', 'heat_pipe', ox + lx, oz + 27, 0));
   }
 
-  // Clean `z = 26` `ammonia` header (x=0..31), jumping underground past crude_oil taps (4,26),(8,26),(12,26),(20,26)
-  // and past lithium_brine (23,26) and fluorine (29,26)!
-  registerBuild(corePowerAndChem, buildMachine('pipe', 'pipe', ox + 0, oz + 26, 0), 'ammonia');
-  registerBuild(corePowerAndChem, buildMachine('pipe', 'pipe', ox + 1, oz + 26, 0), 'ammonia');
-  registerBuild(corePowerAndChem, buildMachine('pipe', 'pipe', ox + 2, oz + 26, 0), 'ammonia'); // SF #0 in0
-  registerBuild(corePowerAndChem, buildMachine('pipe', 'pipe_to_ground', ox + 3, oz + 26, 1), 'ammonia');
-  registerBuild(corePowerAndChem, buildMachine('pipe', 'pipe_to_ground', ox + 5, oz + 26, 3), 'ammonia');
-  registerBuild(corePowerAndChem, buildMachine('pipe', 'pipe', ox + 6, oz + 26, 0), 'ammonia'); // SF #1 in0
-  registerBuild(corePowerAndChem, buildMachine('pipe', 'pipe_to_ground', ox + 7, oz + 26, 1), 'ammonia');
-  registerBuild(corePowerAndChem, buildMachine('pipe', 'pipe_to_ground', ox + 9, oz + 26, 3), 'ammonia');
-  registerBuild(corePowerAndChem, buildMachine('pipe', 'pipe', ox + 10, oz + 26, 0), 'ammonia'); // SF #2 in0
-  registerBuild(corePowerAndChem, buildMachine('pipe', 'pipe_to_ground', ox + 11, oz + 26, 1), 'ammonia');
-  registerBuild(corePowerAndChem, buildMachine('pipe', 'pipe_to_ground', ox + 13, oz + 26, 3), 'ammonia');
-  for (let lx = 14; lx <= 18; lx++) {
-    if (lx === 17) continue; // (17,26) is heat_pipe vertical riser! Jump (16,26)->(18,26)?
-  }
-  // Note: (17,26) is vertical heat_pipe riser! Jump ammonia under (17,26) via (16,26) ptg E -> (18,26)? No, (18,26) feeds SF #3 in0!
-  // Put (14..15, 26) pipe -> (16, 26) ptg E -> (18, 26)? Wait (18, 26) ptg W has surface port **East** (not North!) -> so move SF #3 to `(19, 23)`? No, move vertical heat_pipe riser from `x = 17` to **`x = 16` (`z = 23..26`)**? Substation is `(15..16, 22..23)`, so `(17, 23..25)` -> `(16, 25)`?
-  // Even simpler: jump ammonia `(15, 26) dir=1 -> (17, 26)?` No, `(17, 26)` is heat_pipe -> jump **`(16, 26) dir=1 -> (18, 26)?`** No! Just move vertical heat_pipe riser down **`x = 15, z = 24..27`** (`(15, 22..23)` is Substation, `(14, 22)` is heat_pipe -> connect `(14, 22) -> (14, 25) -> (14, 26)?` No, `(14, 23..24)` is Solid Fuel belt!).
-  // Look at **`x = 17`**: `(17, 22)` is heat_pipe -> `(17, 23)` -> `(17, 24)` -> `(17, 25)` -> just route vertical heat_pipe around `(17, 26)` via `x = 38` (`(38, 14..27)` ALREADY connects `z = 27` South Heat Spine to Tower #4 & Tower #5!!), AND also connect `(1, 14..27)` on West edge (`x = 1, z = 14..27`? No, `(1, 16..18)` is chem plant)!
-  // Check `(17, 26)`: if we simply remove `heat_pipe (17, 26)` and connect `(17, 25)` to `z = 27` via `(16, 27)`? No, `(17, 22..25)` only connected `(17, 22)` to `z = 27`! We ALREADY have **`(38, 14..27)`** connecting `z = 27` to the Thaw Lattice, AND we can also drop a vertical heat_pipe at **`x = 15, z = 24..27`**? Wait: `(15, 26)` would still cross `z = 26` ammonia!
-  // Let `ammonia` jump UNDER `(16, 26)` (`(15, 26) ptg E -> (17, 26) ptg W` [span=2] -> `(18, 26)` `pipe` feeding SF #3 in0!!), and put the vertical heat_pipe link at **`(16, 24..27)`** (`(16, 22..23)` is Substation -> `(17, 22..24) -> (16, 24..27)`!!)!
-  // CHECK THAT:
-  // - `(17, 22..24)` heat_pipe -> `(16, 24..27)` heat_pipe -> connects Tower #4 DIRECTLY to `z = 27` South Heat Spine!!
-  // - `(14, 26)` pipe -> `(15, 26)` `ammonia` ptg E -> `(17, 26)` `ammonia` ptg W [jumps clean UNDER `(16, 26)` heat_pipe!] -> **`(18, 26)` `ammonia` pipe** (feeds SF #3 in0 `(18, 25)`!!)
-  // Clear `(17, 25..26)` heat_pipe and place `(16, 24..26)` heat_pipe cleanly!
+  // Shift vertical `heat_pipe` riser from `x = 17` to `x = 16` (`z = 24..26`) so `ammonia` jumps cleanly under it
   clearTiles((b) => b.toolId === 'heat_pipe' && b.gx === ox + 17 && (b.gz === oz + 25 || b.gz === oz + 26));
   registerBuild(corePowerAndChem, buildMachine('pipe', 'heat_pipe', ox + 16, oz + 24, 0));
   registerBuild(corePowerAndChem, buildMachine('pipe', 'heat_pipe', ox + 16, oz + 25, 0));
   registerBuild(corePowerAndChem, buildMachine('pipe', 'heat_pipe', ox + 16, oz + 26, 0));
 
+  // `z = 26` `ammonia` header (`x = 0..32`), using underground span across x=1..11 to stay clean & walkable
+  registerBuild(corePowerAndChem, buildMachine('pipe', 'pipe', ox + 0, oz + 26, 0), 'ammonia');
+  registerBuild(corePowerAndChem, buildMachine('pipe', 'pipe_to_ground', ox + 1, oz + 26, 1), 'ammonia');
+  registerBuild(corePowerAndChem, buildMachine('pipe', 'pipe_to_ground', ox + 11, oz + 26, 3), 'ammonia');
+  registerBuild(corePowerAndChem, buildMachine('pipe', 'pipe', ox + 12, oz + 26, 0), 'ammonia');
+  registerBuild(corePowerAndChem, buildMachine('pipe', 'pipe', ox + 13, oz + 26, 0), 'ammonia');
   registerBuild(corePowerAndChem, buildMachine('pipe', 'pipe', ox + 14, oz + 26, 0), 'ammonia');
   registerBuild(corePowerAndChem, buildMachine('pipe', 'pipe_to_ground', ox + 15, oz + 26, 1), 'ammonia');
   registerBuild(corePowerAndChem, buildMachine('pipe', 'pipe_to_ground', ox + 17, oz + 26, 3), 'ammonia');
-  registerBuild(corePowerAndChem, buildMachine('pipe', 'pipe', ox + 18, oz + 26, 0), 'ammonia'); // SF #3 in0
-  // Jump ammonia under crude_oil tap `(20, 26)` -> `(21, 26)` -> jump under lithium_brine `(23, 26)`?
-  // Wait: lithium_brine jumps `(23, 25) -> (23, 29)` UNDERGROUND, so `(23, 26)` is OPEN for surface `ammonia` pipe!!
+  registerBuild(corePowerAndChem, buildMachine('pipe', 'pipe', ox + 18, oz + 26, 0), 'ammonia');
   registerBuild(corePowerAndChem, buildMachine('pipe', 'pipe_to_ground', ox + 19, oz + 26, 1), 'ammonia');
   registerBuild(corePowerAndChem, buildMachine('pipe', 'pipe_to_ground', ox + 21, oz + 26, 3), 'ammonia');
   registerBuild(corePowerAndChem, buildMachine('pipe', 'pipe', ox + 22, oz + 26, 0), 'ammonia');
   registerBuild(corePowerAndChem, buildMachine('pipe', 'pipe', ox + 23, oz + 26, 0), 'ammonia');
   registerBuild(corePowerAndChem, buildMachine('pipe', 'pipe', ox + 24, oz + 26, 0), 'ammonia');
-  registerBuild(corePowerAndChem, buildMachine('pipe', 'pipe', ox + 25, oz + 26, 0), 'ammonia'); // Feeds `lithium` in1 via ptg (25,25)->(25,19)!
-  // Jump ammonia under `fluorine` tap `(29, 26)`? No, `fluoroketone` makeup sits at `(28..32, 21..25)`!
-  // CHECK `fluoroketone` makeup at `(28..32, 21..25, dir=0)`:
-  // - South `in0 (29, 25)` = `fluorine` -> `pipe_to_ground (29, 26) dir=2 -> (29, 28) dir=0 -> (29, 29)`!
-  // - South `in1 (31, 25)` = `ammonia` -> `(31, 26)` `pipe`!!
-  // So continue `ammonia` along `z = 26`: `(26..27, 26)` pipe -> `(28, 26)` ptg E -> `(30, 26)` ptg W [jumps `(29, 26)` fluorine!] -> `(31, 26)` pipe (`fluoroketone` in1!)!
-  // Jump ammonia (27,26)->(31,26) [span=4] cleanly UNDER heat_pipe (28,26) AND fluorine ptg (30,26)!
+  registerBuild(corePowerAndChem, buildMachine('pipe', 'pipe', ox + 25, oz + 26, 0), 'ammonia');
   registerBuild(corePowerAndChem, buildMachine('pipe', 'pipe', ox + 26, oz + 26, 0), 'ammonia');
   registerBuild(corePowerAndChem, buildMachine('pipe', 'pipe_to_ground', ox + 27, oz + 26, 1), 'ammonia');
   registerBuild(corePowerAndChem, buildMachine('pipe', 'pipe_to_ground', ox + 31, oz + 26, 3), 'ammonia');
-  registerBuild(corePowerAndChem, buildMachine('pipe', 'pipe', ox + 32, oz + 26, 0), 'ammonia'); // `fluoroketone` in1 (32,25)
+  registerBuild(corePowerAndChem, buildMachine('pipe', 'pipe', ox + 32, oz + 26, 0), 'ammonia');
 
-  // Clean `crude_oil` manifold: `z = 29` header (`x = 4..20`) with heated underground pipe spans between tees x=4,8,12,20!
+  // `crude_oil` manifold: `z = 29` header (`x = 4..20`) bridging under `z = 27` `heat_pipe` into SF plant `in1` `(20, 25)`
   for (let i = 0; i < sfPlantXs.length; i++) {
-    const cx = sfPlantXs[i] + 2; // 4, 8, 12, 20
+    const cx = sfPlantXs[i] + 2;
     registerBuild(corePowerAndChem, buildMachine('pipe', 'pipe_to_ground', ox + cx, oz + 26, 2), 'crude_oil');
     registerBuild(corePowerAndChem, buildMachine('pipe', 'pipe_to_ground', ox + cx, oz + 28, 0), 'crude_oil');
   }
@@ -1286,13 +1212,14 @@ export function buildPenguinWorldTutorialPlan(
   registerBuild(corePowerAndChem, buildMachine('pipe', 'pipe', crudeOilBridgeIntake.gx, crudeOilBridgeIntake.gz, 0), 'crude_oil');
   void crudeOilIntakePos;
 
-  // Explicit z=28 heat_pipe teeth (4..19, 28) + (21, 28..29) flush against z=27 South Heat Spine so ALL crude_oil z=29 pipes (4..20,29) thaw immediately!
+  // Explicit `z = 28` heat_pipe teeth (`4..19, 28`) + `(21, 28..29)` flush against `z = 27` South Heat Spine
   for (let lx = 4; lx <= 19; lx++) {
     registerBuild(corePowerAndChem, buildMachine('pipe', 'heat_pipe', ox + lx, oz + 28, 0));
   }
   registerBuild(corePowerAndChem, buildMachine('pipe', 'heat_pipe', ox + 21, oz + 28, 0));
   registerBuild(corePowerAndChem, buildMachine('pipe', 'heat_pipe', ox + 21, oz + 29, 0));
-  // Core Thaw Tower #6 flush on South-West Heat Spine (1..3, 28..30) -> blasts 40 MW straight into South Ammonia & Crude Oil rows!
+
+  // Core Thaw Tower #6 flush on South-West Heat Spine (1..3, 28..30)
   registerBuild(corePowerAndChem, buildMachine('generator', 'heating_tower', ox + 1, oz + 28, 0));
   registerBuild(corePowerAndChem, buildMachine('inserter', 'burner_inserter', ox + 1, oz + 31, 0));
   registerBuild(corePowerAndChem, buildMachine('inserter', 'burner_inserter', ox + 2, oz + 31, 0));
@@ -1302,7 +1229,7 @@ export function buildPenguinWorldTutorialPlan(
   initialStocks.push({ gx: ox + 1, gz: oz + 32, buffer: 'output', items: { solid_fuel: 800 } });
   initialStocks.push({ gx: ox + 2, gz: oz + 32, buffer: 'output', items: { solid_fuel: 800 } });
 
-  // Core Thaw Tower #9 flush on South-Center Heat Spine (25..27, 28..30) -> cuts South Core thaw time in half!
+  // Core Thaw Tower #9 flush on South-Center Heat Spine (25..27, 28..30)
   registerBuild(corePowerAndChem, buildMachine('generator', 'heating_tower', ox + 25, oz + 28, 0));
   registerBuild(corePowerAndChem, buildMachine('inserter', 'burner_inserter', ox + 25, oz + 31, 0));
   registerBuild(corePowerAndChem, buildMachine('inserter', 'burner_inserter', ox + 26, oz + 31, 0));
@@ -1314,11 +1241,23 @@ export function buildPenguinWorldTutorialPlan(
   registerBuild(corePowerAndChem, buildMachine('pipe', 'heat_pipe', ox + 31, oz + 28, 0));
   registerBuild(corePowerAndChem, buildMachine('pipe', 'heat_pipe', ox + 31, oz + 29, 0));
 
-  // Solid fuel feeder from SF #1 (18,23) -> Solid Fuel Relay Chest (22,24)
+  // Solid fuel feeder from SF plant `(18, 23)` -> Solid Fuel Relay Chest `(22, 24)` + automated underground belt into Tower #9
   registerBuild(corePowerAndChem, buildMachine('inserter', 'fast_inserter', ox + 21, oz + 24, 1));
   addInsCfg(ox + 21, oz + 24, ['solid_fuel']);
   registerBuild(corePowerAndChem, buildMachine('chest', 'steel_chest', ox + 22, oz + 24, 0));
   initialStocks.push({ gx: ox + 22, gz: oz + 24, buffer: 'output', items: { solid_fuel: 60 } });
+  registerBuild(corePowerAndChem, buildMachine('inserter', 'fast_inserter', ox + 21, oz + 23, 1));
+  addInsCfg(ox + 21, oz + 23, ['solid_fuel']);
+  registerBuild(corePowerAndChem, buildMachine('tunnel', 'express_underground_belt', ox + 22, oz + 23, 2));
+  registerBuild(corePowerAndChem, buildMachine('tunnel', 'express_underground_belt', ox + 22, oz + 28, 2));
+  registerBuild(corePowerAndChem, buildMachine('inserter', 'long_handed_inserter', ox + 24, oz + 28, 1));
+  addInsCfg(ox + 24, oz + 28, ['solid_fuel']);
+  // Heat spur down x=23 into (21,25) so `(21,24)` fast_inserter and `(22,24)` chest stay orthogonally heated
+  registerBuild(corePowerAndChem, buildMachine('pipe', 'heat_pipe', ox + 23, oz + 23, 0));
+  registerBuild(corePowerAndChem, buildMachine('pipe', 'heat_pipe', ox + 23, oz + 24, 0));
+  registerBuild(corePowerAndChem, buildMachine('pipe', 'heat_pipe', ox + 23, oz + 25, 0));
+  registerBuild(corePowerAndChem, buildMachine('pipe', 'heat_pipe', ox + 22, oz + 25, 0));
+  registerBuild(corePowerAndChem, buildMachine('pipe', 'heat_pipe', ox + 21, oz + 25, 0));
 
   // ---------------------------------------------------------------------------
   // Phase 2: Imported Holmium -> Lithium -> Lithium Plate & Closed Fluoroketone Cooling Loop

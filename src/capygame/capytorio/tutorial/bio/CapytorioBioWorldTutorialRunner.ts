@@ -81,6 +81,15 @@ export class CapytorioBioWorldTutorialRunner implements CapytorioAutopilotRunner
 
   private plan: BioTutorialPlan | null = null;
   private savedPeacefulSausageDogs: boolean | null = null;
+  private savedBioSettings: {
+    visualTheme: 'classic' | 'bio';
+    beeConstruction: boolean;
+    dogWorkShifts: boolean;
+    honeyFuel: boolean;
+    dogLeashMining: boolean;
+    rippleOrePhysics: boolean;
+    deepDigQuality: boolean;
+  } | null = null;
 
   private beeJobsCompleted = 0;
   private workshopId: number | null = null;
@@ -148,6 +157,35 @@ export class CapytorioBioWorldTutorialRunner implements CapytorioAutopilotRunner
       return this.getSnapshot();
     }
 
+    // Idempotent adoption: if a complete Living Bio-World demo already exists (Beehive + Uncommon Drill + Workshop),
+    // adopt cleanly instead of placing duplicate workshops, hives, and drills on re-run.
+    const existingMachines = this.engine.getMachineListReadonly();
+    const existingWorkshop = existingMachines.find(
+      (m) =>
+        m.type === 'assembler' &&
+        m.recipeId === 'iron_gear_wheel' &&
+        Boolean(this.engine.bioDogMinerSystem.getAssignment(m.id))
+    );
+    const existingHive = existingMachines.find((m) => m.variantItemId === 'beeport');
+    const existingUncommonDrill = existingMachines.find(
+      (m) => m.type === 'drill' && m.quality === 'uncommon'
+    );
+    if (existingWorkshop && existingHive && existingUncommonDrill) {
+      this.workshopId = existingWorkshop.id;
+      this.beeportId = existingHive.id;
+      this.drillId = existingUncommonDrill.id;
+      this.phaseIndex = BIO_PHASE_TITLES.length - 1;
+      this.step = 'done';
+      this.status = 'completed';
+      this.actionDetail =
+        'Living Bio-World already active — adopted your existing Bio Workshop, Citrus Beehive, and Uncommon Dog Miner!';
+      this.actionThought =
+        'You can switch between Living Bio-World and Classic Mechanical or toggle individual Bio systems anytime in Settings -> Theme.';
+      this.host.onCompleted?.(this.getSnapshot());
+      this.emitSnapshot();
+      return this.getSnapshot();
+    }
+
     const planned = planBioWorldTutorialSites(this.engine);
     if (!planned.ok) {
       this.status = 'blocked';
@@ -162,9 +200,21 @@ export class CapytorioBioWorldTutorialRunner implements CapytorioAutopilotRunner
     }
     this.plan = planned.plan;
 
-    // Preserve peaceful mode state once so double start() never clobbers the player's setting
+    // Preserve peaceful mode and pre-Bio settings once so double start() never clobbers the player's save rules
     if (this.savedPeacefulSausageDogs === null) {
       this.savedPeacefulSausageDogs = this.engine.peacefulSausageDogs;
+    }
+    if (this.savedBioSettings === null) {
+      const bio = this.engine.bioSettings;
+      this.savedBioSettings = {
+        visualTheme: bio.visualTheme,
+        beeConstruction: bio.beeConstruction,
+        dogWorkShifts: bio.dogWorkShifts,
+        honeyFuel: bio.honeyFuel,
+        dogLeashMining: bio.dogLeashMining,
+        rippleOrePhysics: bio.rippleOrePhysics,
+        deepDigQuality: bio.deepDigQuality,
+      };
     }
     if (this.savedPeacefulSausageDogs) {
       this.engine.setPeacefulSausageDogs(false);
@@ -855,11 +905,16 @@ export class CapytorioBioWorldTutorialRunner implements CapytorioAutopilotRunner
   }
 
   public stop(): void {
+    const wasCompleted = this.status === 'completed';
     this.clearDirectWalkTarget();
     this.navigator.reset();
     this.releaseHeroLeashSafely();
     this.engine.bioTutorialActive = false;
     this.restorePeacefulMode(true);
+    if (!wasCompleted && this.savedBioSettings !== null) {
+      this.engine.applyBioWorldSettings(this.savedBioSettings);
+    }
+    this.savedBioSettings = null;
     this.status = 'idle';
     this.targetBeacon = null;
     this.emitSnapshot();

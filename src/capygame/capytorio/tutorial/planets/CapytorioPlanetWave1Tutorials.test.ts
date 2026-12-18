@@ -557,6 +557,37 @@ test('F13-T1-02/05 & F13-T2-01/02: Lava World seed 1337 placement, big_mining_dr
       `Expected >= 1000 steam segment capacity (buffered by storage_tank), got ${steamSeg?.capacity}`
     );
 
+    // Wave A: Stone Overflow Recyclers must connect to the main Lava Foundry electric grid (<= 9-tile pole reach) and actively void stone in a closed loop
+    const stoneRecyclers = machines.filter((m) => m.variantItemId === 'recycler');
+    assert.ok(stoneRecyclers.length >= 1, 'Expected at least 1 Stone Overflow Recycler on Lava World Pad B');
+    const mainFoundryNetId = foundries[0].powerNetworkId ?? 0;
+    assert.ok(mainFoundryNetId > 0, 'Foundries must belong to a live electric network');
+    for (const rec of stoneRecyclers) {
+      assert.equal(
+        rec.powerNetworkId,
+        mainFoundryNetId,
+        `Stone Overflow Recycler at (${rec.gx},${rec.gz}) must share main Lava electric network #${mainFoundryNetId}`
+      );
+      assert.ok(
+        (rec.powerSatisfaction01 ?? 0) > 0,
+        `Stone Overflow Recycler at (${rec.gx},${rec.gz}) must receive live power (got ${rec.powerSatisfaction01})`
+      );
+      rec.inputBuffer.stone = (rec.inputBuffer.stone ?? 0) + 40;
+    }
+    const stoneBefore = stoneRecyclers.reduce(
+      (sum, rec) => sum + (rec.inputBuffer.stone ?? 0) + (rec.outputBuffer.stone ?? 0),
+      0
+    );
+    for (let s = 0; s < 60; s++) engine.step(0.1);
+    const stoneAfter = stoneRecyclers.reduce(
+      (sum, rec) => sum + (rec.inputBuffer.stone ?? 0) + (rec.outputBuffer.stone ?? 0),
+      0
+    );
+    assert.ok(
+      stoneAfter < stoneBefore,
+      `Stone Overflow Recyclers must actively void stone without stalling (before=${stoneBefore}, after=${stoneAfter})`
+    );
+
     // F13-T1-05: Idempotent re-run adoption (0 duplicate machines)
     const countBefore = engine.getMachineListReadonly().length;
     const runner2 = new CapytorioLavaTutorialRunner(engine, host, planetHost);

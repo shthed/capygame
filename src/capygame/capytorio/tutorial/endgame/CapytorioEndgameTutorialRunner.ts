@@ -519,6 +519,14 @@ export class CapytorioEndgameTutorialRunner implements CapytorioAutopilotRunner 
 
   private finishTutorial(promInLabs: number, promOnPad: number): void {
     this.finalizeActiveUndoRecord();
+    if (this.platformSurfaceId) {
+      this.spaceShipHost.setPlatformSchedule(
+        this.platformSurfaceId,
+        this.plan.returnScheduleStops,
+        false,
+        true
+      );
+    }
     this.status = 'completed';
     this.actionDetail = `Space Age Complete! 75 MW Fusion Flagship reached the Solar System Edge, harvested Booped Planet Promethium, and delivered ${Math.max(promInLabs, promOnPad)} Promethium Science Packs to Capys World!`;
     this.actionThought = PHASE_THOUGHTS[4];
