@@ -4307,6 +4307,23 @@ test('Bio inserter 2-bone IK arm parity (-Z forward & forearm, exact IK lengths,
       `Expected 5 oil_refinery + 2 chemical_plant sulfur port sockets, got ${priv.portSocketMesh.count}`
     );
     renderer.sync(eng, 0, 0, 0.016, 1.0, true, 40);
+
+    // Verify Bio boiler side water collars align to row 1 (z = +1.25, y = 0.54) and Bio storage_tank only puts corner feeders at NW/SE (±2.5, ±2.5)
+    const bioBoiler = createBioMachineModel('boiler')!;
+    const boilerParts =
+      bioBoiler.children[0] instanceof THREE.Group ? bioBoiler.children[0].children : bioBoiler.children;
+    const sidePipe = boilerParts.find(
+      (c) => Math.abs(Math.abs(c.position.x) - 3.12) < 0.05 && Math.abs(c.position.y - 0.54) < 0.02
+    );
+    assert.ok(sidePipe && Math.abs(sidePipe.position.z - 1.25) < 0.02, 'Bio boiler side water collar must align at z=+1.25, y=0.54');
+
+    const bioTank = createBioMachineModel('storage_tank')!;
+    const tankInner = bioTank.children[0] as THREE.Group;
+    const nwHub = tankInner.children.find((c) => Math.abs(c.position.x + 2.5) < 0.05 && Math.abs(c.position.z + 2.5) < 0.05);
+    const seHub = tankInner.children.find((c) => Math.abs(c.position.x - 2.5) < 0.05 && Math.abs(c.position.z - 2.5) < 0.05);
+    const deadNeHub = tankInner.children.find((c) => Math.abs(c.position.x - 2.22) < 0.05 && Math.abs(c.position.z + 2.22) < 0.05);
+    assert.ok(nwHub && seHub, 'Bio storage_tank must place corner manifold hubs at canonical NW (-2.5,-2.5) & SE (+2.5,+2.5)');
+    assert.equal(deadNeHub, undefined, 'Bio storage_tank must not leave dead non-port stubs at NE/SW corners');
   } finally {
     pipeRenderer.dispose();
     renderer.dispose();

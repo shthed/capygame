@@ -1122,7 +1122,10 @@ export class CapytorioFluidPipeRenderer {
           const midX = (wxA + wxB) * 0.5;
           const midZ = (wzA + wzB) * 0.5;
           const machA = engine.getMachineAt(seam.ax, seam.az);
-          const seamGroundY = machA ? engine.getMachineGroundHeight(machA) : 0;
+          const machB = engine.getMachineAt(seam.bx, seam.bz);
+          const gA = machA ? engine.getMachineGroundHeight(machA) : 0;
+          const gB = machB ? engine.getMachineGroundHeight(machB) : gA;
+          const seamGroundY = machA && machB ? (gA + gB) * 0.5 : gA;
           if (hubCount < MAX_PIPES) {
             _pos.set(midX, seamGroundY, midZ);
             _quat.identity();
