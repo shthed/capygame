@@ -1139,7 +1139,7 @@ export function buildSwampWorldTutorialPlan(
     phaseIndex: 3,
     label: 'Configure spoilage filters, circuit reserves & starter bio-stocks',
     thought:
-      'Whitelisted spoilage purgers, circuit-gated incineration (> 80), and Pup Relay controls keep the entire Swamp World loop deadlock-free.',
+      'Whitelisted spoilage purgers, circuit-gated incineration (> 260), and Pup Relay controls keep the entire Swamp World loop deadlock-free.',
     gx: ox + 18,
     gz: oz + 14,
     customTag: 'configure_swamp_controls',

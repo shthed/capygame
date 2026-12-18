@@ -5,6 +5,7 @@
 import {
   CAPYTORIO_LANDING_PAD_GX,
   CAPYTORIO_LANDING_PAD_GZ,
+  CAPYTORIO_LANDING_PAD_POWER_MW,
   getCapytorioFootprint,
   getCapytorioSmeltSpec,
   isCapytorioStorageChest,
@@ -459,7 +460,8 @@ export function computeScienceTargetRates(): {
  */
 export function evaluateSciencePowerHeadroom(
   engine: CapytorioFactoryEngine,
-  projectedAddedMw: number = 1.6
+  projectedAddedMw: number = 1.6,
+  excludeDockedUfoMw: boolean = false
 ): SciencePowerHeadroomAudit {
   const net = engine.getElectricNetworkSnapshot(1);
   if (!net) {
@@ -473,8 +475,11 @@ export function evaluateSciencePowerHeadroom(
       reason: 'No active main electric network detected; bootstrapping Coal Power first.',
     };
   }
-  const headroomMw = Math.max(0, net.maxCapacityMw - net.totalDemandMw);
-  const utilization01 = net.maxCapacityMw > 1e-4 ? net.totalDemandMw / net.maxCapacityMw : 1;
+  const ufoBonusMw =
+    excludeDockedUfoMw && engine.ufoDockedOnLandingPad ? CAPYTORIO_LANDING_PAD_POWER_MW : 0;
+  const effectiveCapacityMw = Math.max(0, net.maxCapacityMw - ufoBonusMw);
+  const headroomMw = Math.max(0, effectiveCapacityMw - net.totalDemandMw);
+  const utilization01 = effectiveCapacityMw > 1e-4 ? net.totalDemandMw / effectiveCapacityMw : 1;
   const requiredHeadroomMw = projectedAddedMw * 1.35;
   const needsPowerExpansion =
     net.satisfaction01 < 0.95 ||
@@ -484,11 +489,13 @@ export function evaluateSciencePowerHeadroom(
     ? `Electric grid healthy (${headroomMw.toFixed(1)} MW headroom at ${Math.round(utilization01 * 100)}% load).`
     : net.satisfaction01 < 0.95
       ? `Electric satisfaction dropped to ${Math.round(net.satisfaction01 * 100)}% — expanding Coal Power before continuing Science.`
-      : `Electric headroom (${headroomMw.toFixed(1)} MW) is below ${requiredHeadroomMw.toFixed(1)} MW needed for the next Science stage — expanding Coal Power first.`;
+      : ufoBonusMw > 0
+        ? `Surface generator headroom (${headroomMw.toFixed(1)} MW excluding docked UFO) is below ${requiredHeadroomMw.toFixed(1)} MW — building self-sufficient ground power before launching off-world.`
+        : `Electric headroom (${headroomMw.toFixed(1)} MW) is below ${requiredHeadroomMw.toFixed(1)} MW needed for the next Science stage — expanding Coal Power first.`;
   return {
     needsPowerExpansion,
     satisfaction01: net.satisfaction01,
-    maxCapacityMw: net.maxCapacityMw,
+    maxCapacityMw: effectiveCapacityMw,
     totalDemandMw: net.totalDemandMw,
     headroomMw,
     utilization01,

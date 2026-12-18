@@ -90,7 +90,7 @@ export const CAPYGAME_TUTORIALS: CapyTutorial[] = [
     campaignOrder: 1,
     summary:
       'Watch your Capybara locate starter Iron, Copper, Coal, and Stone patches, build scalable mining & Electric furnace smelting arrays, and automate a dedicated Starter Mall (Gears, Belts, Inserters, Drills & Assemblers).',
-    durationLabel: '9 phases · Interactive',
+    durationLabel: '7 phases · Interactive',
     launchTarget: 'capytorio_autopilot',
     steps: [
       {

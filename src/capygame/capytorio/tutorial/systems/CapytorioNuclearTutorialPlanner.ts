@@ -72,8 +72,8 @@ export interface NuclearTutorialPlanBlocked {
   blockedReason: string;
 }
 
-const PLANT_W = 16;
-const PLANT_H = 18;
+const PLANT_W = 17;
+const PLANT_H = 19;
 const EMPTY_RESERVED: ReadonlySet<string> = new Set<string>();
 
 function isPlantPadClear(
@@ -120,7 +120,7 @@ export function planCapytorioNuclearTutorial(
   const existingMachines = engine.getMachineListReadonly();
   const existingReactors = existingMachines.filter((m) => m.variantItemId === 'nuclear_reactor');
 
-  // Idempotent adoption: if 2 flush twin nuclear reactors + heat exchangers + turbines already exist
+  // Idempotent adoption: if 2 flush twin nuclear reactors + heat exchangers + turbines + nearby pump already exist
   if (existingReactors.length >= 2) {
     let flushPair: [typeof existingReactors[0], typeof existingReactors[0]] | null = null;
     for (let i = 0; i < existingReactors.length && !flushPair; i++) {
@@ -137,7 +137,13 @@ export function planCapytorioNuclearTutorial(
     }
     const existingExchangers = existingMachines.filter((m) => m.variantItemId === 'heat_exchanger');
     const existingTurbines = existingMachines.filter((m) => m.variantItemId === 'steam_turbine');
-    const existingPump = existingMachines.find((m) => m.variantItemId === 'offshore_pump');
+    const existingPump = flushPair
+      ? existingMachines.find(
+          (m) =>
+            m.variantItemId === 'offshore_pump' &&
+            Math.hypot(m.gx - flushPair![0].gx, m.gz - flushPair![0].gz) <= 72
+        )
+      : undefined;
     if (flushPair && existingExchangers.length >= 2 && existingTurbines.length >= 2 && existingPump) {
       return {
         ok: true,
@@ -559,6 +565,16 @@ export function planCapytorioNuclearTutorial(
       toolId: 'steel_chest',
       label: 'Uranium Ore Buffer Chest',
     },
+    // Enriched U-235/U-238 output from Centrifuge -> Fuel Cell Ingredient Chest
+    {
+      kind: 'place_machine',
+      gx: ox + 14,
+      gz: oz + 9,
+      dir: 0,
+      machineType: 'inserter',
+      toolId: 'fast_inserter',
+      label: 'Centrifuge Enriched Uranium Extractor',
+    },
     // Uranium Fuel Cell Assembler (3x3 at ox+13, oz+4 -> z: 4..6) + ingredient feeder + output chest
     {
       kind: 'place_machine',
@@ -605,6 +621,52 @@ export function planCapytorioNuclearTutorial(
       machineType: 'chest',
       toolId: 'steel_chest',
       label: 'Fresh Uranium Fuel Cell Buffer',
+    },
+    // Automated Fresh Uranium Fuel Cell delivery belt: Buffer (ox+14, oz+2) -> East/South flank -> Reactor #2 & #1 Fuel Chests
+    {
+      kind: 'place_machine',
+      gx: ox + 15,
+      gz: oz + 2,
+      dir: 1,
+      machineType: 'inserter',
+      toolId: 'fast_inserter',
+      label: 'Fresh Fuel Cell Belt Feeder',
+    },
+    ...Array.from({ length: 17 }, (_, dz): PlannedMachineBuild => ({
+      kind: 'place_machine',
+      gx: ox + 16,
+      gz: oz + 2 + dz,
+      dir: dz === 16 ? 3 : 2,
+      machineType: 'belt',
+      toolId: 'fast_transport_belt',
+      label: 'Fresh Fuel Cell Delivery Belt E',
+    })),
+    ...Array.from({ length: 13 }, (_, i): PlannedMachineBuild => ({
+      kind: 'place_machine',
+      gx: ox + 15 - i,
+      gz: oz + 18,
+      dir: 3,
+      machineType: 'belt',
+      toolId: 'fast_transport_belt',
+      label: 'Fresh Fuel Cell Delivery Belt S',
+    })),
+    {
+      kind: 'place_machine',
+      gx: ox + 8,
+      gz: oz + 17,
+      dir: 0,
+      machineType: 'inserter',
+      toolId: 'fast_inserter',
+      label: 'Reactor #2 Fuel Belt Loader',
+    },
+    {
+      kind: 'place_machine',
+      gx: ox + 3,
+      gz: oz + 17,
+      dir: 0,
+      machineType: 'inserter',
+      toolId: 'fast_inserter',
+      label: 'Reactor #1 Fuel Belt Loader',
     },
   ];
 

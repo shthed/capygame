@@ -322,7 +322,26 @@ export function planCapytorioLogisticsTutorial(
 ): LogisticsTutorialPlan | LogisticsTutorialPlanBlocked {
   const oreZones = detectRawOrePatchZones(CAPYTORIO_LANDING_PAD_GX, CAPYTORIO_LANDING_PAD_GZ, 140);
   const machines = engine.getMachineListReadonly();
-  const existingBeeport = machines.find((m) => m.variantItemId === 'beeport') ?? null;
+  const liveSpineForAdopt = inferLiveSpineFromEngine(engine);
+  const isLogisticsChestVariant = (v?: string): boolean =>
+    v === 'passive_provider_chest' ||
+    v === 'active_provider_chest' ||
+    v === 'requester_chest' ||
+    v === 'storage_chest' ||
+    v === 'buffer_chest';
+  const existingBeeports = machines.filter((m) => m.variantItemId === 'beeport');
+  // Avoid adopting an isolated Bio-World citrus grove Beehive when the factory has a live Main Spine
+  // and no Logistic Chests live near that Beehive yet — let #7 Logistics snap cleanly into the Spine setback!
+  const existingBeeport =
+    existingBeeports.find((bp) => {
+      const hasNearbyLogisticChest = machines.some(
+        (c) =>
+          isLogisticsChestVariant(c.variantItemId) &&
+          Math.hypot(c.gx - bp.gx, c.gz - bp.gz) <= 28
+      );
+      if (hasNearbyLogisticChest) return true;
+      return !liveSpineForAdopt;
+    }) ?? null;
 
   if (existingBeeport) {
     const bpPos: GridCoord = { gx: existingBeeport.gx, gz: existingBeeport.gz };

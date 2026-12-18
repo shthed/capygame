@@ -54,6 +54,7 @@ import {
   type ScienceTutorialPhase,
   type ScienceTutorialPlanResult,
 } from './CapytorioTutorialSciencePlanner';
+import { planAdvancedOilAndSolidFuelWingIfNeeded } from './CapytorioTutorialScienceStage45Planner';
 import {
   resolveBayGenerationPolicy,
   synthesizeFluidChemBay,
@@ -453,16 +454,45 @@ export function planSpaceScienceSurfaceStageForEngine(
           )
         );
       }
-      // Wire live Light Oil fluid input and live Solid Fuel belt input into Rocket Fuel bay when present
+      // Ensure live Light Oil + Solid Fuel exist via Advanced Oil Processing if not already built
+      const advOil = planAdvancedOilAndSolidFuelWingIfNeeded(
+        engine,
+        zoneMap,
+        rootSegment,
+        reserved,
+        powerNodes,
+        poleBudget
+      );
+      if (advOil.actions.length > 0) {
+        rfActions.push(...advOil.actions);
+      }
+      // Wire live Light Oil fluid input and live Solid Fuel belt input into Rocket Fuel bay
       const lightOilPort = pb.instance.ports.find((p) => p.id === 'fluid_in_0');
       if (lightOilPort) {
-        rfActions.push(
-          ...planSpaceLiveFluidTap(
-            'light_oil',
-            'Tap Light Oil to Rocket Fuel Bay',
-            { gx: lightOilPort.gx, gz: lightOilPort.gz }
-          )
+        let lightTap = planSpaceLiveFluidTap(
+          'light_oil',
+          'Tap Light Oil to Rocket Fuel Bay',
+          { gx: lightOilPort.gx, gz: lightOilPort.gz }
         );
+        if (lightTap.length === 0 && advOil.lightOilPort) {
+          const directLight = buildPumpedPipeActions(
+            engine,
+            {
+              gx: advOil.lightOilPort.gx + CAPYTORIO_DIR_DX[advOil.lightOilPort.dir],
+              gz: advOil.lightOilPort.gz + CAPYTORIO_DIR_DZ[advOil.lightOilPort.dir],
+            },
+            { gx: lightOilPort.gx, gz: lightOilPort.gz },
+            reserved,
+            powerNodes,
+            poleBudget,
+            'Pipe Light Oil to Rocket Fuel Bay',
+            'Piping Light Oil from the Advanced Oil Refinery into the Rocket Fuel bay so orbital launches stay fueled automatically.',
+            zoneMap.runwayLogisticsAvoid,
+            'light_oil'
+          );
+          if (directLight && directLight.length > 0) lightTap = directLight;
+        }
+        rfActions.push(...lightTap);
       }
       const solidFuelPort = pb.instance.ports.find((p) => p.id === 'in_0');
       if (solidFuelPort) {
@@ -481,7 +511,47 @@ export function planSpaceScienceSurfaceStageForEngine(
           rootSegment.spineDir,
           zoneMap.behindModuleStrips
         );
-        if (sfTap) rfActions.push(...sfTap.actions);
+        if (sfTap && sfTap.actions.length > 0) {
+          rfActions.push(...sfTap.actions);
+        } else if (advOil.solidFuelOutPort) {
+          const sfStart: GridCoord = {
+            gx: advOil.solidFuelOutPort.gx + CAPYTORIO_DIR_DX[advOil.solidFuelOutPort.dir],
+            gz: advOil.solidFuelOutPort.gz + CAPYTORIO_DIR_DZ[advOil.solidFuelOutPort.dir],
+          };
+          const routedSf = routeBeltWithTunnels(
+            engine,
+            sfStart,
+            { gx: solidFuelPort.gx, gz: solidFuelPort.gz },
+            reserved,
+            true,
+            40000,
+            4,
+            zoneMap.runwayLogisticsAvoid,
+            10,
+            undefined,
+            undefined,
+            undefined,
+            undefined,
+            zoneMap.behindModuleStrips.length > 0 ? zoneMap.behindModuleStrips : undefined,
+            'graded_soft'
+          );
+          if (routedSf && routedSf.path.length > 0) {
+            for (let i = 0; i < routedSf.path.length; i++) {
+              reserved.add(tileKey(routedSf.path[i].gx, routedSf.path[i].gz));
+            }
+            if (routedSf.tunnels.length > 0) {
+              reserveBeltTunnelSpans(reserved, routedSf.tunnels);
+            }
+            rfActions.push({
+              kind: 'drag_belt_line',
+              label: 'Route Solid Fuel to Rocket Fuel Bay',
+              path: routedSf.path,
+              tunnels: routedSf.tunnels,
+              finalDirOverride: solidFuelPort.dir,
+              thought: 'Belting live Solid Fuel from the Advanced Oil wing straight into Rocket Fuel assemblers.',
+            });
+          }
+        }
       }
       const rfOut = pb.instance.ports.find((p) => p.flow === 'output' && p.kind === 'belt');
       if (rfOut) {
@@ -1248,6 +1318,47 @@ export function buildOrbitalWhiteSciencePlatform(
       const ins = inserterSpecs[i];
       if (platformEngine.placeMachine('fast_inserter', ins.gx, ins.gz, ins.dir).ok) {
         insertersPlaced++;
+      }
+    }
+
+    // Wire Factorio 2.0 green-wire whole-belt sushi-carousel caps (< 12 per chunk type) onto the
+    // 3 collector unload inserters so the 18-tile shared chunk loop can never jam when one chunk type overflows.
+    const carouselSensor = platformEngine.getMachineAt(13, 2);
+    if (carouselSensor) {
+      platformEngine.setMachineCircuitConfigAt(carouselSensor.gx, carouselSensor.gz, {
+        circuitBehavior: {
+          readContents: true,
+          beltReadMode: 'whole_belt',
+        },
+      });
+      const collectorCapSpecs: ReadonlyArray<{
+        gx: number;
+        gz: number;
+        signal: 'metallic_asteroid_chunk' | 'carbonic_asteroid_chunk' | 'oxide_asteroid_chunk';
+      }> = [
+        { gx: 14, gz: -1, signal: 'metallic_asteroid_chunk' },
+        { gx: 14, gz: 2, signal: 'carbonic_asteroid_chunk' },
+        { gx: 14, gz: 5, signal: 'oxide_asteroid_chunk' },
+      ];
+      for (let i = 0; i < collectorCapSpecs.length; i++) {
+        const cap = collectorCapSpecs[i];
+        platformEngine.connectCircuitWireAt(
+          carouselSensor.gx,
+          carouselSensor.gz,
+          cap.gx,
+          cap.gz,
+          'green'
+        );
+        platformEngine.setMachineCircuitConfigAt(cap.gx, cap.gz, {
+          circuitBehavior: {
+            enableDisable: true,
+            condition: {
+              leftSignal: cap.signal,
+              comparator: '<',
+              rightConstant: 12,
+            },
+          },
+        });
       }
     }
 
