@@ -469,7 +469,8 @@ export function routePlanetBelt(
     undefined,
     14,
     allowedOre,
-    landfillOptions
+    landfillOptions,
+    finalDirOverride
   );
   if (!res) return null;
 

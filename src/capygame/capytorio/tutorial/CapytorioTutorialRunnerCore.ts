@@ -1809,7 +1809,8 @@ export class TutorialSmartBeltExecutor {
     if (isTunnel) {
       this.dragSession = null;
       const tunnelPair = tEntry ?? tExit!;
-      // Ensure the belt immediately preceding a tunnel entry points straight into the tunnel
+      // Only orient the preceding belt into a tunnel entry when the approach is strictly inline
+      // (never rotate a perpendicular belt into the side of an underground hood!)
       if (tEntry && this.cursor > 0) {
         const prev = this.activePath[this.cursor - 1];
         const prevM = this.engine.getMachineAt(prev.gx, prev.gz);
@@ -1817,7 +1818,10 @@ export class TutorialSmartBeltExecutor {
           const dx = tile.gx - prev.gx;
           const dz = tile.gz - prev.gz;
           if (Math.abs(dx) + Math.abs(dz) === 1) {
-            prevM.dir = dx > 0 ? 1 : dx < 0 ? 3 : dz > 0 ? 2 : 0;
+            const stepDir: CapytorioDirection = dx > 0 ? 1 : dx < 0 ? 3 : dz > 0 ? 2 : 0;
+            if (stepDir === tunnelPair.dir) {
+              prevM.dir = stepDir;
+            }
           }
         }
       }
@@ -1891,7 +1895,16 @@ export class TutorialSmartBeltExecutor {
       if (this.rerouteCount < 2 && this.cursor > 0 && this.cursor < this.activePath.length - 1) {
         this.rerouteCount++;
         this.dragSession = null;
-        const fromTile = this.activePath[this.cursor - 1];
+        const prevTile = this.activePath[this.cursor - 1];
+        const prevM = this.engine.getMachineAt(prevTile.gx, prevTile.gz);
+        // Never start a reroute turning off a tunnel exit — step 1 tile straight ahead of the tunnel first
+        const fromTile: GridCoord =
+          prevM && prevM.type === 'tunnel'
+            ? {
+                gx: prevTile.gx + (prevM.dir === 1 ? 1 : prevM.dir === 3 ? -1 : 0),
+                gz: prevTile.gz + (prevM.dir === 2 ? 1 : prevM.dir === 0 ? -1 : 0),
+              }
+            : prevTile;
         const goalTile = this.activePath[this.activePath.length - 1];
         const rerouteOreAllow = isSolidOreTile(fromTile.gx, fromTile.gz)
           ? computeAllowedOreExitTiles(fromTile, undefined, 24, this.engine)
@@ -1909,7 +1922,25 @@ export class TutorialSmartBeltExecutor {
           rerouteOreAllow
         );
         if (rerouted && rerouted.path.length > 1) {
-          this.activePath = rerouted.path.slice(1);
+          if (prevM && prevM.type === 'belt' && fromTile === prevTile) {
+            const nextStep = rerouted.path[1];
+            const ndx = nextStep.gx - prevTile.gx;
+            const ndz = nextStep.gz - prevTile.gz;
+            if (Math.abs(ndx) + Math.abs(ndz) === 1) {
+              const nextDir: CapytorioDirection = ndx > 0 ? 1 : ndx < 0 ? 3 : ndz > 0 ? 2 : 0;
+              const nextIsPerpTunnel = rerouted.tunnels.some(
+                (t) =>
+                  t.entry.gx === nextStep.gx &&
+                  t.entry.gz === nextStep.gz &&
+                  t.dir !== nextDir
+              );
+              if (!nextIsPerpTunnel) {
+                prevM.dir = nextDir;
+              }
+            }
+          }
+          this.activePath =
+            prevM && prevM.type === 'tunnel' ? rerouted.path : rerouted.path.slice(1);
           this.activeTunnels = rerouted.tunnels;
           this.rebuildTunnelLookups();
           this.cursor = 0;

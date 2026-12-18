@@ -86,6 +86,8 @@ import { createFactoryLibraryContext } from './CapytorioFactoryLibrary';
 import {
   DEFAULT_INTRA_SPINE_BAY_GAP,
   DEFAULT_SPINE_CORRIDOR_WIDTH,
+  attachLiveSpineExclusionsToZoneMap,
+  buildSameSideCorridorAvoidTiles,
   getSpineCorridorLayout,
   inferLiveSpineFromEngine,
   planDualSidedSpineLayout,
@@ -1511,7 +1513,7 @@ export function buildBeltDragAction(
         distBudget,
         4,
         softAvoidRunways,
-        2.5,
+        longitudinalAvoidDir !== undefined ? 36 : 2.5,
         undefined,
         undefined,
         c === 0 ? goalEntryDir : undefined,
@@ -1581,7 +1583,8 @@ export function buildTapAndBeltActions(
   softAvoidRunways?: ReadonlySet<string>,
   poleBudget?: TutorialPoleBudget,
   allowReleaseInlineApproach: boolean = true,
-  behindModuleStrips?: readonly BehindModuleExclusionStrip[]
+  behindModuleStrips?: readonly BehindModuleExclusionStrip[],
+  longitudinalAvoidDir?: CapytorioDirection
 ): { actions: ScienceTutorialAction[]; ok: boolean } {
   const tapCands = findTapCandidatesOnExistingProducer(
     engine,
@@ -1621,7 +1624,7 @@ export function buildTapAndBeltActions(
       true,
       softAvoidRunways,
       allowReleaseInlineApproach,
-      undefined,
+      longitudinalAvoidDir,
       behindModuleStrips
     );
     if (!drag) continue;
@@ -2052,6 +2055,7 @@ export function planRedGreenScienceForEngine(
 ): ScienceTutorialPlanResult {
   const readiness = inspectScienceFactoryReadiness(engine);
   const zoneMap: FactoryZoneMap = detectLiveFactoryZones(engine);
+  attachLiveSpineExclusionsToZoneMap(engine, zoneMap);
   const reserved = new Set<string>(zoneMap.hardReservedRunways);
   const powerNodes = collectExistingPowerNodes(engine);
   const poleBudget = createTutorialPoleBudget(engine);
@@ -2243,6 +2247,7 @@ export function planRedGreenScienceForEngine(
       hardReservedRunways: new Set(zoneMap.hardReservedRunways),
       runwayLogisticsAvoid: new Set(zoneMap.runwayLogisticsAvoid),
       behindModuleStrips: [...zoneMap.behindModuleStrips],
+      spineCorridorExcludeRects: [...zoneMap.spineCorridorExcludeRects],
     };
     registerStampZone(tryZones, redInst, 'science_wing', tryRes, {
       id: 'science_red_wing_try',
@@ -2478,6 +2483,7 @@ export function planRedGreenScienceForEngine(
       hardReservedRunways: new Set(zoneMap.hardReservedRunways),
       runwayLogisticsAvoid: new Set(zoneMap.runwayLogisticsAvoid),
       behindModuleStrips: [...zoneMap.behindModuleStrips],
+      spineCorridorExcludeRects: [...zoneMap.spineCorridorExcludeRects],
     };
     registerStampZone(tryZones, greenInst, 'science_wing', tryRes, {
       id: 'science_green_wing_try',
@@ -2556,6 +2562,7 @@ export function planRedGreenScienceForEngine(
         hardReservedRunways: new Set(tryZones.hardReservedRunways),
         runwayLogisticsAvoid: new Set(tryZones.runwayLogisticsAvoid),
         behindModuleStrips: [...tryZones.behindModuleStrips],
+        spineCorridorExcludeRects: [...tryZones.spineCorridorExcludeRects],
       };
       registerStampZone(fZones, fInst, 'science_wing', fRes, {
         id: 'science_green_feeder_try',
@@ -2665,6 +2672,7 @@ export function planRedGreenScienceForEngine(
           hardReservedRunways: new Set(fZones.hardReservedRunways),
           runwayLogisticsAvoid: new Set(fZones.runwayLogisticsAvoid),
           behindModuleStrips: [...fZones.behindModuleStrips],
+          spineCorridorExcludeRects: [...fZones.spineCorridorExcludeRects],
         };
         registerStampZone(gZones, gInst, 'science_wing', gRes, {
           id: 'science_green_gear_try',
@@ -3237,8 +3245,19 @@ function tryPlanSpineMilitaryScienceWingForEngine(
   ): ScienceTutorialAction[] | null => {
     const stream = makeStream(`mil_${label}`, itemId, prod, outPortId, destPort, destSide);
     if (stream && rootSegment.corridorWidth >= 14) {
+      const sameSide = prod.side === destSide;
+      const sideSortedIntermediates = [...spineLayout.intermediateTracks].sort((a, b) =>
+        destSide === 'B' ? a - b : b - a
+      );
+      const allowedTracks = sameSide
+        ? [
+            ...(destSide === 'B' ? spineLayout.sideBLocalTracks : spineLayout.sideALocalTracks),
+            ...sideSortedIntermediates,
+            ...spineLayout.scienceReturnTracks,
+          ]
+        : [...sideSortedIntermediates, ...spineLayout.scienceReturnTracks];
       const res = routeSlimCorridorStreams(engine, rootSegment, [stream], [], reserved, {
-        allowedTracks: spineLayout.scienceReturnTracks,
+        allowedTracks,
         virtualDryTiles: virtualDryTiles.size > 0 ? virtualDryTiles : undefined,
       });
       const drags = res.dragsByStreamId.get(stream.id);
@@ -3251,6 +3270,12 @@ function tryPlanSpineMilitaryScienceWingForEngine(
       gx: outPort.gx + CAPYTORIO_DIR_DX[outPort.dir],
       gz: outPort.gz + CAPYTORIO_DIR_DZ[outPort.dir],
     };
+    const startLoc = worldToSpineLocal(rootSegment, start.gx, start.gz);
+    const destLoc = worldToSpineLocal(rootSegment, destPort.gx, destPort.gz);
+    const avoidSet =
+      prod.side === destSide
+        ? buildSameSideCorridorAvoidTiles(rootSegment, corridorAvoidTiles, startLoc.s, destLoc.s, destSide)
+        : corridorAvoidTiles;
     const belt = buildBeltDragAction(
       engine,
       start,
@@ -3260,7 +3285,7 @@ function tryPlanSpineMilitaryScienceWingForEngine(
       label,
       thought,
       true,
-      corridorAvoidTiles,
+      avoidSet,
       true,
       rootSegment.spineDir
     );

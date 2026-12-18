@@ -1141,6 +1141,33 @@ test('PR 3.1 (L-20): CapytorioBeltTiers provides canonical tier specs, undergrou
   assert.equal(mapTransportMachineToTierTool('belt', 'express_transport_belt'), 'express_transport_belt');
 });
 
+test('Smart belt drag never converts a curved corner belt into a sideloaded underground entrance', () => {
+  const engine = createCleanEngine();
+  engine.freeBuildMode = true;
+  const { ox, oz } = findDryOrigin(engine);
+
+  // Place a 1x1 chest obstacle directly East of the L-turn corner at (ox+1, oz+2)
+  assert.equal(engine.placeMachine('wooden_chest', ox + 2, oz + 2, 0).ok, true);
+
+  // Drag SOUTH from (ox+1, oz) -> (ox+1, oz+2), then turn EAST across the obstacle to (ox+3, oz+2)
+  engine.selectedDir = 2;
+  const session = engine.createSmartBeltDragSession('transport_belt', ox + 1, oz, true);
+  assert.ok(session, 'Smart belt drag session must initialize');
+  engine.stepSmartBeltDrag(session!, ox + 1, oz + 1);
+  engine.stepSmartBeltDrag(session!, ox + 1, oz + 2);
+  engine.stepSmartBeltDrag(session!, ox + 3, oz + 2);
+
+  // Corner tile (ox+1, oz+2) receives a perpendicular South-facing belt from (ox+1, oz+1),
+  // so it MUST remain a plain surface belt — never converted into a sideloaded East tunnel entrance!
+  const cornerM = engine.getMachineAt(ox + 1, oz + 2);
+  assert.ok(cornerM, 'Corner tile must have a belt');
+  assert.notEqual(
+    cornerM!.type,
+    'tunnel',
+    'Smart belt drag must NEVER convert a corner belt with a perpendicular feeder into an underground tunnel entrance'
+  );
+});
+
 
 
 

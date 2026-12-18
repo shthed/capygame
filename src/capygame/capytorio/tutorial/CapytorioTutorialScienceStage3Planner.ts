@@ -72,6 +72,8 @@ import {
 import { inspectLiveFactorySupply } from './CapytorioFactorySupplyRegistry';
 import { createFactoryLibraryContext } from './CapytorioFactoryLibrary';
 import {
+  attachLiveSpineExclusionsToZoneMap,
+  buildSameSideCorridorAvoidTiles,
   DEFAULT_INTRA_SPINE_BAY_GAP,
   DEFAULT_SPINE_CORRIDOR_WIDTH,
   getMainBusLaneTForItem,
@@ -843,6 +845,7 @@ export function planOilGatheringPumpjackForEngine(
 ): ScienceTutorialPlanResult {
   const readiness = inspectScienceFactoryReadiness(engine);
   const zoneMap: FactoryZoneMap = detectLiveFactoryZones(engine);
+  attachLiveSpineExclusionsToZoneMap(engine, zoneMap);
   const reserved = new Set<string>(zoneMap.hardReservedRunways);
   const powerNodes = collectExistingPowerNodes(engine);
   const poleBudget = createTutorialPoleBudget(engine);
@@ -1066,6 +1069,240 @@ function getPipePortApproachTile(port: ResolvedStampPort): GridCoord {
     gx: port.gx - CAPYTORIO_DIR_DX[port.dir],
     gz: port.gz - CAPYTORIO_DIR_DZ[port.dir],
   };
+}
+
+/** Target lateral offset (tiles outside the Main Spine corridor edge) for the Petrochemical District. */
+const PETROCHEMICAL_DISTRICT_SPINE_LATERAL_OFFSET = 64;
+/** Minimum preferred lateral clearance (tiles outside the Main Spine edge) for Petrochemical stamps. */
+const PETROCHEMICAL_MIN_SPINE_LATERAL_CLEARANCE = 36;
+
+function computeStampLateralClearanceFromSpine(
+  segment: SpineSegment,
+  bounds: WorldRect
+): number {
+  const c0 = worldToSpineLocal(segment, bounds.gx, bounds.gz);
+  const c1 = worldToSpineLocal(segment, bounds.gx + bounds.width - 1, bounds.gz);
+  const c2 = worldToSpineLocal(segment, bounds.gx, bounds.gz + bounds.height - 1);
+  const c3 = worldToSpineLocal(segment, bounds.gx + bounds.width - 1, bounds.gz + bounds.height - 1);
+  const minT = Math.min(c0.t, c1.t, c2.t, c3.t);
+  const maxT = Math.max(c0.t, c1.t, c2.t, c3.t);
+  if (maxT < 0) return -maxT;
+  if (minT >= segment.corridorWidth) return minT - segment.corridorWidth;
+  return 0;
+}
+
+function sampleOpenDryScoreAround(
+  engine: CapytorioFactoryEngine,
+  center: GridCoord,
+  zoneMap: FactoryZoneMap
+): { openDryCount: number; crowdPenalty: number } {
+  let openDryCount = 0;
+  for (let dz = -16; dz <= 16; dz += 8) {
+    for (let dx = -16; dx <= 16; dx += 8) {
+      const gx = center.gx + dx;
+      const gz = center.gz + dz;
+      const terrain = sampleCapytorioTerrain(gx, gz);
+      if (isCapytorioWaterTerrain(terrain)) continue;
+      if (sampleCapytorioCliffAt(gx, gz)) continue;
+      if (isSolidOreTile(gx, gz)) continue;
+      openDryCount++;
+    }
+  }
+  let crowdPenalty = 0;
+  for (let i = 0; i < zoneMap.zones.length; i++) {
+    const z = zoneMap.zones[i];
+    if (z.kind === 'ore_patch') continue;
+    const zcx = z.bounds.gx + z.bounds.width * 0.5;
+    const zcz = z.bounds.gz + z.bounds.height * 0.5;
+    const d = Math.hypot(center.gx - zcx, center.gz - zcz);
+    if (d < 44) crowdPenalty += (44 - d) * 1.5;
+  }
+  return { openDryCount, crowdPenalty };
+}
+
+function searchPetrochemicalDistrictPlacements(
+  engine: CapytorioFactoryEngine,
+  rootSegment: SpineSegment | null,
+  stageFocus: GridCoord,
+  factoryCenter: GridCoord,
+  sulfurTarget: GridCoord,
+  plasticTarget: GridCoord | null,
+  pumpjackCenter: GridCoord,
+  reserved: ReadonlySet<string>,
+  zoneMap: FactoryZoneMap
+): ReturnType<typeof searchSpacedStampPlacements>['candidates'] {
+  const candidateAnchors: Array<{ anchor: GridCoord; waterTarget: GridCoord | null; score: number }> = [];
+
+  if (rootSegment) {
+    const focusLoc = worldToSpineLocal(rootSegment, stageFocus.gx, stageFocus.gz);
+    const sAnchor = Math.max(focusLoc.s, Math.max(rootSegment.nextSA, rootSegment.nextSB) - 4);
+    const sideAnchors: GridCoord[] = [
+      spineLocalToWorld(
+        rootSegment,
+        sAnchor,
+        rootSegment.corridorWidth + PETROCHEMICAL_DISTRICT_SPINE_LATERAL_OFFSET
+      ),
+      spineLocalToWorld(rootSegment, sAnchor, -PETROCHEMICAL_DISTRICT_SPINE_LATERAL_OFFSET),
+    ];
+    for (let i = 0; i < sideAnchors.length; i++) {
+      const anchor = sideAnchors[i];
+      const existingWater = findExistingWaterPipeTaps(engine, anchor, reserved, 160);
+      const shoreWater =
+        existingWater.length === 0
+          ? findShorelineOffshorePumpSites(engine, anchor, reserved, 160, 1)
+          : [];
+      const waterTarget: GridCoord | null =
+        existingWater[0] ?? (shoreWater[0] ? shoreWater[0].outTile : null);
+      const waterDist = waterTarget ? manhattan(anchor, waterTarget) : 180;
+      const pjDist = manhattan(anchor, pumpjackCenter);
+      const { openDryCount, crowdPenalty } = sampleOpenDryScoreAround(engine, anchor, zoneMap);
+      const score = openDryCount * 12 - waterDist * 0.65 - pjDist * 0.12 - crowdPenalty;
+      candidateAnchors.push({ anchor, waterTarget, score });
+    }
+    candidateAnchors.sort((a, b) => b.score - a.score);
+  } else {
+    let vx = stageFocus.gx - factoryCenter.gx;
+    let vz = stageFocus.gz - factoryCenter.gz;
+    const len = Math.hypot(vx, vz);
+    if (len < 1) {
+      vx = 1;
+      vz = 0;
+    } else {
+      vx /= len;
+      vz /= len;
+    }
+    const pushDist = PETROCHEMICAL_DISTRICT_SPINE_LATERAL_OFFSET;
+    const primary: GridCoord = {
+      gx: Math.round(stageFocus.gx + vx * pushDist),
+      gz: Math.round(stageFocus.gz + vz * pushDist),
+    };
+    const secondary: GridCoord = {
+      gx: Math.round(stageFocus.gx - vz * pushDist),
+      gz: Math.round(stageFocus.gz + vx * pushDist),
+    };
+    for (const anchor of [primary, secondary]) {
+      const existingWater = findExistingWaterPipeTaps(engine, anchor, reserved, 160);
+      const shoreWater =
+        existingWater.length === 0
+          ? findShorelineOffshorePumpSites(engine, anchor, reserved, 160, 1)
+          : [];
+      const waterTarget: GridCoord | null =
+        existingWater[0] ?? (shoreWater[0] ? shoreWater[0].outTile : null);
+      const waterDist = waterTarget ? manhattan(anchor, waterTarget) : 180;
+      const { openDryCount, crowdPenalty } = sampleOpenDryScoreAround(engine, anchor, zoneMap);
+      candidateAnchors.push({
+        anchor,
+        waterTarget,
+        score: openDryCount * 12 - waterDist * 0.65 - crowdPenalty,
+      });
+    }
+    candidateAnchors.sort((a, b) => b.score - a.score);
+  }
+
+  const seenKeys = new Set<string>();
+  const collected: ReturnType<typeof searchSpacedStampPlacements>['candidates'] = [];
+  const addResults = (list: ReturnType<typeof searchSpacedStampPlacements>['candidates']): void => {
+    for (let i = 0; i < list.length; i++) {
+      const c = list[i];
+      const b = c.instance.bounds;
+      const k = `${b.gx},${b.gz},${b.width},${b.height}`;
+      if (seenKeys.has(k)) continue;
+      seenKeys.add(k);
+      collected.push(c);
+    }
+  };
+
+  const buildSearchAnchors = (anchor: GridCoord, waterTarget: GridCoord | null) => [
+    { target: anchor, weight: 4.0 },
+    { portId: 'sulfur_out', target: sulfurTarget, weight: 0.65 },
+    ...(plasticTarget ? [{ portId: 'plastic_out', target: plasticTarget, weight: 0.65 }] : []),
+    ...(waterTarget ? [{ portId: 'water_in', target: waterTarget, weight: 0.9 }] : []),
+    { portId: 'crude_oil_in', target: pumpjackCenter, weight: 0.15 },
+  ];
+
+  // Pass 1: Dedicated spacious Petrochemical District around the primary anchor (clearance 24)
+  const primary = candidateAnchors[0];
+  addResults(
+    searchSpacedStampPlacements(
+      engine,
+      BLUE_OIL_REFINERY_CHEM_STAMP,
+      primary.anchor,
+      56,
+      reserved,
+      zoneMap,
+      {
+        stride: 3,
+        rotations: [0, 1, 2, 3],
+        anchors: buildSearchAnchors(primary.anchor, primary.waterTarget),
+        maxResults: 6,
+        preferredClearance: 24,
+      }
+    ).candidates
+  );
+
+  // Pass 2: Try the opposite lateral wing if the primary wing had < 3 spacious sites (e.g., coastal ocean)
+  const secondary = candidateAnchors[1];
+  if (collected.length < 3 && secondary) {
+    addResults(
+      searchSpacedStampPlacements(
+        engine,
+        BLUE_OIL_REFINERY_CHEM_STAMP,
+        secondary.anchor,
+        64,
+        reserved,
+        zoneMap,
+        {
+          stride: 3,
+          rotations: [0, 1, 2, 3],
+          anchors: buildSearchAnchors(secondary.anchor, secondary.waterTarget),
+          maxResults: 5,
+          preferredClearance: 20,
+        }
+      ).candidates
+    );
+  }
+
+  // Pass 3: Wider district search radii (96 -> 130) with stepped clearance if dry land is sparse
+  if (collected.length < 2) {
+    for (const [radius, clearance] of [
+      [96, 16],
+      [130, Math.min(DEFAULT_MODULE_CLEARANCE_TILES, 10)],
+    ] as const) {
+      addResults(
+        searchSpacedStampPlacements(
+          engine,
+          BLUE_OIL_REFINERY_CHEM_STAMP,
+          primary.anchor,
+          radius,
+          reserved,
+          zoneMap,
+          {
+            stride: 4,
+            rotations: [0, 1, 2, 3],
+            anchors: buildSearchAnchors(primary.anchor, primary.waterTarget),
+            maxResults: 5,
+            preferredClearance: clearance,
+          }
+        ).candidates
+      );
+      if (collected.length >= 3) break;
+    }
+  }
+
+  if (rootSegment && collected.length > 1) {
+    // Prioritize spacious sites strictly >= 36 tiles laterally clear of the Main Spine edge
+    collected.sort((a, b) => {
+      const latA = computeStampLateralClearanceFromSpine(rootSegment, a.instance.bounds);
+      const latB = computeStampLateralClearanceFromSpine(rootSegment, b.instance.bounds);
+      const spaciousA = latA >= PETROCHEMICAL_MIN_SPINE_LATERAL_CLEARANCE ? 0 : 1;
+      const spaciousB = latB >= PETROCHEMICAL_MIN_SPINE_LATERAL_CLEARANCE ? 0 : 1;
+      if (spaciousA !== spaciousB) return spaciousA - spaciousB;
+      if (spaciousA === 1 && latA !== latB) return latB - latA;
+      return a.score - b.score;
+    });
+  }
+
+  return collected;
 }
 
 /**
@@ -1293,7 +1530,9 @@ function tryPlanSpineChemicalScienceWingForEngine(
           tryTapped,
           corridorAvoidTiles,
           tryBudget,
-          false
+          false,
+          zoneMap.behindModuleStrips,
+          rootSegment.spineDir
         );
         if (feed.ok) {
           reserved.clear();
@@ -1409,8 +1648,19 @@ function tryPlanSpineChemicalScienceWingForEngine(
   ): ScienceTutorialAction[] | null => {
     const stream = makeStream(`blue_${label}`, itemId, prod, outPortId, destPort, destSide);
     if (stream && rootSegment.corridorWidth >= 14) {
+      const sameSide = prod.side === destSide;
+      const sideSortedIntermediates = [...spineLayout.intermediateTracks].sort((a, b) =>
+        destSide === 'B' ? a - b : b - a
+      );
+      const allowedTracks = sameSide
+        ? [
+            ...(destSide === 'B' ? spineLayout.sideBLocalTracks : spineLayout.sideALocalTracks),
+            ...sideSortedIntermediates,
+            ...spineLayout.scienceReturnTracks,
+          ]
+        : [...sideSortedIntermediates, ...spineLayout.scienceReturnTracks];
       const res = routeSlimCorridorStreams(engine, rootSegment, [stream], [], reserved, {
-        allowedTracks: spineLayout.scienceReturnTracks,
+        allowedTracks,
         virtualDryTiles: virtualDryTiles.size > 0 ? virtualDryTiles : undefined,
       });
       const drags = res.dragsByStreamId.get(stream.id);
@@ -1423,6 +1673,12 @@ function tryPlanSpineChemicalScienceWingForEngine(
       gx: outPort.gx + CAPYTORIO_DIR_DX[outPort.dir],
       gz: outPort.gz + CAPYTORIO_DIR_DZ[outPort.dir],
     };
+    const startLoc = worldToSpineLocal(rootSegment, start.gx, start.gz);
+    const destLoc = worldToSpineLocal(rootSegment, destPort.gx, destPort.gz);
+    const avoidSet =
+      prod.side === destSide
+        ? buildSameSideCorridorAvoidTiles(rootSegment, corridorAvoidTiles, startLoc.s, destLoc.s, destSide)
+        : corridorAvoidTiles;
     const belt = buildBeltDragAction(
       engine,
       start,
@@ -1432,7 +1688,7 @@ function tryPlanSpineChemicalScienceWingForEngine(
       label,
       thought,
       true,
-      corridorAvoidTiles,
+      avoidSet,
       true,
       rootSegment.spineDir
     );
@@ -1723,77 +1979,20 @@ function tryPlanSpineChemicalScienceWingForEngine(
         gx: Math.round((blueSulfurPort.gx + redPlasticPort.gx) * 0.5),
         gz: Math.round((blueSulfurPort.gz + redPlasticPort.gz) * 0.5),
       };
-      const nearbyExistingWater = findExistingWaterPipeTaps(engine, blueMidpoint, siteReserved, 110);
-      const nearbyShoreWater =
-        nearbyExistingWater.length === 0
-          ? findShorelineOffshorePumpSites(engine, blueMidpoint, siteReserved, 110, 1)
-          : [];
-      const nearbyWaterTarget: GridCoord | null =
-        nearbyExistingWater[0] ?? (nearbyShoreWater[0] ? nearbyShoreWater[0].outTile : null);
-      const factoryBiasedTarget: GridCoord = nearbyWaterTarget
-        ? {
-            gx: Math.round(blueMidpoint.gx * 0.8 + nearbyWaterTarget.gx * 0.2),
-            gz: Math.round(blueMidpoint.gz * 0.8 + nearbyWaterTarget.gz * 0.2),
-          }
-        : blueMidpoint;
-      // Always keep the Oil Refinery right beside the main factory & nearby water;
-      // `buildPumpedPipeActions` automatically inserts powered inline booster pumps for >245-tile oil runs!
-      const refineryAnchor: GridCoord = factoryBiasedTarget;
-
-      const refSearch = searchSpacedStampPlacements(
+      // Place the Petrochemical District (Oil Refinery + Sulfur + Plastic Chemical Plants) ~56-70 tiles
+      // laterally clear of BOTH the Main Spine and branching side-module expansion runways, biased toward
+      // open dry ground & nearby water; `buildPumpedPipeActions` handles long Crude Oil pipelines automatically!
+      const spineRefCandidates = searchPetrochemicalDistrictPlacements(
         engine,
-        BLUE_OIL_REFINERY_CHEM_STAMP,
-        refineryAnchor,
-        96,
+        rootSegment,
+        blueMidpoint,
+        blueMidpoint,
+        blueSulfurPort,
+        redPlasticPort,
+        pumpjackCenter,
         siteReserved,
-        zoneMap,
-        {
-          stride: 3,
-          rotations: [0, 1, 2, 3],
-          anchors: [
-            { portId: 'sulfur_out', target: blueSulfurPort, weight: 2.2 },
-            { portId: 'plastic_out', target: redPlasticPort, weight: 2.2 },
-            { target: refineryAnchor, weight: 1.6 },
-            ...(nearbyWaterTarget
-              ? [{ portId: 'water_in', target: nearbyWaterTarget, weight: 1.2 }]
-              : []),
-            { portId: 'crude_oil_in', target: pumpjackCenter, weight: 0.15 },
-          ],
-          maxResults: 6,
-          preferredClearance: DEFAULT_MODULE_CLEARANCE_TILES,
-        }
+        zoneMap
       );
-      const pjToSpine = manhattan(pumpjackCenter, blueMidpoint);
-      const refFallbackAnchor: GridCoord = {
-        gx: Math.round(blueMidpoint.gx * 0.7 + pumpjackCenter.gx * 0.3),
-        gz: Math.round(blueMidpoint.gz * 0.7 + pumpjackCenter.gz * 0.3),
-      };
-      const refFallbackSearch =
-        refSearch.candidates.length < 2 && pjToSpine > 90
-          ? searchSpacedStampPlacements(
-              engine,
-              BLUE_OIL_REFINERY_CHEM_STAMP,
-              refFallbackAnchor,
-              78,
-              siteReserved,
-              zoneMap,
-              {
-                stride: 3,
-                rotations: [0, 1, 2, 3],
-                anchors: [
-                  { portId: 'sulfur_out', target: blueSulfurPort, weight: 1.8 },
-                  { portId: 'plastic_out', target: redPlasticPort, weight: 1.8 },
-                  { portId: 'crude_oil_in', target: pumpjackCenter, weight: 0.5 },
-                ],
-                maxResults: 3,
-                preferredClearance: DEFAULT_MODULE_CLEARANCE_TILES,
-              }
-            )
-          : null;
-      const spineRefCandidates = [
-        ...refSearch.candidates,
-        ...(refFallbackSearch ? refFallbackSearch.candidates : []),
-      ];
 
       for (let ri = 0; ri < spineRefCandidates.length && totalRefEvaluations < MAX_SPINE_REF_EVALUATIONS; ri++) {
         totalRefEvaluations++;
@@ -2551,79 +2750,24 @@ export function planChemicalScienceWingForEngine(
       );
     }
 
-    const pjToFactory = manhattan(pumpjackCenter, readiness.factoryCenter);
     const factoryFocus: GridCoord = {
       gx: Math.round((readiness.factoryCenter.gx + chosenBluePack.sulfurPort.gx) * 0.5),
       gz: Math.round((readiness.factoryCenter.gz + chosenBluePack.sulfurPort.gz) * 0.5),
     };
-    const nearbyExistingWater = findExistingWaterPipeTaps(engine, factoryFocus, siteReserved, 110);
-    const nearbyShoreWater =
-      nearbyExistingWater.length === 0
-        ? findShorelineOffshorePumpSites(engine, factoryFocus, siteReserved, 110, 1)
-        : [];
-    const nearbyWaterTarget: GridCoord | null =
-      nearbyExistingWater[0] ?? (nearbyShoreWater[0] ? nearbyShoreWater[0].outTile : null);
-    const factoryBiasedTarget: GridCoord = nearbyWaterTarget
-      ? {
-          gx: Math.round(factoryFocus.gx * 0.8 + nearbyWaterTarget.gx * 0.2),
-          gz: Math.round(factoryFocus.gz * 0.8 + nearbyWaterTarget.gz * 0.2),
-        }
-      : factoryFocus;
-    // Always keep the Oil Refinery right beside the main factory & nearby water;
-    // `buildPumpedPipeActions` inserts powered inline booster pumps automatically for >245-tile Crude Oil runs!
-    const refineryAnchor: GridCoord = factoryBiasedTarget;
-
-    const refSearch = searchSpacedStampPlacements(
+    const legacyLiveSpine = inferLiveSpineFromEngine(engine);
+    // Place the Petrochemical District laterally clear of any live Main Spine and branching modules;
+    // `buildPumpedPipeActions` inserts powered inline booster pumps automatically for long Crude Oil runs!
+    const refCandidates = searchPetrochemicalDistrictPlacements(
       engine,
-      BLUE_OIL_REFINERY_CHEM_STAMP,
-      refineryAnchor,
-      96,
+      legacyLiveSpine.rootSegment,
+      factoryFocus,
+      readiness.factoryCenter,
+      chosenBluePack.sulfurPort,
+      null,
+      pumpjackCenter,
       siteReserved,
-      zoneMap,
-      {
-        stride: 3,
-        rotations: [0, 1, 2, 3],
-        anchors: [
-          { portId: 'sulfur_out', target: chosenBluePack.sulfurPort, weight: 2.2 },
-          { target: refineryAnchor, weight: 1.6 },
-          ...(nearbyWaterTarget
-            ? [{ portId: 'water_in', target: nearbyWaterTarget, weight: 1.2 }]
-            : []),
-          { portId: 'crude_oil_in', target: pumpjackCenter, weight: 0.15 },
-        ],
-        maxResults: 10,
-        preferredClearance: DEFAULT_MODULE_CLEARANCE_TILES,
-      }
+      zoneMap
     );
-    // Secondary factory-side fallback only if primary search finds < 2 sites
-    const refFallbackSearch =
-      refSearch.candidates.length < 2 && pjToFactory > 80
-        ? searchSpacedStampPlacements(
-            engine,
-            BLUE_OIL_REFINERY_CHEM_STAMP,
-            {
-              gx: Math.round(factoryBiasedTarget.gx * 0.7 + pumpjackCenter.gx * 0.3),
-              gz: Math.round(factoryBiasedTarget.gz * 0.7 + pumpjackCenter.gz * 0.3),
-            },
-            96,
-            siteReserved,
-            zoneMap,
-            {
-              stride: 3,
-              rotations: [0, 1, 2, 3],
-              anchors: [
-                { portId: 'sulfur_out', target: chosenBluePack.sulfurPort, weight: 1.8 },
-                { portId: 'crude_oil_in', target: pumpjackCenter, weight: 0.5 },
-              ],
-              maxResults: 6,
-              preferredClearance: DEFAULT_MODULE_CLEARANCE_TILES,
-            }
-          )
-        : null;
-    const refCandidates = [
-      ...refSearch.candidates,
-      ...(refFallbackSearch ? refFallbackSearch.candidates : []),
-    ];
     if (refCandidates.length === 0) {
       refFailReason = 'Could not find open dry ground for the Oil Refinery & Chemical Plants.';
       continue;
@@ -3524,6 +3668,7 @@ export function planScienceInPlaceExpansionForEngine(
 ): ScienceTutorialPlanResult {
   const readiness = inspectScienceFactoryReadiness(engine);
   const zoneMap: FactoryZoneMap = detectLiveFactoryZones(engine);
+  attachLiveSpineExclusionsToZoneMap(engine, zoneMap);
   // Start with empty reserved set (we want to build INTO our own reserved runways, not block ourselves!)
   const reserved = new Set<string>();
   const powerNodes = collectExistingPowerNodes(engine);
