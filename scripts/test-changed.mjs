@@ -187,6 +187,10 @@ export function selectTestSuitesForFiles(changedFiles, options = {}) {
       add('src/capygame/capytorio/tutorial/systems/CapytorioSystemsTutorials.test.ts');
       continue;
     }
+    if (file.startsWith('src/capygame/capytorio/tutorial/advanced/')) {
+      add('src/capygame/capytorio/tutorial/advanced/CapytorioAdvancedTutorials.test.ts');
+      continue;
+    }
     if (file.startsWith('src/capygame/capytorio/tutorial/bio/')) {
       add('src/capygame/capytorio/tutorial/bio/CapytorioBioWorldTutorial.test.ts');
       continue;

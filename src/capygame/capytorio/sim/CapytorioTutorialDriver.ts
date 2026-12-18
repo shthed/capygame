@@ -42,6 +42,7 @@ import type {
 import type {
   CapytorioAutopilotRunner,
   CapytorioAutopilotTutorialKind,
+  CapytorioAdvancedAutopilotTutorialKind,
   CapytorioPlanetAutopilotTutorialKind,
   CapytorioSpaceShipAutopilotTutorialKind,
   PlanetTutorialHost,
@@ -67,6 +68,11 @@ export const VALID_CAPYTORIO_TUTORIAL_KINDS: ReadonlySet<string> = new Set<Capyt
   'logistics_network',
   'rail_network',
   'nuclear_power',
+  'circuits_lab',
+  'defense_vehicles',
+  'quality_beacons',
+  'advanced_rail',
+  'blueprints_planning',
   'lava_world',
   'zappy_world',
   'swamp_world',
@@ -469,6 +475,14 @@ export class CapytorioTutorialDriver {
       tutorialKind === 'nuclear_power'
         ? tutorialKind
         : null;
+    const advancedKind: CapytorioAdvancedAutopilotTutorialKind | null =
+      tutorialKind === 'circuits_lab' ||
+      tutorialKind === 'defense_vehicles' ||
+      tutorialKind === 'quality_beacons' ||
+      tutorialKind === 'advanced_rail' ||
+      tutorialKind === 'blueprints_planning'
+        ? tutorialKind
+        : null;
     const planetKind: CapytorioPlanetAutopilotTutorialKind | null =
       tutorialKind === 'lava_world' ||
       tutorialKind === 'zappy_world' ||
@@ -585,7 +599,9 @@ export class CapytorioTutorialDriver {
                   ? snap.actionDetail || 'Trains & Rail Online — Automatic ore shuttle is running!'
                   : systemsKind === 'nuclear_power'
                     ? snap.actionDetail || 'Nuclear Power Online — Twin 5x5 reactors generating 500°C steam!'
-                    : planetKind === 'lava_world'
+                    : advancedKind !== null
+                      ? snap.actionDetail || 'Advanced Mastery Tutorial Complete!'
+                      : planetKind === 'lava_world'
                       ? snap.actionDetail || 'Lava World Online — Foundries forging Metallurgic Science!'
                       : planetKind === 'zappy_world'
                         ? snap.actionDetail || 'Zappy World Online — Lightning grid powering Electromagnetic Science!'
@@ -810,6 +826,41 @@ export class CapytorioTutorialDriver {
                       : null,
                   ] as const
               )
+            : advancedKind !== null
+              ? await Promise.all([
+                  this.ctrl.host.ensureCapytorioLoaded().then(async (eng) => {
+                    if (
+                      eng &&
+                      (advancedKind === 'advanced_rail' || advancedKind === 'defense_vehicles')
+                    ) {
+                      await this.ctrl.ensureRailsTierAttachedAsync();
+                    }
+                    return eng;
+                  }),
+                  import('../tutorial/advanced/CapytorioAdvancedTutorialRunner'),
+                ]).then(
+                  ([eng, mod]) =>
+                    [
+                      eng,
+                      eng
+                        ? new mod.CapytorioAdvancedTutorialRunner(
+                            eng,
+                            host,
+                            advancedKind,
+                            advancedKind === 'advanced_rail'
+                              ? {
+                                  ensureRailsTierAttached: () =>
+                                    this.ctrl.ensureRailsTierAttachedAsync(),
+                                  getRailNetwork: () =>
+                                    this.ctrl.host.capytorioEngine?.railNetwork ?? null,
+                                  getRailPlanner: () =>
+                                    this.ctrl.host.capytorioEngine?.railPlanner ?? null,
+                                }
+                              : undefined
+                          )
+                        : null,
+                    ] as const
+                )
             : isBioWorld
               ? await Promise.all([
                   this.ctrl.host.ensureCapytorioLoaded(),

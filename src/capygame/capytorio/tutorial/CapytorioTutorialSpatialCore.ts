@@ -92,6 +92,12 @@ export interface PlannedMachineBuild {
   chestSlotLimit?: number;
   /** Optional Factorio 2.0+ inserter whitelist filters applied when placing an inserter */
   inserterFilters?: CapytorioItemId[];
+  /** Optional Factorio splitter priority/filter configuration applied when placing a splitter */
+  splitterConfig?: {
+    inputPriority?: 'left' | 'none' | 'right';
+    outputPriority?: 'left' | 'none' | 'right';
+    filterItem?: CapytorioItemId | null;
+  };
 }
 
 export interface PlannedBeltDrag {

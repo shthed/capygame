@@ -1,5 +1,6 @@
 import React, { useRef } from 'react';
 import {
+  CheckCircle2,
   ChevronLeft,
   ChevronRight,
   FileText,
@@ -161,6 +162,7 @@ export const CapyTermsModal: React.FC<CapyTermsModalProps> = ({ onClose }) => {
 export interface CapyTutorialBannerProps {
   activeTutorial: ActiveTutorialState;
   isFirstRunSetupOpen: boolean;
+  completedGoalIds?: ReadonlySet<string>;
   onClose: () => void;
   onOpenAllTutorials: () => void;
   onStartStarterAutopilot?: () => void;
@@ -170,6 +172,7 @@ export interface CapyTutorialBannerProps {
 export const CapyTutorialBanner: React.FC<CapyTutorialBannerProps> = ({
   activeTutorial,
   isFirstRunSetupOpen,
+  completedGoalIds,
   onClose,
   onOpenAllTutorials,
   onStartStarterAutopilot,
@@ -180,6 +183,7 @@ export const CapyTutorialBanner: React.FC<CapyTutorialBannerProps> = ({
   const stepIndex = clampTutorialStepIndex(tutorial, activeTutorial.stepIndex);
   const step = tutorial.steps[stepIndex];
   const isLastStep = stepIndex >= tutorial.steps.length - 1;
+  const isGoalVerified = Boolean(step.goalId && completedGoalIds?.has(step.goalId));
   const dockClass = isFirstRunSetupOpen
     ? 'top-12 left-2 right-2 sm:left-[396px] sm:right-auto sm:w-[400px]'
     : 'top-12 left-2 right-2 sm:left-1/2 sm:right-auto sm:-translate-x-1/2 sm:w-[460px]';
@@ -214,6 +218,26 @@ export const CapyTutorialBanner: React.FC<CapyTutorialBannerProps> = ({
         <p className="text-[11px] sm:text-xs text-zinc-300 leading-relaxed">
           {step.instruction}
         </p>
+        {step.goalId && (
+          <div
+            data-testid="tutorial-goal-badge"
+            data-goal-verified={isGoalVerified ? 'true' : 'false'}
+            className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md text-[10px] font-medium border ${
+              isGoalVerified
+                ? 'bg-emerald-500/20 text-emerald-200 border-emerald-400/40'
+                : 'bg-amber-500/15 text-amber-200 border-amber-400/35'
+            }`}
+          >
+            <CheckCircle2
+              className={`w-3 h-3 shrink-0 ${isGoalVerified ? 'text-emerald-300' : 'text-amber-300/75'}`}
+            />
+            <span>
+              {isGoalVerified
+                ? `Goal Verified: ${step.goalLabel ?? step.title}`
+                : `Try it: ${step.goalLabel ?? step.title}`}
+            </span>
+          </div>
+        )}
       </div>
 
       <div className="pt-1.5 border-t border-white/10 space-y-1.5 sm:space-y-0 sm:flex sm:items-center sm:justify-between sm:gap-2">

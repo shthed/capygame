@@ -1314,4 +1314,46 @@ test('Capytorio Performance Capypedia entry documents graphics/LOD/diagnostic se
   );
 });
 
+test('Wave C: TutorialCatalog registers 5 new mastery autopilots, 3D Organs Explorer tour, declarative goalId steps & remains zero-import', () => {
+  const catalogSrc = fs.readFileSync(
+    path.join(process.cwd(), 'src/capygame/engine/TutorialCatalog.ts'),
+    'utf8'
+  );
+  assert.equal(
+    /^\s*import\s/m.test(catalogSrc),
+    false,
+    'TutorialCatalog.ts must remain 100% zero-import for cold-boot chunk isolation'
+  );
+
+  const capIds = new Set(CAPYTORIO_TUTORIALS.map((t) => t.id));
+  for (const id of [
+    'capytorio_circuits_autopilot',
+    'capytorio_defense_vehicles_autopilot',
+    'capytorio_quality_beacons_autopilot',
+    'capytorio_advanced_rail_autopilot',
+    'capytorio_blueprints_planning_autopilot',
+  ]) {
+    assert.ok(capIds.has(id), `Missing Wave C Capytorio autopilot tutorial: ${id}`);
+  }
+
+  const otherIds = new Set(CAPYGAME_OTHER_TUTORIALS.map((t) => t.id));
+  assert.ok(otherIds.has('capybara_organs_tour'), 'Missing 3D Capybara Organs Explorer tour');
+
+  for (const tourId of [
+    'cosmic_tour',
+    'sanctuary_basics',
+    'capytorio_basics',
+    'capybara_organs_tour',
+  ]) {
+    const tut = getTutorialById(tourId);
+    assert.ok(tut, `Missing interactive tour: ${tourId}`);
+    const goalSteps = tut!.steps.filter((s) => Boolean(s.goalId && s.goalLabel));
+    assert.ok(
+      goalSteps.length >= 3,
+      `Expected >= 3 declarative goal-verified steps in ${tourId}, got ${goalSteps.length}`
+    );
+  }
+});
+
+
 

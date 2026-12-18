@@ -577,7 +577,7 @@ export class CapytorioBioWorldTutorialRunner implements CapytorioAutopilotRunner
     this.step = 'p2_build_hive';
     this.actionDetail = 'Build Beehive Beeport beside blooming citrus trees';
     this.actionThought =
-      'Idle Forager Bees fly out to blooming citrus groves, pollinate fallen oranges, and return nectar to brew Honey Fuel.';
+      'Idle Forager Bees fly out to blooming citrus groves, pollinate fallen oranges, and return nectar to brew Honey Fuel and Royal Jelly buffs.';
     this.targetBeacon = { gx: this.plan!.hive.gx, gz: this.plan!.hive.gz, kind: 'build' };
     this.host.onPhaseAdvanced?.(2, BIO_PHASE_TITLES[2]);
   }
@@ -594,7 +594,7 @@ export class CapytorioBioWorldTutorialRunner implements CapytorioAutopilotRunner
     this.actionDetail =
       'Living Bio-World Online — Bees, Bandana Workshop, Honey Hive & Sausage-Dog Miner all running live!';
     this.actionThought =
-      'Your living factory keeps running seamlessly — feed dogs oranges or honey treats to extend their shifts.';
+      'Press [Space] near Meadow Sausage Dogs for Belly-Rubs, and feed oranges or Royal Jelly honey treats to supercharge their shifts!';
     const snap = this.getSnapshot();
     this.host.onSnapshotChanged?.(snap);
     this.host.onCompleted?.(snap);

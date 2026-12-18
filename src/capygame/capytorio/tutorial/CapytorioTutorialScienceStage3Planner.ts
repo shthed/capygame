@@ -328,7 +328,16 @@ export const BLUE_ENGINE_UNIT_STAMP: TutorialStampSpec = {
   entries: [
     // 50/25/25 Iron Plate splitter cascade
     { machineType: 'belt', toolId: 'transport_belt', lx: 4, lz: 0, dir: 2, label: 'Engine Iron Intake Belt' },
-    { machineType: 'splitter', toolId: 'splitter', lx: 4, lz: 1, dir: 2, label: 'Engine Iron 50/50 Splitter' },
+    {
+      machineType: 'splitter',
+      toolId: 'splitter',
+      lx: 4,
+      lz: 1,
+      dir: 2,
+      label: 'Engine Iron Priority Splitter',
+      thought: 'Priority Splitter fills the Steel Furnace line first and overflows the remaining Iron evenly into Pipes and Gears.',
+      splitterConfig: { outputPriority: 'left' },
+    },
     // Right 50% branch -> Steel Furnace (lx=7, lz=3)
     { machineType: 'belt', toolId: 'transport_belt', lx: 5, lz: 2, dir: 1, label: 'Engine Steel Iron Branch 1' },
     { machineType: 'belt', toolId: 'transport_belt', lx: 6, lz: 2, dir: 1, label: 'Engine Steel Iron Branch 2' },

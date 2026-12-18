@@ -239,6 +239,15 @@ export interface CapytorioHudProps {
   }>;
   onSetClipboardMode: (mode: CapytorioClipboardToolState, shape?: CapytorioSelectionShape) => void;
   onSetDeconstructFilters?: (patch: Partial<CapytorioDeconstructFilters>) => void;
+  onApplyUpgradePlanner?: (
+    mappings: ReadonlyArray<{
+      fromVariant: string;
+      toVariant: string;
+      fromQuality?: 'normal' | 'uncommon' | 'rare' | 'epic' | 'legendary';
+      toQuality?: 'normal' | 'uncommon' | 'rare' | 'epic' | 'legendary';
+    }>,
+    presetLabel: string
+  ) => number;
   onClearClipboard: () => void;
   onPlaceBlueprint: () => void;
   clipboardMoveMode?: boolean;
@@ -503,6 +512,7 @@ const CapytorioHudInner: React.FC<CapytorioHudInnerProps> = React.memo(({
   onExportBlueprintBookString,
   onSetClipboardMode,
   onSetDeconstructFilters,
+  onApplyUpgradePlanner,
   onClearClipboard,
   onPlaceBlueprint,
   clipboardMoveMode = false,
@@ -1608,6 +1618,7 @@ const CapytorioHudInner: React.FC<CapytorioHudInnerProps> = React.memo(({
         onToggleClipboardMoveMode={onToggleClipboardMoveMode}
         onSetClipboardMode={onSetClipboardMode}
         onSetDeconstructFilters={onSetDeconstructFilters}
+        onApplyUpgradePlanner={onApplyUpgradePlanner}
         onClearClipboard={onClearClipboard}
         onPlaceBlueprint={onPlaceBlueprint}
         onFlipBlueprintH={onFlipBlueprintH}

@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import {
   STARTER_TUTORIAL_SPEEDS,
+  isAdvancedAutopilotTutorialId,
   isBioWorldAutopilotTutorialId,
   isPlanetAutopilotTutorialId,
   isScienceAutopilotTutorialId,
@@ -130,6 +131,16 @@ export function getDirectorBarAccessibleTitle(
       return 'Trains & Rail Tutorial';
     case 'nuclear_power':
       return 'Nuclear Power Tutorial';
+    case 'circuits_lab':
+      return 'Circuits & Combinators Lab Tutorial';
+    case 'defense_vehicles':
+      return 'Defense, Sausage Dogs & Vehicles Tutorial';
+    case 'quality_beacons':
+      return 'Quality Upcycling & Beacons Tutorial';
+    case 'advanced_rail':
+      return 'Advanced Railways & Elevated Overpass Tutorial';
+    case 'blueprints_planning':
+      return 'Blueprints, Upgrade Planner & Terraforming Tutorial';
     case 'lava_world':
       return 'Lava World Tutorial';
     case 'zappy_world':
@@ -156,6 +167,7 @@ function getDirectorBarCloseLabel(
   if (
     isScienceAutopilotTutorialId(tutorialId) ||
     isSystemsAutopilotTutorialId(tutorialId) ||
+    isAdvancedAutopilotTutorialId(tutorialId) ||
     isPlanetAutopilotTutorialId(tutorialId) ||
     isSpaceShipAutopilotTutorialId(tutorialId) ||
     isBioWorldAutopilotTutorialId(tutorialId)
@@ -237,6 +249,7 @@ export const CapytorioTutorialDirectorBar: React.FC<CapytorioTutorialDirectorBar
   const isCoalPower = snapshot.tutorialId === 'coal_power';
   const isScience = isScienceAutopilotTutorialId(snapshot.tutorialId);
   const isSystems = isSystemsAutopilotTutorialId(snapshot.tutorialId);
+  const isAdvanced = isAdvancedAutopilotTutorialId(snapshot.tutorialId);
   const isPlanet = isPlanetAutopilotTutorialId(snapshot.tutorialId);
   const isSpaceShip = isSpaceShipAutopilotTutorialId(snapshot.tutorialId);
   const isBioWorld = isBioWorldAutopilotTutorialId(snapshot.tutorialId);
@@ -245,6 +258,7 @@ export const CapytorioTutorialDirectorBar: React.FC<CapytorioTutorialDirectorBar
   const coalTel = snapshot.coalPower ?? null;
   const sciTel = snapshot.science ?? null;
   const sysTel = snapshot.systems ?? null;
+  const advTel = snapshot.advanced ?? null;
   const planetTel = snapshot.planet ?? null;
   const shipTel = snapshot.spaceShip ?? null;
   const bioTel = snapshot.bioWorld ?? null;
@@ -261,6 +275,7 @@ export const CapytorioTutorialDirectorBar: React.FC<CapytorioTutorialDirectorBar
   const showCoalTelemetry = !isBlocked && !isTransit && isCoalPower && coalTel !== null;
   const showScienceTelemetry = !isBlocked && !isTransit && isScience && sciTel !== null;
   const showSystemsTelemetry = !isBlocked && !isTransit && isSystems && sysTel !== null;
+  const showAdvancedTelemetry = !isBlocked && !isTransit && isAdvanced && advTel !== null;
   const showPlanetTelemetry = !isBlocked && !isTransit && isPlanet && planetTel !== null;
   const showSpaceShipTelemetry = !isBlocked && !isTransit && isSpaceShip && shipTel !== null;
   const showBioWorldTelemetry = !isBlocked && !isTransit && isBioWorld && bioTel !== null;
@@ -711,6 +726,30 @@ export const CapytorioTutorialDirectorBar: React.FC<CapytorioTutorialDirectorBar
                   </span>
                 </>
               )}
+            </div>
+          )}
+
+          {showAdvancedTelemetry && advTel && (
+            <div
+              data-testid="autopilot-advanced-strip"
+              className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[10px] font-mono tabular-nums text-zinc-400"
+            >
+              {advTel.badges.map((badge) => (
+                <span
+                  key={badge.label}
+                  className={
+                    badge.tone === 'emerald'
+                      ? 'text-emerald-200 font-semibold'
+                      : badge.tone === 'amber'
+                        ? 'text-amber-200'
+                        : badge.tone === 'violet'
+                          ? 'text-violet-200'
+                          : 'text-sky-200'
+                  }
+                >
+                  {badge.label} {badge.value}
+                </span>
+              ))}
             </div>
           )}
 

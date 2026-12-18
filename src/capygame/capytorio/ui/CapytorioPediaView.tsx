@@ -1638,11 +1638,16 @@ export const CapytorioPediaView: React.FC<CapytorioPediaViewProps> = React.memo(
                       {
                         slug: 'systems',
                         title: 'Factory Systems',
-                        subtitle: 'Beeport drones, rail networks & nuclear steam',
+                        subtitle: 'Beeport drones, railways, nuclear steam, circuits, defense, quality & blueprints',
                         ids: new Set([
                           'capytorio_logistics_autopilot',
                           'capytorio_rail_autopilot',
                           'capytorio_nuclear_autopilot',
+                          'capytorio_circuits_autopilot',
+                          'capytorio_defense_vehicles_autopilot',
+                          'capytorio_quality_beacons_autopilot',
+                          'capytorio_advanced_rail_autopilot',
+                          'capytorio_blueprints_planning_autopilot',
                         ]),
                       },
                       {
