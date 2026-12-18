@@ -26,9 +26,11 @@ import {
   type CapytorioMachine,
 } from '../sim/CapytorioFactoryEngine';
 
-const INSERTER_UPPER_ARM_LEN = 1.62;
-const INSERTER_FOREARM_LEN = 1.68;
-const LONG_INSERTER_REACH_SCALE = 1.72;
+import {
+  INSERTER_FOREARM_LEN,
+  INSERTER_UPPER_ARM_LEN,
+  LONG_INSERTER_REACH_SCALE,
+} from './CapytorioProceduralGeometry';
 
 const INITIAL_POOL_CAPACITY = 32;
 const MAX_BATCH_CAPACITY = 32768;

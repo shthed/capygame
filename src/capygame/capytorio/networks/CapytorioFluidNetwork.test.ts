@@ -1401,15 +1401,33 @@ test('Fluid buildings with pass-throughs/inputs (Steam turbines, Boilers, Heat e
     const priv = pipeRenderer as unknown as {
       hubMesh: THREE.InstancedMesh;
       armMesh: THREE.InstancedMesh;
+      portSocketMesh: THREE.InstancedMesh;
       windowMesh: THREE.InstancedMesh;
       arrowMesh: THREE.InstancedMesh;
     };
     // 1 real pipe hub + >= 3 building-to-building central coupler hubs (turb1<->turb2, boil1<->boil2, boil1<->se1)
     assert.ok(priv.hubMesh.count >= 4, `Expected >= 4 pipe/coupler hubs, got ${priv.hubMesh.count}`);
-    // 1 pipe arm + building-side arms for all connected seams
-    assert.ok(priv.armMesh.count >= 8, `Expected >= 8 pipe/building connector arms, got ${priv.armMesh.count}`);
+    // Standardized physical port sockets cover every active building port (boilers, steam engine, turbines) + pipe arm
+    assert.ok(
+      priv.portSocketMesh.count >= 10,
+      `Expected >= 10 standardized fluid port sockets across boilers/engine/turbines, got ${priv.portSocketMesh.count}`
+    );
+    assert.ok(
+      priv.armMesh.count + priv.portSocketMesh.count >= 11,
+      `Expected >= 11 total pipe arms + building port sockets, got ${priv.armMesh.count + priv.portSocketMesh.count}`
+    );
     // Connected ports must NOT spawn colliding arrows (only open ports remain)
     assert.ok(priv.arrowMesh.count <= 6, `Connected seams should suppress redundant port arrows, got ${priv.arrowMesh.count}`);
+
+    // Verify Classic <-> Bio theme swap updates portSocketMesh geometry/material cleanly
+    const classicSocketGeo = priv.portSocketMesh.geometry;
+    const classicSocketMat = priv.portSocketMesh.material;
+    pipeRenderer.setVisualTheme('bio');
+    assert.notEqual(priv.portSocketMesh.geometry, classicSocketGeo, 'Bio theme must swap portSocketMesh to vine socket geometry');
+    assert.notEqual(priv.portSocketMesh.material, classicSocketMat, 'Bio theme must swap portSocketMesh to vine socket material');
+    pipeRenderer.setVisualTheme('classic');
+    assert.equal(priv.portSocketMesh.geometry, classicSocketGeo, 'Classic theme must restore classic portSocketMesh geometry');
+    assert.equal(priv.portSocketMesh.material, classicSocketMat, 'Classic theme must restore classic portSocketMesh material');
   } finally {
     pipeRenderer.dispose();
   }

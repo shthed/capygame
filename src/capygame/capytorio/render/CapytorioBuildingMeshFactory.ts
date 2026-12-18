@@ -387,7 +387,20 @@ export class CapytorioBuildingMeshFactory {
         if (ud.wristPivot) g.userData.wristPivot = ud.wristPivot;
         if (ud.jawL) g.userData.jawL = ud.jawL;
         if (ud.jawR) g.userData.jawR = ud.jawR;
-        if (ud.heldMount) g.userData.heldMount = ud.heldMount;
+        if (ud.heldMount) {
+          const heldMount = ud.heldMount as THREE.Object3D;
+          g.userData.heldMount = heldMount;
+          if (!ud.heldItemMesh) {
+            const defaultHeldMat = this.host.getCachedHeldItemMat(0xffffff);
+            const heldItemMesh = new THREE.Mesh(this.host.itemGeosByShape.ore, defaultHeldMat);
+            heldItemMesh.visible = false;
+            heldMount.add(heldItemMesh);
+            g.userData.heldItemMesh = heldItemMesh;
+            g.userData.lastHeldColorHex = 0xffffff;
+          } else {
+            g.userData.heldItemMesh = ud.heldItemMesh;
+          }
+        }
         if (ud.steamPuffs) g.userData.steamPuffs = ud.steamPuffs;
         if (ud.fireflyMotes) g.userData.fireflyMotes = ud.fireflyMotes;
         if (ud.thrusterPlume) g.userData.thrusterPlume = ud.thrusterPlume;

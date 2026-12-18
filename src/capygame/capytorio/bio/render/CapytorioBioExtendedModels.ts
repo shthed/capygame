@@ -241,39 +241,39 @@ export function createBioExtendedMachineModel(variantItemId: string): THREE.Grou
         0
       );
     }
-    // Side water passthrough mossy bamboo collars (West -X & East +X, matching canonical ports)
-    for (const sx of [-3.32, 3.32]) {
+    // Side water passthrough mossy bamboo collars aligned to exact row 1 (z = +1.25) & PIPE_CENTER_Y (0.54)
+    for (const sx of [-3.12, 3.12]) {
       addPart(
         root,
-        cachedGeo('ext_boiler_side_pipe', () => new THREE.CylinderGeometry(0.42, 0.48, 0.72, 10)),
+        cachedGeo('ext_boiler_side_pipe', () => new THREE.CylinderGeometry(0.36, 0.4, 1.05, 10)),
         bambooMat,
         sx,
-        0.58,
-        0.85,
+        0.54,
+        1.25,
         0,
         0,
         Math.PI * 0.5
       );
       addPart(
         root,
-        cachedGeo('ext_boiler_side_ring', () => new THREE.TorusGeometry(0.46, 0.08, 6, 12)),
+        cachedGeo('ext_boiler_side_ring', () => new THREE.TorusGeometry(0.4, 0.08, 6, 12)),
         timberMat,
-        sx + (sx > 0 ? 0.22 : -0.22),
-        0.58,
-        0.85,
+        sx + (sx > 0 ? 0.36 : -0.36),
+        0.54,
+        1.25,
         0,
         Math.PI * 0.5,
         0
       );
     }
-    // North (-Z) woven steam outlet collar matching canonical boiler steam port
+    // North (-Z) woven steam outlet collar aligned to PIPE_CENTER_Y (0.54)
     addPart(
       root,
-      cachedGeo('ext_boiler_steam_out', () => new THREE.CylinderGeometry(0.46, 0.54, 0.92, 10)),
+      cachedGeo('ext_boiler_steam_out', () => new THREE.CylinderGeometry(0.38, 0.44, 0.92, 10)),
       bambooMat,
       0,
-      0.64,
-      -2.06,
+      0.54,
+      -2.14,
       Math.PI * 0.5,
       0,
       0
@@ -728,14 +728,13 @@ export function createBioExtendedMachineModel(variantItemId: string): THREE.Grou
     // Braided wooden collar bands wrapping the dew-gourd waist & top blossom crown
     addPart(root, cachedGeo('ext_tank_band', () => new THREE.TorusGeometry(2.68, 0.14, 7, 18)), timberMat, 0, 1.18, 0, Math.PI * 0.5, 0, 0);
     addPart(root, cachedGeo('ext_tank_crown_ring', () => new THREE.TorusGeometry(0.92, 0.16, 7, 14)), crownMat, 0, 2.28, 0, Math.PI * 0.5, 0, 0);
-    // 4 corner mossy vine pipe nozzles matching canonical 3x3 storage_tank corner ports
-    for (const [nx, nz] of [
-      [-2.22, -2.22],
-      [2.22, -2.22],
-      [-2.22, 2.22],
-      [2.22, 2.22],
-    ]) {
-      addPart(root, cachedGeo('ext_tank_nozzle', () => new THREE.CylinderGeometry(0.36, 0.44, 0.85, 10)), vineMat, nx, 0.46, nz);
+    // Grounded horizontal living-vine feeder elbows strictly at canonical NW (-2.5,-2.5) & SE (+2.5,+2.5) 3x3 tank ports (y = 0.54)
+    for (const sign of [-1, 1]) {
+      const p = sign * 2.5;
+      addPart(root, cachedGeo('ext_tank_corner_hub', () => new THREE.CylinderGeometry(0.38, 0.44, 0.72, 10)), vineMat, p, 0.42, p);
+      addPart(root, cachedGeo('ext_tank_corner_feed_x', () => new THREE.CylinderGeometry(0.28, 0.3, 1.05, 8)), vineMat, sign * 2.02, 0.54, p, 0, 0, Math.PI * 0.5);
+      addPart(root, cachedGeo('ext_tank_corner_feed_z', () => new THREE.CylinderGeometry(0.28, 0.3, 1.05, 8)), vineMat, p, 0.54, sign * 2.02, Math.PI * 0.5, 0, 0);
+      addPart(root, cachedGeo('ext_tank_corner_band', () => new THREE.TorusGeometry(0.38, 0.07, 6, 10)), timberMat, p, 0.54, p, Math.PI * 0.5, 0, 0);
     }
     return normalizeExtBioModel(root, 2.86, 1.72, 2.86);
   }

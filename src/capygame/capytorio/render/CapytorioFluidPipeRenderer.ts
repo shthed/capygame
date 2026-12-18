@@ -192,6 +192,12 @@ export class CapytorioFluidPipeRenderer {
   private readonly vineArmMat: THREE.MeshStandardMaterial;
   private readonly armMesh: THREE.InstancedMesh;
 
+  private readonly portSocketGeo: THREE.BufferGeometry;
+  private readonly portSocketMat: THREE.MeshStandardMaterial;
+  private readonly vinePortSocketGeo: THREE.BufferGeometry;
+  private readonly vinePortSocketMat: THREE.MeshStandardMaterial;
+  private readonly portSocketMesh: THREE.InstancedMesh;
+
   private readonly windowGeo: THREE.BufferGeometry;
   private readonly windowMat: THREE.MeshStandardMaterial;
   private readonly vineWindowGeo: THREE.BufferGeometry;
@@ -417,6 +423,54 @@ export class CapytorioFluidPipeRenderer {
     this.armMesh.receiveShadow = true;
     this.armMesh.frustumCulled = false;
     this.root.add(this.armMesh);
+
+    // 2b. Standardized building fluid port socket (Classic bolted iron/copper collar & Bio mossy bark-vine nozzle)
+    // Extends from tile center (z = 0) flush to exact tile boundary (-HALF_TILE) at PIPE_CENTER_Y (0.54m)
+    const sockLen = HALF_TILE + 0.02;
+    const sockBarrel = new THREE.CylinderGeometry(0.32, 0.34, sockLen, 10);
+    sockBarrel.rotateX(Math.PI * 0.5);
+    sockBarrel.translate(0, PIPE_CENTER_Y, -HALF_TILE * 0.5);
+    const sockFlange = new THREE.CylinderGeometry(0.43, 0.43, 0.14, 10);
+    sockFlange.rotateX(Math.PI * 0.5);
+    sockFlange.translate(0, PIPE_CENTER_Y, -HALF_TILE + 0.09);
+    const sockRing = new THREE.TorusGeometry(0.36, 0.055, 6, 10);
+    sockRing.translate(0, PIPE_CENTER_Y, -HALF_TILE * 0.48);
+    const sockFoot = new THREE.BoxGeometry(0.48, 0.28, 0.22);
+    sockFoot.translate(0, 0.14, -HALF_TILE * 0.52);
+    this.portSocketGeo = mergeFluidGeoParts([sockBarrel, sockFlange, sockRing, sockFoot]);
+    this.portSocketMat = new THREE.MeshStandardMaterial({
+      color: 0xc27b48,
+      roughness: 0.42,
+      metalness: 0.58,
+      envMapIntensity: 0.55,
+    });
+
+    const vSockStem = new THREE.CylinderGeometry(0.3, 0.35, sockLen, 9);
+    vSockStem.rotateX(Math.PI * 0.5);
+    vSockStem.translate(0, PIPE_CENTER_Y, -HALF_TILE * 0.5);
+    const vSockCollar = new THREE.TorusGeometry(0.36, 0.085, 6, 10);
+    vSockCollar.translate(0, PIPE_CENTER_Y, -HALF_TILE + 0.12);
+    const vSockCradle = new THREE.DodecahedronGeometry(0.34, 0);
+    vSockCradle.scale(1.2, 0.55, 1.0);
+    vSockCradle.translate(0, 0.17, -HALF_TILE * 0.52);
+    this.vinePortSocketGeo = mergeFluidGeoParts([vSockStem, vSockCollar, vSockCradle]);
+    this.vinePortSocketMat = new THREE.MeshStandardMaterial({
+      color: 0x3f8f3f,
+      roughness: 0.72,
+      metalness: 0.05,
+    });
+
+    this.portSocketMesh = new THREE.InstancedMesh(
+      this.portSocketGeo,
+      this.portSocketMat,
+      MAX_PIPE_ARMS
+    );
+    this.portSocketMesh.count = 0;
+    this.portSocketMesh.visible = false;
+    this.portSocketMesh.castShadow = true;
+    this.portSocketMesh.receiveShadow = true;
+    this.portSocketMesh.frustumCulled = false;
+    this.root.add(this.portSocketMesh);
 
     // 3. Sight-glass fluid indicator lens (classic flat glass + Bio translucent sap-dewdrop sphere)
     this.windowGeo = new THREE.CylinderGeometry(0.28, 0.3, 0.16, 10);
@@ -792,6 +846,7 @@ export class CapytorioFluidPipeRenderer {
 
       let hubCount = 0;
       let armCount = 0;
+      let portSocketCount = 0;
       let winCount = 0;
       arrowCount = 0;
       let heatHubCount = 0;
@@ -835,6 +890,7 @@ export class CapytorioFluidPipeRenderer {
             if (dx * dx + dz * dz > paddedMaxDistSq) continue;
           }
 
+          const heatGroundY = engine.getMachineGroundHeight(m);
           const tempC = heatNet.getMachineTemperatureC(m.id);
           const heat01 = Math.max(0, Math.min(1, (tempC - 15) / 985));
           const heatQ = Math.round(heat01 * 100);
@@ -845,7 +901,7 @@ export class CapytorioFluidPipeRenderer {
           );
 
           if (heatHubCount < MAX_PIPES) {
-            _pos.set(wx, 0, wz);
+            _pos.set(wx, heatGroundY, wz);
             _quat.identity();
             _scale.set(1, 1, 1);
             _mat4.compose(_pos, _quat, _scale);
@@ -862,7 +918,7 @@ export class CapytorioFluidPipeRenderer {
           for (let dir = 0; dir < 4; dir++) {
             if ((heatMask & (1 << dir)) === 0) continue;
             if (heatArmCount >= MAX_PIPE_ARMS) break;
-            _pos.set(wx, 0, wz);
+            _pos.set(wx, heatGroundY, wz);
             const armScaleZ = (buildingMask & (1 << dir)) !== 0 ? 1.18 : 1.0;
             _scale.set(1, 1, armScaleZ);
             _mat4.compose(_pos, ARM_QUATS[dir], _scale);
@@ -956,9 +1012,10 @@ export class CapytorioFluidPipeRenderer {
           }
         }
 
-        // Fluid port arrows on non-pipe fluid entities when Alt-mode or holding fluid tool
-        // (skip already-connected ports since physical iron pipe couplings visibly bridge them)
-        if (showPortOverlays && v !== 'pipe' && arrowCount < MAX_PORT_ARROWS) {
+        // Standardized physical port sockets + optional Alt-mode fluid port arrows on every non-pipe fluid entity
+        const needsSockets = v !== 'pipe' && v !== 'pipe_to_ground';
+        const needsArrows = showPortOverlays && v !== 'pipe' && arrowCount < MAX_PORT_ARROWS;
+        if (needsSockets || needsArrows) {
           const templates = getMachineFluidBoxTemplates(
             m.type,
             v,
@@ -985,28 +1042,40 @@ export class CapytorioFluidPipeRenderer {
                     : 0x94a3b8;
             _color.setHex(arrowColorHex);
             for (let pi = 0; pi < tpl.ports.length; pi++) {
-              if (arrowCount >= MAX_PORT_ARROWS) break;
               const p = tpl.ports[pi];
-              if (fluidNet.isPortConnected(p.gx, p.gz, p.outDir)) continue;
-              const px = capytorioGridToWorldX(p.gx) + DIR_DX[p.outDir] * (HALF_TILE * 0.86);
-              const pz = capytorioGridToWorldZ(p.gz) + DIR_DZ[p.outDir] * (HALF_TILE * 0.86);
-              // Input arrows point INTO the machine (opposite outDir); outputs point OUT along outDir
-              const arrowDir: CapytorioDirection =
-                tpl.role === 'input' ? (((p.outDir + 2) & 3) as CapytorioDirection) : p.outDir;
-              _pos.set(px, 0.14, pz);
-              _euler.set(-Math.PI * 0.5, -arrowDir * (Math.PI * 0.5), 0, 'YXZ');
-              _quat.setFromEuler(_euler);
-              _scale.set(1, 1, 1);
-              _mat4.compose(_pos, _quat, _scale);
-              this.arrowMesh.setMatrixAt(arrowCount, _mat4);
-              this.arrowMesh.setColorAt(arrowCount, _color);
-              arrowCount++;
+              const portWx = capytorioGridToWorldX(p.gx);
+              const portWz = capytorioGridToWorldZ(p.gz);
+              if (needsSockets && portSocketCount < MAX_PIPE_ARMS) {
+                _pos.set(portWx, pipeGroundY, portWz);
+                _scale.set(1, 1, 1);
+                _mat4.compose(_pos, ARM_QUATS[p.outDir], _scale);
+                this.portSocketMesh.setMatrixAt(portSocketCount, _mat4);
+                portSocketCount++;
+              }
+              if (needsArrows && arrowCount < MAX_PORT_ARROWS) {
+                if (fluidNet.isPortConnected(p.gx, p.gz, p.outDir)) continue;
+                const px = portWx + DIR_DX[p.outDir] * (HALF_TILE * 0.86);
+                const pz = portWz + DIR_DZ[p.outDir] * (HALF_TILE * 0.86);
+                // Input arrows point INTO the machine (opposite outDir); outputs point OUT along outDir
+                const arrowDir: CapytorioDirection =
+                  tpl.role === 'input' ? (((p.outDir + 2) & 3) as CapytorioDirection) : p.outDir;
+                _pos.set(px, pipeGroundY + 0.14, pz);
+                _euler.set(-Math.PI * 0.5, -arrowDir * (Math.PI * 0.5), 0, 'YXZ');
+                _quat.setFromEuler(_euler);
+                _scale.set(1, 1, 1);
+                _mat4.compose(_pos, _quat, _scale);
+                this.arrowMesh.setMatrixAt(arrowCount, _mat4);
+                this.arrowMesh.setColorAt(arrowCount, _color);
+                arrowCount++;
+              }
             }
           }
         }
       }
 
-      // 3a. Render automatic physical iron pipe couplings across connected fluid building seams
+      // 3a. Render automatic physical iron/vine pipe couplings across connected fluid building seams
+      // (Non-pipe buildings already emit standardized portSocketMesh flush to ±HALF_TILE, so only pipe_to_ground
+      // needs an extra seam arm; direct building-to-building seams add a central coupling collar + sight-glass.)
       const connectedFluidSeams = fluidNet.getConnectedBuildingSeams();
       for (let si = 0; si < connectedFluidSeams.length; si++) {
         const seam = connectedFluidSeams[si];
@@ -1025,28 +1094,40 @@ export class CapytorioFluidPipeRenderer {
         const seamHex = seamFluidId ? CAPYTORIO_FLUID_SPECS[seamFluidId].colorHex : 0x283545;
         _color.setHex(seamHex);
 
-        // Tuck building-side pipe arm 0.24m inward so it seats flush into scaled building plinths/manifolds
         if (!seam.isPipeA && armCount < MAX_PIPE_ARMS) {
-          _pos.set(wxA - DIR_DX[seam.dirA] * 0.24, 0, wzA - DIR_DZ[seam.dirA] * 0.24);
-          _scale.set(1, 1, 1.2);
-          _mat4.compose(_pos, ARM_QUATS[seam.dirA], _scale);
-          this.armMesh.setMatrixAt(armCount, _mat4);
-          armCount++;
+          const machA = engine.getMachineAt(seam.ax, seam.az);
+          if (machA && machA.variantItemId === 'pipe_to_ground') {
+            const gA = engine.getMachineGroundHeight(machA);
+            _pos.set(wxA - DIR_DX[seam.dirA] * 0.14, gA, wzA - DIR_DZ[seam.dirA] * 0.14);
+            _scale.set(1, 1, 1.12);
+            _mat4.compose(_pos, ARM_QUATS[seam.dirA], _scale);
+            this.armMesh.setMatrixAt(armCount, _mat4);
+            armCount++;
+          }
         }
         if (!seam.isPipeB && armCount < MAX_PIPE_ARMS) {
-          _pos.set(wxB - DIR_DX[seam.dirB] * 0.24, 0, wzB - DIR_DZ[seam.dirB] * 0.24);
-          _scale.set(1, 1, 1.2);
-          _mat4.compose(_pos, ARM_QUATS[seam.dirB], _scale);
-          this.armMesh.setMatrixAt(armCount, _mat4);
-          armCount++;
+          const machB = engine.getMachineAt(seam.bx, seam.bz);
+          if (machB && machB.variantItemId === 'pipe_to_ground') {
+            const gB = engine.getMachineGroundHeight(machB);
+            _pos.set(wxB - DIR_DX[seam.dirB] * 0.14, gB, wzB - DIR_DZ[seam.dirB] * 0.14);
+            _scale.set(1, 1, 1.12);
+            _mat4.compose(_pos, ARM_QUATS[seam.dirB], _scale);
+            this.armMesh.setMatrixAt(armCount, _mat4);
+            armCount++;
+          }
         }
 
         // On direct building-to-building connections, place a central flanged manifold collar + fluid sight-glass
         if (!seam.isPipeA && !seam.isPipeB) {
           const midX = (wxA + wxB) * 0.5;
           const midZ = (wzA + wzB) * 0.5;
+          const machA = engine.getMachineAt(seam.ax, seam.az);
+          const machB = engine.getMachineAt(seam.bx, seam.bz);
+          const gA = machA ? engine.getMachineGroundHeight(machA) : 0;
+          const gB = machB ? engine.getMachineGroundHeight(machB) : gA;
+          const seamGroundY = machA && machB ? (gA + gB) * 0.5 : gA;
           if (hubCount < MAX_PIPES) {
-            _pos.set(midX, 0, midZ);
+            _pos.set(midX, seamGroundY, midZ);
             _quat.identity();
             _scale.set(0.84, 0.92, 0.84);
             _mat4.compose(_pos, _quat, _scale);
@@ -1054,7 +1135,7 @@ export class CapytorioFluidPipeRenderer {
             hubCount++;
           }
           if (winCount < MAX_FLUID_WINDOWS) {
-            _pos.set(midX, 0.68, midZ);
+            _pos.set(midX, seamGroundY + 0.68, midZ);
             _quat.identity();
             _scale.set(0.84, 0.92, 0.84);
             _mat4.compose(_pos, _quat, _scale);
@@ -1195,6 +1276,12 @@ export class CapytorioFluidPipeRenderer {
       this.armMesh.visible = armCount > 0;
       if (armCount > 0) {
         this.armMesh.instanceMatrix.needsUpdate = true;
+      }
+
+      this.portSocketMesh.count = portSocketCount;
+      this.portSocketMesh.visible = portSocketCount > 0;
+      if (portSocketCount > 0) {
+        this.portSocketMesh.instanceMatrix.needsUpdate = true;
       }
 
       this.windowMesh.count = winCount;
@@ -1678,6 +1765,8 @@ export class CapytorioFluidPipeRenderer {
     this.hubMesh.material = isBio ? this.vineHubMat : this.hubMat;
     this.armMesh.geometry = isBio ? this.vineArmGeo : this.armGeo;
     this.armMesh.material = isBio ? this.vineArmMat : this.armMat;
+    this.portSocketMesh.geometry = isBio ? this.vinePortSocketGeo : this.portSocketGeo;
+    this.portSocketMesh.material = isBio ? this.vinePortSocketMat : this.portSocketMat;
     this.windowMesh.geometry = isBio ? this.vineWindowGeo : this.windowGeo;
     this.windowMesh.material = isBio ? this.vineWindowMat : this.windowMat;
     this.heatHubMesh.geometry = isBio ? this.bioHeatHubGeo : this.heatHubGeo;
@@ -1691,6 +1780,7 @@ export class CapytorioFluidPipeRenderer {
   public dispose(): void {
     this.hubMesh.dispose();
     this.armMesh.dispose();
+    this.portSocketMesh.dispose();
     this.windowMesh.dispose();
     this.arrowMesh.dispose();
     this.heatHubMesh.dispose();
@@ -1709,6 +1799,10 @@ export class CapytorioFluidPipeRenderer {
     this.armMat.dispose();
     this.vineArmGeo.dispose();
     this.vineArmMat.dispose();
+    this.portSocketGeo.dispose();
+    this.portSocketMat.dispose();
+    this.vinePortSocketGeo.dispose();
+    this.vinePortSocketMat.dispose();
     this.windowGeo.dispose();
     this.windowMat.dispose();
     this.vineWindowGeo.dispose();
