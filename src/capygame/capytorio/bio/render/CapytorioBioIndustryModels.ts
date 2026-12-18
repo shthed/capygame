@@ -498,9 +498,54 @@ export function createBioIndustryMachineModel(variantItemId: string): THREE.Grou
       // Horizontal copper-vine condenser bridge from gourd to column
       addPart(root, cachedGeo('ind_ref_bridge', () => new THREE.CylinderGeometry(0.18, 0.2, 3.2, 8)), copperMat, cx, 3.65, 1.65, Math.PI * 0.5, 0, 0);
     }
-    // Front & rear bamboo fluid manifolds aligning cleanly with 5x5 input/output ports
-    addPart(root, cachedGeo('ind_ref_mani', () => new THREE.CylinderGeometry(0.32, 0.32, 8.8, 10)), darkWoodMat, 0, 0.54, -4.65, 0, 0, Math.PI * 0.5);
-    addPart(root, cachedGeo('ind_ref_mani', () => new THREE.CylinderGeometry(0.32, 0.32, 8.8, 10)), darkWoodMat, 0, 0.54, 4.65, 0, 0, Math.PI * 0.5);
+    // Grounded North (-Z) output manifold spanning full x = -5.0, 0, +5.0 ports at PIPE_CENTER_Y = 0.54
+    const vineMat = cachedMat('ind_ref_vine', { color: 0x4ca64c, roughness: 0.7 });
+    addPart(root, cachedGeo('ind_ref_mani_n', () => new THREE.CylinderGeometry(0.32, 0.32, 10.6, 10)), darkWoodMat, 0, 0.54, -5.0, 0, 0, Math.PI * 0.5);
+    for (const px of [-5.0, 0.0, 5.0]) {
+      // Cobble pipe cradle under each output port tile center (x = -5, 0, +5, z = -5)
+      addPart(root, cachedGeo('ind_ref_port_cradle', () => new THREE.DodecahedronGeometry(0.56, 0)), stoneMat, px, 0.24, -5.0, 0, px, 0, 1.1, 0.55, 1.1);
+      addPart(root, cachedGeo('ind_ref_port_ring', () => new THREE.TorusGeometry(0.36, 0.08, 6, 10)), copperMat, px, 0.54, -5.0, 0, 0, 0);
+      // Curved living-vine feeder tube sweeping smoothly from each output port into the 3 fermenting gourds
+      const targetX = px === 0 ? 0.0 : px < 0 ? -3.05 : 3.05;
+      const targetZ = px === 0 ? -0.35 : -1.45;
+      addPart(
+        root,
+        cachedGeo(`ind_ref_out_curve_${px}`, () => {
+          const curve = new THREE.CatmullRomCurve3([
+            new THREE.Vector3(px, 0.54, -5.0),
+            new THREE.Vector3((px + targetX) * 0.5, 0.78, (-5.0 + targetZ) * 0.5),
+            new THREE.Vector3(targetX, 1.05, targetZ),
+          ]);
+          return new THREE.TubeGeometry(curve, 8, 0.24, 8, false);
+        }),
+        vineMat,
+        0,
+        0,
+        0
+      );
+    }
+    // Grounded South (+Z) input manifold spanning full x = -2.5, +2.5 ports at PIPE_CENTER_Y = 0.54
+    addPart(root, cachedGeo('ind_ref_mani_s', () => new THREE.CylinderGeometry(0.32, 0.32, 6.2, 10)), darkWoodMat, 0, 0.54, 5.0, 0, 0, Math.PI * 0.5);
+    for (const px of [-2.5, 2.5]) {
+      addPart(root, cachedGeo('ind_ref_port_cradle', () => new THREE.DodecahedronGeometry(0.56, 0)), stoneMat, px, 0.24, 5.0, 0, px, 0, 1.1, 0.55, 1.1);
+      addPart(root, cachedGeo('ind_ref_port_ring', () => new THREE.TorusGeometry(0.36, 0.08, 6, 10)), copperMat, px, 0.54, 5.0, 0, 0, 0);
+      const colX = px < 0 ? -3.35 : 3.35;
+      addPart(
+        root,
+        cachedGeo(`ind_ref_in_curve_${px}`, () => {
+          const curve = new THREE.CatmullRomCurve3([
+            new THREE.Vector3(px, 0.54, 5.0),
+            new THREE.Vector3((px + colX) * 0.5, 0.68, 4.15),
+            new THREE.Vector3(colX, 0.92, 3.35),
+          ]);
+          return new THREE.TubeGeometry(curve, 8, 0.24, 8, false);
+        }),
+        vineMat,
+        0,
+        0,
+        0
+      );
+    }
 
     normalizeIndBioModel(root, 4.72, 2.35, 4.72);
     const inner = root.children[0] as THREE.Group;
@@ -596,6 +641,30 @@ export function createBioIndustryMachineModel(variantItemId: string): THREE.Grou
       );
       tube.rotation.order = 'YXZ';
       tube.rotation.set(Math.PI * 0.5 - 0.16, radialYaw, 0);
+    }
+
+    // Grounded corner living-vine feeder manifolds connecting all 4 (x = ±2.5, z = ±2.5, y = 0.54) fluid ports cleanly into the cauldron
+    const chemVineMat = cachedMat('ind_ref_vine', { color: 0x4ca64c, roughness: 0.7 });
+    for (const sx of [-1, 1]) {
+      for (const sz of [-1, 1]) {
+        const px = sx * 2.5;
+        const pz = sz * 2.5;
+        addPart(
+          root,
+          cachedGeo(`ind_chem_port_feed_${sx}_${sz}`, () => {
+            const curve = new THREE.CatmullRomCurve3([
+              new THREE.Vector3(px, 0.54, pz),
+              new THREE.Vector3(px * 0.72, 0.64, pz * 0.66),
+              new THREE.Vector3(sx * 1.15, 0.86, sz * 0.95),
+            ]);
+            return new THREE.TubeGeometry(curve, 7, 0.22, 8, false);
+          }),
+          chemVineMat,
+          0,
+          0,
+          0
+        );
+      }
     }
 
     normalizeIndBioModel(root, 2.86, 1.72, 2.86);

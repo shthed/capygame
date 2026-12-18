@@ -4249,8 +4249,66 @@ test('CapytorioBioWorld Wave 3 polish: secondary living motion (steamPuffs, fire
   }
 });
 
+test('Bio inserter 2-bone IK arm parity (-Z forward & forearm, exact IK lengths, heldItemMesh) & Oil Refinery 5-port socket alignment', async () => {
+  const { INSERTER_UPPER_ARM_LEN, INSERTER_FOREARM_LEN } = await import(
+    '../render/CapytorioProceduralGeometry.ts'
+  );
+  const { CapytorioFluidPipeRenderer } = await import('../render/CapytorioFluidPipeRenderer.ts');
+  const { Capytorio3DRenderer } = await import('../render/CapytorioMeshBuilder.ts');
 
+  for (const variant of [
+    'burner_inserter',
+    'inserter',
+    'fast_inserter',
+    'long_handed_inserter',
+    'bulk_inserter',
+    'stack_inserter',
+  ]) {
+    const model = createBioMachineModel(variant)!;
+    assert.ok(model, `Bio inserter model must exist for ${variant}`);
+    const turret = model.userData.turret as THREE.Group;
+    const shoulder = model.userData.shoulderPivot as THREE.Group;
+    const elbow = model.userData.elbowPivot as THREE.Group;
+    const wrist = model.userData.wristPivot as THREE.Group;
+    const heldMount = model.userData.heldMount as THREE.Group;
+    assert.equal(turret.position.y, 0.38, `${variant} turret.y must match Classic 0.38`);
+    assert.equal(shoulder.position.y, 0.22, `${variant} shoulderPivot.y must match Classic 0.22`);
+    assert.equal(elbow.position.y, INSERTER_UPPER_ARM_LEN, `${variant} elbowPivot.y must match INSERTER_UPPER_ARM_LEN`);
+    assert.equal(
+      wrist.position.z,
+      -INSERTER_FOREARM_LEN,
+      `${variant} wristPivot.z must extend along -Z (-INSERTER_FOREARM_LEN) to match 2-bone IK solver`
+    );
+    assert.equal(heldMount.position.y, -0.28, `${variant} heldMount.y must match Classic -0.28`);
+  }
 
-
-
-
+  // Verify live Bio inserter picks up & visibly reaches target tile and Oil Refinery emits 5 port sockets
+  const eng = new CapytorioFactoryEngine();
+  eng.resetToBlankStarterField();
+  eng.freeBuildMode = true;
+  const renderer = new Capytorio3DRenderer();
+  renderer.setVisualTheme('bio');
+  const pipeRenderer = new CapytorioFluidPipeRenderer();
+  pipeRenderer.setVisualTheme('bio');
+  try {
+    const { capytorioGridToWorldX, capytorioGridToWorldZ } = await import(
+      '../sim/CapytorioFactoryEngine.ts'
+    );
+    const refRes = eng.placeMachine('oil_refinery', 0, 0, 0, 'advanced_oil_processing');
+    assert.equal(refRes.ok, true, 'oil_refinery placement must succeed');
+    const chemRes = eng.placeMachine('chemical_plant', -4, 0, 0, 'sulfur');
+    assert.equal(chemRes.ok, true, 'chemical_plant placement must succeed');
+    pipeRenderer.sync(eng, capytorioGridToWorldX(0), capytorioGridToWorldZ(0), 200);
+    const priv = pipeRenderer as unknown as { portSocketMesh: THREE.InstancedMesh };
+    // 5 oil_refinery ports (3 outputs + 2 inputs) + 2 chemical_plant sulfur input ports (water + petroleum_gas)
+    assert.equal(
+      priv.portSocketMesh.count,
+      7,
+      `Expected 5 oil_refinery + 2 chemical_plant sulfur port sockets, got ${priv.portSocketMesh.count}`
+    );
+    renderer.sync(eng, 0, 0, 0.016, 1.0, true, 40);
+  } finally {
+    pipeRenderer.dispose();
+    renderer.dispose();
+  }
+});

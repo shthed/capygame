@@ -1254,17 +1254,17 @@ export function buildDedicatedVariantModel(
           const firebox = chamferedBox(5.2, 1.55, 3.1, 0.14);
           firebox.translate(0, 1.05, 0.18);
           parts.push(firebox);
-          // Side water passthrough pipe collars (West -X & East +X)
-          for (const sx of [-3.48, 3.48]) {
-            const collar = new THREE.CylinderGeometry(0.46, 0.46, 0.45, 10);
+          // Side water passthrough pipe collars aligned to exact row 1 (z = +1.25) & PIPE_CENTER_Y (0.54)
+          for (const sx of [-3.32, 3.32]) {
+            const collar = new THREE.CylinderGeometry(0.42, 0.42, 0.62, 10);
             collar.rotateZ(Math.PI * 0.5);
-            collar.translate(sx, 0.62, 0.85);
+            collar.translate(sx, 0.54, 1.25);
             parts.push(collar);
           }
-          // North (-Z) steam exhaust outlet collar
-          const steamOut = new THREE.CylinderGeometry(0.48, 0.48, 0.72, 10);
+          // North (-Z) steam exhaust outlet collar aligned to PIPE_CENTER_Y (0.54)
+          const steamOut = new THREE.CylinderGeometry(0.42, 0.42, 0.72, 10);
           steamOut.rotateX(Math.PI * 0.5);
-          steamOut.translate(0, 0.66, -2.18);
+          steamOut.translate(0, 0.54, -2.14);
           parts.push(steamOut);
           // Twin cast-iron chimneys with flared spark arrestors
           for (const cx of [-1.45, 1.45]) {
@@ -1541,14 +1541,14 @@ export function buildDedicatedVariantModel(
       new THREE.Mesh(
         getCachedGeo('var_offshore_pump_elbow', () => {
           const curve = new THREE.CatmullRomCurve3([
-            new THREE.Vector3(0, 0.48, -0.16),
-            new THREE.Vector3(0, 0.56, -0.56),
-            new THREE.Vector3(0, 0.44, -0.96),
+            new THREE.Vector3(0, 0.52, -0.14),
+            new THREE.Vector3(0, 0.62, -0.62),
+            new THREE.Vector3(0, 0.54, -1.14),
           ]);
-          const tube = new THREE.TubeGeometry(curve, 10, 0.17, 8, false);
-          const flange = new THREE.CylinderGeometry(0.26, 0.26, 0.12, 10);
+          const tube = new THREE.TubeGeometry(curve, 10, 0.19, 8, false);
+          const flange = new THREE.CylinderGeometry(0.32, 0.32, 0.12, 10);
           flange.rotateX(Math.PI * 0.5);
-          flange.translate(0, 0.44, -1.02);
+          flange.translate(0, 0.54, -1.19);
           return mergeGeos([tube, flange]);
         }),
         mats.copper
@@ -3123,16 +3123,22 @@ export function buildDedicatedVariantModel(
           dome.scale(1, 0.42, 1);
           dome.translate(0, 1.24, 0);
           parts.push(drum, dome);
-          // Corner pipe nozzles
-          for (const [nx, nz] of [
-            [-0.78, -0.78],
-            [0.78, -0.78],
-            [-0.78, 0.78],
-            [0.78, 0.78],
-          ]) {
-            const nozzle = new THREE.CylinderGeometry(0.14, 0.16, 0.4, 8);
-            nozzle.translate(nx, 0.34, nz);
-            parts.push(nozzle);
+          // Horizontal corner feeder manifolds at real NW (-2.5,-2.5) & SE (+2.5,+2.5) fluid ports (y = 0.54 -> 0.314 local)
+          const tankPipeY = 0.54 / 1.72;
+          const tankPortPos = 2.5 / 2.86;
+          for (const sign of [-1, 1]) {
+            const p = sign * tankPortPos;
+            const elbowX = new THREE.CylinderGeometry(0.105, 0.105, 0.36, 8);
+            elbowX.rotateZ(Math.PI * 0.5);
+            elbowX.scale(1, 2.86 / 1.72, 1);
+            elbowX.translate(sign * 0.72, tankPipeY, p);
+            const elbowZ = new THREE.CylinderGeometry(0.105, 0.105, 0.36, 8);
+            elbowZ.rotateX(Math.PI * 0.5);
+            elbowZ.scale(1, 2.86 / 1.72, 1);
+            elbowZ.translate(p, tankPipeY, sign * 0.72);
+            const cornerHub = new THREE.CylinderGeometry(0.135, 0.145, 0.44, 8);
+            cornerHub.translate(p, tankPipeY * 0.78, p);
+            parts.push(elbowX, elbowZ, cornerHub);
           }
           return mergeGeos(parts);
         }),
@@ -3217,7 +3223,14 @@ export function buildDedicatedVariantModel(
   }
 
   if (variantItemId === 'oil_refinery') {
-    // 5x5 twin steelLight distillation towers, dark structural truss frame, horizontal reboiler, 5 accurate copper fluid stubs & flare stack
+    // 5x5 twin steelLight distillation towers, dark structural truss frame, horizontal reboiler,
+    // exact 5-port grounded copper manifold (3 North outputs at x = -5,0,+5m; 2 South inputs at x = -2.5,+2.5m; y = 0.54m) & flare stack
+    const refPipeY = 0.54 / 2.35; // exact PIPE_CENTER_Y under [4.72, 2.35, 4.72] scale
+    const refYComp = 4.72 / 2.35; // pre-scale horizontal cylinder Y so pipes stay 100% circular!
+    const refOutX = 5.0 / 4.72; // 1.0593 -> exact ±5.00m outer output ports
+    const refInX = 2.5 / 4.72; // 0.5297 -> exact ±2.50m input ports
+    const refPortZ = 5.0 / 4.72; // 1.0593 -> exact ±5.00m port tile centers
+
     const towers = addCastReceive(
       new THREE.Mesh(
         getCachedGeo('var_refinery_towers', () => {
@@ -3249,9 +3262,9 @@ export function buildDedicatedVariantModel(
 
     const catwalks = addCastReceive(
       new THREE.Mesh(
-        getCachedGeo('var_refinery_catwalks', () => {
+        getCachedGeo('var_refinery_catwalks_v2', () => {
           const parts: THREE.BufferGeometry[] = [];
-          // Structural dark-steel corner gantry truss + tower rings + flare stack + reboiler saddles
+          // Structural dark-steel corner gantry truss + tower rings + flare stack + grounded pipe-rack sleepers
           for (const cy of [1.14, 1.78]) {
             const ring = new THREE.TorusGeometry(0.48, 0.045, 6, 14);
             ring.rotateX(Math.PI * 0.5);
@@ -3273,6 +3286,13 @@ export function buildDedicatedVariantModel(
               parts.push(col);
             }
           }
+          // Grounded steel pipe-rack sleepers cradling North (-5,0,+5m) & South (-2.5,+2.5m) manifolds flush to floor
+          const northRack = chamferedBox(refOutX * 2 + 0.24, 0.14, 0.22, 0.03);
+          northRack.translate(0, 0.07, -refPortZ);
+          parts.push(northRack);
+          const southRack = chamferedBox(refInX * 2 + 0.24, 0.14, 0.22, 0.03);
+          southRack.translate(0, 0.07, refPortZ);
+          parts.push(southRack);
           // Flare stack
           const flare = new THREE.CylinderGeometry(0.08, 0.14, 2.6, 8);
           flare.translate(0.76, 1.54, 0.56);
@@ -3286,31 +3306,54 @@ export function buildDedicatedVariantModel(
 
     const manifold = addCastReceive(
       new THREE.Mesh(
-        getCachedGeo('var_refinery_manifold', () => {
+        getCachedGeo('var_refinery_manifold_v2', () => {
           const parts: THREE.BufferGeometry[] = [];
-          const bridgePipe = new THREE.CylinderGeometry(0.09, 0.09, 1.06, 8);
+          const bridgePipe = new THREE.CylinderGeometry(0.07, 0.07, 1.06, 8);
           bridgePipe.rotateZ(Math.PI * 0.5);
+          bridgePipe.scale(1, refYComp * 0.75, 1);
           bridgePipe.translate(0.02, 1.72, -0.2);
           parts.push(bridgePipe);
-          // 3 front output pipe stubs (-Z: petroleum gas, light oil, heavy oil)
-          for (const px of [-0.56, 0, 0.56]) {
-            const outPipe = new THREE.CylinderGeometry(0.09, 0.09, 0.52, 8);
-            outPipe.rotateX(Math.PI * 0.5);
-            outPipe.translate(px, 0.44, -0.92);
-            const flange = new THREE.CylinderGeometry(0.14, 0.14, 0.08, 8);
-            flange.rotateX(Math.PI * 0.5);
-            flange.translate(px, 0.44, -1.16);
-            parts.push(outPipe, flange);
+
+          // North (-Z) output collector header spanning full x = -5.0..+5.0m at exact PIPE_CENTER_Y (0.54m)
+          const northHdr = new THREE.CylinderGeometry(0.066, 0.066, refOutX * 2 + 0.1, 10);
+          northHdr.rotateZ(Math.PI * 0.5);
+          northHdr.scale(1, refYComp, 1);
+          northHdr.translate(0, refPipeY, -refPortZ);
+          parts.push(northHdr);
+          // 3 vertical/angled riser feeds from North header directly into the distillation towers
+          for (const px of [-refOutX, 0, refOutX]) {
+            const hub = new THREE.CylinderGeometry(0.088, 0.095, 0.28, 8);
+            hub.translate(px, refPipeY * 0.9, -refPortZ);
+            parts.push(hub);
+            const targetX = px < -0.2 ? -0.44 : px > 0.2 ? 0.46 : -0.18;
+            const targetZ = px > 0.2 ? -0.44 : -0.42;
+            const curve = new THREE.CatmullRomCurve3([
+              new THREE.Vector3(px, refPipeY, -refPortZ),
+              new THREE.Vector3((px + targetX) * 0.5, refPipeY + 0.14, (-refPortZ + targetZ) * 0.5),
+              new THREE.Vector3(targetX, refPipeY + 0.28, targetZ),
+            ]);
+            const riser = new THREE.TubeGeometry(curve, 7, 0.056, 8, false);
+            parts.push(riser);
           }
-          // 2 rear input pipe stubs (+Z: crude oil & water)
-          for (const px of [-0.42, 0.42]) {
-            const inPipe = new THREE.CylinderGeometry(0.09, 0.09, 0.52, 8);
-            inPipe.rotateX(Math.PI * 0.5);
-            inPipe.translate(px, 0.44, 0.92);
-            const flange = new THREE.CylinderGeometry(0.14, 0.14, 0.08, 8);
-            flange.rotateX(Math.PI * 0.5);
-            flange.translate(px, 0.44, 1.16);
-            parts.push(inPipe, flange);
+
+          // South (+Z) input collector header spanning full x = -2.5..+2.5m at exact PIPE_CENTER_Y (0.54m)
+          const southHdr = new THREE.CylinderGeometry(0.066, 0.066, refInX * 2 + 0.1, 10);
+          southHdr.rotateZ(Math.PI * 0.5);
+          southHdr.scale(1, refYComp, 1);
+          southHdr.translate(0, refPipeY, refPortZ);
+          parts.push(southHdr);
+          // 2 feeder branches rising from South header cleanly into the horizontal reboiler drum
+          for (const px of [-refInX, refInX]) {
+            const hub = new THREE.CylinderGeometry(0.088, 0.095, 0.28, 8);
+            hub.translate(px, refPipeY * 0.9, refPortZ);
+            parts.push(hub);
+            const curve = new THREE.CatmullRomCurve3([
+              new THREE.Vector3(px, refPipeY, refPortZ),
+              new THREE.Vector3(px * 0.85, refPipeY + 0.16, 0.82),
+              new THREE.Vector3(px * 0.72, 0.56, 0.58),
+            ]);
+            const riser = new THREE.TubeGeometry(curve, 7, 0.056, 8, false);
+            parts.push(riser);
           }
           return mergeGeos(parts);
         }),
@@ -3409,14 +3452,37 @@ export function buildDedicatedVariantModel(
 
     const coils = addCastReceive(
       new THREE.Mesh(
-        getCachedGeo('var_chem_coils', () => {
+        getCachedGeo('var_chem_coils_v2', () => {
+          const parts: THREE.BufferGeometry[] = [];
           const arch = new THREE.TorusGeometry(0.44, 0.065, 8, 16, Math.PI);
           arch.translate(0, 1.44, -0.26);
           const capL = new THREE.CylinderGeometry(0.38, 0.38, 0.1, 10);
           capL.translate(-0.44, 1.44, -0.26);
           const capR = new THREE.CylinderGeometry(0.38, 0.38, 0.1, 10);
           capR.translate(0.44, 1.44, -0.26);
-          return mergeGeos([arch, capL, capR]);
+          parts.push(arch, capL, capR);
+          // Grounded copper cross-manifolds routing all 4 corner fluid ports (x = ±2.5m, z = ±2.5m, y = 0.54m) into the vats & rear housing
+          const chemPipeY = 0.54 / 1.72;
+          const chemPort = 2.5 / 2.86;
+          for (const sz of [-1, 1]) {
+            const hdr = new THREE.CylinderGeometry(0.085, 0.085, chemPort * 2 + 0.1, 8);
+            hdr.rotateZ(Math.PI * 0.5);
+            hdr.scale(1, 2.86 / 1.72, 1);
+            hdr.translate(0, chemPipeY, sz * chemPort);
+            parts.push(hdr);
+            for (const sx of [-1, 1]) {
+              const hub = new THREE.CylinderGeometry(0.11, 0.12, 0.32, 8);
+              hub.translate(sx * chemPort, chemPipeY * 0.85, sz * chemPort);
+              const curve = new THREE.CatmullRomCurve3([
+                new THREE.Vector3(sx * chemPort, chemPipeY, sz * chemPort),
+                new THREE.Vector3(sx * 0.66, chemPipeY + 0.18, sz * 0.62),
+                new THREE.Vector3(sx * 0.44, 0.62, sz < 0 ? -0.32 : 0.46),
+              ]);
+              const feed = new THREE.TubeGeometry(curve, 6, 0.068, 8, false);
+              parts.push(hub, feed);
+            }
+          }
+          return mergeGeos(parts);
         }),
         mats.copper
       )

@@ -796,7 +796,7 @@ export function createBioMachineModel(
   }
 
   // =========================================================================
-  // 4. FROG / CHAMELEON / BULLFROG INSERTERS (reusing 2-bone IK tongue!)
+  // 4. FROG / CHAMELEON / BULLFROG INSERTERS (2-bone IK organic grabber!)
   // =========================================================================
   if (
     variantItemId === 'burner_inserter' ||
@@ -806,22 +806,26 @@ export function createBioMachineModel(
     variantItemId === 'bulk_inserter' ||
     variantItemId === 'stack_inserter'
   ) {
+    // Must match INSERTER_UPPER_ARM_LEN (1.65) and INSERTER_FOREARM_LEN (1.70) in CapytorioProceduralGeometry.ts
+    const BIO_INSERTER_UPPER_ARM_LEN = 1.65;
+    const BIO_INSERTER_FOREARM_LEN = 1.7;
+    const isBurner = variantItemId === 'burner_inserter';
+    const isFast = variantItemId === 'fast_inserter';
     const isLong = variantItemId === 'long_handed_inserter';
     const isBulk = variantItemId === 'bulk_inserter';
     const isRoyalStack = variantItemId === 'stack_inserter';
-    const isStack = isRoyalStack || isBulk;
-    const frogHex =
-      variantItemId === 'burner_inserter'
-        ? 0x65a30d
-        : variantItemId === 'fast_inserter'
-          ? 0x0ea5e9
-          : isLong
-            ? 0xef4444
-            : isRoyalStack
-              ? 0xf59e0b
-              : isBulk
-                ? 0x22c55e
-                : 0x4ade80;
+    const isWideJaw = isRoyalStack || isBulk;
+    const frogHex = isBurner
+      ? 0x65a30d
+      : isFast
+        ? 0x0ea5e9
+        : isLong
+          ? 0xef4444
+          : isRoyalStack
+            ? 0xf59e0b
+            : isBulk
+              ? 0x22c55e
+              : 0x4ade80;
     const lilyMat = cachedMat('bio_frog_lilypad', { color: 0x15803d, roughness: 0.75 });
     const stumpMat = cachedMat('bio_frog_stump', { color: 0x78350f, roughness: 0.86 });
     const frogMat = cachedMat(`bio_frog_skin_${frogHex}`, { color: frogHex, roughness: 0.42, metalness: 0.08 });
@@ -835,60 +839,74 @@ export function createBioMachineModel(
     });
     const eyeWhiteMat = cachedMat('bio_frog_eye_w', { color: 0xfefce8, roughness: 0.2 });
     const pupilMat = cachedMat('bio_frog_pupil', { color: 0x09090b, roughness: 0.1 });
+    const mouthMat = cachedMat('bio_frog_mouth', { color: 0x9f1239, roughness: 0.5 });
     const tongueMat = cachedMat('bio_frog_tongue', {
       color: 0xf43f5e,
       emissive: 0xe11d48,
-      emissiveIntensity: 0.28,
-      roughness: 0.22,
+      emissiveIntensity: 0.24,
+      roughness: 0.26,
+    });
+    const tongueTipMat = cachedMat('bio_frog_tongue_tip', {
+      color: 0xfb7185,
+      emissive: 0xf43f5e,
+      emissiveIntensity: 0.34,
+      roughness: 0.2,
+    });
+    const burnerPotMat = cachedMat('bio_frog_burner_pot', { color: 0x334155, roughness: 0.65, metalness: 0.35 });
+    const emberMat = cachedMat('bio_frog_burner_ember', {
+      color: 0xf97316,
+      emissive: 0xea580c,
+      emissiveIntensity: 0.95,
+      roughness: 0.3,
     });
 
-    // Notched lilypad + mossy wooden stump base
+    // Notched lilypad + mossy wooden stump base (top sits cleanly under turret at y = 0.38)
     addPart(
       root,
-      cachedGeo('bio_lily_pad_notched', () => new THREE.CylinderGeometry(0.76, 0.8, 0.1, 14, 1, false, 0.25, Math.PI * 2 - 0.5)),
+      cachedGeo('bio_lily_pad_notched', () => new THREE.CylinderGeometry(0.78, 0.82, 0.1, 14, 1, false, 0.25, Math.PI * 2 - 0.5)),
       lilyMat,
       0,
       0.05,
       0
     );
-    addPart(root, cachedGeo('bio_lily_stump', () => new THREE.CylinderGeometry(0.46, 0.54, 0.18, 9)), stumpMat, 0, 0.16, 0);
+    addPart(root, cachedGeo('bio_lily_stump', () => new THREE.CylinderGeometry(0.48, 0.56, 0.28, 9)), stumpMat, 0, 0.22, 0);
 
-    // Swiveling Frog / Chameleon / Bullfrog body (`turret`)
+    // Swiveling Frog / Chameleon / Bullfrog body (`turret` at y = 0.38 facing -Z forward toward IK target!)
     const turret = new THREE.Group();
-    turret.position.set(0, 0.24, 0);
+    turret.position.set(0, 0.38, 0);
     root.add(turret);
-    const bodyScale = isRoyalStack ? 1.26 : isBulk ? 1.18 : isLong ? 0.92 : 1.0;
+    const bodyScale = isRoyalStack ? 1.24 : isBulk ? 1.16 : isLong ? 0.92 : 1.0;
     addPart(
       turret,
-      cachedGeo(`bio_frog_body_${variantItemId}`, () => {
+      cachedGeo(`bio_frog_body_v2_${variantItemId}`, () => {
         const parts: THREE.BufferGeometry[] = [];
-        const torso = new THREE.SphereGeometry(0.46, 10, 8);
-        torso.scale(bodyScale * (isBulk ? 1.12 : 1.0), bodyScale * 0.82, bodyScale * 1.12);
-        torso.translate(0, 0.34, 0);
+        const torso = new THREE.SphereGeometry(0.45, 10, 8);
+        torso.scale(bodyScale * (isBulk ? 1.12 : 1.0), bodyScale * 0.78, bodyScale * 1.12);
+        torso.translate(0, 0.22, 0.04);
         parts.push(torso);
-        // Crouched frog hind haunches & webbed feet flanking torso!
+        // Crouched frog hind haunches (+Z rear) & webbed feet flanking torso
         for (const sx of [-1, 1]) {
           const thigh = new THREE.SphereGeometry(0.22, 8, 6);
-          thigh.scale(0.82 * bodyScale, 0.95 * bodyScale, 1.38 * bodyScale);
-          thigh.translate(sx * 0.42 * bodyScale, 0.22 * bodyScale, -0.14 * bodyScale);
+          thigh.scale(0.82 * bodyScale, 0.92 * bodyScale, 1.36 * bodyScale);
+          thigh.translate(sx * 0.42 * bodyScale, 0.14 * bodyScale, 0.16 * bodyScale);
           parts.push(thigh);
           const foot = new THREE.BoxGeometry(0.18 * bodyScale, 0.06, 0.26 * bodyScale);
-          foot.translate(sx * 0.48 * bodyScale, 0.05, 0.06 * bodyScale);
+          foot.translate(sx * 0.48 * bodyScale, -0.02, -0.04 * bodyScale);
           parts.push(foot);
         }
-        // Wide smiling mouth ridge at front (+Z)
+        // Wide snout facing -Z forward toward the target belt/machine
         const snout = new THREE.SphereGeometry(0.24, 8, 6);
-        snout.scale((isBulk ? 1.5 : 1.25) * bodyScale, 0.55 * bodyScale, 0.78 * bodyScale);
-        snout.translate(0, 0.28 * bodyScale, 0.36 * bodyScale);
+        snout.scale((isBulk ? 1.5 : 1.25) * bodyScale, 0.52 * bodyScale, 0.78 * bodyScale);
+        snout.translate(0, 0.18 * bodyScale, -0.34 * bodyScale);
         parts.push(snout);
         if (isLong) {
-          // Chameleon dorsal head crest + curled spiral tail at rear (-Z)
+          // Chameleon dorsal head crest leaning back (+Z) + curled spiral tail at rear (+Z)
           const crest = new THREE.ConeGeometry(0.18, 0.42, 6);
-          crest.rotateX(-0.48);
-          crest.translate(0, 0.74, -0.12);
+          crest.rotateX(0.48);
+          crest.translate(0, 0.62, 0.12);
           const tail = new THREE.TorusGeometry(0.22, 0.065, 6, 12, Math.PI * 1.45);
           tail.rotateY(Math.PI * 0.5);
-          tail.translate(0, 0.24, -0.56);
+          tail.translate(0, 0.18, 0.56);
           parts.push(crest, tail);
         }
         return mergeSimpleIndexedGeometries(parts);
@@ -898,36 +916,157 @@ export function createBioMachineModel(
       0,
       0
     );
-    if (isRoyalStack) {
-      // Giant Bullfrog puffed golden vocal sac + tiny royal gold crown!
-      addPart(turret, cachedGeo('bio_bullfrog_sac', () => new THREE.SphereGeometry(0.32, 8, 6)), bellyMat, 0, 0.22, 0.48, 0, 0, 0, 1.15, 0.85, 0.95);
-      addPart(turret, cachedGeo('bio_bullfrog_crown', () => new THREE.CylinderGeometry(0.22, 0.16, 0.18, 6)), crownMat, 0, 0.94, 0.04);
+    // Open rosy mouth cavity on front (-Z) where the grabber tongue emerges
+    addPart(
+      turret,
+      cachedGeo('bio_frog_mouth_open', () => new THREE.SphereGeometry(0.2, 8, 6)),
+      mouthMat,
+      0,
+      0.16 * bodyScale,
+      -0.46 * bodyScale,
+      0,
+      0,
+      0,
+      1.15 * bodyScale,
+      0.55 * bodyScale,
+      0.45 * bodyScale
+    );
+    if (isBurner) {
+      // Cozy rear cast-iron coal ember pot strapped on the Burner Toad's back (+Z)
+      addPart(turret, cachedGeo('bio_frog_burner_pot_g', () => new THREE.CylinderGeometry(0.16, 0.2, 0.26, 8)), burnerPotMat, 0, 0.44, 0.34);
+      addPart(turret, cachedGeo('bio_frog_burner_ember_g', () => new THREE.SphereGeometry(0.13, 7, 5)), emberMat, 0, 0.56, 0.34);
     }
-    // Bulging frog eyes
-    addPart(turret, cachedGeo('bio_frog_eye', () => new THREE.SphereGeometry(0.14, 8, 6)), eyeWhiteMat, -0.22 * bodyScale, 0.68 * bodyScale, 0.24 * bodyScale);
-    addPart(turret, cachedGeo('bio_frog_eye', () => new THREE.SphereGeometry(0.14, 8, 6)), eyeWhiteMat, 0.22 * bodyScale, 0.68 * bodyScale, 0.24 * bodyScale);
-    addPart(turret, cachedGeo('bio_frog_pup', () => new THREE.SphereGeometry(0.07, 6, 6)), pupilMat, -0.22 * bodyScale, 0.7 * bodyScale, 0.35 * bodyScale);
-    addPart(turret, cachedGeo('bio_frog_pup', () => new THREE.SphereGeometry(0.07, 6, 6)), pupilMat, 0.22 * bodyScale, 0.7 * bodyScale, 0.35 * bodyScale);
+    if (isFast) {
+      // Vivid gold racing stripe along the Dart Frog's spine
+      addPart(turret, cachedGeo('bio_frog_fast_stripe', () => new THREE.BoxGeometry(0.1, 0.08, 0.56)), crownMat, 0, 0.52, 0.1);
+    }
+    if (isRoyalStack) {
+      // Giant Bullfrog puffed golden vocal sac facing -Z + royal gold crown
+      addPart(turret, cachedGeo('bio_bullfrog_sac', () => new THREE.SphereGeometry(0.32, 8, 6)), bellyMat, 0, 0.1, -0.46, 0, 0, 0, 1.15, 0.82, 0.95);
+      addPart(turret, cachedGeo('bio_bullfrog_crown', () => new THREE.CylinderGeometry(0.22, 0.16, 0.18, 6)), crownMat, 0, 0.82, -0.04);
+    }
+    // Bulging frog eyes facing forward (-Z) watching the grabbed item!
+    addPart(turret, cachedGeo('bio_frog_eye', () => new THREE.SphereGeometry(0.14, 8, 6)), eyeWhiteMat, -0.22 * bodyScale, 0.54 * bodyScale, -0.24 * bodyScale);
+    addPart(turret, cachedGeo('bio_frog_eye', () => new THREE.SphereGeometry(0.14, 8, 6)), eyeWhiteMat, 0.22 * bodyScale, 0.54 * bodyScale, -0.24 * bodyScale);
+    addPart(turret, cachedGeo('bio_frog_pup', () => new THREE.SphereGeometry(0.07, 6, 6)), pupilMat, -0.22 * bodyScale, 0.56 * bodyScale, -0.35 * bodyScale);
+    addPart(turret, cachedGeo('bio_frog_pup', () => new THREE.SphereGeometry(0.07, 6, 6)), pupilMat, 0.22 * bodyScale, 0.56 * bodyScale, -0.35 * bodyScale);
 
-    // 2-bone IK Sticky Tongue (`shoulderPivot` -> `elbowPivot` -> `wristPivot` -> `jawL/jawR`)
+    // 2-bone IK Organic Sticky Tongue & Grabber Arm
+    // Exact geometry parity with Classic IK solver:
+    //   turret.y = 0.38, shoulderPivot.y = 0.22 (world shoulder Y = 0.38 + 0.22 * reachScale)
+    //   upper arm along +Y (len 1.65), forearm along -Z (len 1.70), wristPivot at (0, 0, -1.70)
     const shoulderPivot = new THREE.Group();
-    shoulderPivot.position.set(0, 0.38, 0);
+    shoulderPivot.position.set(0, 0.22, 0);
     turret.add(shoulderPivot);
-    addPart(shoulderPivot, cachedGeo('bio_tongue_seg1', () => new THREE.CylinderGeometry(0.075, 0.09, 1.55, 8)), tongueMat, 0, 0.78, 0);
+    addPart(
+      shoulderPivot,
+      cachedGeo('bio_tongue_seg1_v2', () => {
+        const parts: THREE.BufferGeometry[] = [];
+        const baseOrb = new THREE.SphereGeometry(0.13, 8, 6);
+        parts.push(baseOrb);
+        const shaft = new THREE.CylinderGeometry(0.082, 0.115, BIO_INSERTER_UPPER_ARM_LEN, 9);
+        shaft.translate(0, BIO_INSERTER_UPPER_ARM_LEN * 0.5, 0);
+        parts.push(shaft);
+        // Organic muscle rings along upper tongue-arm for clear 3/4 silhouette
+        for (const ry of [0.46, 0.92, 1.32]) {
+          const ring = new THREE.TorusGeometry(0.098, 0.026, 6, 10);
+          ring.rotateX(Math.PI * 0.5);
+          ring.translate(0, ry, 0);
+          parts.push(ring);
+        }
+        return mergeSimpleIndexedGeometries(parts);
+      }),
+      tongueMat,
+      0,
+      0,
+      0
+    );
 
     const elbowPivot = new THREE.Group();
-    elbowPivot.position.set(0, 1.56, 0);
+    elbowPivot.position.set(0, BIO_INSERTER_UPPER_ARM_LEN, 0);
     shoulderPivot.add(elbowPivot);
-    addPart(elbowPivot, cachedGeo('bio_tongue_seg2', () => new THREE.CylinderGeometry(0.065, 0.075, 1.58, 8)), tongueMat, 0, 0, 0.78, Math.PI * 0.5, 0, 0);
+    addPart(
+      elbowPivot,
+      cachedGeo('bio_tongue_seg2_v2', () => {
+        const parts: THREE.BufferGeometry[] = [];
+        // Smooth spherical elbow knuckle bridging upper arm & forearm with zero gap
+        const knuckle = new THREE.SphereGeometry(0.115, 8, 6);
+        parts.push(knuckle);
+        // Forearm extends strictly along -Z to match analytical 2-bone IK solver!
+        const shaft = new THREE.CylinderGeometry(0.068, 0.088, BIO_INSERTER_FOREARM_LEN, 9);
+        shaft.rotateX(Math.PI * 0.5);
+        shaft.translate(0, 0, -BIO_INSERTER_FOREARM_LEN * 0.5);
+        parts.push(shaft);
+        for (const rz of [-0.46, -0.94, -1.36]) {
+          const ring = new THREE.TorusGeometry(0.082, 0.024, 6, 10);
+          ring.translate(0, 0, rz);
+          parts.push(ring);
+        }
+        return mergeSimpleIndexedGeometries(parts);
+      }),
+      tongueMat,
+      0,
+      0,
+      0
+    );
 
     const wristPivot = new THREE.Group();
-    wristPivot.position.set(0, 0, 1.58);
+    wristPivot.position.set(0, 0, -BIO_INSERTER_FOREARM_LEN);
     elbowPivot.add(wristPivot);
-    addPart(wristPivot, cachedGeo('bio_tongue_pad', () => new THREE.SphereGeometry(0.13, 8, 6)), tongueMat, 0, -0.05, 0);
-    const jawL = addPart(wristPivot, cachedGeo('bio_tongue_tip_l', () => new THREE.BoxGeometry(0.08, 0.16, 0.14)), tongueMat, -0.08, -0.16, 0);
-    const jawR = addPart(wristPivot, cachedGeo('bio_tongue_tip_r', () => new THREE.BoxGeometry(0.08, 0.16, 0.14)), tongueMat, 0.08, -0.16, 0);
+    addPart(
+      wristPivot,
+      cachedGeo(isWideJaw ? 'bio_tongue_pad_wide_v2' : 'bio_tongue_pad_v2', () => {
+        const parts: THREE.BufferGeometry[] = [];
+        const pad = new THREE.SphereGeometry(isWideJaw ? 0.19 : 0.15, 9, 7);
+        pad.scale(isWideJaw ? 1.35 : 1.15, 0.72, 1.05);
+        pad.translate(0, -0.02, 0);
+        parts.push(pad);
+        const neckRing = new THREE.TorusGeometry(0.095, 0.03, 6, 10);
+        neckRing.translate(0, 0, 0.11);
+        parts.push(neckRing);
+        return mergeSimpleIndexedGeometries(parts);
+      }),
+      tongueTipMat,
+      0,
+      0,
+      0
+    );
+    // Curved cupping organic grabber pincers (open wide on reach, clamp tightly around held item!)
+    const bioJawGeo = cachedGeo(isWideJaw ? 'bio_tongue_jaw_wide_v2' : 'bio_tongue_jaw_v2', () => {
+      const parts: THREE.BufferGeometry[] = [];
+      if (isWideJaw) {
+        for (const fz of [-0.1, 0.1]) {
+          const upper = new THREE.CylinderGeometry(0.045, 0.055, 0.2, 7);
+          upper.rotateZ(-0.28);
+          upper.translate(-0.03, -0.09, fz);
+          const tip = new THREE.CylinderGeometry(0.035, 0.048, 0.18, 7);
+          tip.rotateZ(0.38);
+          tip.translate(0.015, -0.24, fz);
+          parts.push(upper, tip);
+        }
+        const padBar = new THREE.CylinderGeometry(0.04, 0.04, 0.28, 7);
+        padBar.rotateX(Math.PI * 0.5);
+        padBar.translate(0.02, -0.29, 0);
+        parts.push(padBar);
+        return mergeSimpleIndexedGeometries(parts);
+      }
+      const upper = new THREE.CylinderGeometry(0.042, 0.052, 0.18, 7);
+      upper.rotateZ(-0.26);
+      upper.translate(-0.025, -0.08, 0);
+      const tip = new THREE.CylinderGeometry(0.032, 0.044, 0.17, 7);
+      tip.rotateZ(0.36);
+      tip.translate(0.012, -0.22, 0);
+      const tipBulb = new THREE.SphereGeometry(0.048, 6, 5);
+      tipBulb.translate(0.035, -0.28, 0);
+      parts.push(upper, tip, tipBulb);
+      return mergeSimpleIndexedGeometries(parts);
+    });
+    const jawX = isWideJaw ? 0.18 : 0.14;
+    const jawL = addPart(wristPivot, bioJawGeo, tongueTipMat, -jawX, -0.05, 0);
+    const jawR = addPart(wristPivot, bioJawGeo, tongueTipMat, jawX, -0.05, 0, 0, 0, 0, -1, 1, 1);
+
     const heldMount = new THREE.Group();
-    heldMount.position.set(0, -0.26, 0);
+    heldMount.position.set(0, -0.28, 0);
     wristPivot.add(heldMount);
 
     root.userData.turret = turret;
