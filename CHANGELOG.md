@@ -1,6 +1,6 @@
 # Changelog
 
-## [1.146.0] - 2026-12-18 ([#TBD](https://github.com/shthed/capygame/pull/TBD))
+## [1.146.0] - 2026-12-18 ([#248](https://github.com/shthed/capygame/pull/248))
 
 - **Richer Industrial Materials, Flanged Pipelines & Ballasted Railways:** Added crisp procedural surface detail for silicon solar cells, warm plank wood grain, and weathered concrete masonry across Capytorio factories. Classic Mechanical pipes and heat pipes now feature bolted coupling flanges, radiator cooling fins, and softer satin steel highlights, while ground rails rest on crushed-gravel ballast and elevated viaducts include underside girders and side parapet curbs (see the [Capytorio Reference](./CAPYTORIO.md)). *(Est. ~2d by hand / ~40m AI)*
 - **Distinct Classic Mechanical Core Buildings & Circuit Devices:** Classic Accumulators now glow live with their real-time stored energy level, and Assembling Machines 1, 2, and 3 stand apart cleanly with warm beige, cobalt-blue fluid-port, and gold twin-piston speed-fin silhouettes. Upgraded Burner and Bulk Inserters, matte timber Wooden Chests, all five Logistic Chests with glowing antenna beacons, brighter Steam Turbines, Boilers, Furnaces, Storage Tanks, and Oil Refineries, plus four unmistakable Combinators, a glass-dome Small Lamp, an animated hinged Power Switch, a hollow megaphone Speaker, and an angled Display Panel. *(Est. ~3d by hand / ~55m AI)*
