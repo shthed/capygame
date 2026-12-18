@@ -1,6 +1,6 @@
 # Changelog
 
-## [1.148.0] - 2026-12-18 ([#TBD](https://github.com/shthed/capygame/pull/TBD))
+## [1.148.0] - 2026-12-18 ([#251](https://github.com/shthed/capygame/pull/251))
 
 - **Fixed Living Bio-World Inserter Reach & Grabbing Animation:** Fixed an inverted forearm and facing orientation bug that caused Bio Frog, Chameleon, and Bullfrog inserters to spin in place instead of reaching belts and machines. Every Bio inserter now faces forward toward the item it is grabbing, extends smoothly all the way to pickup and drop tiles (including full 2-tile Long-Handed Chameleon reach), visibly clamps curved organic grabber pincers around held items, and differentiates Burner Toads (with a glowing rear charcoal ember pot) and Fast Dart Frogs (with a gold racing stripe) (see the [Capytorio Reference](./CAPYTORIO.md)). *(Est. ~1d by hand / ~25m AI)*
 - **Consistent Flush Pipe Connections Across Oil Refineries & All Fluid Buildings:** Rebuilt Oil Refinery, Chemical Plant, Boiler, Storage Tank, and Offshore Pump fluid manifolds in both Classic Mechanical and Living Bio-World themes so every pipe connects flush at the exact tile edge and centerline height with zero floating stubs or air gaps. Added standardized physical pipe port sockets (bolted copper-iron collars in Classic, mossy living-vine nozzles in Bio) across all eighteen fluid buildings—automatically tracking rotations, flips, diagonal Flamethrower Turrets, and active fluid recipes on Assembling Machines and Space Age plants, with full terrain-height alignment. *(Est. ~1.5d by hand / ~35m AI)*
