@@ -231,7 +231,7 @@ export function buildVulcanusVariantModel(
       accentMeshes.push(jaw);
     }
 
-    // Spinning central tungsten-carbide rotary drill head + spiral flights
+    // Spinning central tungsten-carbide rotary drill head + true 3D multi-turn helical spiral auger flight & teeth
     const spinHead = new THREE.Group();
     spinHead.position.set(0, 2.0, 0);
     const auger = addMesh(
@@ -243,9 +243,28 @@ export function buildVulcanusVariantModel(
       0
     );
     accentMeshes.push(auger);
-    const flightGeo = getCachedGeo('vulc_bigdrill_flight', () => new THREE.BoxGeometry(3.5, 0.28, 0.52));
-    addMesh(spinHead, flightGeo, mats.steelLight, 0, 0.85, 0, 0, 0, 0.12);
-    addMesh(spinHead, flightGeo, mats.steelLight, 0, -0.25, 0, 0, Math.PI * 0.5, 0.12);
+    const helixGeo = getCachedGeo('vulc_bigdrill_helix', () => {
+      const pts: THREE.Vector3[] = [];
+      const turns = 2.75;
+      const steps = 36;
+      for (let i = 0; i <= steps; i++) {
+        const t = i / steps;
+        const ang = t * Math.PI * 2 * turns;
+        const y = -1.55 + t * 3.1;
+        const rad = 0.78 + t * 1.15;
+        pts.push(new THREE.Vector3(Math.cos(ang) * rad, y, Math.sin(ang) * rad));
+      }
+      return new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 40, 0.22, 6, false);
+    });
+    addMesh(spinHead, helixGeo, mats.steelLight, 0, 0, 0);
+    const toothGeo = getCachedGeo('vulc_bigdrill_tooth', () => chamferedBox(0.32, 0.26, 0.42, 0.03));
+    for (let i = 0; i < 6; i++) {
+      const t = (i + 0.5) / 6;
+      const ang = t * Math.PI * 2 * 2.75;
+      const y = -1.55 + t * 3.1;
+      const rad = 0.92 + t * 1.18;
+      addMesh(spinHead, toothGeo, mats.copper, Math.cos(ang) * rad, y, Math.sin(ang) * rad, 0, -ang, 0);
+    }
     addMesh(
       spinHead,
       getCachedGeo('vulc_bigdrill_cap', () => new THREE.CylinderGeometry(1.1, 1.4, 0.65, 8)),

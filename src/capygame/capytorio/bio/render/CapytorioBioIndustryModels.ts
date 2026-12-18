@@ -787,7 +787,7 @@ export function createBioIndustryMachineModel(variantItemId: string): THREE.Grou
   }
 
   // =========================================================================
-  // 6. ANCIENT HEARTWOOD GLOW-SPORE CORE (`nuclear_reactor`, 5x5 scaled 4.72x2.35x4.72)
+  // 6. ANCIENT HEARTWOOD GLOW-SPORE CORE (`nuclear_reactor`, native 5x5 = 12.5m x 12.5m)
   // =========================================================================
   if (variantItemId === 'nuclear_reactor') {
     const heartwoodMat = cachedMat('ind_nuc_wood', { color: 0x4b2e17, roughness: 0.84 });
@@ -817,27 +817,27 @@ export function createBioIndustryMachineModel(variantItemId: string): THREE.Grou
     // Ring of ancient mossy stones & ember-root hearth basin at y = 0 (5x5 = 12.5m x 12.5m)
     for (let i = 0; i < 12; i++) {
       const a = (i / 12) * Math.PI * 2;
-      addPart(root, cachedGeo('ind_nuc_stone', () => new THREE.DodecahedronGeometry(0.82, 0)), stoneMat, Math.cos(a) * 5.05, 0.46, Math.sin(a) * 5.05, 0, i * 0.5, 0, 1.2, 0.65, 1.0);
+      addPart(root, cachedGeo('ind_nuc_stone', () => new THREE.DodecahedronGeometry(0.82, 0)), stoneMat, Math.cos(a) * 5.05, 0.54, Math.sin(a) * 5.05, 0, i * 0.5, 0, 1.2, 0.65, 1.0);
     }
     // 8 towering moss-ribbed ancient heartwood root arches cradling the crystalline chamber
     for (let i = 0; i < 8; i++) {
       const a = (i / 8) * Math.PI * 2;
       const cosA = Math.cos(a);
       const sinA = Math.sin(a);
-      addPart(root, cachedGeo('ind_nuc_buttress', () => new THREE.CylinderGeometry(0.42, 0.84, 5.2, 8)), heartwoodMat, cosA * 3.85, 2.35, sinA * 3.85, sinA * 0.32, 0, -cosA * 0.32);
-      addPart(root, cachedGeo('ind_nuc_moss_rib', () => new THREE.SphereGeometry(0.75, 8, 6)), mossMat, cosA * 4.45, 0.55, sinA * 4.45, 0, 0, 0, 1.25, 0.72, 1.25);
+      addPart(root, cachedGeo('ind_nuc_buttress', () => new THREE.CylinderGeometry(0.42, 0.84, 4.9, 8)), heartwoodMat, cosA * 3.85, 2.72, sinA * 3.85, sinA * 0.30, 0, -cosA * 0.30);
+      addPart(root, cachedGeo('ind_nuc_moss_rib', () => new THREE.SphereGeometry(0.75, 8, 6)), mossMat, cosA * 4.45, 0.58, sinA * 4.45, 0, 0, 0, 1.25, 0.72, 1.25);
     }
     // Crown ring uniting the ancient root ribs above the core
-    addPart(root, cachedGeo('ind_nuc_crown', () => new THREE.TorusGeometry(3.05, 0.46, 9, 20)), heartwoodMat, 0, 4.75, 0, Math.PI * 0.5, 0, 0);
-    addPart(root, cachedGeo('ind_nuc_crown_moss', () => new THREE.TorusGeometry(3.25, 0.34, 8, 18)), mossMat, 0, 5.08, 0, Math.PI * 0.5, 0, 0);
+    addPart(root, cachedGeo('ind_nuc_crown', () => new THREE.TorusGeometry(3.05, 0.46, 9, 20)), heartwoodMat, 0, 4.95, 0, Math.PI * 0.5, 0, 0);
+    addPart(root, cachedGeo('ind_nuc_crown_moss', () => new THREE.TorusGeometry(3.25, 0.34, 8, 18)), mossMat, 0, 5.28, 0, Math.PI * 0.5, 0, 0);
 
     // 4 Ground-level glowing ember-root heat coupling ports on N/E/S/W aligning with heat_pipe!
     for (let i = 0; i < 4; i++) {
       const a = (i * Math.PI) / 2;
       const cosA = Math.cos(a);
       const sinA = Math.sin(a);
-      addPart(root, cachedGeo('ind_nuc_hport', () => new THREE.CylinderGeometry(0.42, 0.5, 1.55, 8)), heartwoodMat, cosA * 5.25, 0.24, sinA * 5.25, Math.PI * 0.5, 0, -a + Math.PI * 0.5);
-      const hGlow = addPart(root, cachedGeo('ind_nuc_hvein', () => new THREE.BoxGeometry(0.36, 0.14, 1.45)), emberMat, cosA * 5.25, 0.42, sinA * 5.25, 0, -a + Math.PI * 0.5, 0);
+      addPart(root, cachedGeo('ind_nuc_hport', () => new THREE.CylinderGeometry(0.38, 0.44, 1.55, 8)), heartwoodMat, cosA * 5.25, 0.44, sinA * 5.25, Math.PI * 0.5, 0, -a + Math.PI * 0.5);
+      const hGlow = addPart(root, cachedGeo('ind_nuc_hvein', () => new THREE.BoxGeometry(0.36, 0.14, 1.45)), emberMat, cosA * 5.25, 0.62, sinA * 5.25, 0, -a + Math.PI * 0.5, 0);
       hGlow.castShadow = false;
     }
 
@@ -845,19 +845,16 @@ export function createBioIndustryMachineModel(variantItemId: string): THREE.Grou
     const hearth = addPart(root, cachedGeo('ind_nuc_hearth', () => new THREE.CylinderGeometry(2.85, 3.15, 0.36, 16)), emberMat, 0, 0.22, 0);
     hearth.castShadow = false;
 
-    normalizeIndBioModel(root, 4.72, 2.35, 4.72);
-    const inner = root.children[0] as THREE.Group;
-
-    // Pulsing luminous emerald crystalline Heartwood Core (`nuclearCore`)
+    // Pulsing luminous emerald crystalline Heartwood Core (`nuclearCore`, native 5x5 [1,1,1])
     const coreGroup = new THREE.Group();
-    coreGroup.position.set(0, 2.55, 0);
-    const crystal = addPart(coreGroup, cachedGeo('ind_nuc_crystal', () => new THREE.OctahedronGeometry(2.15, 1)), coreMat, 0, 0, 0, 0, 0, 0, 0.92, 1.32, 0.92);
+    coreGroup.position.set(0, 2.95, 0);
+    const crystal = addPart(coreGroup, cachedGeo('ind_nuc_crystal', () => new THREE.OctahedronGeometry(2.05, 1)), coreMat, 0, 0, 0, 0, 0, 0, 0.92, 1.24, 0.92);
     crystal.castShadow = false;
-    const halo = addPart(coreGroup, cachedGeo('ind_nuc_halo', () => new THREE.IcosahedronGeometry(2.65, 1)), sporeGlowMat, 0, 0.12, 0);
+    const halo = addPart(coreGroup, cachedGeo('ind_nuc_halo', () => new THREE.IcosahedronGeometry(2.55, 1)), sporeGlowMat, 0, 0.12, 0);
     halo.castShadow = false;
-    inner.add(coreGroup);
+    root.add(coreGroup);
 
-    const statusLamp = addPart(inner, cachedGeo('ind_nuc_lamp', () => new THREE.SphereGeometry(0.45, 8, 6)), coreMat, 0, 5.55, 0);
+    const statusLamp = addPart(root, cachedGeo('ind_nuc_lamp', () => new THREE.SphereGeometry(0.45, 8, 6)), coreMat, 0, 5.55, 0);
     statusLamp.castShadow = false;
     root.userData.nuclearCore = coreGroup;
     root.userData.heatGlowMat = emberMat;

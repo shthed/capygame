@@ -221,19 +221,28 @@ function buildRailgunTurretModel(ctx: CapytorioVariantBuildContext): THREE.Group
 
   const railGeo = ctx.getCachedGeo('penguin_rg_rail', () => ctx.chamferedBox(0.65, 1.15, d * 0.76));
   const glowGeo = ctx.getCachedGeo('penguin_rg_glow', () => ctx.chamferedBox(0.22, 0.38, d * 0.72));
-  // Twin parallel electromagnetic accelerator rails extending forward (-Z)
+  const finGeo = ctx.getCachedGeo('penguin_rg_fin', () => ctx.chamferedBox(0.26, 1.24, 0.24));
+  // Twin parallel electromagnetic accelerator rails extending forward (-Z) + louvered heatsink cooling fins
   for (const sx of [-0.95, 0.95]) {
     addMesh(turret, railGeo, ctx.mats.ceramicWhite, sx, 0.87, -1.1);
     addMesh(turret, glowGeo, ctx.mats.cyanGlow, sx * 0.58, 0.87, -1.1);
+    const finX = sx > 0 ? sx + 0.4 : sx - 0.4;
+    for (const fz of [-3.6, -2.8, -2.0, -1.2, -0.4, 0.4]) {
+      addMesh(turret, finGeo, ctx.mats.steelDark, finX, 0.87, fz);
+    }
   }
   // 3 copper breech accelerator coil collars wrapping the twin rails
   const coilFrameGeo = ctx.getCachedGeo('penguin_rg_coil', () => new THREE.TorusGeometry(1.42, 0.16, 8, 16));
   for (const cz of [-2.4, -0.7, 0.9]) {
     addMesh(turret, coilFrameGeo, ctx.mats.copper, 0, 0.87, cz);
   }
-  // Breech capacitor banks & hazard-yellow cooling cap (cached!)
+  // Breech capacitor banks, hazard-yellow cooling cap & 4-segment glowing cyan charge bar
   addMesh(turret, ctx.getCachedGeo('penguin_rg_breech', () => ctx.chamferedBox(3.4, 2.1, 3.0)), ctx.mats.steelDark, 0, 0.87, 2.5);
   addMesh(turret, ctx.getCachedGeo('penguin_rg_cap', () => ctx.chamferedBox(2.2, 0.5, 1.8)), ctx.mats.hazardYellow, 0, 2.07, 2.5);
+  const chargeSegGeo = ctx.getCachedGeo('penguin_rg_charge_seg', () => ctx.chamferedBox(0.36, 0.22, 1.25));
+  for (const cx of [-0.72, -0.24, 0.24, 0.72]) {
+    addMesh(turret, chargeSegGeo, ctx.mats.cyanGlow, cx, 2.38, 2.5);
+  }
 
   g.add(turret);
   g.userData.turret = turret;

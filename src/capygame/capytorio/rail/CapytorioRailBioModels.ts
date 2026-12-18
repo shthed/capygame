@@ -493,53 +493,62 @@ export function buildBioChainSignalCapGeometry(): THREE.BufferGeometry {
  * Classic heavy steel Rail Artillery Wagon (`artillery_wagon`, `2x6`, `-Z` forward).
  */
 export function buildClassicArtilleryWagonGeometries(): CargoWagonGeometrySet {
+  // Flatbed chassis deck & red armored side skirting (turret slews independently above turntable!)
   const bodyParts: StaticGeoPart[] = [
-    // Heavy crimson armored breech turret block + bustle
-    box(3.15, 1.55, 5.2, 0, 1.85, 1.25),
-    box(2.55, 1.05, 2.25, 0, 1.68, -2.25),
+    box(3.38, 0.34, 12.6, 0, 1.06, 0),
+    cyl(1.42, 1.56, 0.24, 14, 0, 1.32, 0.25),
   ];
   const darkParts: StaticGeoPart[] = [
     box(3.72, 0.42, 13.4, 0, 0.72, 0),
     box(3.48, 0.44, 0.42, 0, 0.68, -6.85),
     box(3.48, 0.44, 0.42, 0, 0.68, 6.85),
-    // Elevated long steel railway cannon barrel pointing skyward toward -Z (wide breech, tapered muzzle)
-    cyl(0.48, 0.36, 7.6, 12, 0, 2.85, -3.25, Math.PI * 0.5 + 0.18, 0, 0),
-    cyl(0.56, 0.56, 0.95, 12, 0, 3.5, -6.85, Math.PI * 0.5 + 0.18, 0, 0),
-    // Commander hatch + twin recoil cylinders
-    cyl(0.5, 0.52, 0.25, 10, -0.75, 2.72, 1.85),
-    cyl(0.18, 0.18, 2.4, 8, -0.58, 2.45, -1.75, Math.PI * 0.5 + 0.18, 0, 0),
-    cyl(0.18, 0.18, 2.4, 8, 0.58, 2.45, -1.75, Math.PI * 0.5 + 0.18, 0, 0),
   ];
   pushRailwayBogies(darkParts, [-5.1, -3.7, 3.7, 5.1]);
   const trimParts: StaticGeoPart[] = [
     box(0.16, 0.18, 12.6, -1.82, 1.05, 0),
     box(0.16, 0.18, 12.6, 1.82, 1.05, 0),
-    cyl(0.52, 0.52, 0.35, 10, 0, 2.35, -0.45, Math.PI * 0.5 + 0.18, 0, 0),
     // 4 deployable corner hydraulic stabilizer outriggers
     box(0.42, 0.72, 0.72, -1.92, 0.42, -4.45),
     box(0.42, 0.72, 0.72, 1.92, 0.42, -4.45),
     box(0.42, 0.72, 0.72, -1.92, 0.42, 4.45),
     box(0.42, 0.72, 0.72, 1.92, 0.42, 4.45),
   ];
+  // Slewing crimson breech turret + elevated long steel railway cannon (pivots cleanly at (0, 1.42, 0.25))
+  const turretBodyParts: StaticGeoPart[] = [
+    box(3.15, 1.48, 5.0, 0, 0.72, 0.95),
+    box(2.55, 1.02, 2.25, 0, 0.56, -2.45),
+  ];
+  const turretDarkParts: StaticGeoPart[] = [
+    cyl(0.48, 0.36, 7.6, 12, 0, 1.46, -3.48, Math.PI * 0.5 + 0.18, 0, 0),
+    cyl(0.56, 0.56, 0.95, 12, 0, 2.11, -7.08, Math.PI * 0.5 + 0.18, 0, 0),
+    cyl(0.5, 0.52, 0.25, 10, -0.75, 1.56, 1.55),
+    cyl(0.18, 0.18, 2.4, 8, -0.58, 1.06, -1.98, Math.PI * 0.5 + 0.18, 0, 0),
+    cyl(0.18, 0.18, 2.4, 8, 0.58, 1.06, -1.98, Math.PI * 0.5 + 0.18, 0, 0),
+  ];
+  const turretTrimParts: StaticGeoPart[] = [
+    cyl(0.52, 0.52, 0.35, 10, 0, 0.96, -0.68, Math.PI * 0.5 + 0.18, 0, 0),
+  ];
   return {
     body: mergeStaticParts(bodyParts),
     dark: mergeStaticParts(darkParts),
     trim: mergeStaticParts(trimParts),
+    turretBody: mergeStaticParts(turretBodyParts),
+    turretDark: mergeStaticParts(turretDarkParts),
+    turretTrim: mergeStaticParts(turretTrimParts),
   };
 }
 
 /**
  * Bio Acorn-Mortar Rail Flatcar (`artillery_wagon`, `2x6`, `-Z` forward):
- * woven timber flatcar with carved ironwood breech cradle (`dark`), elevated green
- * reinforced-bamboo long-range mortar barrel (`body`), golden giant-acorn shells +
- * brass collar bands & twin side rails (`trim`).
+ * woven timber flatcar with carved ironwood breech cradle (`turretDark`), elevated green
+ * reinforced-bamboo long-range mortar barrel (`turretBody`), golden giant-acorn shells +
+ * brass collar bands & twin side rails (`trim`/`turretTrim`).
  */
 export function buildBioArtilleryWagonGeometries(): CargoWagonGeometrySet {
   const bodyParts: StaticGeoPart[] = [
-    // Reinforced bamboo mortar cannon barrel angled skyward toward -Z (only barrel uses bamboo green!)
-    cyl(0.62, 0.44, 6.85, 12, 0, 2.95, -2.95, Math.PI * 0.5 + 0.24, 0, 0),
-    cyl(0.68, 0.68, 0.28, 12, 0, 2.68, -1.85, Math.PI * 0.5 + 0.24, 0, 0),
-    cyl(0.58, 0.58, 0.28, 12, 0, 3.19, -3.95, Math.PI * 0.5 + 0.24, 0, 0),
+    // Woven bamboo flatbed rim & turntable ring
+    cyl(1.42, 1.56, 0.24, 14, 0, 1.04, 0.25),
+    box(3.32, 0.2, 12.2, 0, 0.94, 0),
   ];
   const darkParts: StaticGeoPart[] = [
     // Oak flatbed carriage, end beams & couplers
@@ -548,10 +557,6 @@ export function buildBioArtilleryWagonGeometries(): CargoWagonGeometrySet {
     box(3.48, 0.42, 0.42, 0, 0.66, 6.85),
     box(0.52, 0.32, 0.68, 0, 0.56, -7.18),
     box(0.52, 0.32, 0.68, 0, 0.56, 7.18),
-    // Carved ironwood breech gunhouse & mortar cradle stanchions
-    box(3.05, 1.48, 4.45, 0, 1.78, 0.75),
-    box(0.42, 1.35, 1.65, -1.25, 1.65, -1.25),
-    box(0.42, 1.35, 1.65, 1.25, 1.65, -1.25),
     // Textured dark acorn caps on the rear ammo shells
     sph(0.94, 10, 7, -0.82, 1.82, 4.92, 0.96, 0.96, 0.65),
     sph(0.94, 10, 7, 0.82, 1.82, 4.92, 0.96, 0.96, 0.65),
@@ -561,25 +566,40 @@ export function buildBioArtilleryWagonGeometries(): CargoWagonGeometrySet {
     // Warm golden-amber giant acorn ammo bodies racked at rear (+Z)
     sph(0.88, 10, 8, -0.82, 1.82, 4.45, 0.92, 0.92, 1.25),
     sph(0.88, 10, 8, 0.82, 1.82, 4.45, 0.92, 0.92, 1.25),
-    // Golden brass barrel collar bands hugging the skyward-elevated bamboo mortar
-    { geo: new THREE.TorusGeometry(0.58, 0.095, 7, 14), x: 0, y: 2.61, z: -1.55, rx: 0.24 },
-    { geo: new THREE.TorusGeometry(0.52, 0.095, 7, 14), x: 0, y: 3.12, z: -3.65, rx: 0.24 },
-    { geo: new THREE.TorusGeometry(0.47, 0.095, 7, 14), x: 0, y: 3.59, z: -5.65, rx: 0.24 },
     // Split left & right brass carriage side rails
     box(0.16, 0.16, 12.6, -1.78, 1.05, 0),
     box(0.16, 0.16, 12.6, 1.78, 1.05, 0),
+  ];
+  // Slewing Bio bamboo mortar cannon & ironwood breech cradle (pivots at (0, 1.15, 0.25))
+  const turretBodyParts: StaticGeoPart[] = [
+    cyl(0.62, 0.44, 6.85, 12, 0, 1.8, -3.2, Math.PI * 0.5 + 0.24, 0, 0),
+    cyl(0.68, 0.68, 0.28, 12, 0, 1.53, -2.1, Math.PI * 0.5 + 0.24, 0, 0),
+    cyl(0.58, 0.58, 0.28, 12, 0, 2.04, -4.2, Math.PI * 0.5 + 0.24, 0, 0),
+  ];
+  const turretDarkParts: StaticGeoPart[] = [
+    box(3.05, 1.48, 4.45, 0, 0.63, 0.5),
+    box(0.42, 1.35, 1.65, -1.25, 0.5, -1.5),
+    box(0.42, 1.35, 1.65, 1.25, 0.5, -1.5),
+  ];
+  const turretTrimParts: StaticGeoPart[] = [
+    { geo: new THREE.TorusGeometry(0.58, 0.095, 7, 14), x: 0, y: 1.46, z: -1.8, rx: 0.24 },
+    { geo: new THREE.TorusGeometry(0.52, 0.095, 7, 14), x: 0, y: 1.97, z: -3.9, rx: 0.24 },
+    { geo: new THREE.TorusGeometry(0.47, 0.095, 7, 14), x: 0, y: 2.44, z: -5.9, rx: 0.24 },
   ];
   return {
     body: mergeStaticParts(bodyParts),
     dark: mergeStaticParts(darkParts),
     trim: mergeStaticParts(trimParts),
+    turretBody: mergeStaticParts(turretBodyParts),
+    turretDark: mergeStaticParts(turretDarkParts),
+    turretTrim: mergeStaticParts(turretTrimParts),
   };
 }
 
 /**
  * Giant Glossy Beetle Buggy (`car`, `2x2`, ~2.8m x 4.8m, `-Z` forward):
  * rounded glossy chestnut-amber beetle wing-case open rover with carved wooden fenders,
- * curved beetle-horn bumper, wooden wheels, leaf-dew windshield, and firefly headlights.
+ * curved beetle-horn bumper, wooden wheels, leaf-dew windshield, firefly headlights, and rotating bamboo seed-shooter.
  */
 export function buildBioCarGeometries(): CarGeometrySet {
   const bodyParts: StaticGeoPart[] = [
@@ -629,11 +649,17 @@ export function buildBioCarGeometries(): CarGeometrySet {
     box(0.14, 0.14, 2.65, 0, 1.94, 0.45),
   ];
 
+  const turretParts: StaticGeoPart[] = [
+    cyl(0.22, 0.26, 0.2, 8, 0, 0.06, 0),
+    cyl(0.11, 0.14, 1.15, 8, 0, 0.22, -0.58, Math.PI * 0.5, 0, 0),
+  ];
+
   return {
     body: mergeStaticParts(bodyParts),
     dark: mergeStaticParts(darkParts),
     glass: mergeStaticParts(glassParts),
     trim: mergeStaticParts(trimParts),
+    turret: mergeStaticParts(turretParts),
   };
 }
 
