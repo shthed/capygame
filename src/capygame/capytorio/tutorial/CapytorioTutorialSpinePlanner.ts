@@ -60,7 +60,7 @@ import {
 export const DEFAULT_SPINE_CORRIDOR_WIDTH = 30;
 export const LEGACY_SPINE_CORRIDOR_WIDTH = 16;
 export const SPINE_BEEPORT_SETBACK_TILES = 4;
-export const DEFAULT_INTRA_SPINE_BAY_GAP = 5;
+export const DEFAULT_INTRA_SPINE_BAY_GAP = 8;
 export const DEFAULT_ORE_MINER_BUFFER_TILES = 10;
 
 /**
@@ -149,6 +149,10 @@ export interface SpineCorridorLayout {
   fluidChaseRange: { startT: number; endT: number } | null;
   scienceReturnTracks: readonly number[];
   intermediateTracks: readonly number[];
+  /** Same-side local module-to-module tracks on Side B (ordered closest-to-module first). */
+  sideBLocalTracks: readonly number[];
+  /** Same-side local module-to-module tracks on Side A (ordered closest-to-module first). */
+  sideALocalTracks: readonly number[];
   /** Non-bus lanes that longitudinal belts should avoid (future Iron/Copper expansion, Beeport setbacks, Steel/Circuits). */
   longitudinalSoftAvoidTs: readonly number[];
 }
@@ -170,6 +174,8 @@ const LAYOUT_30: SpineCorridorLayout = {
   fluidChaseRange: { startT: 20, endT: 23 },
   scienceReturnTracks: [24, 25],
   intermediateTracks: [18, 19, 14, 15, 8, 9],
+  sideBLocalTracks: [0, 1, 2, 3],
+  sideALocalTracks: [29, 28, 27, 26],
   longitudinalSoftAvoidTs: [0, 1, 2, 3, 4, 5, 6, 11, 12, 13, 16, 17, 26, 27, 28, 29],
 };
 
@@ -190,6 +196,8 @@ const LAYOUT_16: SpineCorridorLayout = {
   fluidChaseRange: { startT: 9, endT: 12 },
   scienceReturnTracks: [13, 14],
   intermediateTracks: [7, 8, 3, 4],
+  sideBLocalTracks: [0],
+  sideALocalTracks: [15],
   longitudinalSoftAvoidTs: [0, 5, 6, 15],
 };
 
@@ -210,6 +218,8 @@ const LAYOUT_12: SpineCorridorLayout = {
   fluidChaseRange: { startT: 6, endT: 9 },
   scienceReturnTracks: [10],
   intermediateTracks: [3],
+  sideBLocalTracks: [0],
+  sideALocalTracks: [11],
   longitudinalSoftAvoidTs: [0, 4, 5, 11],
 };
 
@@ -243,8 +253,38 @@ export function getSpineCorridorLayout(corridorWidth: number): SpineCorridorLayo
     fluidChaseRange: null,
     scienceReturnTracks: tracks,
     intermediateTracks: tracks,
+    sideBLocalTracks: [0],
+    sideALocalTracks: [maxT],
     longitudinalSoftAvoidTs: corridorWidth >= 4 ? [0, maxT] : [],
   };
+}
+
+/**
+ * Returns a shallow copy of `baseAvoidTiles` with the specified spine side's local margin lanes
+ * (`sideBLocalTracks` for `'B'`, `sideALocalTracks` for `'A'`) un-penalized strictly within
+ * `[sMin - 2 .. sMax + 2]`. Allows same-side adjacent modules to route directly on their own side
+ * of the spine without crossing the Main Bus, while keeping Main Bus, Fluid Chase, and the
+ * opposite side's setback protected.
+ */
+export function buildSameSideCorridorAvoidTiles(
+  segment: SpineSegment,
+  baseAvoidTiles: ReadonlySet<string>,
+  sMin: number,
+  sMax: number,
+  side: SpineSide
+): Set<string> {
+  const out = new Set<string>(baseAvoidTiles);
+  const layout = getSpineCorridorLayout(segment.corridorWidth);
+  const localTs = side === 'B' ? layout.sideBLocalTracks : layout.sideALocalTracks;
+  const loS = Math.min(sMin, sMax) - 2;
+  const hiS = Math.max(sMin, sMax) + 2;
+  for (let s = loS; s <= hiS; s++) {
+    for (let i = 0; i < localTs.length; i++) {
+      const w = spineLocalToWorld(segment, s, localTs[i]);
+      out.delete(tileKey(w.gx, w.gz));
+    }
+  }
+  return out;
 }
 
 export const MAIN_BUS_LANE_BY_ITEM: Partial<Record<CapytorioItemId, number>> = {
@@ -1195,7 +1235,7 @@ function tryPlaceBayOnSegmentSide(
 
   // Prefer flush (`skew = 0`) first, only skewing outward (`1..maxSkewOutwardTiles`) if needed to dodge an obstacle
   for (let skew = 0; skew <= options.maxSkewOutwardTiles; skew += skew === 0 ? 1 : 2) {
-    for (let s = minStartS; s <= maxS; s += 1) {
+    for (let s = minStartS; s <= maxS; s += s < minStartS + 16 ? 1 : 2) {
       const inst = instantiateStampOnSpine(bay.baseStamp, segment, side, s, skew);
       if (
         !isRectCompletelyDryAndFree(
@@ -1371,7 +1411,7 @@ export function planDualSidedSpineLayout(
     oreMinerBufferTiles: rawOptions.oreMinerBufferTiles ?? DEFAULT_ORE_MINER_BUFFER_TILES,
     foreignZoneBufferTiles: rawOptions.foreignZoneBufferTiles ?? 8,
     maxSkewOutwardTiles: rawOptions.maxSkewOutwardTiles ?? 6,
-    maxSkipAlongSTiles: rawOptions.maxSkipAlongSTiles ?? 14,
+    maxSkipAlongSTiles: rawOptions.maxSkipAlongSTiles ?? 64,
   };
 
   const oreZones = zoneMap.zones.filter((z) => z.kind === 'ore_patch');
@@ -2337,25 +2377,7 @@ export function resolveOrSelectRootSpineSegment(
   const zoneMap = detectLiveFactoryZones(engine);
   const inferred = inferLiveSpineFromEngine(engine);
   if (inferred.rootSegment) {
-    const seg = inferred.rootSegment;
-    const spineBayRunwayInputs: Array<{ bounds: WorldRect; outwardDir: CapytorioDirection }> = [];
-    for (let i = 0; i < inferred.bays.length; i++) {
-      const b = inferred.bays[i];
-      const c0 = worldToSpineLocal(seg, b.bounds.gx, b.bounds.gz);
-      const c1 = worldToSpineLocal(
-        seg,
-        b.bounds.gx + b.bounds.width - 1,
-        b.bounds.gz + b.bounds.height - 1
-      );
-      const tMin = Math.min(c0.t, c1.t);
-      const tMax = Math.max(c0.t, c1.t);
-      if (tMin >= seg.corridorWidth - 2) {
-        spineBayRunwayInputs.push({ bounds: b.bounds, outwardDir: seg.sideADir });
-      } else if (tMax <= 1) {
-        spineBayRunwayInputs.push({ bounds: b.bounds, outwardDir: seg.sideBDir });
-      }
-    }
-    attachSpineBehindModuleRunways(engine, zoneMap, spineBayRunwayInputs);
+    attachLiveSpineExclusionsToZoneMap(engine, zoneMap, inferred);
     return { inferred, zoneMap, rootSegment: inferred.rootSegment };
   }
 
@@ -2391,6 +2413,10 @@ export function resolveOrSelectRootSpineSegment(
       }
     );
     if (dryCand) {
+      attachLiveSpineExclusionsToZoneMap(engine, zoneMap, {
+        ...inferred,
+        rootSegment: dryCand.segment,
+      });
       return {
         inferred,
         zoneMap,
@@ -2411,6 +2437,10 @@ export function resolveOrSelectRootSpineSegment(
         }
       );
       if (fillCand) {
+        attachLiveSpineExclusionsToZoneMap(engine, zoneMap, {
+          ...inferred,
+          rootSegment: fillCand.segment,
+        });
         return {
           inferred,
           zoneMap,
@@ -2461,6 +2491,59 @@ function pushSpineCorridorOverlayBand(
 }
 
 /**
+ * Registers the live Main Spine corridor + long forward projection (`s = -16 .. maxS + forwardProjectionTiles`,
+ * `t = 0 .. corridorWidth - 1`) as a hard exclusion rect on `zoneMap.spineCorridorExcludeRects`
+ * AND attaches full-length outward `behindModuleStrips` for every inferred live spine bay.
+ * Guarantees NO module (Spine-native, legacy fallback, Oil Refinery, Rail, Nuclear, or Bio-World)
+ * can ever be placed in the path of the Main Spine or inside a live bay's behind-module runway.
+ */
+export function attachLiveSpineExclusionsToZoneMap(
+  engine: CapytorioFactoryEngine,
+  zoneMap: FactoryZoneMap,
+  liveSpine?: InferredLiveSpine | null,
+  forwardProjectionTiles: number = 240
+): InferredLiveSpine {
+  const inferred = liveSpine ?? inferLiveSpineFromEngine(engine);
+  const seg = inferred.rootSegment;
+  if (!seg) return inferred;
+
+  const sMax = Math.max(seg.nextSA, seg.nextSB, 24) + Math.max(40, forwardProjectionTiles);
+  const spineRect = spineLocalRectToWorld(seg, -16, sMax, 0, Math.max(0, seg.corridorWidth - 1));
+  const alreadyHasSpineRect = zoneMap.spineCorridorExcludeRects.some(
+    (r) =>
+      r.gx === spineRect.gx &&
+      r.gz === spineRect.gz &&
+      r.width === spineRect.width &&
+      r.height === spineRect.height
+  );
+  if (!alreadyHasSpineRect) {
+    zoneMap.spineCorridorExcludeRects.push(spineRect);
+  }
+
+  // Attach full-length outward behind-module runways for all live bays flanking the spine
+  const baySpecs: Array<{ bounds: WorldRect; outwardDir: CapytorioDirection }> = [];
+  for (let i = 0; i < inferred.bays.length; i++) {
+    const b = inferred.bays[i];
+    const center = {
+      gx: b.bounds.gx + Math.floor(b.bounds.width * 0.5),
+      gz: b.bounds.gz + Math.floor(b.bounds.height * 0.5),
+    };
+    const loc = worldToSpineLocal(seg, center.gx, center.gz);
+    if (loc.s < -16 || loc.s > sMax) continue;
+    if (loc.t >= seg.corridorWidth) {
+      baySpecs.push({ bounds: b.bounds, outwardDir: seg.sideADir });
+    } else if (loc.t < 0) {
+      baySpecs.push({ bounds: b.bounds, outwardDir: seg.sideBDir });
+    }
+  }
+  if (baySpecs.length > 0) {
+    attachSpineBehindModuleRunways(engine, zoneMap, baySpecs);
+  }
+
+  return inferred;
+}
+
+/**
  * Pure builder deriving 3D Tutorial Architectural Zone Overlay rectangles from live factory
  * state: Main Bus plate/steel/circuit lanes, 4-tile Beeport setbacks, Fluid Chase, and
  * behind-module expansion runways (`behindModuleStrips`). Cached by callers per `topologyRevision`.
@@ -2469,7 +2552,8 @@ export function buildTutorialArchitecturalZoneOverlay(
   engine: CapytorioFactoryEngine
 ): SpineArchitecturalZoneOverlayRect[] | null {
   const rects: SpineArchitecturalZoneOverlayRect[] = [];
-  const liveSpine = inferLiveSpineFromEngine(engine);
+  const zones = detectLiveFactoryZones(engine);
+  const liveSpine = attachLiveSpineExclusionsToZoneMap(engine, zones);
   const seg = liveSpine.rootSegment;
   if (seg) {
     const layout = getSpineCorridorLayout(seg.corridorWidth);
@@ -2536,7 +2620,6 @@ export function buildTutorialArchitecturalZoneOverlay(
   }
 
   // Protected behind-module expansion runways (full-length outward strips behind Spine bays)
-  const zones = detectLiveFactoryZones(engine);
   for (let i = 0; i < zones.behindModuleStrips.length; i++) {
     if (rects.length >= MAX_TUTORIAL_ZONE_OVERLAY_RECTS) break;
     const r = zones.behindModuleStrips[i].rect;

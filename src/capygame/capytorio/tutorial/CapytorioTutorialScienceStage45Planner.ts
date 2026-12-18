@@ -62,7 +62,9 @@ import {
   type SynthesizedBayPlan,
 } from './CapytorioTutorialBayGenerator';
 import {
+  buildSameSideCorridorAvoidTiles,
   DEFAULT_INTRA_SPINE_BAY_GAP,
+  getSpineCorridorLayout,
   inferLiveSpineFromEngine,
   planDualSidedSpineLayout,
   reserveCorridorExpansionAndSetbackLanes,
@@ -278,13 +280,31 @@ function routeBeltBetweenPorts(
   label: string,
   reserved: Set<string>,
   softAvoid: ReadonlySet<string>,
-  behindModuleStrips?: readonly BehindModuleExclusionStrip[]
+  behindModuleStrips?: readonly BehindModuleExclusionStrip[],
+  segment?: SpineSegment
 ): PlannedBeltDrag | null {
   const startKey = tileKey(from.gx, from.gz);
   const goalKey = tileKey(to.gx, to.gz);
   const hadStart = reserved.delete(startKey);
   const hadGoal = reserved.delete(goalKey);
   const hasBehind = Boolean(behindModuleStrips && behindModuleStrips.length > 0);
+  let effectiveSoftAvoid = softAvoid;
+  if (segment) {
+    const layout = getSpineCorridorLayout(segment.corridorWidth);
+    const locFrom = worldToSpineLocal(segment, from.gx, from.gz);
+    const locTo = worldToSpineLocal(segment, to.gx, to.gz);
+    const onSideB = locFrom.t <= layout.sideBSetbackEndT + 1 && locTo.t <= layout.sideBSetbackEndT + 1;
+    const onSideA = locFrom.t >= layout.sideASetbackStartT - 1 && locTo.t >= layout.sideASetbackStartT - 1;
+    if (onSideB || onSideA) {
+      effectiveSoftAvoid = buildSameSideCorridorAvoidTiles(
+        segment,
+        softAvoid,
+        locFrom.s,
+        locTo.s,
+        onSideB ? 'B' : 'A'
+      );
+    }
+  }
   let routed = routeBeltWithTunnels(
     engine,
     from,
@@ -293,7 +313,7 @@ function routeBeltBetweenPorts(
     true,
     16000,
     4,
-    softAvoid,
+    effectiveSoftAvoid,
     10,
     undefined,
     undefined,
@@ -311,7 +331,7 @@ function routeBeltBetweenPorts(
       true,
       20000,
       4,
-      softAvoid,
+      effectiveSoftAvoid,
       10,
       undefined,
       undefined,
@@ -1697,7 +1717,8 @@ export function planProductionScienceStageForEngine(
                 'Route Rails to Production Science',
                 reserved,
                 stage4SoftAvoid,
-                zoneMap.behindModuleStrips
+                zoneMap.behindModuleStrips,
+                rootSegment
               ),
             Boolean
           );
@@ -1742,7 +1763,8 @@ export function planProductionScienceStageForEngine(
                 'Route Electric Furnaces to Production Science',
                 reserved,
                 stage4SoftAvoid,
-                zoneMap.behindModuleStrips
+                zoneMap.behindModuleStrips,
+                rootSegment
               ),
             Boolean
           );
@@ -1787,7 +1809,8 @@ export function planProductionScienceStageForEngine(
                 'Route Productivity Modules to Production Science',
                 reserved,
                 stage4SoftAvoid,
-                zoneMap.behindModuleStrips
+                zoneMap.behindModuleStrips,
+                rootSegment
               ),
             Boolean
           );
@@ -2694,7 +2717,8 @@ export function planUtilityScienceStageForEngine(
             label,
             reserved,
             stage5SoftAvoid,
-            zoneMap.behindModuleStrips
+            zoneMap.behindModuleStrips,
+            rootSegment
           ),
         Boolean
       );

@@ -196,11 +196,56 @@ function acquireBeltAStarPool(totalCells: number): number {
 }
 
 /**
+ * Returns true if any live perpendicular neighbor (`(tunnelDir + 1) & 3` or `(tunnelDir + 3) & 3`)
+ * holds a surface-outputting `belt`, `splitter`, or `output`-role `tunnel` pointing directly into
+ * `(gx, gz)`, which would sideload an underground belt hood placed at `(gx, gz)` facing `tunnelDir`
+ * and block one belt lane. Diving `input`-role tunnels pass underground and do not feed the surface tile ahead.
+ */
+export function hasPerpBeltFeederInto(
+  engine: CapytorioFactoryEngine,
+  gx: number,
+  gz: number,
+  tunnelDir: CapytorioDirection
+): boolean {
+  const leftDir = ((tunnelDir + 3) & 3) as CapytorioDirection;
+  const rightDir = ((tunnelDir + 1) & 3) as CapytorioDirection;
+  // Neighbor on the left side points right (`rightDir`) into (gx, gz)
+  const lx = gx + CAPYTORIO_DIR_DX[leftDir];
+  const lz = gz + CAPYTORIO_DIR_DZ[leftDir];
+  const lm = engine.getMachineAt(lx, lz);
+  if (
+    lm &&
+    lm.dir === rightDir &&
+    (lm.type === 'belt' ||
+      lm.type === 'splitter' ||
+      (lm.type === 'tunnel' && engine.getTunnelRole(lm) === 'output'))
+  ) {
+    return true;
+  }
+  // Neighbor on the right side points left (`leftDir`) into (gx, gz)
+  const rx = gx + CAPYTORIO_DIR_DX[rightDir];
+  const rz = gz + CAPYTORIO_DIR_DZ[rightDir];
+  const rm = engine.getMachineAt(rx, rz);
+  if (
+    rm &&
+    rm.dir === leftDir &&
+    (rm.type === 'belt' ||
+      rm.type === 'splitter' ||
+      (rm.type === 'tunnel' && engine.getTunnelRole(rm) === 'output'))
+  ) {
+    return true;
+  }
+  return false;
+}
+
+/**
  * Deterministic binary-heap A* orthogonal belt router with Underground belt (`underground_belt`) support.
  * - Strictly forbids routing surface belts OR underground spans over solid ore tiles unless explicitly
  *   whitelisted in `allowedOreTiles` (for a mining module's own shortest straight ore-exit strip).
  * - Automatically weaves Underground belt pairs (spanning 1..4 skipped tiles by default) cleanly under
  *   narrow water channels or existing perpendicular belts whenever a clean surface path is blocked or longer.
+ * - Enforces straight inline tunnel entry (`d === cur.dir`) and rejects perpendicular side-feeders into
+ *   underground hoods unless `allowIntentionalTunnelSideload` is explicitly enabled.
  * - Optionally supports conditional landfill (`landfillOptions`) across non-protected water when constrained.
  */
 export function routeBeltWithTunnels(
@@ -218,7 +263,8 @@ export function routeBeltWithTunnels(
   goalTunnelExitDir?: CapytorioDirection,
   longitudinalAvoidDir?: CapytorioDirection,
   behindModuleStrips?: readonly BehindModuleExclusionStrip[],
-  behindModuleMode: 'hard' | 'graded_soft' = 'hard'
+  behindModuleMode: 'hard' | 'graded_soft' = 'hard',
+  allowIntentionalTunnelSideload: boolean = false
 ): BeltRouteWithTunnelsResult | null {
   if (start.gx === goal.gx && start.gz === goal.gz) {
     return { path: [{ gx: start.gx, gz: start.gz }], tunnels: [] };
@@ -705,7 +751,16 @@ export function routeBeltWithTunnels(
         curLandfillUsed < landfillMaxTiles &&
         canFillWaterCached(nx, nz, nIdx);
 
-      if (canSurfaceDry || canSurfaceLandfill) {
+      // Never allow stepping perpendicularly into an existing live tunnel at `goal` unless intentional
+      const blockedByGoalTunnelSide =
+        !allowIntentionalTunnelSideload &&
+        nIdx === goalIdx &&
+        (() => {
+          const gm = engine.getMachineAt(nx, nz);
+          return Boolean(gm && gm.type === 'tunnel' && gm.dir !== d);
+        })();
+
+      if ((canSurfaceDry || canSurfaceLandfill) && !blockedByGoalTunnelSide) {
         let turnCost = cur.dir !== -1 && cur.dir !== d ? 0.35 : 0;
         // Discourage tight 1-3 tile hairpin U-turns when a straighter path exists
         if (turnCost > 0 && cur.parent) {
@@ -730,7 +785,7 @@ export function routeBeltWithTunnels(
         let avoidCost = touchesSoftAvoid
           ? longitudinalAvoidDir !== undefined
             ? isLongitudinalStep
-              ? Math.max(28, softAvoidPenalty)
+              ? Math.max(120, softAvoidPenalty)
               : 0.25
             : softAvoidPenalty
           : 0;
@@ -769,14 +824,22 @@ export function routeBeltWithTunnels(
       }
 
       // 2. Underground belt jump over 1..maxTunnelGap blocked/water tiles (NEVER over solid ore or hard behind-module runways!)
-      if (canTryTunnelFromCur && !canSurfaceDry) {
+      // Strictly enforce inline approach (`d === cur.dir`) so a turning belt NEVER enters the side
+      // of an underground entrance hood and blocks half the belt unless explicitly opted in.
+      if (
+        canTryTunnelFromCur &&
+        !canSurfaceDry &&
+        (allowIntentionalTunnelSideload || d === cur.dir)
+      ) {
         const dBit = 1 << d;
-        // Entry checks independent of gap: reject collinear interleaving at cur
+        // Entry checks independent of gap: reject collinear interleaving or live perpendicular side-feeders at cur
         if (
           (hasAnyTdBlocked && tdStamp[curIdx] === stamp && (tdMask[curIdx] & dBit) !== 0) ||
           (hasLiveInterleave &&
             liveInterleaveStamp[curIdx] === stamp &&
-            (liveInterleaveMask[curIdx] & dBit) !== 0)
+            (liveInterleaveMask[curIdx] & dBit) !== 0) ||
+          (!allowIntentionalTunnelSideload &&
+            hasPerpBeltFeederInto(engine, cur.gx, cur.gz, d as CapytorioDirection))
         ) {
           continue;
         }
@@ -805,12 +868,18 @@ export function routeBeltWithTunnels(
 
             if (exitIdx === goalIdx || !isClearCached(exitGx, exitGz, exitIdx)) continue;
             if (afterIdx !== goalIdx && !isClearCached(afterGx, afterGz, afterIdx)) continue;
+            if (!allowIntentionalTunnelSideload && afterIdx === goalIdx) {
+              const gm = engine.getMachineAt(afterGx, afterGz);
+              if (gm && gm.type === 'tunnel' && gm.dir !== d) continue;
+            }
 
             if (
               (hasAnyTdBlocked && tdStamp[exitIdx] === stamp && (tdMask[exitIdx] & dBit) !== 0) ||
               (hasLiveInterleave &&
                 liveInterleaveStamp[exitIdx] === stamp &&
-                (liveInterleaveMask[exitIdx] & dBit) !== 0)
+                (liveInterleaveMask[exitIdx] & dBit) !== 0) ||
+              (!allowIntentionalTunnelSideload &&
+                hasPerpBeltFeederInto(engine, exitGx, exitGz, d as CapytorioDirection))
             ) {
               continue;
             }
@@ -890,7 +959,9 @@ export function routeBeltWithTunnels(
               (hasAnyTdBlocked && tdStamp[exitIdx] === stamp && (tdMask[exitIdx] & dBit) !== 0) ||
               (hasLiveInterleave &&
                 liveInterleaveStamp[exitIdx] === stamp &&
-                (liveInterleaveMask[exitIdx] & dBit) !== 0)
+                (liveInterleaveMask[exitIdx] & dBit) !== 0) ||
+              (!allowIntentionalTunnelSideload &&
+                hasPerpBeltFeederInto(engine, exitGx, exitGz, d as CapytorioDirection))
             ) {
               continue;
             }
@@ -1019,8 +1090,10 @@ export function compactStraightBeltRunWithUndergrounds(
       if (blocked.has(`${gx},${gz}|td${d}`)) return false;
       if (existingTunnelTiles.has(tileKey(gx, gz))) return false;
     }
-    // Check live engine same-direction tunnels within 6 tiles of entry or exit to prevent chain coupling
+    // Check live engine same-direction tunnels within 6 tiles of entry or exit to prevent chain coupling,
+    // and never place a tunnel hood where a live perpendicular belt/splitter feeds into its side.
     for (const pt of [entry, exit]) {
+      if (hasPerpBeltFeederInto(engine, pt.gx, pt.gz, d)) return false;
       for (let s = -6; s <= 6; s++) {
         if (s === 0) continue;
         const m = engine.getMachineAt(pt.gx + dx * s, pt.gz + dz * s);

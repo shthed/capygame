@@ -23,8 +23,10 @@ import {
   detectLiveFactoryZones,
   detectRawOrePatchZones,
   doesRectOverlapBehindModuleStrips,
+  rectsOverlap,
 } from '../CapytorioTutorialZonePlanner';
 import {
+  attachLiveSpineExclusionsToZoneMap,
   getSpineCorridorLayout,
   inferLiveSpineFromEngine,
   isRectClearOfOrePatches,
@@ -166,6 +168,7 @@ function findBestFreshLogisticsOrigin(
   oreZones: ReturnType<typeof detectRawOrePatchZones>
 ): GridCoord | null {
   const liveZones = detectLiveFactoryZones(engine);
+  attachLiveSpineExclusionsToZoneMap(engine, liveZones);
   const bufferTiers = [6, 2, 0];
   for (const oreBuf of bufferTiers) {
     let bestOrigin: GridCoord | null = null;
@@ -185,6 +188,14 @@ function findBestFreshLogisticsOrigin(
             width: DISTRICT_W,
             height: DISTRICT_H,
           };
+          let hitsSpine = false;
+          for (let si = 0; si < liveZones.spineCorridorExcludeRects.length; si++) {
+            if (rectsOverlap(rect, liveZones.spineCorridorExcludeRects[si])) {
+              hitsSpine = true;
+              break;
+            }
+          }
+          if (hitsSpine) continue;
           if (!isRectClearForLogistics(engine, rect, oreZones, oreBuf, liveZones.hardReservedRunways)) continue;
           const distFromOrigin = Math.hypot(
             cx + DISTRICT_W * 0.5 - CAPYTORIO_LANDING_PAD_GX,

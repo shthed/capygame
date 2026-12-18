@@ -32,8 +32,12 @@ import {
   detectLiveFactoryZones,
   detectRawOrePatchZones,
   doesRectOverlapBehindModuleStrips,
+  rectsOverlap,
 } from '../CapytorioTutorialZonePlanner';
-import { isRectClearOfOrePatches } from '../CapytorioTutorialSpinePlanner';
+import {
+  attachLiveSpineExclusionsToZoneMap,
+  isRectClearOfOrePatches,
+} from '../CapytorioTutorialSpinePlanner';
 
 export const RAIL_TUTORIAL_REQUIRED_TECHS = [
   'railway',
@@ -357,6 +361,7 @@ export function planCapytorioRailTutorial(
   }
 
   const liveZones = detectLiveFactoryZones(engine);
+  attachLiveSpineExclusionsToZoneMap(engine, liveZones);
   const oreZones = detectRawOrePatchZones(CAPYTORIO_LANDING_PAD_GX, CAPYTORIO_LANDING_PAD_GZ, 160);
   let chosenOrigin: GridCoord | null = null;
   let bestScore = Infinity;
@@ -380,6 +385,14 @@ export function planCapytorioRailTutorial(
             z0 + 13 - CAPYTORIO_LANDING_PAD_GZ
           );
           const ovalRect: WorldRect = { gx: x0 - 8, gz: z0 - 6, width: 34, height: 39 };
+          let hitsSpine = false;
+          for (let si = 0; si < liveZones.spineCorridorExcludeRects.length; si++) {
+            if (rectsOverlap(ovalRect, liveZones.spineCorridorExcludeRects[si])) {
+              hitsSpine = true;
+              break;
+            }
+          }
+          if (hitsSpine) continue;
           const behindPenalty = doesRectOverlapBehindModuleStrips(
             ovalRect,
             liveZones.behindModuleStrips

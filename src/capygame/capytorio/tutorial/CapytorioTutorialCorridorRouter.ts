@@ -9,6 +9,7 @@ import type { CapytorioDirection, CapytorioItemId } from '../core/CapytorioData'
 import { CAPYTORIO_DIR_DX, CAPYTORIO_DIR_DZ } from '../core/CapytorioLogisticsMath';
 import type { CapytorioFactoryEngine } from '../sim/CapytorioFactoryEngine';
 import {
+  hasPerpBeltFeederInto,
   routeBeltWithTunnels,
   reserveBeltTunnelSpans,
   type BeltRouteWithTunnelsResult,
@@ -237,12 +238,12 @@ export function assignCorridorBeltTracks(
   peakTracksUsed: number;
   reusedTrackCount: number;
 } {
+  const layoutForAssign = getSpineCorridorLayout(segment.corridorWidth);
   let availableTracks: number[];
   if (options?.allowedTracks && options.allowedTracks.length > 0) {
     availableTracks = [...options.allowedTracks];
   } else if (segment.corridorWidth >= 12) {
-    const layout = getSpineCorridorLayout(segment.corridorWidth);
-    availableTracks = [...layout.scienceReturnTracks, ...layout.intermediateTracks].filter(
+    availableTracks = [...layoutForAssign.scienceReturnTracks, ...layoutForAssign.intermediateTracks].filter(
       (t) => t >= 1 && t <= segment.corridorWidth - 2
     );
   } else {
@@ -265,19 +266,24 @@ export function assignCorridorBeltTracks(
     let avgTargetS = 0;
     let sideACount = stream.source.side === 'A' ? 1 : 0;
     let sideBCount = stream.source.side === 'B' ? 1 : 0;
+    let allSideA = stream.source.side === 'A' && stream.targets.length > 0;
+    let allSideB = stream.source.side === 'B' && stream.targets.length > 0;
     for (let i = 0; i < stream.targets.length; i++) {
       const tg = stream.targets[i];
       if (tg.s < sMin) sMin = tg.s;
       if (tg.s > sMax) sMax = tg.s;
       avgTargetS += tg.s;
       if (tg.side === 'A') sideACount++;
+      else allSideA = false;
       if (tg.side === 'B') sideBCount++;
+      else allSideB = false;
     }
     avgTargetS /= Math.max(1, stream.targets.length);
     const flowsForward = avgTargetS >= stream.source.s;
     const preferHighT = sideACount > sideBCount;
     const preferLowT = sideBCount > sideACount;
-    return { stream, sMin, sMax, flowsForward, preferHighT, preferLowT };
+    const sameSide: 'A' | 'B' | null = allSideA ? 'A' : allSideB ? 'B' : null;
+    return { stream, sMin, sMax, flowsForward, preferHighT, preferLowT, sameSide };
   });
 
   // Sort by sMin ascending, then shorter spans first (optimal interval coloring packing!)
@@ -286,10 +292,15 @@ export function assignCorridorBeltTracks(
     return a.sMax - a.sMin - (b.sMax - b.sMin);
   });
 
-  // Track occupied intervals per track column
+  // Track occupied intervals per track column (including same-side local setback tracks on >=12 corridors)
   const intervalsByTrack = new Map<number, Array<{ sMin: number; sMax: number }>>();
   for (let i = 0; i < availableTracks.length; i++) {
     intervalsByTrack.set(availableTracks[i], []);
+  }
+  if (segment.corridorWidth >= 12) {
+    for (const lt of [...layoutForAssign.sideBLocalTracks, ...layoutForAssign.sideALocalTracks]) {
+      if (!intervalsByTrack.has(lt)) intervalsByTrack.set(lt, []);
+    }
   }
 
   const assigned: AssignedCorridorTrack[] = [];
@@ -298,14 +309,28 @@ export function assignCorridorBeltTracks(
 
   for (let i = 0; i < enriched.length; i++) {
     const item = enriched[i];
-    // Order candidate track columns by side affinity (innermost to the serving side first!)
-    const orderedTracks = [...availableTracks].sort((ta, tb) => {
+    // Order candidate track columns by side affinity (same-side local setback lanes first so
+    // adjacent same-side modules NEVER cross over the Main Spine!)
+    const sortedInterior = [...availableTracks].sort((ta, tb) => {
       if (item.preferHighT) return tb - ta;
       if (item.preferLowT) return ta - tb;
       // Head/cross-corridor streams prefer center-to-outer tracks
       const mid = (minTrackT + maxTrackT) * 0.5;
       return Math.abs(ta - mid) - Math.abs(tb - mid);
     });
+    const orderedTracks: number[] = [];
+    if (item.sameSide === 'B' && segment.corridorWidth >= 12) {
+      for (const lt of layoutForAssign.sideBLocalTracks) {
+        if (!orderedTracks.includes(lt)) orderedTracks.push(lt);
+      }
+    } else if (item.sameSide === 'A' && segment.corridorWidth >= 12) {
+      for (const lt of layoutForAssign.sideALocalTracks) {
+        if (!orderedTracks.includes(lt)) orderedTracks.push(lt);
+      }
+    }
+    for (const t of sortedInterior) {
+      if (!orderedTracks.includes(t)) orderedTracks.push(t);
+    }
 
     let chosenT: number | null = null;
     for (let ti = 0; ti < orderedTracks.length; ti++) {
@@ -359,8 +384,8 @@ export function assignCorridorBeltTracks(
 /**
  * Helper: builds a straight longitudinal belt run along `(sStart .. sEnd, trackT)` flowing in `dir`,
  * adopting any existing matching-direction live belt/tunnel/splitter tiles (idempotent extension)
- * and automatically inserting straight `underground_belt` hops (`gap = 1..4`, zero ore spans)
- * cleanly under any perpendicular occupied crossing tiles!
+ * and automatically inserting straight `underground_belt` hops (`gap = 1..4`, zero ore spans, zero
+ * perpendicular sideloading or tunnel-parity interleaving) cleanly under any crossing tiles!
  */
 function planStraightTrackWithTunnels(
   engine: CapytorioFactoryEngine,
@@ -373,7 +398,8 @@ function planStraightTrackWithTunnels(
   reserved: Set<string>,
   adoptExistingLive: boolean = false,
   finalDirAtEnd?: CapytorioDirection,
-  virtualDryTiles?: ReadonlySet<string>
+  virtualDryTiles?: ReadonlySet<string>,
+  forbidTunnelAtS?: ReadonlySet<number>
 ): { ok: boolean; drags: PlannedBeltDrag[]; newlyReserved: string[] } {
   const step = sEnd >= sStart ? 1 : -1;
   const drags: PlannedBeltDrag[] = [];
@@ -416,6 +442,18 @@ function planStraightTrackWithTunnels(
     );
   };
 
+  const hasCollinearTunnelConflict = (gx: number, gz: number): boolean => {
+    if (reserved.has(`${gx},${gz}|td${dir}`)) return true;
+    const dx = CAPYTORIO_DIR_DX[dir];
+    const dz = CAPYTORIO_DIR_DZ[dir];
+    for (let off = -5; off <= 5; off++) {
+      if (off === 0) continue;
+      const m = engine.getMachineAt(gx + dx * off, gz + dz * off);
+      if (m && m.type === 'tunnel' && m.dir === dir) return true;
+    }
+    return false;
+  };
+
   const inBounds = (s: number): boolean => (step > 0 ? s <= sEnd : s >= sEnd);
 
   let s = sStart;
@@ -452,29 +490,45 @@ function planStraightTrackWithTunnels(
     }
 
     const enterS = s - step;
+    // Never place a tunnel entrance at a perpendicular entry/tap row (`forbidTunnelAtS`) or where
+    // a live perpendicular belt points into the hood's side (would sideload the underground belt!).
+    if (
+      forbidTunnelAtS?.has(enterS) ||
+      hasPerpBeltFeederInto(engine, enterCoord.gx, enterCoord.gz, dir) ||
+      hasCollinearTunnelConflict(enterCoord.gx, enterCoord.gz)
+    ) {
+      return { ok: false, drags: [], newlyReserved };
+    }
+
     let hopped = false;
     for (let gap = 1; gap <= 4; gap++) {
       const exitS = enterS + (gap + 1) * step;
       if (!inBounds(exitS)) break;
-      // An underground belt exit hood cannot turn 90 degrees; if `sEnd` must turn toward
-      // `finalDirAtEnd`, `sEnd` MUST be a surface belt (not a tunnel exit)!
+      // An underground belt exit hood cannot turn 90 degrees or receive perpendicular corridor taps!
+      if (forbidTunnelAtS?.has(exitS)) {
+        continue;
+      }
       if (exitS === sEnd && finalDirAtEnd !== undefined && finalDirAtEnd !== dir) {
         break;
       }
 
-      // Verify zero solid ore tiles strictly inside the tunnel span
-      let oreInGap = false;
+      // Verify zero solid ore tiles or collinear tunnel conflicts strictly inside the tunnel span
+      let spanBlocked = false;
       for (let g = 1; g <= gap; g++) {
         const mid = spineLocalToWorld(segment, enterS + g * step, trackT);
-        if (isSolidOreTile(mid.gx, mid.gz)) {
-          oreInGap = true;
+        if (isSolidOreTile(mid.gx, mid.gz) || reserved.has(`${mid.gx},${mid.gz}|td${dir}`)) {
+          spanBlocked = true;
           break;
         }
       }
-      if (oreInGap) break;
+      if (spanBlocked) break;
 
       const exitW = spineLocalToWorld(segment, exitS, trackT);
-      if (isFreeDryNonOre(exitW.gx, exitW.gz)) {
+      if (
+        isFreeDryNonOre(exitW.gx, exitW.gz) &&
+        !hasPerpBeltFeederInto(engine, exitW.gx, exitW.gz, dir) &&
+        !hasCollinearTunnelConflict(exitW.gx, exitW.gz)
+      ) {
         const exitK = tileKey(exitW.gx, exitW.gz);
         curTunnels.push({ entry: enterCoord, exit: exitW, dir });
         curPath.push(exitW);
@@ -591,7 +645,7 @@ function buildOrthogonalTapLeg(
     5000,
     4,
     tapSoftAvoid,
-    2.5,
+    36,
     undefined,
     undefined,
     undefined,
@@ -621,9 +675,9 @@ function buildOrthogonalTapLeg(
  * Emits crisp, straight longitudinal corridor tracks + perpendicular taps + automatic half-belt
  * T-mergers for a `SpineSegment`!
  * Guarantees:
+ * - Same-side streams stay on their own side's local setback tracks (`t=0..3` Side B, `t=26..29` Side A)
  * - Longitudinal corridor streams occupy straight non-overlapping interval tracks (`trackT`)
- * - Longitudinal tracks hop cleanly under crossing perpendicular taps with straight underground tunnels
- * - Perpendicular bay taps hop cleanly under crossing tracks & occupied obstacles (never empty grass)
+ * - Longitudinal tracks hop cleanly under crossing perpendicular taps without sideloading entry/tap hoods
  * - Streams that cannot be routed cleanly are rolled back and returned in `overflowStreams`
  */
 export function routeSlimCorridorStreams(
@@ -651,7 +705,7 @@ export function routeSlimCorridorStreams(
     }
   }
 
-  // 2. Assign slim interval-allocated tracks (never colliding with Main Bus or Fluid Chase on >=12 corridors)
+  // 2. Assign slim interval-allocated tracks (same-side local setback lanes first, then interior tracks)
   const { assigned, overflow, peakTracksUsed, reusedTrackCount } = assignCorridorBeltTracks(
     segment,
     streams,
@@ -669,7 +723,7 @@ export function routeSlimCorridorStreams(
         : [];
 
   // 3. Emit each assigned stream atomically (longitudinal track + entry + target taps), retrying
-  // alternative allowed track columns if the first track is blocked before rolling back into `overflow`.
+  // alternative side-sorted allowed track columns if the first track is blocked before overflowing.
   const succeededTracks: AssignedCorridorTrack[] = [];
   const finalOverflow: CorridorStreamRequest[] = [...overflow];
 
@@ -679,9 +733,40 @@ export function routeSlimCorridorStreams(
     const sStart = tr.flowsForward ? tr.sMin : tr.sMax;
     const sEnd = tr.flowsForward ? tr.sMax : tr.sMin;
 
+    // Order fallback tracks strictly by side affinity so Side B -> Side B tries `t=0,1,2,3` then
+    // ascending interior tracks (`8,9,14,15,18,19`) rather than jumping straight to `t=18`!
+    const allSideB =
+      tr.stream.source.side === 'B' &&
+      tr.stream.targets.length > 0 &&
+      tr.stream.targets.every((t) => t.side === 'B');
+    const allSideA =
+      tr.stream.source.side === 'A' &&
+      tr.stream.targets.length > 0 &&
+      tr.stream.targets.every((t) => t.side === 'A');
+    let sideACount = tr.stream.source.side === 'A' ? 1 : 0;
+    let sideBCount = tr.stream.source.side === 'B' ? 1 : 0;
+    for (const tg of tr.stream.targets) {
+      if (tg.side === 'A') sideACount++;
+      else if (tg.side === 'B') sideBCount++;
+    }
+    const sortedFallback = [...fallbackTrackPool].sort((a, b) => {
+      if (sideBCount > sideACount) return a - b;
+      if (sideACount > sideBCount) return b - a;
+      return Math.abs(a - tr.stream.source.t) - Math.abs(b - tr.stream.source.t);
+    });
+
     const candidateTracks: number[] = [tr.trackT];
-    for (let k = 0; k < fallbackTrackPool.length; k++) {
-      const altT = fallbackTrackPool[k];
+    if (allSideB && segment.corridorWidth >= 12) {
+      for (const lt of layoutForFallback.sideBLocalTracks) {
+        if (!candidateTracks.includes(lt)) candidateTracks.push(lt);
+      }
+    } else if (allSideA && segment.corridorWidth >= 12) {
+      for (const lt of layoutForFallback.sideALocalTracks) {
+        if (!candidateTracks.includes(lt)) candidateTracks.push(lt);
+      }
+    }
+    for (let k = 0; k < sortedFallback.length; k++) {
+      const altT = sortedFallback[k];
       if (!candidateTracks.includes(altT)) candidateTracks.push(altT);
     }
 
@@ -702,6 +787,18 @@ export function routeSlimCorridorStreams(
         }
       }
 
+      // Forbid placing underground belt hoods on any row where a perpendicular Corridor Entry or
+      // Corridor Tap leg connects to `trackT` — guarantees zero underground belt sideloading!
+      const forbidTunnelAtS = new Set<number>();
+      if (tr.stream.source.t !== trackT) {
+        forbidTunnelAtS.add(tr.stream.source.s);
+      }
+      for (let ti = 0; ti < tr.stream.targets.length; ti++) {
+        if (tr.stream.targets[ti].t !== trackT) {
+          forbidTunnelAtS.add(tr.stream.targets[ti].s);
+        }
+      }
+
       const trackRes = planStraightTrackWithTunnels(
         engine,
         segment,
@@ -713,7 +810,8 @@ export function routeSlimCorridorStreams(
         tryReserved,
         false,
         finalTrackDir,
-        options?.virtualDryTiles
+        options?.virtualDryTiles,
+        forbidTunnelAtS
       );
       if (!trackRes.ok || trackRes.drags.length === 0) {
         continue;
@@ -941,6 +1039,9 @@ export function planCorridorMainBusTrunk(
 
   const headEntryTile = spineLocalToWorld(segment, fromS, laneT);
   const tryReserved = new Set<string>(reserved);
+  const headForbidS = !engine.getMachineAt(headEntryTile.gx, headEntryTile.gz)
+    ? new Set<number>([fromS])
+    : undefined;
   const res = planStraightTrackWithTunnels(
     engine,
     segment,
@@ -952,7 +1053,8 @@ export function planCorridorMainBusTrunk(
     tryReserved,
     true,
     undefined,
-    virtualDryTiles
+    virtualDryTiles,
+    headForbidS
   );
   if (!res.ok) {
     return {
@@ -1478,7 +1580,7 @@ export function planCorridorBusTapOff(
         tapBudget,
         4,
         softAvoid,
-        2.5,
+        36,
         undefined,
         undefined,
         destOccupied && ag.isInline ? ag.finalDir : undefined,

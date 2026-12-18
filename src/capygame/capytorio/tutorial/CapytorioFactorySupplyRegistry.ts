@@ -28,6 +28,7 @@ import {
   type WorldRect,
 } from './CapytorioTutorialSpatialCore';
 import {
+  attachLiveSpineExclusionsToZoneMap,
   inferLiveSpineFromEngine,
   type InferredLiveBay,
   type InferredLiveSpine,
@@ -401,6 +402,7 @@ export function inspectLiveFactorySupply(
 ): LiveFactorySupplySnapshot {
   const zoneMap = options.zoneMap ?? detectLiveFactoryZones(engine);
   const spine = options.inferredSpine ?? inferLiveSpineFromEngine(engine);
+  attachLiveSpineExclusionsToZoneMap(engine, zoneMap, spine);
 
   const items = new Map<CapytorioItemId, LiveItemSupplySummary>();
   const bays: LiveProductionBaySummary[] = [];
