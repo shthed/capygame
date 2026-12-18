@@ -26,9 +26,11 @@ import { CapytorioHud } from '../capytorio/ui/CapytorioHud';
 import { CapytorioMachineInspectorModal } from '../capytorio/ui/CapytorioMachineInspectorModal';
 import { CapytorioCraftingQueueStrip } from '../capytorio/ui/CapytorioCraftingQueueStrip';
 import {
+  CAPYTORIO_UPGRADE_PLANNER_PRESETS,
   CapytorioClipboardSubBar,
   isClipboardSliceEqual,
 } from '../capytorio/ui/CapytorioClipboardSubBar';
+import { CapyTutorialBanner } from './CapyAboutModal';
 import { CapytorioPediaView } from '../capytorio/ui/CapytorioPediaView';
 import { CAPYPEDIA_CAPYTORIO_TUTORIALS_ENTRY_ID } from '../capytorio/core/CapytorioPedia';
 import {
@@ -36,6 +38,7 @@ import {
   type CapytorioTutorialDirectorBarProps,
 } from '../capytorio/ui/CapytorioTutorialDirectorBar';
 import {
+  isAdvancedAutopilotTutorialId,
   isBioWorldAutopilotTutorialId,
   isPlanetAutopilotTutorialId,
   isScienceAutopilotTutorialId,
@@ -1773,7 +1776,92 @@ describe('UiMarkupContracts — CapytorioUiStore (U-2)', () => {
     assert.ok(inspectorSrc.includes('useDialogFocusTrap'), 'CapytorioMachineInspectorModal must wire useDialogFocusTrap');
     assert.ok(inspectorSrc.includes('aria-modal="true"'), 'CapytorioMachineInspectorModal must declare aria-modal="true"');
   });
+
+  it('Wave C: renders DirectorBar autopilot-advanced-strip, ClipboardSubBar Upgrade Planner button & CapyTutorialBanner Goal Verified badge', () => {
+    const advKinds = [
+      'circuits_lab',
+      'defense_vehicles',
+      'quality_beacons',
+      'advanced_rail',
+      'blueprints_planning',
+    ] as const;
+    for (const kind of advKinds) {
+      assert.equal(isAdvancedAutopilotTutorialId(kind), true);
+      const html = renderDirectorBar(
+        buildBaseDirectorSnapshot({
+          tutorialId: kind,
+          status: 'running',
+          advanced: {
+            kind,
+            badges: [
+              { label: 'Demo', value: 'Active', tone: 'emerald' },
+              { label: 'Tier', value: 'Wave C', tone: 'sky' },
+            ],
+          },
+        })
+      );
+      assert.ok(html.includes('data-testid="autopilot-advanced-strip"'), `Missing advanced strip for ${kind}`);
+      assert.equal(html.includes('data-testid="autopilot-output-strip"'), false, `${kind} must not leak starter output strip`);
+      assert.ok(html.includes('Demo Active'));
+    }
+
+    // Upgrade Planner presets & button in CapytorioClipboardSubBar
+    assert.ok(CAPYTORIO_UPGRADE_PLANNER_PRESETS.length >= 6);
+    assert.ok(CAPYTORIO_UPGRADE_PLANNER_PRESETS.some((p) => p.id === 'belts_turbo'));
+    assert.ok(CAPYTORIO_UPGRADE_PLANNER_PRESETS.some((p) => p.id === 'quality_uncommon'));
+    const engine = new CapytorioFactoryEngine();
+    engine.setClipboardToolMode('select_copy');
+    const clipHtml = renderToStaticMarkup(
+      React.createElement(CapytorioClipboardSubBar, {
+        snap: engine.getUiSnapshot(),
+        visible: true,
+        onSetClipboardMode: noop,
+        onApplyUpgradePlanner: () => 3,
+        onClearClipboard: noop,
+        onPlaceBlueprint: noop,
+        onFlipBlueprintH: noop,
+        onFlipBlueprintV: noop,
+        onRotateDir: noop,
+        onUndoCut: noop,
+        onActivateLastBlueprint: noop,
+        onOpenBlueprintLibrary: noop,
+      })
+    );
+    assert.ok(
+      clipHtml.includes('data-testid="capytorio-upgrade-planner-btn"'),
+      'CapytorioClipboardSubBar must render Upgrade Planner trigger button when onApplyUpgradePlanner is wired'
+    );
+
+    // CapyTutorialBanner live Goal Verified pill (pending vs verified)
+    const pendingBannerHtml = renderToStaticMarkup(
+      React.createElement(CapyTutorialBanner, {
+        activeTutorial: { tutorialId: 'capybara_organs_tour', stepIndex: 0 },
+        isFirstRunSetupOpen: false,
+        completedGoalIds: new Set<string>(),
+        onClose: noop,
+        onOpenAllTutorials: noop,
+        onStepChange: noop,
+      })
+    );
+    assert.ok(pendingBannerHtml.includes('data-testid="tutorial-goal-badge"'));
+    assert.ok(pendingBannerHtml.includes('data-goal-verified="false"'));
+    assert.ok(pendingBannerHtml.includes('Try it:'));
+
+    const verifiedBannerHtml = renderToStaticMarkup(
+      React.createElement(CapyTutorialBanner, {
+        activeTutorial: { tutorialId: 'capybara_organs_tour', stepIndex: 0 },
+        isFirstRunSetupOpen: false,
+        completedGoalIds: new Set<string>(['organs_open_menu']),
+        onClose: noop,
+        onOpenAllTutorials: noop,
+        onStepChange: noop,
+      })
+    );
+    assert.ok(verifiedBannerHtml.includes('data-goal-verified="true"'));
+    assert.ok(verifiedBannerHtml.includes('Goal Verified:'));
+  });
 });
+
 
 
 

@@ -66,6 +66,7 @@ export interface TutorialStampMachineEntry {
   recipeId?: CapytorioRecipeId;
   chestSlotLimit?: number;
   flipped?: boolean;
+  splitterConfig?: PlannedMachineBuild['splitterConfig'];
   thought?: string;
 }
 
@@ -238,6 +239,15 @@ export function instantiateTutorialStamp(
       } else if (effectiveMirror && !isCapytorioInserterToolId(resolvedToolId)) {
         build.flipped = true;
       }
+    }
+    if (entry.splitterConfig) {
+      const flipSide = (s?: 'left' | 'none' | 'right') =>
+        !effectiveMirror ? s : s === 'left' ? 'right' : s === 'right' ? 'left' : s;
+      build.splitterConfig = {
+        inputPriority: flipSide(entry.splitterConfig.inputPriority),
+        outputPriority: flipSide(entry.splitterConfig.outputPriority),
+        filterItem: entry.splitterConfig.filterItem,
+      };
     }
     if (entry.thought) build.thought = entry.thought;
     machines.push(build);

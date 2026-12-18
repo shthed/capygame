@@ -4071,7 +4071,12 @@ export class CapytorioPlayController {
     minGz: number,
     maxGx: number,
     maxGz: number,
-    mappings: Array<{ fromVariant: string; toVariant: string }>
+    mappings: ReadonlyArray<{
+      fromVariant: string;
+      toVariant: string;
+      fromQuality?: 'normal' | 'uncommon' | 'rare' | 'epic' | 'legendary';
+      toQuality?: 'normal' | 'uncommon' | 'rare' | 'epic' | 'legendary';
+    }>
   ): number {
     if (!this.host.capytorioEngine) return 0;
     const count = this.host.capytorioEngine.applyUpgradePlanner(

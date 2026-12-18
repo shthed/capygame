@@ -1066,9 +1066,9 @@ export function buildLavaWorldTutorialPlan(engine: CapytorioFactoryEngine): Lava
 
   const padBInternalLogistics: PlannedMachineBuild[] = [
     // Calcite center belt inside Pad B heading North into both Lava Foundries ((bx+8, bz+17) placed by calcite_belt)
-    buildMachine('belt', 'fast_transport_belt', bx + 8, bz + 16, 0),
-    buildMachine('belt', 'fast_transport_belt', bx + 8, bz + 15, 0),
-    buildMachine('belt', 'fast_transport_belt', bx + 8, bz + 14, 0),
+    buildMachine('belt', 'turbo_transport_belt', bx + 8, bz + 16, 0),
+    buildMachine('belt', 'turbo_transport_belt', bx + 8, bz + 15, 0),
+    buildMachine('belt', 'turbo_transport_belt', bx + 8, bz + 14, 0),
     buildMachine('inserter', 'fast_inserter', bx + 7, bz + 14, 3), // calcite -> Foundry #1
     buildMachine('inserter', 'fast_inserter', bx + 9, bz + 14, 1), // calcite -> Foundry #2
 
@@ -1092,9 +1092,9 @@ export function buildLavaWorldTutorialPlan(engine: CapytorioFactoryEngine): Lava
     buildMachine('inserter', 'fast_inserter', bx + 10, bz + 5, 2), // tungsten_carbide -> Foundry #4
 
     // Tungsten ore intake ((bx+6, bz+3) placed by tungsten_belt) -> Tungsten Carbide & Foundry #3 (Tungsten plate)
-    buildMachine('belt', 'fast_transport_belt', bx + 6, bz + 4, 3),
-    buildMachine('belt', 'fast_transport_belt', bx + 5, bz + 4, 3),
-    buildMachine('belt', 'fast_transport_belt', bx + 4, bz + 4, 3),
+    buildMachine('belt', 'turbo_transport_belt', bx + 6, bz + 4, 3),
+    buildMachine('belt', 'turbo_transport_belt', bx + 5, bz + 4, 3),
+    buildMachine('belt', 'turbo_transport_belt', bx + 4, bz + 4, 3),
     buildMachine('inserter', 'fast_inserter', bx + 7, bz + 3, 1), // tungsten_ore -> tungsten_carbide
     buildMachine('inserter', 'fast_inserter', bx + 4, bz + 5, 2), // tungsten_ore -> Foundry #3
     buildMachine('inserter', 'fast_inserter', bx + 5, bz + 5, 2), // tungsten_ore -> Foundry #3 (2nd)

@@ -15,6 +15,11 @@ export type TutorialLaunchTarget =
   | 'capytorio_logistics_autopilot'
   | 'capytorio_rail_autopilot'
   | 'capytorio_nuclear_autopilot'
+  | 'capytorio_circuits_autopilot'
+  | 'capytorio_defense_vehicles_autopilot'
+  | 'capytorio_quality_beacons_autopilot'
+  | 'capytorio_advanced_rail_autopilot'
+  | 'capytorio_blueprints_planning_autopilot'
   | 'capytorio_lava_world_autopilot'
   | 'capytorio_zappy_world_autopilot'
   | 'capytorio_swamp_world_autopilot'
@@ -22,6 +27,7 @@ export type TutorialLaunchTarget =
   | 'capytorio_space_ship_autopilot'
   | 'capytorio_booped_planet_autopilot'
   | 'capytorio_bio_world_autopilot'
+  | 'organs_explorer'
   | 'genesis_setup';
 
 export interface TutorialStep {
@@ -29,6 +35,10 @@ export interface TutorialStep {
   title: string;
   instruction: string;
   controlHint: string;
+  /** Optional declarative interactive goal key verified live by CapyGameView (zero-import catalog safe). */
+  goalId?: string;
+  /** Human-readable action label shown in the live Goal Verified pill. */
+  goalLabel?: string;
 }
 
 export interface CapyTutorial {
@@ -626,11 +636,136 @@ export const CAPYGAME_TUTORIALS: CapyTutorial[] = [
     ],
   },
   {
+    id: 'capytorio_circuits_autopilot',
+    title: 'Circuits & Combinators Lab (Autopilot)',
+    badge: 'Autopilot',
+    summary:
+      'Build a live Circuit Network showcase: Tank-to-Pump heavy oil cracking valve, Constant/Arithmetic/Decider 2.0/Selector combinators driving an RGB Lamp, Display Panel & Speaker, an Accumulator Power Switch breaker, and a Nuclear Reactor temperature fuel-saver.',
+    durationLabel: '4 phases · Interactive',
+    launchTarget: 'capytorio_circuits_autopilot',
+    steps: [
+      {
+        id: 'circuits_valve_and_combinators',
+        title: 'Fluid Cracking Valve & All 4 Combinators',
+        instruction:
+          'Wires a Storage Tank to a Pump (cracking only above 5,000 Heavy oil) alongside Constant, Arithmetic, multi-condition Decider 2.0, and Selector combinators driving live Lamp, Display Panel, and Speaker readouts.',
+        controlHint: 'Red & Green Circuit Wires · Inspect Any Combinator',
+      },
+      {
+        id: 'circuits_breaker_and_reactor',
+        title: 'Power Switch Breaker & Reactor Fuel Saver',
+        instruction:
+          'Links an Accumulator to a Power Switch (enable backup below 20%) and wires a Nuclear Reactor Read-Temperature signal so the Fuel Inserter only fires below 550°C.',
+        controlHint: 'Click Any Machine -> Circuit Network Tab',
+      },
+    ],
+  },
+  {
+    id: 'capytorio_defense_vehicles_autopilot',
+    title: 'Defense, Sausage Dogs & Vehicles (Autopilot)',
+    badge: 'Autopilot',
+    summary:
+      'Construct a fortified Stone Wall perimeter with auto-opening Gates, Land Mines, and all 5 Turret classes (Gun, Laser, Flamethrower, Tesla, Artillery), plus a drivable Car, Tank, and all-terrain Capytron motor pool.',
+    durationLabel: '4 phases · Interactive',
+    launchTarget: 'capytorio_defense_vehicles_autopilot',
+    steps: [
+      {
+        id: 'defense_perimeter',
+        title: 'Walls, Auto-Gates, Mines & 5 Turret Classes',
+        instruction:
+          'Builds an auto-tiling Stone Wall with central Gates, armed Land Mines, surge Accumulators, and Gun, Laser, Flamethrower, Tesla, and Artillery turrets.',
+        controlHint: '[I] Personal Armor Grid · [Space] Boop Sausage Dogs',
+      },
+      {
+        id: 'defense_motor_pool',
+        title: 'Drive Car, Tank & All-Terrain Capytron',
+        instruction:
+          'Stages a Scout Car, Armored Tank, and multi-legged Capytron right behind the perimeter — walk beside any vehicle and press [Enter] to drive through the auto-gates.',
+        controlHint: '[Enter] Embark / Disembark · WASD Drive',
+      },
+    ],
+  },
+  {
+    id: 'capytorio_quality_beacons_autopilot',
+    title: 'Quality Upcycling, Modules & Beacons (Autopilot)',
+    badge: 'Autopilot',
+    summary:
+      'Build a live Quality Module 2 Assembler -> priority Splitter -> Recycler upcycling loop to roll Uncommon, Rare, Epic, and Legendary items, plus twin Factorio 2.0 Speed Beacons demonstrating sqrt(N) diminishing returns.',
+    durationLabel: '4 phases · Interactive',
+    launchTarget: 'capytorio_quality_beacons_autopilot',
+    steps: [
+      {
+        id: 'quality_upcycle_loop',
+        title: 'Quality Module 2 Upcycling Loop',
+        instruction:
+          'Loads 4x Quality Module 2 into an Assembling Machine 3 and a Recycler connected by a priority Splitter so higher-tier outputs are saved while surplus recycles for another quality roll.',
+        controlHint: 'Inspect Showcase Chest for Quality Tier Badges',
+      },
+      {
+        id: 'quality_beacons_20',
+        title: 'Factorio 2.0 Beacon Diminishing Returns',
+        instruction:
+          'Places two Speed Module 2 Beacons flanking a Gear Assembler — inspect the Assembler to see live sqrt(N) Beacon speed transmission scaling.',
+        controlHint: 'Click Beacond Assembler -> Live Speed Multiplier',
+      },
+    ],
+  },
+  {
+    id: 'capytorio_advanced_rail_autopilot',
+    title: 'Advanced Railways: Elevated Overpass & Fluid Shuttle (Autopilot)',
+    badge: 'Autopilot',
+    summary:
+      'Build an Elevated Rail overpass with Rail Ramps and Supports crossing above a 2-stop Crude Oil Fluid Wagon shuttle guarded by Chain + Rail Signals, organized into Train Group "Fluid Shuttles" with an automatic Fuel-Low Interrupt.',
+    durationLabel: '4 phases · Interactive',
+    launchTarget: 'capytorio_advanced_rail_autopilot',
+    steps: [
+      {
+        id: 'advanced_rail_overpass',
+        title: 'Elevated Rail Overpass & Fluid Stops',
+        instruction:
+          'Lays a ground Fluid Load -> Fluid Unload track with Crude Oil tanks and Pumps, spanned overhead by an Elevated Rail overpass using Rail Ramps and Supports.',
+        controlHint: 'Chain Signal Before Crossing · Rail Signal After',
+      },
+      {
+        id: 'advanced_rail_interrupt',
+        title: 'Fluid Wagon, Train Group & Fuel-Low Interrupt',
+        instruction:
+          'Couples a Locomotive + Fluid Wagon, assigns it to Train Group "Fluid Shuttles", attaches a Fuel-Low Schedule Interrupt, and switches the train to Automatic mode.',
+        controlHint: 'Click Train -> Schedule, Group & Interrupts',
+      },
+    ],
+  },
+  {
+    id: 'capytorio_blueprints_planning_autopilot',
+    title: 'Blueprints, Upgrade Planner & Terraforming (Autopilot)',
+    badge: 'Autopilot',
+    summary:
+      'Pave a high-speed Refined Concrete plaza, stage Cliff Explosives, build a modular Iron Gear Stamp, capture and paste a Blueprint twin beside it, and run the Upgrade Planner to mark Yellow Belts & AM1 for automated tier-up.',
+    durationLabel: '4 phases · Interactive',
+    launchTarget: 'capytorio_blueprints_planning_autopilot',
+    steps: [
+      {
+        id: 'blueprints_terraforming',
+        title: 'Refined Concrete Plaza & Cliff Explosives',
+        instruction:
+          'Paves a crisp Refined Concrete (+50% walk speed) factory plaza and stocks Cliff Explosives so natural ridges never block expansion.',
+        controlHint: 'Tiles Tool -> Refined Concrete · Cliff Explosives',
+      },
+      {
+        id: 'blueprints_copy_upgrade',
+        title: 'Blueprint Copy/Paste & Upgrade Planner',
+        instruction:
+          'Captures the Gear Stamp into a Blueprint, pastes a twin beside it, and applies the Upgrade Planner (also available anytime via the Upgrade button in the Clipboard bar).',
+        controlHint: '[B] Blueprint Library · [Alt+D] Deconstruct · Upgrade Bar',
+      },
+    ],
+  },
+  {
     id: 'capytorio_bio_world_autopilot',
     title: 'Living Bio-World (Autopilot)',
     badge: 'Autopilot',
     summary:
-      'Watch your Capybara construct a Living Bio-World meadow: 4 Starter Companion Bees physically build a Bio Workshop, tame and assign a Friendly Kennel bandana dog to staff it, pollinate blooming citrus trees into Honey & fallen oranges at a Beehive Beeport, and tether an Uncommon Sausage-Dog Miner onto ore feeding a Sausage-Dog Belt.',
+      'Watch your Capybara construct a Living Bio-World meadow: 4 Starter Companion Bees physically build a Bio Workshop, tame and assign a Friendly Kennel bandana dog to staff it, pollinate blooming citrus trees into Honey, Royal Jelly & fallen oranges at a Beehive Beeport, and tether an Uncommon Sausage-Dog Miner onto ore feeding a Sausage-Dog Belt.',
     durationLabel: '4 phases · Interactive',
     launchTarget: 'capytorio_bio_world_autopilot',
     steps: [
@@ -643,113 +778,194 @@ export const CAPYGAME_TUTORIALS: CapyTutorial[] = [
       },
       {
         id: 'bio_world_pollination_and_miner',
-        title: 'Citrus Grove Honey Hive & Tethered Sausage-Dog Miner',
+        title: 'Citrus Grove Honey Hive, Belly-Rubs & Tethered Miner',
         instruction:
-          'Places a powered Beehive Beeport beside blooming citrus trees so Forager Bees pollinate fallen oranges and brew Honey, then leashes and tethers a second bandana dog onto an Uncommon Electric Mining Drill to ripple-deliver ore onto a Sausage-Dog Belt.',
-        controlHint: 'Live Bees · Honey Fuel · Tethered Ripple-Ore Miner',
+          'Places a powered Beehive Beeport beside blooming citrus trees so Forager Bees pollinate oranges into Honey & Royal Jelly buffs, tethers a second bandana dog onto an Uncommon Drill, and lets you press [Space] near Meadow Dogs for Belly-Rubs.',
+        controlHint: '[Space] Belly-Rub · Royal Jelly Buffs · Ripple-Ore Miner',
       },
     ],
   },
   {
     id: 'cosmic_tour',
-    title: 'Cosmic Scale & Flight Tutorial',
+    title: 'Infinite Zoom: Cosmic Optics, Sticker Book & Finder',
     badge: 'Space',
     summary:
-      'Learn how to pilot the Chrono-Vessel from the Multiverse down through galaxies, planets, and tiny micro-worlds.',
-    durationLabel: '3 steps · ~1 min',
+      'Pilot the Chrono-Vessel from the Multiverse down to Planck foam, tune Cosmic Optics, collect Micro-Glade Stickers, and track objects with the live Object Finder.',
+    durationLabel: '4 steps · Interactive',
     launchTarget: 'cosmos',
     steps: [
       {
         id: 'cosmic_speed',
-        title: 'Zoom & Pause Across Scales',
+        title: 'Zoom & Pause Across 65 Orders of Magnitude',
         instruction:
-          'Use the +, Play/Pause, and - buttons at the bottom-right (or scroll your mouse wheel) to zoom smoothly from the surface all the way to the multiverse.',
+          'Use the +, Play/Pause, and - rail at the bottom-right (or scroll your mouse wheel) to glide smoothly from 10^+30 m Multiverse filaments down to 10^-35 m Planck foam.',
         controlHint: 'Wheel / Bottom-Right +, Pause, - Rail',
+        goalId: 'zoom_in_cosmos',
+        goalLabel: 'Explore Infinite Zoom Mode',
       },
       {
-        id: 'cosmic_spiral',
-        title: 'Switch Between Spiral & Straight',
+        id: 'cosmic_optics',
+        title: 'Tune Cosmic Optics & Lens Filters',
         instruction:
-          'Tap the Spiral / Straight toggle above the + / - zoom buttons to orbit 360° around each cosmic band or fly straight through.',
-        controlHint: 'Spiral Toggle · Drag or M to Look',
+          'Open the Cosmic Optics panel in the Infinite Zoom HUD to experiment with exposure, relativistic star streaks, and spectral views.',
+        controlHint: 'HUD -> Cosmic Optics Button',
+        goalId: 'zoom_open_optics',
+        goalLabel: 'Open Cosmic Optics',
       },
       {
-        id: 'cosmic_land',
-        title: 'Jump to Any Scale or Switch Games',
+        id: 'cosmic_stickers',
+        title: 'Inspect the Micro-Glade Sticker Book',
         instruction:
-          'Open the Scale Scrubber in the top bar to jump straight to any scale (from Multiverse down to Planck), or use the top-bar switcher to jump into Forest Games or Capytorio.',
-        controlHint: 'Top Bar: Infinite Zoom · Forest Games · Capytorio',
+          'Open the Sticker Book to track rare microscopic specimens and cosmic landmarks discovered along your zoom journey.',
+        controlHint: 'HUD -> Sticker Book Button',
+        goalId: 'zoom_open_stickers',
+        goalLabel: 'Open Micro-Glade Sticker Book',
+      },
+      {
+        id: 'cosmic_finder',
+        title: 'Toggle Object Finder & Scale Atlas',
+        instruction:
+          'Enable Object Finder markers to highlight planets, cells, and molecules across scales, or open the Scale Atlas to jump straight to any cosmic band.',
+        controlHint: 'HUD -> Object Finder / Scale Atlas',
+        goalId: 'zoom_object_finder',
+        goalLabel: 'Enable Object Finder or Scale Atlas',
       },
     ],
   },
   {
     id: 'sanctuary_basics',
-    title: 'Forest Games & Capy-Snake Tutorial',
+    title: 'Forest Games: Sanctuary, Spore DNA, Stampede & Yuzu Race',
     badge: 'Forest',
     summary:
-      'Roam one unified sunny island, match oranges to grow longer, and walk seamlessly into Lagoon, Stampede, and Yuzu Mountain.',
-    durationLabel: '3 steps · ~1 min',
+      'Roam one unified sunny island, relax in the Home Pool, splice Spore DNA in the Lagoon, survive Number Stampede, and chase ghost racers down Yuzu Mountain.',
+    durationLabel: '4 steps · Interactive',
     launchTarget: 'sanctuary',
     steps: [
       {
         id: 'sanctuary_move',
-        title: 'Walk, Jump & Look Around',
+        title: 'Sanctuary Meadow, Home Pool & Capy-Snake',
         instruction:
-          'Move with WASD or Arrow keys (or drag on touch), tap Space to jump, and drag the screen to orbit the camera behind your Capybara.',
-        controlHint: 'WASD · Space Jump · Drag / M Look',
+          'Move with WASD/Arrows, press Space to jump, bump matching citrus trees to grow your Capy-Snake trail, and splash into the sunny Home Pool.',
+        controlHint: 'WASD · Space Jump · Shift/Q Dash · Ctrl/C Belly-Flop',
+        goalId: 'forest_sanctuary',
+        goalLabel: 'Roam Sanctuary & Home Pool',
       },
       {
-        id: 'sanctuary_oranges',
-        title: 'Grow Your Capy-Snake Trail',
+        id: 'forest_spore_dna',
+        title: 'Spore Lagoon & DNA Splicing',
         instruction:
-          'Check the colored orange resting on your Capybara’s head, then bump citrus trees carrying that same fruit to add segments to your back.',
-        controlHint: 'Match Head Orange -> Bump Trees',
+          'Open the Forest Games menu (or swim to the Lagoon) to enter Spore mode, absorb glowing microbes, and evolve your Capybara with Spore DNA traits.',
+        controlHint: 'Forest Menu -> Spore Lagoon',
+        goalId: 'forest_spore',
+        goalLabel: 'Enter Spore Lagoon',
       },
       {
-        id: 'sanctuary_bridges',
-        title: 'Dash, Belly-Flop & Roam the Island',
+        id: 'forest_stampede',
+        title: 'Number Stampede Multiplier Gates',
         instruction:
-          'Press Shift or Q to Dash, Ctrl or C mid-air for a Belly-Flop splash, or roam straight across the unified island meadow to reach Lagoon, Stampede, and Yuzu Mountain.',
-        controlHint: 'Shift/Q Dash · Ctrl/C Dive · Explore',
+          'Jump into Number Stampede to steer your herd through arithmetic multiplier gates and grow a massive stampede score.',
+        controlHint: 'Forest Menu -> Number Stampede',
+        goalId: 'forest_runner',
+        goalLabel: 'Try Number Stampede',
+      },
+      {
+        id: 'forest_yuzu_race',
+        title: 'Yuzu Mountain Ghost Racing',
+        instruction:
+          'Launch Yuzu Mountain to tumble, dash, and race downhill against saved ghost runs for a personal best time.',
+        controlHint: 'Forest Menu -> Yuzu Mountain Race',
+        goalId: 'forest_fallguys',
+        goalLabel: 'Try Yuzu Mountain Race',
       },
     ],
   },
   {
     id: 'capytorio_basics',
-    title: 'Capytorio Controls & Basics',
+    title: 'Capytorio Controls, Graphs, Remote View & Map Search',
     badge: 'Manual Guide',
     summary:
-      'Self-paced manual controls walkthrough: mine starter resources, smart-drag belts, pipes & poles, power machines via docked UFO or coal boilers, and inspect with Capypedia.',
-    durationLabel: '4 steps · ~2 min',
+      'Self-paced manual walkthrough with live goal checks: smart-drag belts & poles, inspect [P] Production Graphs, command distant worlds in [M] Remote View, and locate anything with [Ctrl+F] Map Search.',
+    durationLabel: '5 steps · Interactive',
     launchTarget: 'capytorio',
     steps: [
       {
         id: 'capytorio_mine',
-        title: 'Gather Ore, Wood & UFO Salvage',
+        title: 'Gather Ore & Smart-Drag Belts, Pipes & Poles',
         instruction:
-          'Walk near Iron, Copper, Coal, Stone, or citrus trees and press E (or click/tap) to mine starter materials. Your docked UFO Landing Pad holds starter gear and supplies 40 MW of starter power while parked.',
-        controlHint: 'WASD Move · E / Click Mine · Docked UFO 40 MW',
-      },
-      {
-        id: 'capytorio_build',
-        title: 'Smart-Drag Belts, Pipes & Poles',
-        instruction:
-          'Choose a tool from the quickbar (keys 1–0), press R to rotate, and click or drag across the ground to lay drills, auto-turning belts (jumping obstacles with undergrounds), pipes, and power poles. Drag Underground belts directly over straight belts to tunnel.',
+          'Select tools from the quickbar (1–0), press [R] to rotate, and click/drag to lay drills, auto-turning belts (with smart undergrounds), pipes, and power poles. Your docked UFO provides 40 MW of starter power.',
         controlHint: '1–0 Select · R Rotate · Drag Build · Ctrl+Z Undo',
       },
       {
         id: 'capytorio_power',
-        title: 'Craft, Power & Pipe Steam',
+        title: 'Craft, Upgrade & Inspect Capypedia',
         instruction:
-          'Press I to open Inventory & Crafting with inline quick-craft, wire machines with Electric poles, or pipe shoreline Water from an Offshore pump into coal-fueled Boilers and Steam engines for 165°C steam power.',
-        controlHint: 'I Inventory/Craft · F Fuel Boilers · V Camera',
+          'Press [I] for Inventory & Crafting, hold Alt+Click on any building to open its Capypedia entry, or open the Clipboard bar to use Blueprints and the Upgrade Planner.',
+        controlHint: '[I] Craft · Alt+Click Capypedia · [B] Blueprints',
       },
       {
-        id: 'capytorio_pedia',
-        title: 'Inspect Machines & Open Capypedia',
+        id: 'capytorio_graphs',
+        title: 'Open Production & Power Graphs ([P])',
         instruction:
-          'Click any machine or chest to inspect buffers, hold Alt + Left-Click (or long-press on touch) on any entity to open its Capypedia entry, or switch to an Autopilot tutorial anytime.',
-        controlHint: 'Click Inspect · Alt+Click / Long-Press Capypedia',
+          'Press [P] (or click the Graphs button in the top HUD) to inspect real-time item production/consumption curves and electric grid satisfaction.',
+        controlHint: 'Press [P] -> Production & Power Graphs',
+        goalId: 'capytorio_open_graphs',
+        goalLabel: 'Open Production Graphs ([P])',
+      },
+      {
+        id: 'capytorio_remote',
+        title: 'Survey the Map in Remote View ([M])',
+        instruction:
+          'Press [M] to enter instant Remote View so you can pan freely across your entire factory, inspect distant outposts, or view orbital Space Platforms.',
+        controlHint: 'Press [M] -> Instant Remote View',
+        goalId: 'capytorio_open_remote',
+        goalLabel: 'Toggle Remote View ([M])',
+      },
+      {
+        id: 'capytorio_search',
+        title: 'Find Any Machine or Ore with Map Search ([Ctrl+F])',
+        instruction:
+          'Press [Ctrl+F] (or click the Search icon) to filter buildings, recipes, trains, or raw ore patches and snap the camera right to them.',
+        controlHint: 'Press [Ctrl+F] -> Map Search Panel',
+        goalId: 'capytorio_open_map_search',
+        goalLabel: 'Open Map Search ([Ctrl+F])',
+      },
+    ],
+  },
+  {
+    id: 'capybara_organs_tour',
+    title: '3D Capybara Internal Organs Explorer ([O])',
+    badge: 'Biology',
+    summary:
+      'Open the anatomical cutaway explorer ([O]) to peel back fur and inspect the Capybara’s animated 3D heart, lungs, digestive tract, brain, and skeletal biomechanics.',
+    durationLabel: '3 steps · Interactive',
+    launchTarget: 'organs_explorer',
+    steps: [
+      {
+        id: 'organs_open',
+        title: 'Open the 3D Organs Explorer ([O])',
+        instruction:
+          'Press [O] (or use the Organs button in the HUD) to open the Capybara Internal Anatomy Explorer panel.',
+        controlHint: 'Press [O] -> Organs Explorer',
+        goalId: 'organs_open_menu',
+        goalLabel: 'Open Organs Explorer ([O])',
+      },
+      {
+        id: 'organs_cutaway',
+        title: 'Activate 3D Anatomical Cutaway View',
+        instruction:
+          'When the 3D Organs Explorer activates, the transparent cutaway reveals the beating heart, breathing lungs, and layered internal organs in real time. Drag to orbit or zoom closer.',
+        controlHint: 'Organs Explorer [O] · Drag to Orbit',
+        goalId: 'organs_toggle_cutaway',
+        goalLabel: 'View 3D Organ Cutaway',
+      },
+      {
+        id: 'organs_subsystem',
+        title: 'Inspect an Organ Subsystem',
+        instruction:
+          'Select any anatomical subsystem (Circulatory, Respiratory, Digestive, Nervous, or Skeletal) and drag to orbit around the living 3D cutaway.',
+        controlHint: 'Click Subsystem Tab · Drag to Orbit',
+        goalId: 'organs_select_subsystem',
+        goalLabel: 'Select an Organ Subsystem',
       },
     ],
   },
@@ -796,6 +1012,11 @@ export function isCapytorioTutorial(tutorial: Pick<CapyTutorial, 'launchTarget'>
     tutorial.launchTarget === 'capytorio_logistics_autopilot' ||
     tutorial.launchTarget === 'capytorio_rail_autopilot' ||
     tutorial.launchTarget === 'capytorio_nuclear_autopilot' ||
+    tutorial.launchTarget === 'capytorio_circuits_autopilot' ||
+    tutorial.launchTarget === 'capytorio_defense_vehicles_autopilot' ||
+    tutorial.launchTarget === 'capytorio_quality_beacons_autopilot' ||
+    tutorial.launchTarget === 'capytorio_advanced_rail_autopilot' ||
+    tutorial.launchTarget === 'capytorio_blueprints_planning_autopilot' ||
     tutorial.launchTarget === 'capytorio_lava_world_autopilot' ||
     tutorial.launchTarget === 'capytorio_zappy_world_autopilot' ||
     tutorial.launchTarget === 'capytorio_swamp_world_autopilot' ||

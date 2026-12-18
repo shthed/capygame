@@ -693,6 +693,46 @@ function planFullLightningRodCoverage(
   const covered = new Uint8Array(targetTiles.length);
   const rods: PlannedMachineBuild[] = [];
   const rodRadiusSq = 15 * 15; // 225 (exact match to CapytorioZappyWorldKernel LIGHTNING_ROD_RADIUS_TILES)
+  const collectorRadiusSq = 25 * 25; // 625 (exact match to CapytorioZappyWorldKernel LIGHTNING_COLLECTOR_RADIUS_TILES)
+
+  // Opportunistically deploy 1 upgraded 2x2 Lightning Collector (25-tile radius, 5x storm harvest)
+  // near the factory centroid so players see both Lightning Collectors and perimeter Lightning Rods live!
+  if (targetTiles.length > 0) {
+    let sumX = 0;
+    let sumZ = 0;
+    for (let i = 0; i < targetTiles.length; i++) {
+      sumX += targetTiles[i].gx;
+      sumZ += targetTiles[i].gz;
+    }
+    const cx = Math.round(sumX / targetTiles.length);
+    const cz = Math.round(sumZ / targetTiles.length);
+    let bestCol: GridCoord | null = null;
+    let bestColDistSq = Infinity;
+    for (let dx = -16; dx <= 16; dx += 2) {
+      for (let dz = -16; dz <= 16; dz += 2) {
+        const dSq = dx * dx + dz * dz;
+        if (dSq >= bestColDistSq) continue;
+        const rx = cx + dx;
+        const rz = cz + dz;
+        if (!isDryPlateauAvailable(engine, reserved, islandTiles, rx, rz, 2, 2, true)) continue;
+        bestColDistSq = dSq;
+        bestCol = { gx: rx, gz: rz };
+      }
+    }
+    if (bestCol) {
+      reserveRect(reserved, bestCol.gx, bestCol.gz, 2, 2);
+      rods.push(buildMachine('chest', 'lightning_collector', bestCol.gx, bestCol.gz, 0));
+      const colCx = bestCol.gx + 0.5;
+      const colCz = bestCol.gz + 0.5;
+      for (let i = 0; i < targetTiles.length; i++) {
+        const ddx = targetTiles[i].gx - colCx;
+        const ddz = targetTiles[i].gz - colCz;
+        if (ddx * ddx + ddz * ddz <= collectorRadiusSq) {
+          covered[i] = 1;
+        }
+      }
+    }
+  }
 
   for (let pass = 0; pass < 80; pass++) {
     let firstUncoveredIdx = -1;
@@ -765,6 +805,29 @@ function planFullLightningRodCoverage(
       if (ddx * ddx + ddz * ddz <= rodRadiusSq) {
         covered[i] = 1;
       }
+    }
+  }
+
+  // Guarantee at least 1 classic lightning_rod accompanies the central lightning_collector on compact islands
+  if (!rods.some((r) => r.toolId === 'lightning_rod') && targetTiles.length > 0) {
+    const anchor = targetTiles[0];
+    for (let r = 1; r <= 15; r++) {
+      let placed = false;
+      for (let dz = -r; dz <= r && !placed; dz++) {
+        for (let dx = -r; dx <= r; dx++) {
+          if (Math.abs(dx) !== r && Math.abs(dz) !== r) continue;
+          if (dx * dx + dz * dz > rodRadiusSq) continue;
+          const rx = anchor.gx + dx;
+          const rz = anchor.gz + dz;
+          if (isDryPlateauAvailable(engine, reserved, islandTiles, rx, rz, 1, 1, true)) {
+            reserved.add(tileKey(rx, rz));
+            rods.push(buildMachine('chest', 'lightning_rod', rx, rz, 0));
+            placed = true;
+            break;
+          }
+        }
+      }
+      if (placed) break;
     }
   }
 
@@ -2658,11 +2721,17 @@ export function buildZappyWorldTutorialPlan(
       customTag: 'pave_foundation_bridge',
     });
   }
+  const collectorCount = lightningRodBuilds.filter((b) => b.toolId === 'lightning_collector').length;
+  const rodCount = lightningRodBuilds.length - collectorCount;
   pushBatchAction(
     0,
     'lightning_rods',
-    `Deploy ${lightningRodBuilds.length} Lightning Rods (100% Multi-Tile Shield)`,
-    'Cover every footprint tile on the Scrap plateau within 15-tile Lightning rod protection.',
+    collectorCount > 0
+      ? `Deploy ${collectorCount} Lightning Collector & ${rodCount} Lightning Rods (100% Multi-Tile Shield)`
+      : `Deploy ${lightningRodBuilds.length} Lightning Rods (100% Multi-Tile Shield)`,
+    collectorCount > 0
+      ? 'Cover every footprint tile on the Scrap plateau with a central 25-tile Lightning Collector and 15-tile perimeter Lightning Rods.'
+      : 'Cover every footprint tile on the Scrap plateau within 15-tile Lightning rod protection.',
     lightningRodBuilds
   );
   pushMachineAction(

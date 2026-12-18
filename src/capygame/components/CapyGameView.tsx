@@ -721,6 +721,9 @@ export const CapyGameView: React.FC = () => {
   const [isMuted, setIsMuted] = useState<boolean>(() => AudioService.getMuted());
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
   const [activeTutorial, setActiveTutorial] = useState<ActiveTutorialState | null>(null);
+  const [latchedTutorialGoals, setLatchedTutorialGoals] = useState<ReadonlySet<string>>(
+    () => new Set<string>()
+  );
   const [starterTutorialSnap, setStarterTutorialSnap] =
     useState<StarterTutorialSnapshot | null>(null);
   const [simLabSnap, setSimLabSnap] = useState<SimLabPlaybackSnapshot | null>(null);
@@ -1900,6 +1903,7 @@ export const CapyGameView: React.FC = () => {
     | 'onExportBlueprintBookString'
     | 'onSetClipboardMode'
     | 'onSetDeconstructFilters'
+    | 'onApplyUpgradePlanner'
     | 'onClearClipboard'
     | 'onPlaceBlueprint'
     | 'onUndoCut'
@@ -2483,6 +2487,24 @@ export const CapyGameView: React.FC = () => {
       },
       onSetDeconstructFilters: (patch) => {
         managerRef.current?.setCapytorioDeconstructFilters(patch);
+      },
+      onApplyUpgradePlanner: (mappings, presetLabel) => {
+        const count =
+          managerRef.current?.applyCapytorioUpgradePlanner(
+            -1e6,
+            -1e6,
+            1e6,
+            1e6,
+            mappings
+          ) ?? 0;
+        if (count > 0) {
+          showToast(
+            `Upgrade Planner (${presetLabel}): marked ${count} ${count === 1 ? 'entity' : 'entities'} for Worker Bees`
+          );
+        } else {
+          showToast(`Upgrade Planner (${presetLabel}): no matching entities found`);
+        }
+        return count;
       },
       onClearClipboard: () => {
         setCapytorioClipboardMoveMode(false);
@@ -6682,6 +6704,11 @@ export const CapyGameView: React.FC = () => {
       logistics_network: 'Beeport Logistics Autopilot starting...',
       rail_network: 'Trains & 16-Direction Rail Autopilot starting...',
       nuclear_power: 'Nuclear Power Plant Autopilot starting...',
+      circuits_lab: 'Circuits & Combinators Lab Autopilot starting...',
+      defense_vehicles: 'Defense, Sausage Dogs & Vehicles Autopilot starting...',
+      quality_beacons: 'Quality Upcycling & Beacons Autopilot starting...',
+      advanced_rail: 'Advanced Railways & Elevated Overpass Autopilot starting...',
+      blueprints_planning: 'Blueprints, Upgrade Planner & Terraforming Autopilot starting...',
       lava_world: 'Lava World Foundry Outpost Autopilot starting...',
       zappy_world: 'Zappy World Lightning Outpost Autopilot starting...',
       swamp_world: 'Swamp World Bio-Factory Autopilot starting...',
@@ -6826,6 +6853,26 @@ export const CapyGameView: React.FC = () => {
       handleStartCapytorioStarterAutopilot('nuclear_power');
       return;
     }
+    if (tutorial.launchTarget === 'capytorio_circuits_autopilot') {
+      handleStartCapytorioStarterAutopilot('circuits_lab');
+      return;
+    }
+    if (tutorial.launchTarget === 'capytorio_defense_vehicles_autopilot') {
+      handleStartCapytorioStarterAutopilot('defense_vehicles');
+      return;
+    }
+    if (tutorial.launchTarget === 'capytorio_quality_beacons_autopilot') {
+      handleStartCapytorioStarterAutopilot('quality_beacons');
+      return;
+    }
+    if (tutorial.launchTarget === 'capytorio_advanced_rail_autopilot') {
+      handleStartCapytorioStarterAutopilot('advanced_rail');
+      return;
+    }
+    if (tutorial.launchTarget === 'capytorio_blueprints_planning_autopilot') {
+      handleStartCapytorioStarterAutopilot('blueprints_planning');
+      return;
+    }
     if (tutorial.launchTarget === 'capytorio_lava_world_autopilot') {
       handleStartCapytorioStarterAutopilot('lava_world');
       return;
@@ -6857,6 +6904,7 @@ export const CapyGameView: React.FC = () => {
 
     managerRef.current?.stopCapytorioStarterTutorial(false);
     setStarterTutorialSnap(null);
+    setLatchedTutorialGoals(new Set());
 
     if (tutorial.launchTarget === 'cosmos') {
       if (managerRef.current) {
@@ -6878,6 +6926,28 @@ export const CapyGameView: React.FC = () => {
       AudioService.playUiClick('select');
     } else if (tutorial.launchTarget === 'capytorio') {
       handleSwitchTopLevelGame('capytorio');
+    } else if (tutorial.launchTarget === 'organs_explorer') {
+      const mgr = managerRef.current;
+      if (mgr && universeScale.active) {
+        setActiveMode('sanctuary');
+        mgr.enterForestGames('sanctuary', true);
+        setUniverseScale(mgr.getUniverseScaleTelemetry());
+      }
+      organsDropdownCollapsedRef.current = false;
+      setIsTopBarVisible(false);
+      setIsMenuOpen(false);
+      setIsScaleAtlasOpen(false);
+      setIsOpticsOpen(false);
+      setIsInfographicExpanded(false);
+      setIsPerfLogOpen(false);
+      setCapytorioDrawerTab('none');
+      setSelectedAnatomySubsystem('overview');
+      if (mgr && !mgr.isAnatomyExplorerActive()) {
+        mgr.focusAnatomySubsystem('overview');
+      }
+      setIsOrgansMenuPinned(false);
+      setIsOrgansMenuOpen(true);
+      AudioService.playUiClick('select');
     } else if (tutorial.launchTarget === 'genesis_setup') {
       handleOpenFirstRunSetup();
     }
@@ -6885,6 +6955,57 @@ export const CapyGameView: React.FC = () => {
     setActiveTutorial({ tutorialId: tutorial.id, stepIndex: 0 });
     showToast(`Tutorial started: ${tutorial.title}`);
   };
+
+  // Latch interactive guided-tour goals on discrete UI state transitions (zero per-frame allocs).
+  useEffect(() => {
+    if (!activeTutorial) return;
+    const hit: string[] = [];
+    if (capytorioGraphsOpen) hit.push('capytorio_open_graphs');
+    if (isCapytorioRemoteViewOpen) hit.push('capytorio_open_remote');
+    if (capytorioMapSearchOpen) hit.push('capytorio_open_map_search');
+    if (activeMode === 'sanctuary') hit.push('forest_sanctuary');
+    if (activeMode === 'spore') hit.push('forest_spore');
+    if (activeMode === 'runner') hit.push('forest_runner');
+    if (activeMode === 'fallguys') hit.push('forest_fallguys');
+    if (universeScale.active) hit.push('zoom_in_cosmos');
+    if (isOpticsOpen) hit.push('zoom_open_optics');
+    if (isStickerBookOpen) hit.push('zoom_open_stickers');
+    if (universeScale.showObjectMarkers || isScaleAtlasOpen) hit.push('zoom_object_finder');
+    if (isOrgansMenuOpen || isAnatomyExplorerActive) hit.push('organs_open_menu');
+    if (isAnatomyCutawayVisible) hit.push('organs_toggle_cutaway');
+    if (selectedAnatomySubsystem && selectedAnatomySubsystem !== 'overview') {
+      hit.push('organs_select_subsystem');
+    }
+    if (hit.length === 0) return;
+    setLatchedTutorialGoals((prev) => {
+      let changed = false;
+      for (let i = 0; i < hit.length; i++) {
+        if (!prev.has(hit[i])) {
+          changed = true;
+          break;
+        }
+      }
+      if (!changed) return prev;
+      const next = new Set(prev);
+      for (let i = 0; i < hit.length; i++) next.add(hit[i]);
+      return next;
+    });
+  }, [
+    activeTutorial,
+    capytorioGraphsOpen,
+    isCapytorioRemoteViewOpen,
+    capytorioMapSearchOpen,
+    activeMode,
+    universeScale.active,
+    universeScale.showObjectMarkers,
+    isOpticsOpen,
+    isStickerBookOpen,
+    isScaleAtlasOpen,
+    isOrgansMenuOpen,
+    isAnatomyExplorerActive,
+    isAnatomyCutawayVisible,
+    selectedAnatomySubsystem,
+  ]);
 
   const handleSelectTab = (tab: DockTab) => {
     if (!isTabUnlocked(tab)) {
@@ -10525,8 +10646,8 @@ export const CapyGameView: React.FC = () => {
         !isJsonEditorOpen &&
         !isDebugReportOpen &&
         !isMenuOpen &&
-        !isScaleAtlasOpen &&
-        !isOpticsOpen &&
+        (!isScaleAtlasOpen || activeTutorial.tutorialId === 'cosmic_tour') &&
+        (!isOpticsOpen || activeTutorial.tutorialId === 'cosmic_tour') &&
         !isInfographicExpanded &&
         !isPerfLogOpen &&
         (!isGamePaused || isCapytorioGame) &&
@@ -10535,6 +10656,7 @@ export const CapyGameView: React.FC = () => {
             <LazyCapyTutorialBanner
               activeTutorial={activeTutorial}
               isFirstRunSetupOpen={isFirstRunSetupOpen}
+              completedGoalIds={latchedTutorialGoals}
               onClose={() => setActiveTutorial(null)}
               onOpenAllTutorials={() =>
                 activeMode === 'capytorio'

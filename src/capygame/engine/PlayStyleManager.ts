@@ -10100,7 +10100,12 @@ export class PlayStyleManager {
     minGz: number,
     maxGx: number,
     maxGz: number,
-    mappings: Array<{ fromVariant: string; toVariant: string }>
+    mappings: ReadonlyArray<{
+      fromVariant: string;
+      toVariant: string;
+      fromQuality?: 'normal' | 'uncommon' | 'rare' | 'epic' | 'legendary';
+      toQuality?: 'normal' | 'uncommon' | 'rare' | 'epic' | 'legendary';
+    }>
   ): number {
     return this.capytorioController
       ? this.capytorioController.applyCapytorioUpgradePlanner(minGx, minGz, maxGx, maxGz, mappings)

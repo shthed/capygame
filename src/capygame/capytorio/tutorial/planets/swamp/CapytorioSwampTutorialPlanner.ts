@@ -1115,8 +1115,8 @@ export function buildSwampWorldTutorialPlan(
   for (let lz = 17; lz <= 19; lz++) {
     scienceBatch.push(buildMachine('belt', 'fast_transport_belt', ox + 33, oz + lz, 2));
   }
-  // Science Output -> Science Chest (36,14) + spoilage purge -> East Spoilage Return Belt (37,16)
-  scienceBatch.push(buildMachine('inserter', 'fast_inserter', ox + 35, oz + 14, 1));
+  // Science Output -> Science Chest (36,14) via Swamp-unlocked Stack Inserter + spoilage purge -> East Spoilage Return Belt (37,16)
+  scienceBatch.push(buildMachine('inserter', 'stack_inserter', ox + 35, oz + 14, 1));
   addInsCfg(ox + 35, oz + 14, ['agricultural_science_pack']);
   scienceBatch.push(buildMachine('chest', 'steel_chest', ox + 36, oz + 14, 0));
   scienceBatch.push(buildMachine('inserter', 'fast_inserter', ox + 36, oz + 15, 2));
@@ -1129,7 +1129,7 @@ export function buildSwampWorldTutorialPlan(
     phaseIndex: 3,
     label: 'Build circuit-guarded Swamp pup breeder & Agricultural science Biochamber',
     thought:
-      'Swamp pups self-seed unconditionally while surplus pups (> 1) flow spoiled-first into Agricultural science packs before they can ever hatch!',
+      'Swamp pups self-seed unconditionally while surplus pups (> 1) flow spoiled-first into Agricultural science packs via a Stack Inserter — ship packs home to a Capys World Biolab for 50% science drain!',
     gx: scienceBiochamberPos.gx,
     gz: scienceBiochamberPos.gz,
     customTag: 'swamp_pup_and_science',

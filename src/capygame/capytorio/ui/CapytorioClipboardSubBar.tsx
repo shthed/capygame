@@ -1,5 +1,6 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
+  ArrowUpCircle,
   BookOpen,
   Check,
   ClipboardPaste,
@@ -33,6 +34,85 @@ import {
   CAPYTORIO_BTN_IDLE,
   CAPYTORIO_PANEL_FRAME,
 } from './CapytorioTooltip';
+
+export interface CapytorioUpgradePlannerRule {
+  fromVariant: string;
+  toVariant: string;
+  fromQuality?: 'normal' | 'uncommon' | 'rare' | 'epic' | 'legendary';
+  toQuality?: 'normal' | 'uncommon' | 'rare' | 'epic' | 'legendary';
+}
+
+export interface CapytorioUpgradePlannerPreset {
+  id: string;
+  label: string;
+  detail: string;
+  mappings: ReadonlyArray<CapytorioUpgradePlannerRule>;
+}
+
+export const CAPYTORIO_UPGRADE_PLANNER_PRESETS: ReadonlyArray<CapytorioUpgradePlannerPreset> = [
+  {
+    id: 'belts_red',
+    label: 'Belts: Yellow -> Red',
+    detail: 'Upgrade transport belts, undergrounds & splitters to Fast (30/s)',
+    mappings: [
+      { fromVariant: 'transport_belt', toVariant: 'fast_transport_belt' },
+      { fromVariant: 'underground_belt', toVariant: 'fast_underground_belt' },
+      { fromVariant: 'splitter', toVariant: 'fast_splitter' },
+    ],
+  },
+  {
+    id: 'belts_blue',
+    label: 'Belts: Red -> Blue',
+    detail: 'Upgrade Fast belts, undergrounds & splitters to Express (45/s)',
+    mappings: [
+      { fromVariant: 'fast_transport_belt', toVariant: 'express_transport_belt' },
+      { fromVariant: 'fast_underground_belt', toVariant: 'express_underground_belt' },
+      { fromVariant: 'fast_splitter', toVariant: 'express_splitter' },
+    ],
+  },
+  {
+    id: 'belts_turbo',
+    label: 'Belts: Blue -> Turbo',
+    detail: 'Upgrade Express logistics to Lava-forged Turbo belts (60/s)',
+    mappings: [
+      { fromVariant: 'express_transport_belt', toVariant: 'turbo_transport_belt' },
+      { fromVariant: 'express_underground_belt', toVariant: 'turbo_underground_belt' },
+      { fromVariant: 'express_splitter', toVariant: 'turbo_splitter' },
+    ],
+  },
+  {
+    id: 'inserters_tier_up',
+    label: 'Inserters: Tier Up',
+    detail: 'Upgrade Burner/Yellow -> Fast -> Bulk Inserters',
+    mappings: [
+      { fromVariant: 'burner_inserter', toVariant: 'fast_inserter' },
+      { fromVariant: 'inserter', toVariant: 'fast_inserter' },
+      { fromVariant: 'fast_inserter', toVariant: 'bulk_inserter' },
+    ],
+  },
+  {
+    id: 'machines_tier_up',
+    label: 'Assemblers & Furnaces',
+    detail: 'Upgrade AM1 -> AM2 -> AM3 and Stone -> Steel -> Electric Furnace',
+    mappings: [
+      { fromVariant: 'assembling_machine_1', toVariant: 'assembling_machine_2' },
+      { fromVariant: 'assembling_machine_2', toVariant: 'assembling_machine_3' },
+      { fromVariant: 'stone_furnace', toVariant: 'steel_furnace' },
+      { fromVariant: 'steel_furnace', toVariant: 'electric_furnace' },
+    ],
+  },
+  {
+    id: 'quality_uncommon',
+    label: 'Quality: Normal -> Uncommon',
+    detail: 'Mark Normal Assemblers, Furnaces & Drills for Uncommon quality swap',
+    mappings: [
+      { fromVariant: 'assembling_machine_2', toVariant: 'assembling_machine_2', fromQuality: 'normal', toQuality: 'uncommon' },
+      { fromVariant: 'assembling_machine_3', toVariant: 'assembling_machine_3', fromQuality: 'normal', toQuality: 'uncommon' },
+      { fromVariant: 'electric_furnace', toVariant: 'electric_furnace', fromQuality: 'normal', toQuality: 'uncommon' },
+      { fromVariant: 'electric_mining_drill', toVariant: 'electric_mining_drill', fromQuality: 'normal', toQuality: 'uncommon' },
+    ],
+  },
+];
 
 const useIsomorphicLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
 
@@ -86,6 +166,10 @@ export interface CapytorioClipboardSubBarProps {
     shape?: CapytorioSelectionShape
   ) => void;
   onSetDeconstructFilters?: (patch: Partial<CapytorioDeconstructFilters>) => void;
+  onApplyUpgradePlanner?: (
+    mappings: ReadonlyArray<CapytorioUpgradePlannerRule>,
+    presetLabel: string
+  ) => number;
   onClearClipboard: () => void;
   onPlaceBlueprint: () => void;
   onFlipBlueprintH: () => void;
@@ -106,6 +190,7 @@ export const CapytorioClipboardSubBar: React.FC<CapytorioClipboardSubBarProps> =
     onToggleClipboardMoveMode,
     onSetClipboardMode,
     onSetDeconstructFilters,
+    onApplyUpgradePlanner,
     onClearClipboard,
     onPlaceBlueprint,
     onFlipBlueprintH,
@@ -125,9 +210,11 @@ export const CapytorioClipboardSubBar: React.FC<CapytorioClipboardSubBarProps> =
     );
 
     const clipboardRowRef = useRef<HTMLDivElement | null>(null);
+    const upgradeContainerRef = useRef<HTMLDivElement | null>(null);
     const clipboardFullWidthRef = useRef<number>(0);
     const clipboardPrevSigRef = useRef<string>('');
     const [clipboardIconOnly, setClipboardIconOnly] = useState(false);
+    const [upgradeMenuOpen, setUpgradeMenuOpen] = useState(false);
     const [viewportWidth, setViewportWidth] = useState<number>(() =>
       typeof window !== 'undefined' ? window.innerWidth : 1024
     );
@@ -146,11 +233,34 @@ export const CapytorioClipboardSubBar: React.FC<CapytorioClipboardSubBarProps> =
       return () => window.removeEventListener('resize', onResize);
     }, [isClipboardActive]);
 
+    useEffect(() => {
+      if (!upgradeMenuOpen || typeof window === 'undefined') return;
+      const onKeyDown = (e: KeyboardEvent) => {
+        if (e.key === 'Escape') {
+          e.stopPropagation();
+          setUpgradeMenuOpen(false);
+        }
+      };
+      const onPointerDown = (e: PointerEvent) => {
+        const container = upgradeContainerRef.current;
+        if (container && e.target instanceof Node && !container.contains(e.target)) {
+          setUpgradeMenuOpen(false);
+        }
+      };
+      window.addEventListener('keydown', onKeyDown, true);
+      window.addEventListener('pointerdown', onPointerDown, true);
+      return () => {
+        window.removeEventListener('keydown', onKeyDown, true);
+        window.removeEventListener('pointerdown', onPointerDown, true);
+      };
+    }, [upgradeMenuOpen]);
+
     useIsomorphicLayoutEffect(() => {
       if (!visible || !isClipboardActive) {
         clipboardFullWidthRef.current = 0;
         clipboardPrevSigRef.current = '';
         if (clipboardIconOnly) setClipboardIconOnly(false);
+        if (upgradeMenuOpen) setUpgradeMenuOpen(false);
         return;
       }
       if (clipboardPrevSigRef.current !== clipboardLayoutSig) {
@@ -186,6 +296,7 @@ export const CapytorioClipboardSubBar: React.FC<CapytorioClipboardSubBarProps> =
 
     return (
         <div
+          ref={upgradeContainerRef}
           data-testid="capytorio-clipboard-bar"
           data-compact={clipboardIconOnly ? 'icons' : 'labels'}
           aria-label="Cut Copy Paste Blueprint Controls"
@@ -635,6 +746,25 @@ export const CapytorioClipboardSubBar: React.FC<CapytorioClipboardSubBarProps> =
                       <span>Library{clip.libraryCount > 0 ? ` (${clip.libraryCount})` : ''}</span>
                     )}
                   </button>
+
+                  {onApplyUpgradePlanner && (
+                    <button
+                      type="button"
+                      data-testid="capytorio-upgrade-planner-btn"
+                      aria-expanded={upgradeMenuOpen}
+                      onClick={() => setUpgradeMenuOpen((prev) => !prev)}
+                      title="Open Upgrade Planner — mark belts, inserters, assemblers, furnaces, or quality tiers for Worker Bee upgrade"
+                      aria-label="Upgrade Planner"
+                      className={`h-6 ${
+                        clipboardIconOnly ? 'px-1.5' : 'px-2'
+                      } rounded-[2px] text-[10px] font-semibold cursor-pointer flex items-center gap-1 whitespace-nowrap shrink-0 ${
+                        upgradeMenuOpen ? CAPYTORIO_BTN_ACTIVE : CAPYTORIO_BTN_IDLE
+                      }`}
+                    >
+                      <ArrowUpCircle className="w-3.5 h-3.5 shrink-0 text-[#4ade80]" />
+                      {!clipboardIconOnly && <span>Upgrade</span>}
+                    </button>
+                  )}
                 </>
               )}
             </div>
@@ -642,7 +772,10 @@ export const CapytorioClipboardSubBar: React.FC<CapytorioClipboardSubBarProps> =
             <button
               type="button"
               data-testid="capytorio-clip-cancel-btn"
-              onClick={onClearClipboard}
+              onClick={() => {
+                setUpgradeMenuOpen(false);
+                onClearClipboard();
+              }}
               title="Cancel selection / paste [Esc]"
               aria-label="Cancel Cut/Copy/Paste"
               className={`h-6 w-6 rounded-[2px] flex items-center justify-center shrink-0 cursor-pointer ${CAPYTORIO_BTN_IDLE}`}
@@ -650,6 +783,51 @@ export const CapytorioClipboardSubBar: React.FC<CapytorioClipboardSubBarProps> =
               <X className="w-3.5 h-3.5" />
             </button>
           </div>
+
+          {onApplyUpgradePlanner && upgradeMenuOpen && (
+            <div
+              data-testid="capytorio-upgrade-planner-popover"
+              role="region"
+              aria-label="Upgrade Planner Presets"
+              className={`absolute bottom-full right-0 mb-1.5 z-40 w-[290px] sm:w-[320px] max-w-[calc(100vw-24px)] p-2 rounded-[4px] ${CAPYTORIO_PANEL_FRAME} space-y-1.5 pointer-events-auto`}
+            >
+              <div className="flex items-center justify-between gap-2 pb-1 border-b border-[#3b3f4a]">
+                <span className="text-[11px] font-semibold text-[#86efac] inline-flex items-center gap-1">
+                  <ArrowUpCircle className="w-3.5 h-3.5" />
+                  <span>Upgrade Planner (Whole Factory)</span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setUpgradeMenuOpen(false)}
+                  aria-label="Close Upgrade Planner"
+                  className="p-0.5 rounded text-zinc-400 hover:text-zinc-100 cursor-pointer"
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              </div>
+              <div className="grid grid-cols-1 gap-1">
+                {CAPYTORIO_UPGRADE_PLANNER_PRESETS.map((preset) => (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    data-testid={`capytorio-upgrade-preset-${preset.id}`}
+                    onClick={() => {
+                      onApplyUpgradePlanner(preset.mappings, preset.label);
+                      setUpgradeMenuOpen(false);
+                    }}
+                    className={`w-full text-left px-2 py-1.5 rounded-[2px] cursor-pointer transition-colors ${CAPYTORIO_BTN_IDLE}`}
+                  >
+                    <div className="text-[11px] font-semibold text-[#e6edf3]">
+                      {preset.label}
+                    </div>
+                    <div className="text-[9.5px] text-zinc-400 leading-snug">
+                      {preset.detail}
+                    </div>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
     );
   }

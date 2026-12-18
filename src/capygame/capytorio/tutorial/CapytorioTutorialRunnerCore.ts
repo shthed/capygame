@@ -375,6 +375,13 @@ export type CapytorioPlanetAutopilotTutorialKind =
 
 export type CapytorioSpaceShipAutopilotTutorialKind = 'space_ship' | 'booped_planet';
 
+export type CapytorioAdvancedAutopilotTutorialKind =
+  | 'circuits_lab'
+  | 'defense_vehicles'
+  | 'quality_beacons'
+  | 'advanced_rail'
+  | 'blueprints_planning';
+
 export type CapytorioAutopilotTutorialKind =
   | 'starter_factory'
   | 'coal_power'
@@ -389,6 +396,7 @@ export type CapytorioAutopilotTutorialKind =
   | 'logistics_network'
   | 'rail_network'
   | 'nuclear_power'
+  | CapytorioAdvancedAutopilotTutorialKind
   | CapytorioPlanetAutopilotTutorialKind
   | CapytorioSpaceShipAutopilotTutorialKind
   | 'bio_world';
@@ -412,6 +420,11 @@ const VALID_AUTOPILOT_TUTORIAL_KINDS: ReadonlySet<string> = new Set<CapytorioAut
   'logistics_network',
   'rail_network',
   'nuclear_power',
+  'circuits_lab',
+  'defense_vehicles',
+  'quality_beacons',
+  'advanced_rail',
+  'blueprints_planning',
   'lava_world',
   'zappy_world',
   'swamp_world',
@@ -452,6 +465,19 @@ export function isSystemsAutopilotTutorialId(
     tutorialId === 'logistics_network' ||
     tutorialId === 'rail_network' ||
     tutorialId === 'nuclear_power'
+  );
+}
+
+/** Returns true for the 5 Wave C Advanced Mastery & Tooling autopilot tutorials. */
+export function isAdvancedAutopilotTutorialId(
+  tutorialId: CapytorioAutopilotTutorialKind | undefined
+): tutorialId is CapytorioAdvancedAutopilotTutorialKind {
+  return (
+    tutorialId === 'circuits_lab' ||
+    tutorialId === 'defense_vehicles' ||
+    tutorialId === 'quality_beacons' ||
+    tutorialId === 'advanced_rail' ||
+    tutorialId === 'blueprints_planning'
   );
 }
 
@@ -715,6 +741,11 @@ export interface StarterTutorialTransitTelemetry {
   stage: 'walking_to_ufo' | 'flying_to_planet';
 }
 
+export interface StarterTutorialAdvancedTelemetry {
+  kind: CapytorioAdvancedAutopilotTutorialKind;
+  badges: ReadonlyArray<{ label: string; value: string; tone?: 'emerald' | 'amber' | 'sky' | 'violet' }>;
+}
+
 export interface StarterTutorialSnapshot {
   tutorialId?: CapytorioAutopilotTutorialKind;
   status: StarterTutorialStatus;
@@ -737,6 +768,7 @@ export interface StarterTutorialSnapshot {
   coalPower?: StarterTutorialCoalPowerTelemetry | null;
   science?: StarterTutorialScienceTelemetry | null;
   systems?: StarterTutorialSystemsTelemetry | null;
+  advanced?: StarterTutorialAdvancedTelemetry | null;
   planet?: StarterTutorialPlanetTelemetry | null;
   spaceShip?: StarterTutorialSpaceShipTelemetry | null;
   bioWorld?: StarterTutorialBioWorldTelemetry | null;
@@ -1019,6 +1051,9 @@ export function placePlannedMachineOnEngine(
         filters: build.inserterFilters,
       });
     }
+    if (build.splitterConfig && existing.type === 'splitter') {
+      engine.setSplitterConfigAt(build.gx, build.gz, build.splitterConfig);
+    }
     return { ok: true, alreadyMatched: true };
   }
 
@@ -1059,6 +1094,9 @@ export function placePlannedMachineOnEngine(
         filterMode: 'whitelist',
         filters: build.inserterFilters,
       });
+    }
+    if (build.splitterConfig && placed.type === 'splitter') {
+      engine.setSplitterConfigAt(build.gx, build.gz, build.splitterConfig);
     }
   }
   host?.onMachinePlaced?.(build.gx, build.gz, build.machineType);
