@@ -17,9 +17,11 @@ import {
 
 const MAX_WIRES = 1536;
 const CATENARY_SUBDIVS = 6;
-const MAX_WIRE_VERTS = MAX_WIRES * CATENARY_SUBDIVS * 2;
+const MAX_WIRE_SEGMENTS = MAX_WIRES * CATENARY_SUBDIVS;
+const MAX_WIRE_VERTS = MAX_WIRE_SEGMENTS * 2;
 const MAX_PREVIEW_WIRES = 8;
-const MAX_PREVIEW_VERTS = MAX_PREVIEW_WIRES * CATENARY_SUBDIVS * 2;
+const MAX_PREVIEW_SEGMENTS = MAX_PREVIEW_WIRES * CATENARY_SUBDIVS;
+const MAX_PREVIEW_VERTS = MAX_PREVIEW_SEGMENTS * 2;
 const MAX_SUPPLY_QUADS = 512;
 const MAX_NO_POWER_ICONS = 512;
 
@@ -27,6 +29,8 @@ const _mat4 = new THREE.Matrix4();
 const _pos = new THREE.Vector3();
 const _quat = new THREE.Quaternion();
 const _scale = new THREE.Vector3();
+const _segDir = new THREE.Vector3();
+const _yAxis = new THREE.Vector3(0, 1, 0);
 const _flatQuat = new THREE.Quaternion().setFromEuler(new THREE.Euler(-Math.PI / 2, 0, 0));
 const _boundsScratch: PoleSupplyBounds = {
   minGx: 0,
@@ -87,40 +91,84 @@ function createNoPowerBoltTexture(): THREE.CanvasTexture | null {
   return tex;
 }
 
+const _catenaryOut = { vertOffset: 0, segOffset: 0 };
+
 function writeCatenaryEdge(
   buf: Float32Array,
   vertOffset: number,
+  cableMesh: THREE.InstancedMesh,
+  segOffset: number,
+  maxSegments: number,
+  cableRadius: number,
   ax: number,
   ay: number,
   az: number,
   bx: number,
   by: number,
   bz: number
-): number {
+): { vertOffset: number; segOffset: number } {
+  _catenaryOut.vertOffset = vertOffset;
+  _catenaryOut.segOffset = segOffset;
+  if (
+    !Number.isFinite(ax) ||
+    !Number.isFinite(ay) ||
+    !Number.isFinite(az) ||
+    !Number.isFinite(bx) ||
+    !Number.isFinite(by) ||
+    !Number.isFinite(bz)
+  ) {
+    return _catenaryOut;
+  }
   const dx = bx - ax;
+  const dy = by - ay;
   const dz = bz - az;
   const horizDist = Math.hypot(dx, dz);
   const sag = Math.min(0.68, horizDist * 0.024 + 0.07);
   let outIdx = vertOffset * 3;
+  let segCount = segOffset;
   for (let s = 0; s < CATENARY_SUBDIVS; s++) {
     const t0 = s / CATENARY_SUBDIVS;
     const t1 = (s + 1) / CATENARY_SUBDIVS;
     const sag0 = 4 * t0 * (1 - t0) * sag;
     const sag1 = 4 * t1 * (1 - t1) * sag;
-    buf[outIdx++] = ax + dx * t0;
-    buf[outIdx++] = ay + (by - ay) * t0 - sag0;
-    buf[outIdx++] = az + dz * t0;
-    buf[outIdx++] = ax + dx * t1;
-    buf[outIdx++] = ay + (by - ay) * t1 - sag1;
-    buf[outIdx++] = az + dz * t1;
+    const x0 = ax + dx * t0;
+    const y0 = ay + dy * t0 - sag0;
+    const z0 = az + dz * t0;
+    const x1 = ax + dx * t1;
+    const y1 = ay + dy * t1 - sag1;
+    const z1 = az + dz * t1;
+
+    buf[outIdx++] = x0;
+    buf[outIdx++] = y0;
+    buf[outIdx++] = z0;
+    buf[outIdx++] = x1;
+    buf[outIdx++] = y1;
+    buf[outIdx++] = z1;
+
+    if (segCount < maxSegments) {
+      const sdx = x1 - x0;
+      const sdy = y1 - y0;
+      const sdz = z1 - z0;
+      const len = Math.hypot(sdx, sdy, sdz);
+      if (len > 1e-4) {
+        _pos.set((x0 + x1) * 0.5, (y0 + y1) * 0.5, (z0 + z1) * 0.5);
+        _segDir.set(sdx / len, sdy / len, sdz / len);
+        _quat.setFromUnitVectors(_yAxis, _segDir);
+        _scale.set(cableRadius, len + cableRadius * 0.65, cableRadius);
+        _mat4.compose(_pos, _quat, _scale);
+        cableMesh.setMatrixAt(segCount++, _mat4);
+      }
+    }
   }
-  return vertOffset + CATENARY_SUBDIVS * 2;
+  _catenaryOut.vertOffset = vertOffset + CATENARY_SUBDIVS * 2;
+  _catenaryOut.segOffset = segCount;
+  return _catenaryOut;
 }
 
 /**
  * Zero-allocation 3D renderer for Capytorio electrical networks:
- * - Pooled sagging 3D copper catenary wires between connected poles & Landing Pad hub
- * - Live wire-reach preview lines when placing poles
+ * - Pooled volumetric 3D sagging copper catenary cables between connected poles & Landing Pad hub
+ * - Live volumetric cyan wire-reach preview cables when placing poles
  * - Translucent blue pole supply-area ground overlays
  * - Pulsing floating No-Power lightning bolt icons above unpowered electric machines
  */
@@ -133,8 +181,20 @@ export class CapytorioPowerWireRenderer {
     color: 0xd98a3c,
     transparent: true,
     opacity: 0.9,
+    visible: false,
   });
   private readonly wireLines: THREE.LineSegments;
+
+  private readonly cableSegGeo = new THREE.CylinderGeometry(1.0, 1.0, 1.0, 5, 1, true);
+  private readonly wireCableMat = new THREE.MeshStandardMaterial({
+    color: 0xd98a3c,
+    emissive: 0x3b1e06,
+    emissiveIntensity: 0.18,
+    roughness: 0.44,
+    metalness: 0.72,
+    envMapIntensity: 0.55,
+  });
+  private readonly wireCableMesh: THREE.InstancedMesh;
 
   private readonly previewPositions = new Float32Array(MAX_PREVIEW_VERTS * 3);
   private readonly previewGeo = new THREE.BufferGeometry();
@@ -142,8 +202,16 @@ export class CapytorioPowerWireRenderer {
     color: 0x38bdf8,
     transparent: true,
     opacity: 0.95,
+    visible: false,
   });
   private readonly previewLines: THREE.LineSegments;
+
+  private readonly previewCableMat = new THREE.MeshBasicMaterial({
+    color: 0x38bdf8,
+    transparent: true,
+    opacity: 0.88,
+  });
+  private readonly previewCableMesh: THREE.InstancedMesh;
 
   private readonly supplyQuadGeo = new THREE.PlaneGeometry(1, 1);
   private readonly supplyMat = new THREE.MeshBasicMaterial({
@@ -181,6 +249,7 @@ export class CapytorioPowerWireRenderer {
   constructor() {
     this.root.name = 'CapytorioPowerWireRoot';
 
+    // Hidden reference LineSegments kept in sync for geometry/drawRange telemetry & tests
     this.wireGeo.setAttribute(
       'position',
       new THREE.BufferAttribute(this.wirePositions, 3)
@@ -188,8 +257,22 @@ export class CapytorioPowerWireRenderer {
     this.wireGeo.setDrawRange(0, 0);
     this.wireLines = new THREE.LineSegments(this.wireGeo, this.wireMat);
     this.wireLines.frustumCulled = false;
+    this.wireLines.visible = false;
     this.wireLines.renderOrder = 7;
     this.root.add(this.wireLines);
+
+    // Volumetric 3D sagging copper catenary cables (1 draw call)
+    this.wireCableMesh = new THREE.InstancedMesh(
+      this.cableSegGeo,
+      this.wireCableMat,
+      MAX_WIRE_SEGMENTS
+    );
+    this.wireCableMesh.name = 'CapytorioPowerWireCables3D';
+    this.wireCableMesh.count = 0;
+    this.wireCableMesh.visible = false;
+    this.wireCableMesh.frustumCulled = false;
+    this.wireCableMesh.renderOrder = 7;
+    this.root.add(this.wireCableMesh);
 
     this.previewGeo.setAttribute(
       'position',
@@ -201,6 +284,18 @@ export class CapytorioPowerWireRenderer {
     this.previewLines.renderOrder = 8;
     this.previewLines.visible = false;
     this.root.add(this.previewLines);
+
+    this.previewCableMesh = new THREE.InstancedMesh(
+      this.cableSegGeo,
+      this.previewCableMat,
+      MAX_PREVIEW_SEGMENTS
+    );
+    this.previewCableMesh.name = 'CapytorioPowerPreviewCables3D';
+    this.previewCableMesh.count = 0;
+    this.previewCableMesh.visible = false;
+    this.previewCableMesh.frustumCulled = false;
+    this.previewCableMesh.renderOrder = 8;
+    this.root.add(this.previewCableMesh);
 
     this.supplyMesh = new THREE.InstancedMesh(
       this.supplyQuadGeo,
@@ -247,12 +342,9 @@ export class CapytorioPowerWireRenderer {
   ): void {
     if (Number.isFinite(dt) && dt > 0) this.elapsedSec += dt;
     const net = engine.electricNetwork;
-    this.wireLines.visible = !hideOverheadWires;
-    if (hideOverheadWires) {
-      this.previewLines.visible = false;
-    }
+    // Reference LineSegments mirror visibility flags below (their LineBasicMaterial.visible = false skips redundant rasterization)
 
-    // 1. Rebuild static sagging copper wires & supply-area quads when surface network, graph revision, or ground height changes
+    // 1. Rebuild static sagging 3D copper cables & supply-area quads when surface network, graph revision, or ground height changes
     const wireSyncRev = net.revision * 1009 + engine.groundHeightRevision;
     if (net !== this.lastNetRef || wireSyncRev !== this.lastNetRevision) {
       this.lastNetRef = net;
@@ -260,15 +352,20 @@ export class CapytorioPowerWireRenderer {
       this.lastPreviewKey = '';
 
       let vertCount = 0;
+      let segCount = 0;
       const wires = net.wires;
       const wireLimit = Math.min(wires.length, MAX_WIRES);
       for (let i = 0; i < wireLimit; i++) {
         const w = wires[i];
         const ayGround = engine.sampleGroundHeightContinuous(w.ax, w.az);
         const byGround = engine.sampleGroundHeightContinuous(w.bx, w.bz);
-        vertCount = writeCatenaryEdge(
+        const res = writeCatenaryEdge(
           this.wirePositions,
           vertCount,
+          this.wireCableMesh,
+          segCount,
+          MAX_WIRE_SEGMENTS,
+          0.042,
           CAPYTORIO_WORLD_ORIGIN_X + w.ax * CAPYTORIO_TILE_SIZE,
           w.ay + ayGround,
           CAPYTORIO_WORLD_ORIGIN_Z + w.az * CAPYTORIO_TILE_SIZE,
@@ -276,9 +373,15 @@ export class CapytorioPowerWireRenderer {
           w.by + byGround,
           CAPYTORIO_WORLD_ORIGIN_Z + w.bz * CAPYTORIO_TILE_SIZE
         );
+        vertCount = res.vertOffset;
+        segCount = res.segOffset;
       }
       this.wireGeo.setDrawRange(0, vertCount);
       (this.wireGeo.attributes.position as THREE.BufferAttribute).needsUpdate = true;
+      this.wireCableMesh.count = segCount;
+      if (segCount > 0) {
+        this.wireCableMesh.instanceMatrix.needsUpdate = true;
+      }
 
       // Rebuild instanced blue supply quads for every pole + Landing Pad hub
       const nodes = net.nodes;
@@ -307,6 +410,14 @@ export class CapytorioPowerWireRenderer {
       this.supplyMesh.instanceMatrix.needsUpdate = true;
     }
 
+    const cablesVisible = !hideOverheadWires && this.wireCableMesh.count > 0;
+    this.wireCableMesh.visible = cablesVisible;
+    this.wireLines.visible = cablesVisible;
+    if (hideOverheadWires) {
+      this.previewCableMesh.visible = false;
+      this.previewLines.visible = false;
+    }
+
     // 2. Show blue supply-area overlay when holding a pole tool OR inspecting/hovering a pole or Landing Pad
     const holdingPole =
       engine.clipboardToolState === 'off' &&
@@ -333,7 +444,7 @@ export class CapytorioPowerWireRenderer {
       this.lastSupplyOverlayVisible = showSupply;
     }
 
-    // 3. Live ghost pole supply area + wire preview lines while holding an electric pole tool
+    // 3. Live ghost pole supply area + volumetric cyan wire preview cables while holding an electric pole tool
     if (holdingPole) {
       const poleSpec = getCapytorioElectricPoleSpec(engine.selectedTool);
       const previewKey = `${engine.selectedTool}|${engine.hoveredGx}|${engine.hoveredGz}|${engine.selectedDir}|${net.revision}|${engine.groundHeightRevision}`;
@@ -374,6 +485,7 @@ export class CapytorioPowerWireRenderer {
           _previewTargetsScratch
         );
         let pVerts = 0;
+        let pSegs = 0;
         const ax = CAPYTORIO_WORLD_ORIGIN_X + _boundsScratch.cx * CAPYTORIO_TILE_SIZE;
         const az = CAPYTORIO_WORLD_ORIGIN_Z + _boundsScratch.cz * CAPYTORIO_TILE_SIZE;
         const ay =
@@ -383,9 +495,13 @@ export class CapytorioPowerWireRenderer {
         for (let i = 0; i < limit; i++) {
           const t = _previewTargetsScratch[i];
           const tGroundY = engine.sampleGroundHeightContinuous(t.cx, t.cz);
-          pVerts = writeCatenaryEdge(
+          const res = writeCatenaryEdge(
             this.previewPositions,
             pVerts,
+            this.previewCableMesh,
+            pSegs,
+            MAX_PREVIEW_SEGMENTS,
+            0.036,
             ax,
             ay,
             az,
@@ -393,13 +509,22 @@ export class CapytorioPowerWireRenderer {
             t.wireAnchorY + tGroundY,
             CAPYTORIO_WORLD_ORIGIN_Z + t.cz * CAPYTORIO_TILE_SIZE
           );
+          pVerts = res.vertOffset;
+          pSegs = res.segOffset;
         }
         this.previewGeo.setDrawRange(0, pVerts);
         (this.previewGeo.attributes.position as THREE.BufferAttribute).needsUpdate = true;
-        this.previewLines.visible = pVerts > 0;
+        this.previewCableMesh.count = pSegs;
+        if (pSegs > 0) {
+          this.previewCableMesh.instanceMatrix.needsUpdate = true;
+        }
       }
+      const previewVisible = !hideOverheadWires && this.previewCableMesh.count > 0;
+      this.previewCableMesh.visible = previewVisible;
+      this.previewLines.visible = previewVisible;
     } else {
       if (this.ghostSupplyMesh.visible) this.ghostSupplyMesh.visible = false;
+      if (this.previewCableMesh.visible) this.previewCableMesh.visible = false;
       if (this.previewLines.visible) this.previewLines.visible = false;
       this.lastPreviewKey = '';
     }
@@ -465,8 +590,13 @@ export class CapytorioPowerWireRenderer {
   }
 
   public dispose(): void {
+    this.wireCableMesh.dispose();
+    this.previewCableMesh.dispose();
     this.supplyMesh.dispose();
     this.noPowerMesh.dispose();
+    this.cableSegGeo.dispose();
+    this.wireCableMat.dispose();
+    this.previewCableMat.dispose();
     this.wireGeo.dispose();
     this.wireMat.dispose();
     this.previewGeo.dispose();

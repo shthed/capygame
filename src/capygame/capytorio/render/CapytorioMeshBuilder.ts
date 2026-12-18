@@ -13,6 +13,10 @@ import {
   BIO_DOG_BELT_ITEM_LIFT_Y,
   CapytorioSausageDogBeltRenderer,
 } from '../bio/render/CapytorioSausageDogBeltRenderer';
+import {
+  getBioBarkBumpTexture,
+  getCachedSignboardTexture,
+} from '../bio/render/CapytorioProceduralPbrTextures';
 
 const BIO_BOT_QUALITY_IDS = ['normal', 'uncommon', 'rare', 'epic', 'legendary'] as const;
 import {
@@ -369,6 +373,8 @@ const _viewFrustumScratch = new THREE.Frustum();
 const _frustumProjMatrixScratch = new THREE.Matrix4();
 const _invCamMatrixScratch = new THREE.Matrix4();
 const _cullSphereScratch = new THREE.Sphere();
+const _circuitSegDirScratch = new THREE.Vector3();
+const _circuitYAxis = new THREE.Vector3(0, 1, 0);
 interface CachedItemRenderInfo {
   shape: CapytorioItemShape;
   r: number;
@@ -551,6 +557,7 @@ export class Capytorio3DRenderer {
   private waterDeck: THREE.Mesh;
   private waterDeckGeo: THREE.PlaneGeometry;
   private waterMaskBuf: Uint8Array;
+  private waterShoreBuf: Float32Array;
   private waterMat: THREE.MeshStandardMaterial;
   private waterTex: THREE.CanvasTexture | null = null;
   private deckTex: THREE.CanvasTexture | null = null;
@@ -575,6 +582,8 @@ export class Capytorio3DRenderer {
   private readonly deckRimFeatherUniform = { value: 0.0 };
   private readonly deckDetailFadeUniform = { value: 0.0 };
   private readonly waterRimFeatherUniform = { value: 1.0 };
+  private readonly waterTimeUniform = { value: 0.0 };
+  private readonly waterLavaModeUniform = { value: 0.0 };
   private terrainHwCaps: CapytorioTerrainHardwareCaps | undefined = undefined;
   private readonly adaptiveLod: CapytorioAdaptiveLodState = createCapytorioAdaptiveLodState();
   private lodSettings: CapytorioLodSettings = { ...DEFAULT_CAPYTORIO_LOD_SETTINGS };
@@ -767,6 +776,7 @@ export class Capytorio3DRenderer {
   // Instanced meshes for high-density ores, continuous dual-lane belts, distinct-shape items, and tropical citrus trees
   private orePlateInstanced: THREE.InstancedMesh;
   private oreCrystalInstanced: THREE.InstancedMesh;
+  private oreSpireInstanced: THREE.InstancedMesh;
   private beltChassisInstanced: THREE.InstancedMesh;
   private beltRailSideInstanced: THREE.InstancedMesh;
   private beltSideBridgeInstanced: THREE.InstancedMesh;
@@ -1080,15 +1090,31 @@ export class Capytorio3DRenderer {
   private readonly circuitGreenPositions = new Float32Array(2048 * 6);
   private readonly circuitRedLines: THREE.LineSegments;
   private readonly circuitGreenLines: THREE.LineSegments;
+  private readonly circuitRedCableMesh: THREE.InstancedMesh;
+  private readonly circuitGreenCableMesh: THREE.InstancedMesh;
   private lastCircuitWireCount = -1;
   private lastCircuitTopoRev = -1;
+  private lastCircuitGroundRev = -1;
+  private readonly displayPanelSignGroup = new THREE.Group();
+  private readonly displayPanelSignGeo = new THREE.PlaneGeometry(1.46, 0.92);
+  private readonly displayPanelSignEntries = new Map<
+    string,
+    {
+      mesh: THREE.Mesh;
+      mat: THREE.MeshBasicMaterial;
+      rawText: string;
+      rawSub: string;
+      isBio: boolean;
+    }
+  >();
+  private readonly displayPanelSeenKeysScratch = new Set<string>();
   private readonly botMatrixScratch = new THREE.Matrix4();
   private readonly botPosScratch = new THREE.Vector3();
   private readonly botQuatScratch = new THREE.Quaternion();
   private readonly botScaleScratch = new THREE.Vector3(1, 1, 1);
   private readonly botEulerScratch = new THREE.Euler(0, 0, 0, 'YXZ');
   private readonly botColorScratch = new THREE.Color();
-  private readonly circuitMachinePosScratch = new Map<number, { x: number; z: number }>();
+  private readonly circuitMachinePosScratch = new Map<number, { x: number; y: number; z: number }>();
   private lastProxyTopoRev = -1;
   private lastProxyMachinesOn = false;
   private lastProxyBeltsOn = false;
@@ -1305,6 +1331,8 @@ export class Capytorio3DRenderer {
     this.matTimber = new THREE.MeshStandardMaterial({
       color: woodGrainTex ? 0xffffff : 0x845326,
       map: woodGrainTex ?? null,
+      bumpMap: getBioBarkBumpTexture() ?? null,
+      bumpScale: 0.036,
       roughness: 0.88,
       metalness: 0.03,
       envMapIntensity: 0.32,
@@ -1556,10 +1584,15 @@ export class Capytorio3DRenderer {
       waterColorArr[i * 3 + 2] = 0.84;
     }
     waterGeo.setAttribute('color', new THREE.BufferAttribute(waterColorArr, 3));
+    const waterShoreArr = new Float32Array(vertCount);
+    waterGeo.setAttribute('aShoreMask', new THREE.BufferAttribute(waterShoreArr, 1));
     this.waterDeckGeo = waterGeo;
     this.waterMaskBuf = new Uint8Array(vertCount);
+    this.waterShoreBuf = waterShoreArr;
 
     const waterRimUniform = this.waterRimFeatherUniform;
+    const waterTimeUniform = this.waterTimeUniform;
+    const waterLavaModeUniform = this.waterLavaModeUniform;
     const waterMat = new THREE.MeshStandardMaterial({
       color: 0xffffff,
       vertexColors: true,
@@ -1573,23 +1606,38 @@ export class Capytorio3DRenderer {
       depthWrite: false,
       envMapIntensity: 0.65,
     });
-    waterMat.customProgramCacheKey = () => 'capytorio-water-deck-rim-v1';
+    waterMat.customProgramCacheKey = () => 'capytorio-water-deck-rim-foam-v2';
     waterMat.onBeforeCompile = (shader) => {
       shader.uniforms.uWaterRimFeather = waterRimUniform;
+      shader.uniforms.uWaterTime = waterTimeUniform;
+      shader.uniforms.uWaterLavaMode = waterLavaModeUniform;
       shader.vertexShader = shader.vertexShader
-        .replace('#include <common>', `#include <common>\nvarying vec2 vDeckUnitPos;`)
+        .replace(
+          '#include <common>',
+          `#include <common>\nattribute float aShoreMask;\nvarying vec2 vDeckUnitPos;\nvarying float vShoreMask;\nvarying vec2 vShoreWorldXZ;`
+        )
         .replace(
           '#include <begin_vertex>',
-          `#include <begin_vertex>\nvDeckUnitPos = position.xz * ${deckHalfSizeInv.toFixed(6)};`
+          `#include <begin_vertex>\nvDeckUnitPos = position.xz * ${deckHalfSizeInv.toFixed(6)};\nvShoreMask = aShoreMask;\nvShoreWorldXZ = (modelMatrix * vec4(position, 1.0)).xz;`
         );
       shader.fragmentShader = shader.fragmentShader
         .replace(
           '#include <common>',
-          `#include <common>\nuniform float uWaterRimFeather;\nvarying vec2 vDeckUnitPos;`
+          `#include <common>\nuniform float uWaterRimFeather;\nuniform float uWaterTime;\nuniform float uWaterLavaMode;\nvarying vec2 vDeckUnitPos;\nvarying float vShoreMask;\nvarying vec2 vShoreWorldXZ;`
         )
         .replace(
           '#include <tonemapping_fragment>',
-          `  if (uWaterRimFeather > 0.005) {
+          `  if (vShoreMask > 0.02) {
+    float wavePhase = vShoreMask * 9.5 - uWaterTime * (uWaterLavaMode > 0.5 ? 1.15 : 2.35) + sin(vShoreWorldXZ.x * 0.24 + vShoreWorldXZ.y * 0.21 + uWaterTime * 0.7) * 1.15;
+    float crestA = smoothstep(0.52, 0.94, 0.5 + 0.5 * sin(wavePhase));
+    float crestB = smoothstep(0.62, 0.96, 0.5 + 0.5 * sin(wavePhase * 1.7 + 2.1));
+    float shoreBand = smoothstep(0.16, 0.92, vShoreMask);
+    float foamAmt = shoreBand * clamp(0.28 + crestA * 0.54 + crestB * 0.26, 0.0, 1.0);
+    vec3 surfCol = mix(vec3(0.86, 0.96, 1.0), vec3(1.0, 0.64, 0.16), uWaterLavaMode);
+    gl_FragColor.rgb = mix(gl_FragColor.rgb, surfCol, foamAmt * (uWaterLavaMode > 0.5 ? 0.68 : 0.56));
+    gl_FragColor.a = min(1.0, gl_FragColor.a + foamAmt * 0.18);
+  }
+  if (uWaterRimFeather > 0.005) {
     float waterRimDist = max(abs(vDeckUnitPos.x), abs(vDeckUnitPos.y));
     float waterRimAlpha = 1.0 - smoothstep(0.82, 0.99, waterRimDist);
     gl_FragColor.a *= mix(1.0, waterRimAlpha, uWaterRimFeather);
@@ -1689,8 +1737,41 @@ export class Capytorio3DRenderer {
     this.oreCrystalInstanced.castShadow = true;
     this.oreCrystalInstanced.userData.ignoreCameraFade = true;
     this.root.add(this.oreCrystalInstanced);
-    this.sharedGeometries.push(orePlateGeo, oreCrystalGeo);
-    this.sharedMaterials.push(orePlateMat, oreCrystalMat);
+
+    // Secondary faceted boulder/spire silhouette for rich ore-patch cores (distinct from shard cones)
+    const spireCore = new THREE.OctahedronGeometry(0.42, 0);
+    spireCore.scale(0.88, 1.55, 0.88);
+    spireCore.translate(0, 0.44, 0);
+    const spireFlankA = new THREE.OctahedronGeometry(0.28, 0);
+    spireFlankA.scale(1.1, 0.85, 0.92);
+    spireFlankA.rotateZ(0.32);
+    spireFlankA.translate(-0.32, 0.22, 0.14);
+    const spireFlankB = new THREE.OctahedronGeometry(0.26, 0);
+    spireFlankB.scale(0.95, 1.12, 0.95);
+    spireFlankB.rotateZ(-0.28);
+    spireFlankB.translate(0.28, 0.26, -0.18);
+    const oreSpireGeo = groundGeometryBottomAtZero(
+      mergeSimpleIndexedGeometries([spireCore, spireFlankA, spireFlankB])
+    );
+    const oreSpireMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      roughness: 0.36,
+      metalness: 0.48,
+      envMapIntensity: 0.56,
+    });
+    this.oreSpireInstanced = new THREE.InstancedMesh(
+      oreSpireGeo,
+      oreSpireMat,
+      MAX_ORE_INSTANCES
+    );
+    this.oreSpireInstanced.name = 'CapytorioOreSpireCluster';
+    this.oreSpireInstanced.frustumCulled = false;
+    this.oreSpireInstanced.count = 0;
+    this.oreSpireInstanced.castShadow = true;
+    this.oreSpireInstanced.userData.ignoreCameraFade = true;
+    this.root.add(this.oreSpireInstanced);
+    this.sharedGeometries.push(orePlateGeo, oreCrystalGeo, oreSpireGeo);
+    this.sharedMaterials.push(orePlateMat, oreCrystalMat, oreSpireMat);
 
     // 3. Instanced Continuous Gap-Free Dual-Lane Factorio Transport Belts
     const seamlessBeltLen = CAPYTORIO_TILE_SIZE + 0.02; // Slight 2cm overlap eliminates seams
@@ -2076,6 +2157,44 @@ export class Capytorio3DRenderer {
     this.root.add(this.circuitGreenLines);
     this.sharedGeometries.push(greenWireGeo);
     this.sharedMaterials.push(greenWireMat);
+
+    // Volumetric 3D sagging catenary Red & Green circuit cables (4 subdivisions per wire)
+    const circuitCableGeo = new THREE.CylinderGeometry(1.0, 1.0, 1.0, 4, 1, true);
+    const circuitRedCableMat = new THREE.MeshStandardMaterial({
+      color: 0xef4444,
+      emissive: 0x7f1d1d,
+      emissiveIntensity: 0.28,
+      roughness: 0.45,
+      metalness: 0.25,
+    });
+    const circuitGreenCableMat = new THREE.MeshStandardMaterial({
+      color: 0x22c55e,
+      emissive: 0x14532d,
+      emissiveIntensity: 0.28,
+      roughness: 0.45,
+      metalness: 0.25,
+    });
+    this.circuitRedCableMesh = new THREE.InstancedMesh(circuitCableGeo, circuitRedCableMat, 8192);
+    this.circuitRedCableMesh.name = 'CapytorioCircuitRedCables3D';
+    this.circuitRedCableMesh.count = 0;
+    this.circuitRedCableMesh.visible = false;
+    this.circuitRedCableMesh.frustumCulled = false;
+    this.circuitRedCableMesh.renderOrder = 7;
+    this.root.add(this.circuitRedCableMesh);
+
+    this.circuitGreenCableMesh = new THREE.InstancedMesh(circuitCableGeo, circuitGreenCableMat, 8192);
+    this.circuitGreenCableMesh.name = 'CapytorioCircuitGreenCables3D';
+    this.circuitGreenCableMesh.count = 0;
+    this.circuitGreenCableMesh.visible = false;
+    this.circuitGreenCableMesh.frustumCulled = false;
+    this.circuitGreenCableMesh.renderOrder = 7;
+    this.root.add(this.circuitGreenCableMesh);
+    this.sharedGeometries.push(circuitCableGeo, this.displayPanelSignGeo);
+    this.sharedMaterials.push(circuitRedCableMat, circuitGreenCableMat);
+
+    // Dynamic canvas signboard overlays for display_panel screens (Classic & Bio)
+    this.displayPanelSignGroup.name = 'CapytorioDisplayPanelSigns';
+    this.root.add(this.displayPanelSignGroup);
 
     // 3c. Simplified Single-Draw-Call Stepped Industrial Silhouettes for Regional/High-Altitude View
     const proxyBaseBox = new THREE.BoxGeometry(1.0, 0.56, 1.0);
@@ -2911,6 +3030,7 @@ export class Capytorio3DRenderer {
     this.treeOrangeInstanced.visible = false;
     this.orePlateInstanced.visible = false;
     this.oreCrystalInstanced.visible = false;
+    this.oreSpireInstanced.visible = false;
     this.cliffInstanced.visible = false;
     this.cliffCapInstanced.visible = false;
     this.cliffScreeInstanced.visible = false;
@@ -4794,50 +4914,120 @@ export class Capytorio3DRenderer {
       }
     }
 
-    // 1f. Pooled Red & Green Circuit Wire LineSegments (rebuilt only on wire/topology change)
+    // 1f. Pooled Volumetric 3D Red & Green Catenary Circuit Cables (rebuilt only on wire/topology/ground change)
     const wires = engine.circuitNetwork.wires;
     const showWires = lod.showCircuitWires && wires.length > 0;
-    this.circuitRedLines.visible = showWires;
-    this.circuitGreenLines.visible = showWires;
+    this.circuitRedLines.visible = false;
+    this.circuitGreenLines.visible = false;
     if (
       showWires &&
-      (wires.length !== this.lastCircuitWireCount || engine.topologyRevision !== this.lastCircuitTopoRev)
+      (wires.length !== this.lastCircuitWireCount ||
+        engine.topologyRevision !== this.lastCircuitTopoRev ||
+        engine.groundHeightRevision !== this.lastCircuitGroundRev)
     ) {
       this.lastCircuitWireCount = wires.length;
       this.lastCircuitTopoRev = engine.topologyRevision;
+      this.lastCircuitGroundRev = engine.groundHeightRevision;
       this.circuitMachinePosScratch.clear();
       for (const m of engine.machines.values()) {
         const fp = engine.getMachineFootprint(m);
         this.circuitMachinePosScratch.set(m.id, {
-          x: (m.gx + (fp.width - 1) * 0.5) * CAPYTORIO_TILE_SIZE,
-          z: (m.gz + (fp.height - 1) * 0.5) * CAPYTORIO_TILE_SIZE,
+          x: capytorioGridToWorldX(m.gx + (fp.width - 1) * 0.5),
+          y: engine.getMachineGroundHeight(m),
+          z: capytorioGridToWorldZ(m.gz + (fp.height - 1) * 0.5),
         });
       }
+      const CIRCUIT_CATENARY_SUBDIVS = 4;
+      const CIRCUIT_CABLE_RADIUS = 0.026;
       let redVerts = 0;
       let greenVerts = 0;
+      let redSegs = 0;
+      let greenSegs = 0;
       for (let wi = 0; wi < wires.length; wi++) {
         const w = wires[wi];
         const a = this.circuitMachinePosScratch.get(w.machineIdA);
         const b = this.circuitMachinePosScratch.get(w.machineIdB);
         if (!a || !b) continue;
-        if (w.color === 'red' && redVerts + 2 <= 4096) {
+        const isRed = w.color === 'red';
+        if (!isRed && w.color !== 'green') continue;
+        const offX = isRed ? -0.14 : 0.14;
+        const offY = isRed ? 1.32 : 1.24;
+        const ax = a.x + offX;
+        const ay = a.y + offY;
+        const az = a.z;
+        const bx = b.x + offX;
+        const by = b.y + offY;
+        const bz = b.z;
+        if (
+          !Number.isFinite(ax) ||
+          !Number.isFinite(ay) ||
+          !Number.isFinite(az) ||
+          !Number.isFinite(bx) ||
+          !Number.isFinite(by) ||
+          !Number.isFinite(bz)
+        ) {
+          continue;
+        }
+        if (isRed && redVerts + 2 <= 4096) {
           const base = redVerts * 3;
-          this.circuitRedPositions[base] = a.x - 0.14;
-          this.circuitRedPositions[base + 1] = 1.28;
-          this.circuitRedPositions[base + 2] = a.z;
-          this.circuitRedPositions[base + 3] = b.x - 0.14;
-          this.circuitRedPositions[base + 4] = 1.28;
-          this.circuitRedPositions[base + 5] = b.z;
+          this.circuitRedPositions[base] = ax;
+          this.circuitRedPositions[base + 1] = ay;
+          this.circuitRedPositions[base + 2] = az;
+          this.circuitRedPositions[base + 3] = bx;
+          this.circuitRedPositions[base + 4] = by;
+          this.circuitRedPositions[base + 5] = bz;
           redVerts += 2;
-        } else if (w.color === 'green' && greenVerts + 2 <= 4096) {
+        } else if (!isRed && greenVerts + 2 <= 4096) {
           const base = greenVerts * 3;
-          this.circuitGreenPositions[base] = a.x + 0.14;
-          this.circuitGreenPositions[base + 1] = 1.22;
-          this.circuitGreenPositions[base + 2] = a.z;
-          this.circuitGreenPositions[base + 3] = b.x + 0.14;
-          this.circuitGreenPositions[base + 4] = 1.22;
-          this.circuitGreenPositions[base + 5] = b.z;
+          this.circuitGreenPositions[base] = ax;
+          this.circuitGreenPositions[base + 1] = ay;
+          this.circuitGreenPositions[base + 2] = az;
+          this.circuitGreenPositions[base + 3] = bx;
+          this.circuitGreenPositions[base + 4] = by;
+          this.circuitGreenPositions[base + 5] = bz;
           greenVerts += 2;
+        }
+
+        const dx = bx - ax;
+        const dy = by - ay;
+        const dz = bz - az;
+        const horizDist = Math.hypot(dx, dz);
+        const sag = Math.min(0.46, horizDist * 0.032 + 0.05);
+        const targetMesh = isRed ? this.circuitRedCableMesh : this.circuitGreenCableMesh;
+        for (let s = 0; s < CIRCUIT_CATENARY_SUBDIVS; s++) {
+          if (isRed ? redSegs >= 8192 : greenSegs >= 8192) break;
+          const t0 = s / CIRCUIT_CATENARY_SUBDIVS;
+          const t1 = (s + 1) / CIRCUIT_CATENARY_SUBDIVS;
+          const x0 = ax + dx * t0;
+          const y0 = ay + dy * t0 - 4 * t0 * (1 - t0) * sag;
+          const z0 = az + dz * t0;
+          const x1 = ax + dx * t1;
+          const y1 = ay + dy * t1 - 4 * t1 * (1 - t1) * sag;
+          const z1 = az + dz * t1;
+          const sdx = x1 - x0;
+          const sdy = y1 - y0;
+          const sdz = z1 - z0;
+          const len = Math.hypot(sdx, sdy, sdz);
+          if (len > 1e-4) {
+            this.botPosScratch.set((x0 + x1) * 0.5, (y0 + y1) * 0.5, (z0 + z1) * 0.5);
+            _circuitSegDirScratch.set(sdx / len, sdy / len, sdz / len);
+            this.botQuatScratch.setFromUnitVectors(_circuitYAxis, _circuitSegDirScratch);
+            this.botScaleScratch.set(
+              CIRCUIT_CABLE_RADIUS,
+              len + CIRCUIT_CABLE_RADIUS * 0.65,
+              CIRCUIT_CABLE_RADIUS
+            );
+            this.botMatrixScratch.compose(
+              this.botPosScratch,
+              this.botQuatScratch,
+              this.botScaleScratch
+            );
+            if (isRed) {
+              targetMesh.setMatrixAt(redSegs++, this.botMatrixScratch);
+            } else {
+              targetMesh.setMatrixAt(greenSegs++, this.botMatrixScratch);
+            }
+          }
         }
       }
       const rGeo = this.circuitRedLines.geometry;
@@ -4846,7 +5036,14 @@ export class Capytorio3DRenderer {
       const gGeo = this.circuitGreenLines.geometry;
       gGeo.setDrawRange(0, greenVerts);
       (gGeo.attributes.position as THREE.BufferAttribute).needsUpdate = true;
+
+      this.circuitRedCableMesh.count = redSegs;
+      if (redSegs > 0) this.circuitRedCableMesh.instanceMatrix.needsUpdate = true;
+      this.circuitGreenCableMesh.count = greenSegs;
+      if (greenSegs > 0) this.circuitGreenCableMesh.instanceMatrix.needsUpdate = true;
     }
+    this.circuitRedCableMesh.visible = showWires && this.circuitRedCableMesh.count > 0;
+    this.circuitGreenCableMesh.visible = showWires && this.circuitGreenCableMesh.count > 0;
 
     profSubStart('capy_sync_terrain_props');
     // Close-range tile-exact 128x128 3D groundDeck & animated waterDeck (10 m - 340 m),
@@ -4885,6 +5082,8 @@ export class Capytorio3DRenderer {
       if (showWaterDeck) {
         this.waterMat.opacity = this.waterMatBaseOpacity * waterAlpha;
         this.waterRimFeatherUniform.value = 1.0;
+        this.waterTimeUniform.value = Number.isFinite(timeSec) ? timeSec : 0;
+        this.waterLavaModeUniform.value = engine.surfaceId === 'lava_world' ? 1.0 : 0.0;
       }
 
       // Keep 3D groundDeck strictly crisp (lodStep 1..2 only); distant vistas use mipmapped clipmap rings!
@@ -5017,6 +5216,7 @@ export class Capytorio3DRenderer {
       this.lastTerrainGroundHeightRev = curPropGroundHeightRev;
       this.lastTerrainGroundRebuildTimeSec = timeSec;
       let oreCount = 0;
+      let oreSpireCount = 0;
       for (let oi = 0; oi < this.cachedOrePropCount; oi++) {
         const gx = this.cachedOrePropGx[oi];
         const gz = this.cachedOrePropGz[oi];
@@ -5088,6 +5288,24 @@ export class Capytorio3DRenderer {
           this.oreCrystalInstanced.setMatrixAt(oreCount, _dummy.matrix);
           _color.setHex(isUranium ? 0x4ade80 : meta.colorHex);
           this.oreCrystalInstanced.setColorAt(oreCount, _color);
+
+          if (!hasDrill && richnessFactor > 0.72 && oreSpireCount < MAX_ORE_INSTANCES) {
+            const spireT = (richnessFactor - 0.72) / 0.46;
+            const spireXZ = (0.48 + spireT * 0.52) * remVisual * subPixelShrink * oreCrystalTaper;
+            const spireY = (0.56 + spireT * 0.82) * remVisual * subPixelShrink * oreCrystalTaper;
+            _dummy.position.set(
+              wx - tileJitterX * 0.85,
+              groundY + 0.02,
+              wz - tileJitterZ * 0.85
+            );
+            _dummy.rotation.set(0, h * 6.28 + 1.15, 0);
+            _dummy.scale.set(spireXZ, spireY, spireXZ);
+            _dummy.updateMatrix();
+            this.oreSpireInstanced.setMatrixAt(oreSpireCount, _dummy.matrix);
+            _color.setHex(isUranium ? 0x22c55e : meta.colorHex).multiplyScalar(1.08);
+            this.oreSpireInstanced.setColorAt(oreSpireCount, _color);
+            oreSpireCount++;
+          }
         }
         this.cachedOrePropGx[oreCount] = gx;
         this.cachedOrePropGz[oreCount] = gz;
@@ -5100,6 +5318,11 @@ export class Capytorio3DRenderer {
       this.oreCrystalInstanced.count = oreCount;
       this.oreCrystalInstanced.instanceMatrix.needsUpdate = true;
       if (this.oreCrystalInstanced.instanceColor) this.oreCrystalInstanced.instanceColor.needsUpdate = true;
+      this.oreSpireInstanced.count = oreSpireCount;
+      if (oreSpireCount > 0) {
+        this.oreSpireInstanced.instanceMatrix.needsUpdate = true;
+        if (this.oreSpireInstanced.instanceColor) this.oreSpireInstanced.instanceColor.needsUpdate = true;
+      }
     } else if (propHeightDirty) {
       this.lastTerrainGroundHeightRev = curPropGroundHeightRev;
       this.lastTerrainGroundRebuildTimeSec = timeSec;
@@ -5134,6 +5357,7 @@ export class Capytorio3DRenderer {
       const maxOres = Math.min(MAX_ORE_INSTANCES, this.adaptiveLod.maxOreBudget);
       const maxTrees = Math.min(MAX_TREE_INSTANCES, this.adaptiveLod.maxTreeBudget);
       let oreCount = 0;
+      let oreSpireCount = 0;
       let treeCount = 0;
       let orangeCount = 0;
       let bakedThisFrame = 0;
@@ -5297,6 +5521,24 @@ export class Capytorio3DRenderer {
                 this.oreCrystalInstanced.setMatrixAt(oreCount, _dummy.matrix);
                 _color.setHex(oCrystalHex[i]);
                 this.oreCrystalInstanced.setColorAt(oreCount, _color);
+
+                if (!hasDrill && richnessFactor > 0.72 && oreSpireCount < MAX_ORE_INSTANCES) {
+                  const spireT = (richnessFactor - 0.72) / 0.46;
+                  const spireXZ = (0.48 + spireT * 0.52) * remVisual * subPixelShrink * oreCrystalTaper;
+                  const spireY = (0.56 + spireT * 0.82) * remVisual * subPixelShrink * oreCrystalTaper;
+                  _dummy.position.set(
+                    wx - tileJitterX * 0.85,
+                    groundY + 0.02,
+                    wz - tileJitterZ * 0.85
+                  );
+                  _dummy.rotation.set(0, h * 6.28 + 1.15, 0);
+                  _dummy.scale.set(spireXZ, spireY, spireXZ);
+                  _dummy.updateMatrix();
+                  this.oreSpireInstanced.setMatrixAt(oreSpireCount, _dummy.matrix);
+                  _color.setHex(oCrystalHex[i]).multiplyScalar(1.08);
+                  this.oreSpireInstanced.setColorAt(oreSpireCount, _color);
+                  oreSpireCount++;
+                }
               }
 
               this.cachedOrePropGx[oreCount] = gx;
@@ -5428,6 +5670,11 @@ export class Capytorio3DRenderer {
       this.oreCrystalInstanced.count = oreCount;
       this.oreCrystalInstanced.instanceMatrix.needsUpdate = true;
       if (this.oreCrystalInstanced.instanceColor) this.oreCrystalInstanced.instanceColor.needsUpdate = true;
+      this.oreSpireInstanced.count = oreSpireCount;
+      if (oreSpireCount > 0) {
+        this.oreSpireInstanced.instanceMatrix.needsUpdate = true;
+        if (this.oreSpireInstanced.instanceColor) this.oreSpireInstanced.instanceColor.needsUpdate = true;
+      }
       this.treeTrunkInstanced.count = treeCount;
       this.treeTrunkInstanced.instanceMatrix.needsUpdate = true;
       this.treeCanopyInstanced.count = treeCount;
@@ -5771,6 +6018,8 @@ export class Capytorio3DRenderer {
       showAny3dProps && orePlateTaper > 0.01 && this.orePlateInstanced.count > 0;
     this.oreCrystalInstanced.visible =
       !isSpacePlatform && lod.showOreCrystals && this.oreCrystalInstanced.count > 0;
+    this.oreSpireInstanced.visible =
+      !isSpacePlatform && lod.showOreCrystals && this.oreSpireInstanced.count > 0;
     this.cliffInstanced.visible = showCliffs && this.cliffInstanced.count > 0;
     this.cliffCapInstanced.visible = showCliffs && this.cliffCapInstanced.count > 0;
     this.cliffScreeInstanced.visible = showCliffs && lod.showDetailedTrees && this.cliffScreeInstanced.count > 0;
@@ -6213,6 +6462,7 @@ export class Capytorio3DRenderer {
       this.lastStaticBatchValid = false;
     }
 
+    this.displayPanelSeenKeysScratch.clear();
     if (useDetailedMachines || useDetailedBelts || renderItemsAtScale) {
       // 3c. Select visible 16x16 tile spatial chunks (O(visible) instead of scanning all 1,958+ machines)
       const visChunks = this.renderSpatialVisibleChunksScratch;
@@ -6582,6 +6832,7 @@ export class Capytorio3DRenderer {
       }
 
       // 3e. Non-belt machines pass across visible spatial chunks only
+      const isBioDisplayTheme = this.visualTheme === 'bio';
       for (let ci = 0; ci < visChunks.length; ci++) {
         const cNonBelts = visChunks[ci].nonBelts;
         for (let ni = 0; ni < cNonBelts.length; ni++) {
@@ -6643,6 +6894,77 @@ export class Capytorio3DRenderer {
             const sy = ne.baseSy * subPixelShrink;
             const sz = ne.baseSz * subPixelShrink;
 
+            // Dynamic canvas signboard face flush onto display_panel screens (Classic & Bio, zero steady-state allocs)
+            if (m.variantItemId === 'display_panel') {
+              this.displayPanelSeenKeysScratch.add(k);
+              const rawText =
+                m.activeDisplayLabel ||
+                m.displayPanelConfig?.label ||
+                m.activeDisplayIcon ||
+                m.displayPanelConfig?.iconItemId ||
+                'SIGNAL';
+              const rawSub =
+                m.activeDisplayLabel && m.activeDisplayIcon
+                  ? m.activeDisplayIcon
+                  : m.displayPanelConfig?.label && m.displayPanelConfig?.iconItemId
+                    ? m.displayPanelConfig.iconItemId
+                    : '';
+              let dpEntry = this.displayPanelSignEntries.get(k);
+              if (!dpEntry) {
+                const dpMat = new THREE.MeshBasicMaterial({
+                  color: 0xffffff,
+                  polygonOffset: true,
+                  polygonOffsetFactor: -1,
+                  polygonOffsetUnits: -1,
+                });
+                const dpMesh = new THREE.Mesh(this.displayPanelSignGeo, dpMat);
+                dpMesh.name = `DisplayPanelSign_${m.id}`;
+                dpMesh.rotation.order = 'YXZ';
+                this.displayPanelSignGroup.add(dpMesh);
+                dpEntry = {
+                  mesh: dpMesh,
+                  mat: dpMat,
+                  rawText: '\0',
+                  rawSub: '\0',
+                  isBio: !isBioDisplayTheme,
+                };
+                this.displayPanelSignEntries.set(k, dpEntry);
+              }
+              if (
+                dpEntry.rawText !== rawText ||
+                dpEntry.rawSub !== rawSub ||
+                dpEntry.isBio !== isBioDisplayTheme
+              ) {
+                dpEntry.rawText = rawText;
+                dpEntry.rawSub = rawSub;
+                dpEntry.isBio = isBioDisplayTheme;
+                const displayLabel = rawText.replace(/_/g, ' ').toUpperCase();
+                const subIcon = rawSub ? rawSub.replace(/_/g, ' ') : '';
+                const tex = getCachedSignboardTexture(displayLabel, {
+                  bgHex: isBioDisplayTheme ? '#ecfccb' : '#0f172a',
+                  borderHex: isBioDisplayTheme ? '#7c4a21' : '#38bdf8',
+                  textHex: isBioDisplayTheme ? '#14532d' : '#f8fafc',
+                  accentHex: isBioDisplayTheme ? '#65a30d' : '#10b981',
+                  subtitle: subIcon || undefined,
+                });
+                dpEntry.mat.map = tex;
+                dpEntry.mat.needsUpdate = true;
+                dpEntry.mesh.userData.signLabel = displayLabel;
+              }
+              const localY = (isBioDisplayTheme ? 1.275 : 1.265) * sy;
+              const localZ = (isBioDisplayTheme ? 0.19 : 0.205) * sz;
+              const tiltX = isBioDisplayTheme ? -0.32 : -0.55;
+              const sinY = Math.sin(rotY);
+              const cosY = Math.cos(rotY);
+              dpEntry.mesh.position.set(
+                wx + localZ * sinY,
+                machineGroundY + localY,
+                wz + localZ * cosY
+              );
+              dpEntry.mesh.rotation.set(tiltX, rotY, 0);
+              dpEntry.mesh.scale.set(Math.abs(sx), sy, 1);
+            }
+
             const handledByBatcher = this.instancedMachineBatcher.pushMachine(
               k,
               meshKey,
@@ -6662,6 +6984,13 @@ export class Capytorio3DRenderer {
               ne.fpH
             );
             if (!handledByBatcher) {
+            this.instancedMachineBatcher.emitExternalContactShadow(
+              wx,
+              machineGroundY,
+              wz,
+              ne.fpW,
+              ne.fpH
+            );
             _activeKeysScratch.add(k);
             let group = this.activeMachineGroups.get(k);
             if (!group || group.userData.meshKey !== meshKey) {
@@ -7470,6 +7799,17 @@ export class Capytorio3DRenderer {
     _outerBeltItemWzScratch.length = 0;
     _outerBeltItemCurveScratch.length = 0;
     }
+    if (this.displayPanelSignEntries.size > 0) {
+      for (const [key, dpEntry] of this.displayPanelSignEntries) {
+        if (!this.displayPanelSeenKeysScratch.has(key)) {
+          this.displayPanelSignGroup.remove(dpEntry.mesh);
+          dpEntry.mat.dispose();
+          this.displayPanelSignEntries.delete(key);
+        }
+      }
+    }
+    this.displayPanelSignGroup.visible =
+      useDetailedMachines && this.displayPanelSignEntries.size > 0;
     this.instancedMachineBatcher.endFrame();
 
     // FFF-442 Off-center yellow drop-lane chevron for placed inserters in Alt-mode (dirty-cached across frames!)
@@ -9091,17 +9431,33 @@ export class Capytorio3DRenderer {
     }
 
     // Pass 2: Place waterDeck at WATER_SURFACE_Y over all water vertices and their 1-ring shoreline edge,
-    // and drop strictly dry-land interior vertices to -8.0m so water NEVER depth-bleeds over continents at any zoom!
+    // drop strictly dry-land interior vertices to -8.0m, and compute aShoreMask for animated surf/lava foam!
+    const shoreAttr = this.waterDeckGeo.getAttribute('aShoreMask') as THREE.BufferAttribute;
+    const shoreArr = this.waterShoreBuf;
     for (let iz = 0; iz <= TERRAIN_DECK_SEGS; iz++) {
       const rowOffset = iz * cols;
       const zMin = iz > 0 ? iz - 1 : 0;
       const zMax = iz < TERRAIN_DECK_SEGS ? iz + 1 : TERRAIN_DECK_SEGS;
       for (let ix = 0; ix <= TERRAIN_DECK_SEGS; ix++) {
         const vi = rowOffset + ix;
-        let nearWater = mask[vi] === 1;
-        if (!nearWater) {
-          const xMin = ix > 0 ? ix - 1 : 0;
-          const xMax = ix < TERRAIN_DECK_SEGS ? ix + 1 : TERRAIN_DECK_SEGS;
+        const isWater = mask[vi] === 1;
+        const xMin = ix > 0 ? ix - 1 : 0;
+        const xMax = ix < TERRAIN_DECK_SEGS ? ix + 1 : TERRAIN_DECK_SEGS;
+        if (isWater) {
+          let nearLand = false;
+          for (let nz = zMin; nz <= zMax && !nearLand; nz++) {
+            const nRow = nz * cols;
+            for (let nx = xMin; nx <= xMax; nx++) {
+              if (mask[nRow + nx] === 0) {
+                nearLand = true;
+                break;
+              }
+            }
+          }
+          wPosArr[vi * 3 + 1] = WATER_SURFACE_Y;
+          shoreArr[vi] = nearLand ? 0.62 : 0.0;
+        } else {
+          let nearWater = false;
           for (let nz = zMin; nz <= zMax && !nearWater; nz++) {
             const nRow = nz * cols;
             for (let nx = xMin; nx <= xMax; nx++) {
@@ -9111,8 +9467,9 @@ export class Capytorio3DRenderer {
               }
             }
           }
+          wPosArr[vi * 3 + 1] = nearWater ? WATER_SURFACE_Y : -8.0;
+          shoreArr[vi] = nearWater ? 1.0 : 0.0;
         }
-        wPosArr[vi * 3 + 1] = nearWater ? WATER_SURFACE_Y : -8.0;
       }
     }
 
@@ -9120,6 +9477,7 @@ export class Capytorio3DRenderer {
     colAttr.needsUpdate = true;
     wPosAttr.needsUpdate = true;
     wColAttr.needsUpdate = true;
+    shoreAttr.needsUpdate = true;
     this.groundDeckGeo.computeVertexNormals();
 
     const tileRepeat = TERRAIN_DECK_BASE_TILES * lodStep;
@@ -9256,6 +9614,9 @@ export class Capytorio3DRenderer {
     this.altModeMatCache.clear();
     this.altModeTexCache.clear();
     this.altModeSpritePool.length = 0;
+    this.displayPanelSignEntries.forEach((entry) => entry.mat.dispose());
+    this.displayPanelSignEntries.clear();
+    this.displayPanelSignGroup.clear();
     this.activeMachineGroups.forEach((group) => {
       this.disposeMachineGroupPerInstanceMaterials(group);
     });

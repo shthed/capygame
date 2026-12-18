@@ -74,6 +74,12 @@ import {
   buildBioTrainStopGeometries,
   buildClassicArtilleryWagonGeometries,
 } from './CapytorioRailBioModels';
+import {
+  getBioBarkBumpTexture,
+  getBioMossBumpTexture,
+  getCachedSignboardTexture,
+  getWeatheredMetalBumpTexture,
+} from '../bio/render/CapytorioProceduralPbrTextures';
 
 // ---------------------------------------------------------------------------
 // Module-Scoped Scratch Math Objects (ZERO allocations in sync())
@@ -292,6 +298,20 @@ export class CapytorioRailRenderer implements CapytorioRailRendererHandle {
   private readonly supportInstanced: THREE.InstancedMesh;
   private readonly stopInstanced: THREE.InstancedMesh;
   private readonly stopFrameInstanced: THREE.InstancedMesh;
+  private readonly stopSignGroup = new THREE.Group();
+  private readonly stopSignGeo: THREE.BufferGeometry;
+  private readonly stopSignEntries = new Map<
+    number,
+    {
+      front: THREE.Mesh;
+      back: THREE.Mesh;
+      mat: THREE.MeshBasicMaterial;
+      rawName: string;
+      rawColorHex: number | undefined;
+      isBio: boolean;
+    }
+  >();
+  private readonly stopSignSeenKeysScratch = new Set<number>();
   private readonly signalPostInstanced: THREE.InstancedMesh;
   private readonly signalLampInstanced: THREE.InstancedMesh;
   private readonly chainSignalPostInstanced: THREE.InstancedMesh;
@@ -434,10 +454,16 @@ export class CapytorioRailRenderer implements CapytorioRailRendererHandle {
     this.root.position.set(CAPYTORIO_WORLD_ORIGIN_X, 0, CAPYTORIO_WORLD_ORIGIN_Z);
     this.root.userData.ignoreCameraFade = true;
 
-    // --- Shared Materials (calibrated low-glare PBR + crisp translucent ghosts) ---
+    // --- Shared Materials (calibrated low-glare PBR + procedural micro-bump grain) ---
+    const barkBumpTex = getBioBarkBumpTexture();
+    const mossBumpTex = getBioMossBumpTexture();
+    const metalBumpTex = getWeatheredMetalBumpTexture();
+
     const woodTieMat = this.trackMat(
       new THREE.MeshStandardMaterial({
         color: 0x6b4f35,
+        bumpMap: barkBumpTex ?? undefined,
+        bumpScale: 0.036,
         roughness: 0.88,
         metalness: 0.05,
         envMapIntensity: 0.35,
@@ -446,6 +472,8 @@ export class CapytorioRailRenderer implements CapytorioRailRendererHandle {
     const steelRailMat = this.trackMat(
       new THREE.MeshStandardMaterial({
         color: 0xdbe4ef,
+        bumpMap: metalBumpTex ?? undefined,
+        bumpScale: 0.016,
         roughness: 0.34,
         metalness: 0.62,
         envMapIntensity: 0.55,
@@ -454,6 +482,8 @@ export class CapytorioRailRenderer implements CapytorioRailRendererHandle {
     const concreteMat = this.trackMat(
       new THREE.MeshStandardMaterial({
         color: 0x8d959e,
+        bumpMap: mossBumpTex ?? undefined,
+        bumpScale: 0.032,
         roughness: 0.85,
         metalness: 0.08,
         envMapIntensity: 0.35,
@@ -472,6 +502,8 @@ export class CapytorioRailRenderer implements CapytorioRailRendererHandle {
     const signalPostMat = this.trackMat(
       new THREE.MeshStandardMaterial({
         color: 0x334155,
+        bumpMap: metalBumpTex ?? undefined,
+        bumpScale: 0.02,
         roughness: 0.6,
         metalness: 0.45,
         envMapIntensity: 0.35,
@@ -489,6 +521,8 @@ export class CapytorioRailRenderer implements CapytorioRailRendererHandle {
     const darkSteelMat = this.trackMat(
       new THREE.MeshStandardMaterial({
         color: 0x26303d,
+        bumpMap: metalBumpTex ?? undefined,
+        bumpScale: 0.024,
         roughness: 0.62,
         metalness: 0.52,
         envMapIntensity: 0.38,
@@ -524,6 +558,8 @@ export class CapytorioRailRenderer implements CapytorioRailRendererHandle {
     const locoMat = this.trackMat(
       new THREE.MeshStandardMaterial({
         color: 0xb91c1c,
+        bumpMap: metalBumpTex ?? undefined,
+        bumpScale: 0.022,
         roughness: 0.44,
         metalness: 0.42,
         envMapIntensity: 0.45,
@@ -532,6 +568,8 @@ export class CapytorioRailRenderer implements CapytorioRailRendererHandle {
     const cargoMat = this.trackMat(
       new THREE.MeshStandardMaterial({
         color: 0xa16c3a,
+        bumpMap: barkBumpTex ?? undefined,
+        bumpScale: 0.03,
         roughness: 0.66,
         metalness: 0.25,
         envMapIntensity: 0.4,
@@ -698,6 +736,9 @@ export class CapytorioRailRenderer implements CapytorioRailRendererHandle {
     this.trackGeo(this.bioStopGeos.frame);
     this.stopInstanced = this.createPool(this.classicStopGeos.beacon, stopMat, CAP_STOPS, true, true);
     this.stopFrameInstanced = this.createPool(this.classicStopGeos.frame, darkSteelMat, CAP_STOPS, true, true);
+    this.stopSignGeo = this.trackGeo(new THREE.PlaneGeometry(1.74, 0.62));
+    this.stopSignGroup.name = 'CapytorioTrainStopSigns';
+    this.root.add(this.stopSignGroup);
     this.classicSignalPostGeo = buildClassicSignalPostGeometry();
     this.bioSignalPostGeo = this.trackGeo(buildBioSignalStemGeometry());
     this.signalPostInstanced = this.createPool(
@@ -753,6 +794,8 @@ export class CapytorioRailRenderer implements CapytorioRailRendererHandle {
     this.bioTieMat = this.trackMat(
       new THREE.MeshStandardMaterial({
         color: 0x6b4423,
+        bumpMap: barkBumpTex ?? undefined,
+        bumpScale: 0.038,
         roughness: 0.88,
         metalness: 0.04,
       })
@@ -760,6 +803,8 @@ export class CapytorioRailRenderer implements CapytorioRailRendererHandle {
     this.bioRailMat = this.trackMat(
       new THREE.MeshStandardMaterial({
         color: 0xb47b44,
+        bumpMap: metalBumpTex ?? undefined,
+        bumpScale: 0.018,
         roughness: 0.42,
         metalness: 0.56,
         envMapIntensity: 0.65,
@@ -768,6 +813,8 @@ export class CapytorioRailRenderer implements CapytorioRailRendererHandle {
     this.bioViaductMat = this.trackMat(
       new THREE.MeshStandardMaterial({
         color: 0x7c4a21,
+        bumpMap: barkBumpTex ?? undefined,
+        bumpScale: 0.036,
         roughness: 0.84,
         metalness: 0.05,
       })
@@ -775,6 +822,8 @@ export class CapytorioRailRenderer implements CapytorioRailRendererHandle {
     this.bioSignalStemMat = this.trackMat(
       new THREE.MeshStandardMaterial({
         color: 0xfef3c7,
+        bumpMap: mossBumpTex ?? undefined,
+        bumpScale: 0.024,
         roughness: 0.72,
         metalness: 0.04,
       })
@@ -782,6 +831,8 @@ export class CapytorioRailRenderer implements CapytorioRailRendererHandle {
     this.bioLocoMat = this.trackMat(
       new THREE.MeshStandardMaterial({
         color: 0xd97706,
+        bumpMap: mossBumpTex ?? undefined,
+        bumpScale: 0.026,
         roughness: 0.62,
         metalness: 0.06,
         envMapIntensity: 0.42,
@@ -790,6 +841,8 @@ export class CapytorioRailRenderer implements CapytorioRailRendererHandle {
     this.bioCargoMat = this.trackMat(
       new THREE.MeshStandardMaterial({
         color: 0xc2853e,
+        bumpMap: barkBumpTex ?? undefined,
+        bumpScale: 0.034,
         roughness: 0.72,
         metalness: 0.05,
         envMapIntensity: 0.36,
@@ -798,6 +851,8 @@ export class CapytorioRailRenderer implements CapytorioRailRendererHandle {
     this.bioTimberMat = this.trackMat(
       new THREE.MeshStandardMaterial({
         color: 0x5c3a21,
+        bumpMap: barkBumpTex ?? undefined,
+        bumpScale: 0.038,
         roughness: 0.8,
         metalness: 0.06,
         envMapIntensity: 0.32,
@@ -1205,6 +1260,7 @@ export class CapytorioRailRenderer implements CapytorioRailRendererHandle {
     const clean: CapytorioVisualTheme = theme === 'bio' ? 'bio' : 'classic';
     if (clean === this.visualTheme) return;
     this.visualTheme = clean;
+    this.lastStaticTopologyRevision = -1;
     const isBio = clean === 'bio';
 
     // Track infrastructure (rail, rail_ramp, rail_support, train_stop, rail_signal, rail_chain_signal)
@@ -1356,6 +1412,11 @@ export class CapytorioRailRenderer implements CapytorioRailRendererHandle {
     for (let i = 0; i < this.ownedMaterials.length; i++) {
       this.ownedMaterials[i].dispose();
     }
+    for (const entry of this.stopSignEntries.values()) {
+      entry.mat.dispose();
+    }
+    this.stopSignEntries.clear();
+    this.stopSignGroup.clear();
 
     // Match Capytorio3DRenderer.dispose() contract: avoid double-disposing InstancedMeshes
     // when attached under Capytorio3DRendererRoot (which traverses and disposes them first).
@@ -1563,8 +1624,14 @@ export class CapytorioRailRenderer implements CapytorioRailRendererHandle {
           this.supportInstanced.setMatrixAt(supportCount++, _dummy.matrix);
         }
 
-        // 4. Train Stops
+        // 4. Train Stops + Dynamic Canvas Station Nameplates
         const stops = railNetwork.getAllTrainStops();
+        const isBioStop = this.visualTheme === 'bio';
+        const signLocalX = isBioStop ? 0.12 : 0.18;
+        const signLocalY = isBioStop ? 4.12 : 4.78;
+        const signHalfZ = isBioStop ? 0.175 : 0.165;
+        this.stopSignSeenKeysScratch.clear();
+
         for (let i = 0; i < stops.length && stopCount < CAP_STOPS; i++) {
           const st = stops[i];
           const lx = st.gx * CAPYTORIO_TILE_SIZE;
@@ -1577,7 +1644,90 @@ export class CapytorioRailRenderer implements CapytorioRailRendererHandle {
           this.stopInstanced.setMatrixAt(stopCount, _dummy.matrix);
           this.stopFrameInstanced.setMatrixAt(stopCount, _dummy.matrix);
           stopCount++;
+
+          const key = st.id;
+          this.stopSignSeenKeysScratch.add(key);
+          const rawName = st.name || '';
+          const rawColorHex = st.colorHex;
+          let entry = this.stopSignEntries.get(key);
+          if (!entry) {
+            const mat = new THREE.MeshBasicMaterial({
+              color: 0xffffff,
+              polygonOffset: true,
+              polygonOffsetFactor: -1,
+              polygonOffsetUnits: -1,
+            });
+            const front = new THREE.Mesh(this.stopSignGeo, mat);
+            const back = new THREE.Mesh(this.stopSignGeo, mat);
+            front.name = `TrainStopSignFront_${st.id}`;
+            back.name = `TrainStopSignBack_${st.id}`;
+            this.stopSignGroup.add(front, back);
+            entry = {
+              front,
+              back,
+              mat,
+              rawName: '\0',
+              rawColorHex: undefined,
+              isBio: !isBioStop,
+            };
+            this.stopSignEntries.set(key, entry);
+          }
+          if (
+            entry.rawName !== rawName ||
+            entry.rawColorHex !== rawColorHex ||
+            entry.isBio !== isBioStop
+          ) {
+            entry.rawName = rawName;
+            entry.rawColorHex = rawColorHex;
+            entry.isBio = isBioStop;
+            const accentHex =
+              typeof rawColorHex === 'number' && Number.isFinite(rawColorHex)
+                ? `#${(rawColorHex & 0xffffff).toString(16).padStart(6, '0')}`
+                : isBioStop
+                  ? '#f59e0b'
+                  : '#38bdf8';
+            const stationName = (rawName || `Stop ${st.id}`).trim();
+            const tex = getCachedSignboardTexture(stationName, {
+              bgHex: isBioStop ? '#3f2412' : '#0f172a',
+              borderHex: isBioStop ? '#b45309' : '#f59e0b',
+              textHex: isBioStop ? '#fef3c7' : '#f8fafc',
+              accentHex,
+            });
+            entry.mat.map = tex;
+            entry.mat.needsUpdate = true;
+            entry.front.userData.signLabel = stationName;
+            entry.back.userData.signLabel = stationName;
+          }
+          const cosY = Math.cos(yaw);
+          const sinY = Math.sin(yaw);
+          entry.front.position.set(
+            lx + signLocalX * cosY + signHalfZ * sinY,
+            signLocalY,
+            lz - signLocalX * sinY + signHalfZ * cosY
+          );
+          entry.front.rotation.set(0, yaw, 0);
+          entry.back.position.set(
+            lx + signLocalX * cosY - signHalfZ * sinY,
+            signLocalY,
+            lz - signLocalX * sinY - signHalfZ * cosY
+          );
+          entry.back.rotation.set(0, yaw + Math.PI, 0);
         }
+
+        // Remove signboards for demolished stops
+        for (const [key, entry] of this.stopSignEntries) {
+          if (!this.stopSignSeenKeysScratch.has(key)) {
+            this.stopSignGroup.remove(entry.front, entry.back);
+            entry.mat.dispose();
+            this.stopSignEntries.delete(key);
+          }
+        }
+      } else {
+        for (const entry of this.stopSignEntries.values()) {
+          this.stopSignGroup.remove(entry.front, entry.back);
+          entry.mat.dispose();
+        }
+        this.stopSignEntries.clear();
       }
 
       this.commitInstancedCount(this.tieInstanced, tieCount);
@@ -1598,6 +1748,43 @@ export class CapytorioRailRenderer implements CapytorioRailRendererHandle {
       } else {
         this.blockLineGeometry.setDrawRange(0, 0);
         this.blockLines.visible = false;
+      }
+    } else if (railNetwork && this.stopSignEntries.size > 0) {
+      // Zero-allocation live rename / recolor check on stationary frames (setTrainStopConfig does not bump topologyRevision)
+      const isBioStop = this.visualTheme === 'bio';
+      const stops = railNetwork.getAllTrainStops();
+      for (let i = 0; i < stops.length; i++) {
+        const st = stops[i];
+        const entry = this.stopSignEntries.get(st.id);
+        if (!entry) continue;
+        const rawName = st.name || '';
+        const rawColorHex = st.colorHex;
+        if (
+          entry.rawName !== rawName ||
+          entry.rawColorHex !== rawColorHex ||
+          entry.isBio !== isBioStop
+        ) {
+          entry.rawName = rawName;
+          entry.rawColorHex = rawColorHex;
+          entry.isBio = isBioStop;
+          const accentHex =
+            typeof rawColorHex === 'number' && Number.isFinite(rawColorHex)
+              ? `#${(rawColorHex & 0xffffff).toString(16).padStart(6, '0')}`
+              : isBioStop
+                ? '#f59e0b'
+                : '#38bdf8';
+          const stationName = (rawName || `Stop ${st.id}`).trim();
+          const tex = getCachedSignboardTexture(stationName, {
+            bgHex: isBioStop ? '#3f2412' : '#0f172a',
+            borderHex: isBioStop ? '#b45309' : '#f59e0b',
+            textHex: isBioStop ? '#fef3c7' : '#f8fafc',
+            accentHex,
+          });
+          entry.mat.map = tex;
+          entry.mat.needsUpdate = true;
+          entry.front.userData.signLabel = stationName;
+          entry.back.userData.signLabel = stationName;
+        }
       }
     }
 

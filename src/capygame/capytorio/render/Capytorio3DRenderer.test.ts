@@ -2084,6 +2084,176 @@ test('Capytorio3DRenderer Wave 5 Classic mechanical upgrades: auto-tiling walls,
   }
 });
 
+test('Capytorio3DRenderer Wave 7 cross-cutting polish: PBR bump helpers, external megastructure contact shadows, 3D catenary power & circuit cables, live storage tank sight gauges, dynamic display_panel & train_stop signboards, multi-silhouette ore spires, and shoreline foam', async () => {
+  const {
+    applyBioMaterialMicroBump,
+    disposeProceduralPbrTextures,
+    getCachedSignboardTexture,
+    getSignboardTextureCacheSizeForTest,
+  } = await import('../bio/render/CapytorioProceduralPbrTextures');
+  const { CapytorioRailRenderer } = await import('../rail/CapytorioRailRenderer');
+  const { CapytorioRailNetwork } = await import('../rail/CapytorioRailNetwork');
+
+  // 1. Headless-safe PBR micro-bump & signboard helpers (no DOM crash in Node, clean disposal)
+  const sampleWood = applyBioMaterialMicroBump('oak_timber_frame', { color: 0x8b5a2b, roughness: 0.8 });
+  assert.equal(sampleWood.color, 0x8b5a2b);
+  assert.equal(getCachedSignboardTexture('IRON SMELTER'), null, 'Headless Node environment safely returns null signboard CanvasTexture');
+  assert.equal(getSignboardTextureCacheSizeForTest(), 0);
+  disposeProceduralPbrTextures();
+
+  const eng = new CapytorioFactoryEngine();
+  eng.freeBuildMode = true;
+  const railNet = new CapytorioRailNetwork();
+  eng.attachRailModules(railNet, null, null);
+  const renderer = new Capytorio3DRenderer();
+  const railRenderer = new CapytorioRailRenderer();
+  renderer.attachRailRenderer(railRenderer);
+
+  const internal = renderer as unknown as {
+    instancedMachineBatcher: { getContactShadowCountForTest: () => number };
+    powerWireRenderer: { root: THREE.Group };
+    fluidPipeRenderer: { root: THREE.Group };
+    circuitRedCableMesh: THREE.InstancedMesh;
+    circuitGreenCableMesh: THREE.InstancedMesh;
+    displayPanelSignGroup: THREE.Group;
+    oreSpireInstanced: THREE.InstancedMesh;
+    waterDeckGeo: THREE.PlaneGeometry;
+    waterTimeUniform: { value: number };
+    waterLavaModeUniform: { value: number };
+  };
+
+  try {
+    // 2. Non-batched megastructure receives shared contact-shadow AO decal
+    const refRes = eng.placeMachine('oil_refinery', 4, 4, 0);
+    assert.equal(refRes.ok, true);
+
+    // 3. Connected power poles generate volumetric 3D copper catenary cable segments
+    const poleA = eng.placeMachine('small_electric_pole', -4, 0, 0);
+    const poleB = eng.placeMachine('small_electric_pole', -1, 0, 0);
+    assert.equal(poleA.ok, true);
+    assert.equal(poleB.ok, true);
+
+    // 4. Red & green circuit wires generate volumetric 3D sagging catenary cable segments
+    const chestA = eng.placeMachine('iron_chest', -4, 4, 0);
+    const chestB = eng.placeMachine('iron_chest', -1, 4, 0);
+    assert.equal(chestA.ok, true);
+    assert.equal(chestB.ok, true);
+    eng.circuitNetwork.connectWire(chestA.machine!.id, chestB.machine!.id, 'red');
+    eng.circuitNetwork.connectWire(chestA.machine!.id, chestB.machine!.id, 'green');
+
+    // 5. Storage tank emits external sight-glass tube + live 0%..100% fill column
+    const tankRes = eng.placeMachine('storage_tank', 10, 4, 0);
+    assert.equal(tankRes.ok, true);
+    const tankId = tankRes.machine!.id;
+
+    // 6. Display panel emits dynamic signboard overlay with configured label
+    const dpRes = eng.placeMachine('display_panel', -4, 8, 0);
+    assert.equal(dpRes.ok, true);
+    dpRes.machine!.displayPanelConfig = { label: 'COPPER BUS', iconItemId: 'copper_plate' };
+
+    // 7. Train stop emits dynamic twin-sided station nameplate via renderer.sync -> railRenderer.sync
+    railNet.placeRail(0, -6, 0, false);
+    const stopRes = railNet.placeTrainStop(0, -6, 0, 'North Iron Hub');
+    assert.ok(stopRes, 'Train stop placement on rail must succeed');
+
+    // Sync Classic theme
+    renderer.setVisualTheme('classic');
+    renderer.sync(eng, capytorioGridToWorldX(2), capytorioGridToWorldZ(2), 0.05, 4.25, true, 42);
+
+    assert.ok(
+      internal.instancedMachineBatcher.getContactShadowCountForTest() >= 6,
+      'Contact shadow AO pool must cover both batched buildings and non-batched megastructures like oil_refinery'
+    );
+
+    const powerCableMesh = internal.powerWireRenderer.root.getObjectByName(
+      'CapytorioPowerWireCables3D'
+    ) as THREE.InstancedMesh | undefined;
+    assert.ok(powerCableMesh && powerCableMesh.isInstancedMesh, 'PowerWireRenderer must expose CapytorioPowerWireCables3D');
+    assert.ok(powerCableMesh.count >= 6, `Connected poles must emit >= 6 catenary cable segments (got ${powerCableMesh.count})`);
+    assert.equal(powerCableMesh.visible, true);
+
+    assert.equal(internal.circuitRedCableMesh.count, 4, 'One red circuit wire must emit 4 catenary cable segments');
+    assert.equal(internal.circuitGreenCableMesh.count, 4, 'One green circuit wire must emit 4 catenary cable segments');
+    assert.equal(internal.circuitRedCableMesh.visible, true);
+    assert.equal(internal.circuitGreenCableMesh.visible, true);
+    const circuitSegMat = new THREE.Matrix4();
+    const circuitSegPos = new THREE.Vector3();
+    internal.circuitRedCableMesh.getMatrixAt(0, circuitSegMat);
+    circuitSegPos.setFromMatrixPosition(circuitSegMat);
+    const expectedCircuitX = capytorioGridToWorldX(-2.5);
+    assert.ok(
+      Math.abs(circuitSegPos.x - expectedCircuitX) < 5.0,
+      `3D red circuit cable must sit in Capytorio world space near ${expectedCircuitX.toFixed(1)}, got ${circuitSegPos.x.toFixed(1)}`
+    );
+
+    const tankGlass = internal.fluidPipeRenderer.root.getObjectByName(
+      'CapytorioTankGaugeGlass'
+    ) as THREE.InstancedMesh | undefined;
+    const tankFill = internal.fluidPipeRenderer.root.getObjectByName(
+      'CapytorioTankGaugeFill'
+    ) as THREE.InstancedMesh | undefined;
+    assert.ok(tankGlass && tankFill, 'FluidPipeRenderer must expose storage tank sight-glass & fill-column pools');
+    assert.equal(tankGlass.count, 1);
+    assert.equal(tankFill.count, 1);
+
+    // Fill storage tank to 80% water and verify live sight-gauge column grows on stationary sync
+    const emptyMat = new THREE.Matrix4();
+    const emptyScale = new THREE.Vector3();
+    tankFill.getMatrixAt(0, emptyMat);
+    emptyScale.setFromMatrixScale(emptyMat);
+
+    const segId = eng.fluidNetwork.getPrimarySegmentIdForMachine(tankId);
+    const seg = segId ? eng.fluidNetwork.getSegmentById(segId) : undefined;
+    assert.ok(seg, 'Storage tank must have an active fluid segment');
+    seg.fluidId = 'water';
+    seg.amount = seg.capacity * 0.8;
+    assert.ok(
+      Math.abs(eng.fluidNetwork.getMachineFluidFillFraction(tankId) - 0.8) < 0.01,
+      'getMachineFluidFillFraction must report 0.80 fill'
+    );
+    renderer.sync(eng, capytorioGridToWorldX(2), capytorioGridToWorldZ(2), 0.05, 4.3, true, 42);
+    const fullMat = new THREE.Matrix4();
+    const fullScale = new THREE.Vector3();
+    tankFill.getMatrixAt(0, fullMat);
+    fullScale.setFromMatrixScale(fullMat);
+    assert.ok(
+      fullScale.y > emptyScale.y + 1.0,
+      `Storage tank sight-gauge fill height must grow with fluid level (empty=${emptyScale.y.toFixed(2)}, 80%=${fullScale.y.toFixed(2)})`
+    );
+
+    // Dynamic display_panel signboard & train_stop station nameplate
+    assert.equal(internal.displayPanelSignGroup.children.length, 1);
+    assert.equal(internal.displayPanelSignGroup.children[0].userData.signLabel, 'COPPER BUS');
+
+    const stopSigns = railRenderer.root.getObjectByName('CapytorioTrainStopSigns') as THREE.Group | undefined;
+    assert.ok(stopSigns && stopSigns.children.length === 2, 'Train stop must create front and back signboard planes');
+    assert.equal(stopSigns.children[0].userData.signLabel, 'North Iron Hub');
+
+    // Live rename via setTrainStopConfig updates 3D nameplate even without topologyRevision bump
+    railNet.setTrainStopConfig(stopRes.id, { name: 'South Copper Yard' });
+    renderer.sync(eng, capytorioGridToWorldX(2), capytorioGridToWorldZ(2), 0.05, 4.32, true, 42);
+    assert.equal(stopSigns.children[0].userData.signLabel, 'South Copper Yard');
+
+    // Shoreline foam attribute & shader uniforms
+    const shoreAttr = internal.waterDeckGeo.getAttribute('aShoreMask');
+    assert.ok(shoreAttr && shoreAttr.count > 0, 'waterDeckGeo must expose aShoreMask attribute for animated surf foam');
+    assert.ok(internal.waterTimeUniform.value > 0, 'waterTimeUniform must advance with simulation time');
+    assert.equal(internal.waterLavaModeUniform.value, 0, 'Capys World must use water surf mode (0)');
+
+    // Secondary ore spires pool exists and is properly bounded
+    assert.ok(internal.oreSpireInstanced && internal.oreSpireInstanced.isInstancedMesh, 'Renderer must expose oreSpireInstanced multi-silhouette pool');
+
+    // Switch to Bio theme and verify display_panel & train_stop signboards restyle cleanly without leaks
+    renderer.setVisualTheme('bio');
+    renderer.sync(eng, capytorioGridToWorldX(2), capytorioGridToWorldZ(2), 0.05, 4.35, true, 42);
+    assert.equal(internal.displayPanelSignGroup.children.length, 1);
+    assert.equal(stopSigns.children.length, 2);
+  } finally {
+    renderer.dispose();
+  }
+});
+
+
 
 
 
