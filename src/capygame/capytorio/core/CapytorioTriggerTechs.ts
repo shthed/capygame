@@ -143,7 +143,7 @@ function doesTriggerMatchEvent(
 
 const _triggerCatalogIndexCache = new WeakMap<
   readonly CapytorioTechSpec[],
-  Map<string, CapytorioTechSpec[]>
+  { length: number; index: Map<string, CapytorioTechSpec[]> }
 >();
 
 const MINE_ENTITY_TRIGGER_ALIASES: Readonly<Record<string, readonly string[]>> = {
@@ -173,9 +173,9 @@ function addTriggerIndexEntry(
 function getTriggerCatalogIndex(
   techCatalog: readonly CapytorioTechSpec[]
 ): Map<string, CapytorioTechSpec[]> {
-  let index = _triggerCatalogIndexCache.get(techCatalog);
-  if (index) return index;
-  index = new Map<string, CapytorioTechSpec[]>();
+  const cached = _triggerCatalogIndexCache.get(techCatalog);
+  if (cached && cached.length === techCatalog.length) return cached.index;
+  const index = new Map<string, CapytorioTechSpec[]>();
   for (let i = 0; i < techCatalog.length; i++) {
     const tech = techCatalog[i];
     const trigger = tech.researchTrigger;
@@ -213,7 +213,7 @@ function getTriggerCatalogIndex(
       }
     }
   }
-  _triggerCatalogIndexCache.set(techCatalog, index);
+  _triggerCatalogIndexCache.set(techCatalog, { length: techCatalog.length, index });
   return index;
 }
 
