@@ -151,14 +151,20 @@ export class CapytorioPenguinTutorialRunner extends CapytorioPlanetTutorialBase 
 
   private countCryogenicSciencePacks(): number {
     this.ensureStructuralCacheSynced();
+    let siloCargo = 0;
+    const machines = this.engine.getMachineListReadonly();
+    for (let i = 0; i < machines.length; i++) {
+      const cargo = machines[i].siloState?.cargoInventory?.['cryogenic_science_pack'] ?? 0;
+      if (cargo > 0) siloCargo += cargo;
+    }
     if (this.scienceChestPos && this.cryoSciencePos) {
       return (
         (this.cachedScienceChest?.outputBuffer['cryogenic_science_pack'] ?? 0) +
-        (this.cachedCryoScience?.outputBuffer['cryogenic_science_pack'] ?? 0)
+        (this.cachedCryoScience?.outputBuffer['cryogenic_science_pack'] ?? 0) +
+        siloCargo
       );
     }
-    let total = 0;
-    const machines = this.engine.getMachineListReadonly();
+    let total = siloCargo;
     for (let i = 0; i < machines.length; i++) {
       const m = machines[i];
       const out = m.outputBuffer['cryogenic_science_pack'] ?? 0;

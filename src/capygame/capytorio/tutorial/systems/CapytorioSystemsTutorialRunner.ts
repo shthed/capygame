@@ -782,6 +782,47 @@ export class CapytorioSystemsTutorialRunner implements CapytorioAutopilotRunner 
             );
           }
         });
+
+        // Enqueue 1 harmless Small Lamp construction ghost inside the Beeport's immediate footprint
+        // so Worker Bees visibly fly out and construct it live (idempotent: skip if already built/pending).
+        const existingLampsNear = this.engine
+          .getMachineListReadonly()
+          .some(
+            (m) =>
+              m.variantItemId === 'small_lamp' &&
+              Math.abs(m.gx - bp.gx) <= 12 &&
+              Math.abs(m.gz - bp.gz) <= 12
+          );
+        if (!existingLampsNear && snap.pendingGhosts === 0) {
+          // Prefer midpoint between buffer & requester chests (strictly inside the 4-tile Spine setback
+          // for all 4 orientations and guaranteed open in standalone mode) before adjacent fallbacks.
+          const req = this.logisticsPlan.requesterPos;
+          const buf = this.logisticsPlan.bufferPos;
+          const ghostCandidates: Array<{ gx: number; gz: number }> = [
+            { gx: Math.round((req.gx + buf.gx) * 0.5), gz: Math.round((req.gz + buf.gz) * 0.5) },
+            { gx: req.gx + 1, gz: req.gz },
+            { gx: req.gx - 1, gz: req.gz },
+            { gx: req.gx, gz: req.gz + 1 },
+            { gx: req.gx, gz: req.gz - 1 },
+            { gx: bp.gx, gz: bp.gz - 1 },
+            { gx: bp.gx + 4, gz: bp.gz },
+          ];
+          for (const gc of ghostCandidates) {
+            if (this.engine.getMachineAt(gc.gx, gc.gz)) continue;
+            if (this.engine.isTileWater(gc.gx, gc.gz) || this.engine.hasCliffAt(gc.gx, gc.gz)) continue;
+            if (this.engine.getResourceAt(gc.gx, gc.gz)) continue;
+            if (!this.engine.freeBuildMode && this.engine.getPocketItemCount('small_lamp') < 1) {
+              this.engine.addPocketItem('small_lamp', 1);
+            }
+            this.engine.botNetwork.addConstructionGhost({
+              gx: gc.gx,
+              gz: gc.gz,
+              toolId: 'small_lamp',
+              dir: 0,
+            });
+            break;
+          }
+        }
       }
       return true;
     }

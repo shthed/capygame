@@ -588,6 +588,19 @@ test('F13-T1-02/05 & F13-T2-01/02: Lava World seed 1337 placement, big_mining_dr
       `Stone Overflow Recyclers must actively void stone without stalling (before=${stoneBefore}, after=${stoneAfter})`
     );
 
+    // Wave B: Lava World must stage a powered, efficiency-moduled export Rocket Silo
+    const lavaSilo = machines.find((m) => m.variantItemId === 'rocket_silo');
+    assert.ok(lavaSilo, 'Lava World tutorial must stage an export rocket_silo for Metallurgic Science');
+    assert.equal(
+      lavaSilo.powerNetworkId,
+      mainFoundryNetId,
+      'Lava export rocket_silo must share the main Foundry electric network'
+    );
+    assert.ok(
+      (lavaSilo.modules?.length ?? 0) >= 3,
+      `Lava export rocket_silo must install efficiency modules (found ${lavaSilo.modules?.length ?? 0})`
+    );
+
     // F13-T1-05: Idempotent re-run adoption (0 duplicate machines)
     const countBefore = engine.getMachineListReadonly().length;
     const runner2 = new CapytorioLavaTutorialRunner(engine, host, planetHost);
@@ -796,6 +809,14 @@ test('F14-T1-02/05 & F14-T2-02/03/04: Zappy World seed 1337 placement, 100% ligh
       );
     }
     assert.equal(kernel.getTelemetry().totalUnprotectedStuns, 0, 'Expected 0 lightning stuns');
+
+    // Wave B: Zappy World must stage a lightning-shielded, efficiency-moduled export Rocket Silo
+    const zappySilo = machines.find((m) => m.variantItemId === 'rocket_silo');
+    assert.ok(zappySilo, 'Zappy World tutorial must stage an export rocket_silo for Electromagnetic Science');
+    assert.ok(
+      (zappySilo.modules?.length ?? 0) >= 3,
+      `Zappy export rocket_silo must install 3x efficiency_module_2 (found ${zappySilo.modules?.length ?? 0})`
+    );
 
     // F14-T1-05: Idempotent re-run adoption (0 duplicate machines)
     const countBefore = engine.getMachineListReadonly().length;

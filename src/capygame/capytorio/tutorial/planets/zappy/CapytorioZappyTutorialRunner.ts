@@ -18,6 +18,7 @@ import {
 } from '../../CapytorioTutorialSpatialCore';
 import {
   CapytorioPlanetTutorialBase,
+  isPlanetaryOverlaySatisfied,
   type PlanetTutorialStepAction,
 } from '../CapytorioPlanetTutorialBase';
 import {
@@ -48,6 +49,7 @@ export class CapytorioZappyTutorialRunner extends CapytorioPlanetTutorialBase {
   private inserterFilters: ZappyInserterFilterSpec[] = [];
   private moduleInstalls: ZappyModuleInstallSpec[] = [];
   private circuitReserves: ZappyCircuitReserveSpec[] = [];
+  private foundationTiles: GridCoord[] = [];
   private scienceChestPos: GridCoord | null = null;
   private sciencePlantPos: GridCoord | null = null;
   private cachedScienceChest: CapytorioMachine | null = null;
@@ -93,6 +95,7 @@ export class CapytorioZappyTutorialRunner extends CapytorioPlanetTutorialBase {
     this.inserterFilters = plan.inserterFilters;
     this.moduleInstalls = plan.moduleInstalls;
     this.circuitReserves = plan.circuitReserves ?? [];
+    this.foundationTiles = plan.foundationTiles ?? [];
     this.scienceChestPos = plan.scienceChestPos ?? null;
     this.sciencePlantPos = plan.sciencePlantPos ?? null;
     return {
@@ -107,6 +110,31 @@ export class CapytorioZappyTutorialRunner extends CapytorioPlanetTutorialBase {
     reason?: string;
   } {
     if (!action.customTag) return { ok: true };
+
+    if (action.customTag === 'pave_foundation_bridge') {
+      for (let i = 0; i < this.foundationTiles.length; i++) {
+        const ft = this.foundationTiles[i];
+        const existingOv = this.engine.getTileOverlayAt(ft.gx, ft.gz);
+        if (isPlanetaryOverlaySatisfied(existingOv, 'foundation')) continue;
+        if (this.planetHost.placeOverlayTile) {
+          const ok = this.planetHost.placeOverlayTile(ft.gx, ft.gz, 'foundation');
+          if (!ok) {
+            return {
+              ok: false,
+              reason: `Could not pave Foundation tile at (${ft.gx}, ${ft.gz}).`,
+            };
+          }
+        } else {
+          const res = this.engine.placeTileOverlay('foundation', ft.gx, ft.gz, {
+            freeBuild: true,
+          });
+          if (!res.ok) {
+            return { ok: false, reason: res.reason };
+          }
+        }
+      }
+      return { ok: true };
+    }
 
     if (action.customTag === 'configure_inserter_filters') {
       for (let i = 0; i < this.inserterFilters.length; i++) {
@@ -211,14 +239,20 @@ export class CapytorioZappyTutorialRunner extends CapytorioPlanetTutorialBase {
 
   private countElectromagneticSciencePacks(): number {
     this.ensureStructuralCacheSynced();
+    let siloCargo = 0;
+    const machines = this.engine.getMachineListReadonly();
+    for (let i = 0; i < machines.length; i++) {
+      const cargo = machines[i].siloState?.cargoInventory?.['electromagnetic_science_pack'] ?? 0;
+      if (cargo > 0) siloCargo += cargo;
+    }
     if (this.scienceChestPos && this.sciencePlantPos) {
       return (
         (this.cachedScienceChest?.outputBuffer['electromagnetic_science_pack'] ?? 0) +
-        (this.cachedSciencePlant?.outputBuffer['electromagnetic_science_pack'] ?? 0)
+        (this.cachedSciencePlant?.outputBuffer['electromagnetic_science_pack'] ?? 0) +
+        siloCargo
       );
     }
-    let total = 0;
-    const machines = this.engine.getMachineListReadonly();
+    let total = siloCargo;
     for (let i = 0; i < machines.length; i++) {
       const m = machines[i];
       const out = m.outputBuffer['electromagnetic_science_pack'] ?? 0;

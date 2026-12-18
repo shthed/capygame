@@ -261,7 +261,7 @@ export const CAPYGAME_TUTORIALS: CapyTutorial[] = [
         title: 'Blue Circuits, LDS, Bee Frames & Utility Science',
         instruction:
           'Combines Low Density Structures, Processing Units, and Bee Frames into Utility Science merged cleanly onto the Labs North Outer belt.',
-        controlHint: 'Unlocks Rocket Silo & Space Age',
+        controlHint: 'Powers Rocket Silo Research · Preserves Your Tech Tree',
       },
     ],
   },
@@ -431,9 +431,9 @@ export const CAPYGAME_TUTORIALS: CapyTutorial[] = [
     id: 'capytorio_lava_world_autopilot',
     title: 'Lava World Foundry Outpost (Autopilot)',
     badge: 'Planet',
-    campaignOrder: 13,
+    campaignOrder: 14,
     summary:
-      'Watch your Capybara establish a volcanic Lava World outpost using 400% solar and Acid Neutralisation steam turbines, Big Mining Drills on distant Tungsten Ore, and 5x5 Foundries smelting Molten Iron, Molten Copper, and Metallurgic Science Packs.',
+      'Watch your Capybara establish a volcanic Lava World outpost using 400% solar and Acid Neutralisation steam turbines, Big Mining Drills on distant Tungsten Ore, 5x5 Foundries smelting Molten Iron, Molten Copper, and Metallurgic Science Packs, and an export Rocket Silo ready for orbital shipment.',
     durationLabel: '5 phases · Interactive',
     launchTarget: 'capytorio_lava_world_autopilot',
     steps: [
@@ -453,10 +453,10 @@ export const CAPYGAME_TUTORIALS: CapyTutorial[] = [
       },
       {
         id: 'lava_metallurgic_science',
-        title: 'Forge Tungsten Carbide, Tungsten Plate & Metallurgic Science',
+        title: 'Forge Metallurgic Science & Stage Export Rocket Silo',
         instruction:
-          'Refines Carbon, Tungsten Carbide, and Tungsten Plates into live Metallurgic Science Packs under authentic 4,000 hPa volcanic pressure.',
-        controlHint: '400% Solar · Live Metallurgic Science',
+          'Refines Carbon, Tungsten Carbide, and Tungsten Plates into live Metallurgic Science Packs under authentic 4,000 hPa volcanic pressure and belts them into an export Rocket Silo.',
+        controlHint: '400% Solar · Ready for Orbital Export',
       },
     ],
   },
@@ -464,9 +464,9 @@ export const CAPYGAME_TUTORIALS: CapyTutorial[] = [
     id: 'capytorio_zappy_world_autopilot',
     title: 'Zappy World Lightning Outpost (Autopilot)',
     badge: 'Planet',
-    campaignOrder: 14,
+    campaignOrder: 15,
     summary:
-      'Watch your Capybara locate a Scrap plateau on Zappy World, blanket the outpost in Lightning Rods and Accumulators for nocturnal storms, recycle Scrap without belt jams, and run 4x4 Electromagnetic Plants for Electromagnetic Science Packs.',
+      'Watch your Capybara locate a Scrap plateau on Zappy World, blanket the outpost in Lightning Rods and Accumulators for nocturnal storms, recycle Scrap without belt jams, run 4x4 Electromagnetic Plants for Electromagnetic Science Packs, and stage an export Rocket Silo.',
     durationLabel: '5 phases · Interactive',
     launchTarget: 'capytorio_zappy_world_autopilot',
     steps: [
@@ -486,10 +486,10 @@ export const CAPYGAME_TUTORIALS: CapyTutorial[] = [
       },
       {
         id: 'zappy_electromagnetic_science',
-        title: 'Refine Holmium Solution & Craft Electromagnetic Science Packs',
+        title: 'Refine Holmium, Electromagnetic Science & Export Rocket Silo',
         instruction:
-          'Processes Holmium Ore into Holmium Solution, Holmium Plates, Electrolyte, Superconductors, Supercapacitors, and live Electromagnetic Science Packs inside 4x4 Electromagnetic Plants.',
-        controlHint: 'Storm Power · Live Electromagnetic Science',
+          'Processes Holmium Ore into Holmium Solution, Holmium Plates, Electrolyte, Superconductors, Supercapacitors, and live Electromagnetic Science Packs fed into a lightning-shielded export Rocket Silo.',
+        controlHint: 'Storm Power · Ready for Orbital Export',
       },
     ],
   },
@@ -497,9 +497,9 @@ export const CAPYGAME_TUTORIALS: CapyTutorial[] = [
     id: 'capytorio_swamp_world_autopilot',
     title: 'Swamp World Bio-Factory (Autopilot)',
     badge: 'Planet',
-    campaignOrder: 15,
+    campaignOrder: 16,
     summary:
-      'Watch your Capybara harvest Yuzu Melon and Lotus Nut with 3x3 Agricultural Towers, power the grid with a Spoilage-burning Heating Tower and Steam Turbines, and run self-sustaining Biochamber loops for Agricultural Science Packs.',
+      'Watch your Capybara harvest Yuzu Melon and Lotus Nut with 3x3 Agricultural Towers, power the grid with a Spoilage-burning Heating Tower and Steam Turbines, run self-sustaining Biochamber loops for Agricultural Science Packs, and feed an export Rocket Silo.',
     durationLabel: '5 phases · Interactive',
     launchTarget: 'capytorio_swamp_world_autopilot',
     steps: [
@@ -519,10 +519,10 @@ export const CAPYGAME_TUTORIALS: CapyTutorial[] = [
       },
       {
         id: 'swamp_agricultural_science',
-        title: 'Breed Swamp Pups & Craft Fresh Agricultural Science Packs',
+        title: 'Breed Swamp Pups, Craft Agricultural Science & Export Silo',
         instruction:
-          'Runs a closed-loop Swamp Pup breeder feeding Bio-Nectar and fresh pups into an Agricultural Science Biochamber for continuous fresh packs.',
-        controlHint: 'Freshness Managed · Live Agricultural Science',
+          'Runs a closed-loop Swamp Pup breeder feeding Bio-Nectar and fresh pups into an Agricultural Science Biochamber routed straight to an export Rocket Silo.',
+        controlHint: 'Freshness Managed · Ready for Orbital Export',
       },
     ],
   },
@@ -530,9 +530,9 @@ export const CAPYGAME_TUTORIALS: CapyTutorial[] = [
     id: 'capytorio_penguin_world_autopilot',
     title: 'Penguin World Cryo-Thermal Outpost (Autopilot)',
     badge: 'Planet',
-    campaignOrder: 16,
+    campaignOrder: 17,
     summary:
-      'Watch your Capybara pave 2-step Ice Platform + Concrete bridges over the Ammoniacal Ocean, warm every machine with an orthogonal Heating Tower + Heat Pipe thaw lattice, and run 5x5 Cryogenic Plants and Fusion power for Cryogenic Science Packs.',
+      'Watch your Capybara pave 2-step Ice Platform + Concrete bridges over the Ammoniacal Ocean, warm every machine with an orthogonal Heating Tower + Heat Pipe thaw lattice, run 5x5 Cryogenic Plants and Fusion power for Cryogenic Science Packs, and stage a heated export Rocket Silo.',
     durationLabel: '5 phases · Interactive',
     launchTarget: 'capytorio_penguin_world_autopilot',
     steps: [
@@ -552,10 +552,10 @@ export const CAPYGAME_TUTORIALS: CapyTutorial[] = [
       },
       {
         id: 'penguin_cryogenic_science',
-        title: 'Run Closed Fluoroketone Cooling & Craft Cryogenic Science Packs',
+        title: 'Run Closed Fluoroketone Cooling, Cryo Science & Export Silo',
         instruction:
-          'Refines Lithium and Lithium Plate with imported Holmium Plates, closes the hot-to-cold Fluoroketone cooling loop, and produces live Cryogenic Science Packs in 5x5 Cryogenic Plants.',
-        controlHint: 'Closed Cooling Loop · Live Cryogenic Science',
+          'Refines Lithium and Lithium Plate with imported Holmium Plates, closes the hot-to-cold Fluoroketone cooling loop, and produces live Cryogenic Science Packs feeding a heated export Rocket Silo.',
+        controlHint: 'Closed Cooling Loop · Ready for Orbital Export',
       },
     ],
   },
@@ -563,9 +563,9 @@ export const CAPYGAME_TUTORIALS: CapyTutorial[] = [
     id: 'capytorio_space_ship_autopilot',
     title: 'Space Platform Transport Ship (Autopilot)',
     badge: 'Space Ship',
-    campaignOrder: 17,
+    campaignOrder: 13,
     summary:
-      'Watch your Capybara expand a conductive Space Platform hull with 22 solar panels (zero poles needed) and a 4x4 Cargo Bay, mount bow gun turrets fed by an asteroid chunk carousel, plumb isolated Water, Fuel & Oxidizer plants into twin daisy-chained stern thrusters, and fly an automated Capys <-> Lava round-trip.',
+      'Build your interplanetary freighter first after Space Science: expand a conductive Space Platform hull with 22 solar panels (zero poles needed) and a 4x4 Cargo Bay, mount bow gun turrets fed by an asteroid chunk carousel, plumb isolated Water, Fuel & Oxidizer plants into twin stern thrusters, and fly an automated Capys <-> Lava round-trip.',
     durationLabel: '5 phases · Interactive',
     launchTarget: 'capytorio_space_ship_autopilot',
     steps: [

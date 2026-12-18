@@ -328,6 +328,14 @@ test('F15-T1-02/05: Swamp World seed 1337 placement, Biochambers, Heating Tower 
     assert.match(markup, /Biochambers/);
     assert.match(markup, /Purged/);
 
+    // Wave B: Swamp World must stage an efficiency-moduled export Rocket Silo
+    const swampSilo = engine.getMachineListReadonly().find((m) => m.variantItemId === 'rocket_silo');
+    assert.ok(swampSilo, 'Swamp World tutorial must stage an export rocket_silo for Agricultural Science');
+    assert.ok(
+      (swampSilo.modules?.length ?? 0) >= 3,
+      `Swamp export rocket_silo must install 3x efficiency_module_2 (found ${swampSilo.modules?.length ?? 0})`
+    );
+
     // Idempotent re-run adoption (0 duplicate placements)
     const countBeforeAdopt = engine.getMachineListReadonly().length;
     const adoptRunner = new CapytorioSwampTutorialRunner(
@@ -539,6 +547,10 @@ test('F16-T1-02/05 & F16-T2-02: Penguin World seed 1337 placement, 2-step ocean 
     assert.match(markup, /Penguin World Tutorial/);
     assert.match(markup, /Frozen/);
     assert.match(markup, /Fusion/);
+
+    // Wave B: Penguin World must stage a heated, 2-step-paved export Rocket Silo
+    const penguinSilo = engine.getMachineListReadonly().find((m) => m.variantItemId === 'rocket_silo');
+    assert.ok(penguinSilo, 'Penguin World tutorial must stage an export rocket_silo for Cryogenic Science');
 
     // Idempotent re-run adoption (0 duplicate placements)
     const countBeforeAdopt = engine.getMachineListReadonly().length;

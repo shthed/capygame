@@ -10620,6 +10620,9 @@ export const CapyGameView: React.FC = () => {
                 );
                 setStarterTutorialSnap(null);
               }}
+              onStartNextTutorial={(nextKind) => {
+                handleStartCapytorioStarterAutopilot(nextKind);
+              }}
             />
           </Suspense>
         )}

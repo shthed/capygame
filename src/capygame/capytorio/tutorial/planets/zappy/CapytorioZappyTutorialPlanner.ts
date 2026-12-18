@@ -85,6 +85,7 @@ export interface ZappyWorldTutorialPlan {
   scienceChestPos?: GridCoord;
   sciencePlantPos?: GridCoord;
   primaryRecyclerPositions: GridCoord[];
+  foundationTiles?: GridCoord[];
 }
 
 const OIL_OCEAN_TERRAINS: ReadonlySet<string> = new Set([
@@ -1602,7 +1603,9 @@ export function buildZappyWorldTutorialPlan(
     battFirst: boolean,
     reverseExtra = false,
     landfillOptions?: TutorialLandfillOptions,
-    reserveHolmStubs = false
+    reserveHolmStubs = false,
+    heavyFirst = false,
+    relaxCopperStub = false
   ): {
     ok: boolean;
     blockedReason?: string;
@@ -1779,11 +1782,16 @@ export function buildZappyWorldTutorialPlan(
             { gx: e2x - 1, gz: e2z + 7 },
             { gx: e2x - 2, gz: e2z + 7 },
           ]
-        : [
-            { gx: r1x + 8, gz: r1z + 13 },
-            { gx: r1x + 8, gz: r1z + 14 },
-            { gx: e2x - 1, gz: e2z + 7 },
-          ]
+        : relaxCopperStub
+          ? [
+              { gx: r1x + 8, gz: r1z + 13 },
+              { gx: e2x - 1, gz: e2z + 7 },
+            ]
+          : [
+              { gx: r1x + 8, gz: r1z + 13 },
+              { gx: r1x + 8, gz: r1z + 14 },
+              { gx: e2x - 1, gz: e2z + 7 },
+            ]
     );
     addPassStubs(
       bStubPlastic,
@@ -1852,105 +1860,130 @@ export function buildZappyWorldTutorialPlan(
     });
 
     // 8. Pipelines
-    const electrolyteRoute = routeZappyPipe(
-      engine,
-      { gx: e1x + 7, gz: e1z + 5 },
-      { gx: e2x + 0, gz: e2z + 5 },
-      passReserved,
-      passOreBlocked,
-      new Set<string>([...passWater, ...passHeavy, ...passLight, ...passHolm]),
-      pipeStubElec,
-      landfillOptions
-    );
-    if (!electrolyteRoute) return failPass('Could not route Electrolyte pipeline to Supercapacitor Electromagnetic plant.');
-    recordFoundation(electrolyteRoute.landfillTiles);
-    for (const pt of electrolyteRoute.pipeTiles) passElec.add(tileKey(pt.gx, pt.gz));
-
-    const lightRoute = routeZappyPipe(
-      engine,
-      { gx: c2x + 2, gz: c2z + 3 },
-      { gx: e2x + 3, gz: e2z + 11 },
-      passReserved,
-      passOreBlocked,
-      new Set<string>([...passWater, ...passElec, ...passHeavy, ...passHolm]),
-      pipeStubLight,
-      landfillOptions
-    );
-    if (!lightRoute) return failPass('Could not route Light oil pipeline to Superconductor Electromagnetic plant.');
-    recordFoundation(lightRoute.landfillTiles);
-    for (const pt of lightRoute.pipeTiles) passLight.add(tileKey(pt.gx, pt.gz));
-
-    const holmiumSolRoute = routeZappyPipe(
-      engine,
-      { gx: c2x + 9, gz: c2z + 3 },
-      { gx: e1x + 5, gz: e1z + 11 },
-      passReserved,
-      passOreBlocked,
-      new Set<string>([...passWater, ...passElec, ...passHeavy, ...passLight]),
-      pipeStubHolm,
-      landfillOptions
-    );
-    if (!holmiumSolRoute) return failPass('Could not route Holmium solution pipeline to Electromagnetic plants.');
-    recordFoundation(holmiumSolRoute.landfillTiles);
-    for (const pt of holmiumSolRoute.pipeTiles) passHolm.add(tileKey(pt.gx, pt.gz));
-
+    let electrolyteRoute: ReturnType<typeof routeZappyPipe> = null;
+    let lightRoute: ReturnType<typeof routeZappyPipe> = null;
+    let holmiumSolRoute: ReturnType<typeof routeZappyPipe> = null;
     const heavyOilBuilds: PlannedMachineBuild[] = [];
-    const nonHeavyFluids = new Set<string>([...passWater, ...passElec, ...passLight, ...passHolm]);
-    passReserved.add(tileKey(c2x + 3, c2z + 12));
-    const heavyToPad2A = routeZappyPipe(
-      engine,
-      island.shoreline.pipeStart,
-      { gx: c2x + 4, gz: c2z + 12 },
-      passReserved,
-      passOreBlocked,
-      nonHeavyFluids,
-      undefined,
-      landfillOptions
-    );
-    if (!heavyToPad2A) return failPass('Could not route Heavy oil pipeline from Offshore pump to Heavy oil cracking.');
-    recordFoundation(heavyToPad2A.landfillTiles);
-    for (let i = 0; i < heavyToPad2A.builds.length - 1; i++) heavyOilBuilds.push(heavyToPad2A.builds[i]);
-    for (const pt of heavyToPad2A.pipeTiles) passHeavy.add(tileKey(pt.gx, pt.gz));
 
-    let heavyToPad2B1 = routeZappyPipe(
-      engine,
-      { gx: c2x + 3, gz: c2z + 12 },
-      { gx: e1x + 2, gz: e1z + 13 },
-      passReserved,
-      passOreBlocked,
-      nonHeavyFluids,
-      undefined,
-      landfillOptions
-    );
-    if (!heavyToPad2B1) {
-      const candidates = [...heavyToPad2A.builds]
-        .filter((b) => b.toolId === 'pipe')
-        .sort(
-          (a, b) =>
-            Math.hypot(a.gx - (e1x + 2), a.gz - (e1z + 13)) -
-            Math.hypot(b.gx - (e1x + 2), b.gz - (e1z + 13))
-        );
-      for (let i = 0; i < Math.min(8, candidates.length); i++) {
-        const cand = routeZappyPipe(
-          engine,
-          { gx: candidates[i].gx, gz: candidates[i].gz },
-          { gx: e1x + 2, gz: e1z + 13 },
-          passReserved,
-          passOreBlocked,
-          nonHeavyFluids,
-          undefined,
-          landfillOptions
-        );
-        if (cand) {
-          heavyToPad2B1 = cand;
-          break;
+    const routeHeavyPipelines = (): string | null => {
+      const nonHeavyFluids = new Set<string>([...passWater, ...passElec, ...passLight, ...passHolm]);
+      passReserved.add(tileKey(c2x + 3, c2z + 12));
+      const heavyToPad2A = routeZappyPipe(
+        engine,
+        island.shoreline.pipeStart,
+        { gx: c2x + 4, gz: c2z + 12 },
+        passReserved,
+        passOreBlocked,
+        nonHeavyFluids,
+        undefined,
+        landfillOptions
+      );
+      if (!heavyToPad2A) return 'Could not route Heavy oil pipeline from Offshore pump to Heavy oil cracking.';
+      recordFoundation(heavyToPad2A.landfillTiles);
+      for (let i = 0; i < heavyToPad2A.builds.length - 1; i++) heavyOilBuilds.push(heavyToPad2A.builds[i]);
+      for (const pt of heavyToPad2A.pipeTiles) passHeavy.add(tileKey(pt.gx, pt.gz));
+
+      let heavyToPad2B1 = routeZappyPipe(
+        engine,
+        { gx: c2x + 3, gz: c2z + 12 },
+        { gx: e1x + 2, gz: e1z + 13 },
+        passReserved,
+        passOreBlocked,
+        nonHeavyFluids,
+        undefined,
+        landfillOptions
+      );
+      if (!heavyToPad2B1) {
+        const candidates = [...heavyToPad2A.builds]
+          .filter((b) => b.toolId === 'pipe')
+          .sort(
+            (a, b) =>
+              Math.hypot(a.gx - (e1x + 2), a.gz - (e1z + 13)) -
+              Math.hypot(b.gx - (e1x + 2), b.gz - (e1z + 13))
+          );
+        for (let i = 0; i < Math.min(8, candidates.length); i++) {
+          const cand = routeZappyPipe(
+            engine,
+            { gx: candidates[i].gx, gz: candidates[i].gz },
+            { gx: e1x + 2, gz: e1z + 13 },
+            passReserved,
+            passOreBlocked,
+            nonHeavyFluids,
+            undefined,
+            landfillOptions
+          );
+          if (cand) {
+            heavyToPad2B1 = cand;
+            break;
+          }
         }
       }
+      if (!heavyToPad2B1) return 'Could not branch Heavy oil pipeline to Electrolyte Electromagnetic plant.';
+      recordFoundation(heavyToPad2B1.landfillTiles);
+      for (let i = 1; i < heavyToPad2B1.builds.length - 1; i++) heavyOilBuilds.push(heavyToPad2B1.builds[i]);
+      for (const pt of heavyToPad2B1.pipeTiles) passHeavy.add(tileKey(pt.gx, pt.gz));
+      return null;
+    };
+
+    const routeInternalPipelines = (): string | null => {
+      electrolyteRoute = routeZappyPipe(
+        engine,
+        { gx: e1x + 7, gz: e1z + 5 },
+        { gx: e2x + 0, gz: e2z + 5 },
+        passReserved,
+        passOreBlocked,
+        new Set<string>([...passWater, ...passHeavy, ...passLight, ...passHolm]),
+        pipeStubElec,
+        landfillOptions
+      );
+      if (!electrolyteRoute) return 'Could not route Electrolyte pipeline to Supercapacitor Electromagnetic plant.';
+      recordFoundation(electrolyteRoute.landfillTiles);
+      for (const pt of electrolyteRoute.pipeTiles) passElec.add(tileKey(pt.gx, pt.gz));
+
+      lightRoute = routeZappyPipe(
+        engine,
+        { gx: c2x + 2, gz: c2z + 3 },
+        { gx: e2x + 3, gz: e2z + 11 },
+        passReserved,
+        passOreBlocked,
+        new Set<string>([...passWater, ...passElec, ...passHeavy, ...passHolm]),
+        pipeStubLight,
+        landfillOptions
+      );
+      if (!lightRoute) return 'Could not route Light oil pipeline to Superconductor Electromagnetic plant.';
+      recordFoundation(lightRoute.landfillTiles);
+      for (const pt of lightRoute.pipeTiles) passLight.add(tileKey(pt.gx, pt.gz));
+
+      holmiumSolRoute = routeZappyPipe(
+        engine,
+        { gx: c2x + 9, gz: c2z + 3 },
+        { gx: e1x + 5, gz: e1z + 11 },
+        passReserved,
+        passOreBlocked,
+        new Set<string>([...passWater, ...passElec, ...passHeavy, ...passLight]),
+        pipeStubHolm,
+        landfillOptions
+      );
+      if (!holmiumSolRoute) return 'Could not route Holmium solution pipeline to Electromagnetic plants.';
+      recordFoundation(holmiumSolRoute.landfillTiles);
+      for (const pt of holmiumSolRoute.pipeTiles) passHolm.add(tileKey(pt.gx, pt.gz));
+      return null;
+    };
+
+    if (heavyFirst) {
+      const hErr = routeHeavyPipelines();
+      if (hErr) return failPass(hErr);
+      const iErr = routeInternalPipelines();
+      if (iErr) return failPass(iErr);
+    } else {
+      const iErr = routeInternalPipelines();
+      if (iErr) return failPass(iErr);
+      const hErr = routeHeavyPipelines();
+      if (hErr) return failPass(hErr);
     }
-    if (!heavyToPad2B1) return failPass('Could not branch Heavy oil pipeline to Electrolyte Electromagnetic plant.');
-    recordFoundation(heavyToPad2B1.landfillTiles);
-    for (let i = 1; i < heavyToPad2B1.builds.length - 1; i++) heavyOilBuilds.push(heavyToPad2B1.builds[i]);
-    for (const pt of heavyToPad2B1.pipeTiles) passHeavy.add(tileKey(pt.gx, pt.gz));
+    if (!electrolyteRoute || !lightRoute || !holmiumSolRoute) {
+      return failPass('Could not route internal Zappy World chemical pipelines.');
+    }
 
     const usedPipeKeys = new Set<string>([...passWater, ...passHeavy, ...passElec, ...passHolm, ...passLight]);
     for (const grp of [pipeStubElec, pipeStubHolm, pipeStubLight]) {
@@ -2129,17 +2162,20 @@ export function buildZappyWorldTutorialPlan(
     ];
     if (reverseExtra) {
       // Route inner south-edge ports (Copper plate, Plastic bar) first so outer Iron/Circuit belts never box them in.
+      // When heavyFirst fallback is active, also prioritize Accumulator so tight islands never box in Pad 2C.
       extraBelts.sort((a, b) => {
         const rank = (name: string): number =>
-          name === 'Copper plate'
-            ? 0
-            : name === 'Plastic bar'
-              ? 1
-              : name === 'Electronic circuit'
-                ? 2
-                : name === 'Iron plate'
-                  ? 3
-                  : 4;
+          heavyFirst && name === 'Accumulator'
+            ? -1
+            : name === 'Copper plate'
+              ? 0
+              : name === 'Plastic bar'
+                ? 1
+                : name === 'Electronic circuit'
+                  ? 2
+                  : name === 'Iron plate'
+                    ? 3
+                    : 4;
         return rank(a.name) - rank(b.name);
       });
     }
@@ -2203,6 +2239,9 @@ export function buildZappyWorldTutorialPlan(
   if (!routed.ok) routed = routeAllPipesAndBelts(false, true, true);
   if (!routed.ok) routed = routeAllPipesAndBelts(true, false, true, undefined, true);
   if (!routed.ok) routed = routeAllPipesAndBelts(false, true, true, undefined, true);
+  if (!routed.ok) routed = routeAllPipesAndBelts(true, false, true, undefined, false, true, false);
+  if (!routed.ok) routed = routeAllPipesAndBelts(false, false, false, undefined, false, true, true);
+  if (!routed.ok) routed = routeAllPipesAndBelts(false, true, true, undefined, false, true, true);
   if (!routed.ok) {
     // Conditional Foundation fallback: pave minimal Heavy oil ocean edge tiles so inter-pad belts
     // and pipes cleanly detour around Scrap patches without ever crossing ore tiles, while strictly
@@ -2232,6 +2271,10 @@ export function buildZappyWorldTutorialPlan(
     if (!routed.ok) routed = routeAllPipesAndBelts(false, true, true, foundationOpts);
     if (!routed.ok) routed = routeAllPipesAndBelts(true, false, true, foundationOpts, true);
     if (!routed.ok) routed = routeAllPipesAndBelts(false, true, true, foundationOpts, true);
+    if (!routed.ok) routed = routeAllPipesAndBelts(true, false, true, foundationOpts, false, true, false);
+    if (!routed.ok) routed = routeAllPipesAndBelts(true, true, true, foundationOpts, true, true, false);
+    if (!routed.ok) routed = routeAllPipesAndBelts(false, false, false, foundationOpts, false, true, true);
+    if (!routed.ok) routed = routeAllPipesAndBelts(false, true, true, foundationOpts, false, true, true);
   }
   if (!routed.ok) {
     return {
@@ -2248,18 +2291,19 @@ export function buildZappyWorldTutorialPlan(
   reserved.clear();
   for (const k of routed.reserved) reserved.add(k);
   const uniqueFoundationTiles: GridCoord[] = [];
-  const combinedFoundation = [...padFoundationTiles, ...routed.foundationTiles];
-  if (combinedFoundation.length > 0) {
-    const seenF = new Set<string>();
-    for (let i = 0; i < combinedFoundation.length; i++) {
-      const pt = combinedFoundation[i];
+  const seenFoundationKeys = new Set<string>();
+  const registerFoundationTiles = (tiles: readonly GridCoord[]): void => {
+    for (let i = 0; i < tiles.length; i++) {
+      const pt = tiles[i];
       const k = tileKey(pt.gx, pt.gz);
-      if (seenF.has(k) || protectedOilPumpTiles.has(k)) continue;
-      seenF.add(k);
+      if (seenFoundationKeys.has(k) || protectedOilPumpTiles.has(k)) continue;
+      seenFoundationKeys.add(k);
       uniqueFoundationTiles.push(pt);
       island.islandTiles.add(k);
     }
-  }
+  };
+  registerFoundationTiles(padFoundationTiles);
+  registerFoundationTiles(routed.foundationTiles);
   const { heavyOilBuilds, scrapBeltBuilds, interPadBeltBuilds } = routed;
   const lightRoute = { builds: routed.lightBuilds };
   const holmiumSolRoute = { builds: routed.holmiumSolBuilds };
@@ -2305,6 +2349,74 @@ export function buildZappyWorldTutorialPlan(
       { gx: d.gx, gz: d.gz, w: 3, h: 3 },
       powerBuilds
     );
+  }
+
+  // 10a. Compact Export Rocket Silo on Scrap plateau BEFORE greedy 2x2 accumulators fill remaining 9x9 pockets
+  const exportSiloBuilds: PlannedMachineBuild[] = [];
+  let exportSiloPos: GridCoord | null = null;
+  const hasExistingZappySilo = engine
+    .getMachineListReadonly()
+    .some((m) => m.variantItemId === 'rocket_silo');
+  if (!hasExistingZappySilo) {
+    const directSiloGx = e1x - 10;
+    const directSiloGz = e1z - 3;
+    const directInsGx = e1x - 1;
+    const directInsGz = e1z + 1;
+    if (
+      isDryPlateauAvailable(engine, reserved, island.islandTiles, directSiloGx, directSiloGz, 9, 9, true) &&
+      isDryPlateauAvailable(engine, reserved, island.islandTiles, directInsGx, directInsGz, 1, 1, true)
+    ) {
+      reserveRect(reserved, directSiloGx, directSiloGz, 9, 9);
+      reserveRect(reserved, directInsGx, directInsGz, 1, 1);
+      exportSiloPos = { gx: directSiloGx, gz: directSiloGz };
+      exportSiloBuilds.push(
+        buildMachine('assembler', 'rocket_silo', directSiloGx, directSiloGz, 0, 'rocket_part'),
+        buildMachine('inserter', 'fast_inserter', directInsGx, directInsGz, 3)
+      );
+      connectIslandTargetWithPoles(
+        engine,
+        reserved,
+        island.islandTiles,
+        gridNodes,
+        { gx: directSiloGx, gz: directSiloGz, w: 9, h: 9 },
+        exportSiloBuilds
+      );
+    } else {
+      const siloFoundationTiles: GridCoord[] = [];
+      const siloPad = findIslandPad(
+        engine,
+        reserved,
+        island.islandTiles,
+        island.islandTileList,
+        9,
+        9,
+        scienceChestPos,
+        false,
+        {
+          foundationFallback: {
+            ...padFoundationFallback,
+            maxTiles: 81,
+            outFoundationTiles: siloFoundationTiles,
+          },
+        }
+      );
+      if (siloPad) {
+        registerFoundationTiles(siloFoundationTiles);
+        reserveRect(reserved, siloPad.gx, siloPad.gz, 9, 9);
+        exportSiloPos = { gx: siloPad.gx, gz: siloPad.gz };
+        exportSiloBuilds.push(
+          buildMachine('assembler', 'rocket_silo', siloPad.gx, siloPad.gz, 0, 'rocket_part')
+        );
+        connectIslandTargetWithPoles(
+          engine,
+          reserved,
+          island.islandTiles,
+          gridNodes,
+          { gx: siloPad.gx, gz: siloPad.gz, w: 9, h: 9 },
+          exportSiloBuilds
+        );
+      }
+    }
   }
 
   // Greedily place 144 normal Accumulators (2x2 each, 720 MJ total -> 100s+ full calm-phase survival even at endgame productivity!)
@@ -2409,6 +2521,7 @@ export function buildZappyWorldTutorialPlan(
     ...interPadBeltBuilds,
     ...powerBuilds,
     ...accumulatorBuilds,
+    ...exportSiloBuilds,
   ];
 
   const lightningRodBuilds = planFullLightningRodCoverage(
@@ -2430,8 +2543,12 @@ export function buildZappyWorldTutorialPlan(
     };
   }
 
-  // 12. Power-balanced module tuning (<= 5.7 MW -> 114+ accumulators survive 90s+ calm on all seeds!)
+  // 12. Power-balanced module tuning (<= 6.5 MW -> 144 accumulators survive 90s+ calm on all seeds!)
   const moduleInstalls: ZappyModuleInstallSpec[] = [];
+  if (exportSiloPos) {
+    // 3x efficiency_module_2 caps rocket_silo continuous draw from 4.0 MW down to 0.8 MW (-80%)!
+    moduleInstalls.push({ gx: exportSiloPos.gx, gz: exportSiloPos.gz, moduleId: 'efficiency_module_2', count: 3 });
+  }
   for (const d of scrapDrills) {
     moduleInstalls.push({ gx: d.gx, gz: d.gz, moduleId: 'speed_module', count: 1 });
     moduleInstalls.push({ gx: d.gx, gz: d.gz, moduleId: 'efficiency_module_2', count: 2 });
@@ -2530,16 +2647,15 @@ export function buildZappyWorldTutorialPlan(
   };
 
   // Phase 0: Optional Foundation Edge Paving + Lightning Protection & Accumulator Storm Grid
-  for (let i = 0; i < uniqueFoundationTiles.length; i++) {
-    const ft = uniqueFoundationTiles[i];
+  if (uniqueFoundationTiles.length > 0) {
     actions.push({
-      kind: 'place_overlay',
+      kind: 'custom',
       phaseIndex: 0,
-      label: `Pave Foundation Bridge (${i + 1}/${uniqueFoundationTiles.length})`,
-      thought: 'Lay Foundation over shallow Heavy oil edge tiles so belts route cleanly around the Scrap deposit.',
-      gx: ft.gx,
-      gz: ft.gz,
-      overlayTileId: 'foundation',
+      label: `Pave Foundation Pads & Bridges (${uniqueFoundationTiles.length} tiles)`,
+      thought: 'Lay Foundation over shallow Heavy oil edge tiles so the export Rocket Silo and inter-pad belts route cleanly around the Scrap deposit.',
+      gx: uniqueFoundationTiles[0].gx,
+      gz: uniqueFoundationTiles[0].gz,
+      customTag: 'pave_foundation_bridge',
     });
   }
   pushBatchAction(
@@ -2734,6 +2850,15 @@ export function buildZappyWorldTutorialPlan(
     'Connect all pure single-item belts between Recycling, Chemistry, Accumulators, and Electromagnetic plants.',
     interPadBeltBuilds
   );
+  if (exportSiloBuilds.length > 0) {
+    pushBatchAction(
+      3,
+      'export_rocket_silo',
+      'Stage Export Rocket Silo for Electromagnetic Science',
+      'Place a lightning-shielded export Rocket Silo on the Scrap plateau so Electromagnetic science packs can launch directly to orbit.',
+      exportSiloBuilds
+    );
+  }
   actions.push({
     kind: 'custom',
     phaseIndex: 3,
@@ -2755,6 +2880,7 @@ export function buildZappyWorldTutorialPlan(
     scienceChestPos,
     sciencePlantPos: { gx: e1x + 2, gz: e1z + 0 },
     primaryRecyclerPositions,
+    foundationTiles: uniqueFoundationTiles,
   };
   };
 

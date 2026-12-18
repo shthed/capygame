@@ -97,6 +97,9 @@ function countItemAcrossSurface(engine: CapytorioFactoryEngine, itemId: Capytori
   for (let i = 0; i < machines.length; i++) {
     const m = machines[i];
     total += (m.inputBuffer[itemId] ?? 0) + (m.outputBuffer[itemId] ?? 0);
+    if (m.siloState?.cargoInventory) {
+      total += m.siloState.cargoInventory[itemId] ?? 0;
+    }
     if (m.holdingItem === itemId) total += 1;
     if (m.beltItems) {
       for (let b = 0; b < m.beltItems.length; b++) {

@@ -24,6 +24,7 @@ import type { CapytorioFactoryEngine } from '../../sim/CapytorioFactoryEngine';
 import {
   canPlaceDryRect,
   isLandingPadApron,
+  reserveRect,
   type GridCoord,
   type PlannedMachineBuild,
   type WorldRect,
@@ -38,6 +39,10 @@ import {
   attachLiveSpineExclusionsToZoneMap,
   isRectClearOfOrePatches,
 } from '../CapytorioTutorialSpinePlanner';
+import {
+  getMainGridNodes,
+  planMultiTierPoleRelayOrNull,
+} from '../CapytorioTutorialRouters';
 
 export const RAIL_TUTORIAL_REQUIRED_TECHS = [
   'railway',
@@ -251,11 +256,12 @@ function isOvalSiteValid(
   // North load pad: [x0 + 5 .. x0 + 16, z0 - 6 .. z0 - 2] (solar, substation, chests, inserters)
   // South unload pad: [x0 + 8 .. x0 + 18, z0 + 28 .. z0 + 32] (inserters, chests, substation, solar)
   // Train stops: (x0 + 14, z0 + 2) [2x2] and (x0 + 4, z0 + 24) [2x2]
-  // Rail signals: (x0 + 16, z0 + 2) and (x0 + 2, z0 + 24)
+  // Rail signals: (x0 + 16, z0 + 2), (x0 + 4, z0 + 2) [Chain], and (x0 + 2, z0 + 24)
   const pads: WorldRect[] = [
     { gx: x0 + 4, gz: z0 - 6, width: 14, height: 5 },
     { gx: x0 + 6, gz: z0 + 28, width: 11, height: 5 },
     { gx: x0 + 13, gz: z0 + 1, width: 5, height: 3 },
+    { gx: x0 + 3, gz: z0 + 1, width: 3, height: 3 },
     { gx: x0 + 1, gz: z0 + 23, width: 5, height: 3 },
   ];
 
@@ -399,7 +405,24 @@ export function planCapytorioRailTutorial(
           )
             ? 80
             : 0;
-          const score = centerDist + behindPenalty;
+          // Softly bias the rail loop toward nearby iron/copper ore patches & live factory zones
+          let oreBias = 0;
+          if (oreZones.length > 0) {
+            let nearestOreDist = Infinity;
+            const loadCx = x0 + 14;
+            const loadCz = z0;
+            for (let oi = 0; oi < oreZones.length; oi++) {
+              const oz = oreZones[oi];
+              const ocx = oz.bounds.gx + oz.bounds.width * 0.5;
+              const ocz = oz.bounds.gz + oz.bounds.height * 0.5;
+              const d = Math.hypot(loadCx - ocx, loadCz - ocz);
+              if (d < nearestOreDist) nearestOreDist = d;
+            }
+            if (Number.isFinite(nearestOreDist)) {
+              oreBias = Math.min(20, nearestOreDist * 0.12);
+            }
+          }
+          const score = centerDist + behindPenalty + oreBias;
           if (score >= bestScore) continue;
           if (!isOvalSiteValid(engine, x0, z0, oreZones, oreBuf, liveZones.hardReservedRunways)) continue;
           bestScore = score;
@@ -438,8 +461,16 @@ export function planCapytorioRailTutorial(
     },
   ];
 
-  // Two regular one-way signals splitting the closed oval into 2 generous ~145m blocks
+  // One Chain Signal (station approach) + two regular Rail Signals splitting the closed oval into 3 blocks
   const signals: PlannedRailSignal[] = [
+    {
+      gx: x0 + 4,
+      gz: z0 + 2,
+      preferredDir16: 4,
+      elevated: false,
+      isChain: true,
+      label: 'Rail Chain Signal (Ore Load approach)',
+    },
     {
       gx: x0 + 16,
       gz: z0 + 2,
@@ -459,7 +490,7 @@ export function planCapytorioRailTutorial(
   ];
 
   const stationBuilds: PlannedMachineBuild[] = [
-    // Ore Load station power (4x solar = 240 kW > 4x fast_inserter peak draw)
+    // Ore Load station power (4x solar = 240 kW > 4x fast_inserter peak draw, plus Main Grid tie-in when available)
     {
       kind: 'place_machine',
       gx: x0 + 10,
@@ -672,6 +703,44 @@ export function planCapytorioRailTutorial(
       label: 'Ore Unload Dropoff Chest #3',
     },
   ];
+
+  // Tie Load station Substation into the Main Electric Grid when available so rail stations run day & night
+  const mainGridNodes = getMainGridNodes(engine);
+  if (mainGridNodes.length > 0) {
+    const relayReserved = new Set<string>();
+    // Reserve full Radius-13 curved West/East oval footprint (x0-14..x0+32, z0-6..z0+33) + 1-tile shoulders
+    reserveRect(relayReserved, x0 - 14, z0 - 6, 47, 40);
+    for (const m of engine.getMachineListReadonly()) {
+      const fp = engine.getMachineFootprint(m);
+      reserveRect(relayReserved, m.gx, m.gz, fp.width, fp.height);
+    }
+    const relayPoles = planMultiTierPoleRelayOrNull(
+      engine,
+      { gx: x0 + 10, gz: z0 - 5, toolId: 'substation' },
+      mainGridNodes,
+      relayReserved
+    );
+    if (relayPoles && relayPoles.length > 0) {
+      const allRelayOreClear = relayPoles.every((p) => {
+        const dim = p.toolId === 'big_electric_pole' || p.toolId === 'substation' ? 2 : 1;
+        return isRectClearOfOrePatches({ gx: p.gx, gz: p.gz, width: dim, height: dim }, oreZones, 0);
+      });
+      if (allRelayOreClear) {
+        for (let i = 0; i < relayPoles.length; i++) {
+          const p = relayPoles[i];
+          stationBuilds.push({
+            kind: 'place_machine',
+            gx: p.gx,
+            gz: p.gz,
+            dir: 0,
+            machineType: 'chest',
+            toolId: p.toolId,
+            label: `Main Grid Tie-In Pole #${i + 1} (Rail power)`,
+          });
+        }
+      }
+    }
+  }
 
   const chestSeeds: RailStationChestSeed[] = [
     { gx: x0 + 7, gz: z0 - 3, item: RAIL_TUTORIAL_ORE_ITEM, count: 200 },

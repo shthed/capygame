@@ -1209,4 +1209,42 @@ test('Wave A: Logistics ignores an isolated Bio-World Beehive Beeport when a liv
   }
 });
 
+test('Wave B: Logistics enqueues a live Worker Bee construction ghost (built into small_lamp) and Rail places a Chain Signal with >= 3 blocks', () => {
+  try {
+    // 1. Logistics Worker Bee construction ghost completes live (even in survival freeBuildMode=false)
+    const { engine: logEng } = createSystemsEngine(424242);
+    logEng.freeBuildMode = false;
+    const { snap: logSnap } = runSystemToCompletion('logistics_network', logEng, 400, 0.1);
+    assert.equal(logSnap.status, 'completed', `Logistics survival failed: ${logSnap.blockedReason ?? logSnap.actionDetail}`);
+    simulateEngineUntil(
+      logEng,
+      () => logEng.getMachineListReadonly().some((m) => m.variantItemId === 'small_lamp'),
+      30
+    );
+    assert.ok(
+      logEng.getMachineListReadonly().some((m) => m.variantItemId === 'small_lamp'),
+      'Worker Bees must physically construct the enqueued small_lamp ghost near the Beeport'
+    );
+
+    // 2. Rail tutorial places at least 1 Chain Signal alongside regular Rail Signals (>= 3 blocks)
+    const { engine: railEng, rn } = createSystemsEngine(424242, true);
+    const { snap: railSnap } = runSystemToCompletion('rail_network', railEng, 900, 0.1);
+    assert.equal(railSnap.status, 'completed', `Rail tutorial failed: ${railSnap.blockedReason ?? railSnap.actionDetail}`);
+    assert.ok(rn, 'Rail network must be attached');
+    const signals = rn.getAllSignals();
+    assert.ok(
+      signals.some((s) => s.isChain === true),
+      `Rail tutorial must place at least 1 Rail Chain Signal (found ${signals.length} signals, none chain)`
+    );
+    assert.ok(
+      signals.length >= 3,
+      `Expected >= 3 signals (1 Chain + 2 Rail), found ${signals.length}`
+    );
+  } finally {
+    setActiveCapytorioPlanet('capys_world');
+    resetActiveCapytorioMapGenToDefault();
+  }
+});
+
+
 

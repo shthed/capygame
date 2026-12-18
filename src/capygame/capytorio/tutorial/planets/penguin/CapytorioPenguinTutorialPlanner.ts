@@ -1654,6 +1654,25 @@ export function buildPenguinWorldTutorialPlan(
   addInsCfg(ox + 26, oz + 7, ['cryogenic_science_pack']);
   registerBuild(fusionAndScienceBatch, buildMachine('chest', 'steel_chest', scienceChestPos.gx, scienceChestPos.gz, 0));
 
+  // Heated Export Rocket Silo along the North Thaw Rail (`z = oz + 0` heat_pipe heats the entire South edge `z = oz - 1`!)
+  const hasExistingPenguinSilo = engine
+    .getMachineListReadonly()
+    .some((m) => m.variantItemId === 'rocket_silo');
+  if (
+    !hasExistingPenguinSilo &&
+    isRectFreeOnMap(ox + 22, oz - 9, 9, 9) &&
+    isRectFreeOnMap(ox + 20, oz - 2, 2, 2)
+  ) {
+    registerBuild(
+      fusionAndScienceBatch,
+      buildMachine('assembler', 'rocket_silo', ox + 22, oz - 9, 0, 'rocket_part')
+    );
+    registerBuild(
+      fusionAndScienceBatch,
+      buildMachine('pole', 'substation', ox + 20, oz - 2, 0)
+    );
+  }
+
   // ---------------------------------------------------------------------------
   // Phase 1: Shoreline Ammoniacal Ocean Pump + 3 Heated 2-Step Paved Outpost Bridges
   //          (`crude_oil`, `lithium_brine`, `fluorine`)
@@ -1708,6 +1727,7 @@ export function buildPenguinWorldTutorialPlan(
     const blocked = new Set<string>(occupied);
     reserveRect(blocked, ox - 1, oz - 1, CORE_W + 3, CORE_H + 2);
     reserveRect(blocked, ox - 28, oz - 11, 28, 26);
+    reserveRect(blocked, ox + 19, oz - 10, 13, 10);
     reserveRect(blocked, ox + 0, oz + 27, 4, 7); // Tower #6 + twin fuel chests
     reserveRect(blocked, ox + 24, oz + 27, 5, 7); // Tower #9 + twin fuel chests
     reserveRect(blocked, ox + 39, oz + 23, 5, 7); // Tower #7 + twin fuel chests

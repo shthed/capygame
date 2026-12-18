@@ -1820,6 +1820,93 @@ export function buildLavaWorldTutorialPlan(engine: CapytorioFactoryEngine): Lava
     tungstenRoute
   );
 
+  // Compact Export Rocket Silo near Metallurgic Science chest so Lava World packs ship to Capys World Labs
+  const hasExistingSilo = engine
+    .getMachineListReadonly()
+    .some((m) => m.variantItemId === 'rocket_silo');
+  if (!hasExistingSilo) {
+    const exportSiloBuilds: PlannedMachineBuild[] = [];
+    const isClearOreFreeDry = (gx: number, gz: number, w: number, h: number): boolean => {
+      if (!isDryCliffFreeAvailable(engine, reserved, gx, gz, w, h, true)) return false;
+      for (let dx = 0; dx < w; dx++) {
+        for (let dz = 0; dz < h; dz++) {
+          if (oreBlocked.has(tileKey(gx + dx, gz + dz))) return false;
+        }
+      }
+      return true;
+    };
+
+    // Preferred direct-fed site: silo at (bx+18, bz+4) [9x9: x=bx+18..26, z=bz+4..12] fed by
+    // fast_inserter at (bx+17, bz+8, dir=1) from scienceChest (bx+16, bz+8), powered by disjoint
+    // substation at (bx+18, bz+2) [2x2: x=bx+18..19, z=bz+2..3] (dist 13.04 <= 18 from padBSubstation (bx+7, bz+9))
+    const directSiloGx = bx + 18;
+    const directSiloGz = bz + 4;
+    const directInsGx = bx + 17;
+    const directInsGz = bz + 8;
+    const directSubGx = bx + 18;
+    const directSubGz = bz + 2;
+    if (
+      isClearOreFreeDry(directSiloGx, directSiloGz, 9, 9) &&
+      isClearOreFreeDry(directInsGx, directInsGz, 1, 1) &&
+      isClearOreFreeDry(directSubGx, directSubGz, 2, 2)
+    ) {
+      reserveRect(reserved, directSiloGx, directSiloGz, 9, 9);
+      reserveRect(reserved, directInsGx, directInsGz, 1, 1);
+      reserveRect(reserved, directSubGx, directSubGz, 2, 2);
+      exportSiloBuilds.push(
+        buildMachine('assembler', 'rocket_silo', directSiloGx, directSiloGz, 0, 'rocket_part'),
+        buildMachine('inserter', 'fast_inserter', directInsGx, directInsGz, 1),
+        buildMachine('chest', 'substation', directSubGx, directSubGz, 0)
+      );
+    } else {
+      // Fallback: find nearest clear dry cliff-free, ore-free 9x9 spot near Pad B + substation within 17.5 tiles of gridNodes
+      let placedFallback = false;
+      for (let rad = 10; rad <= 28 && !placedFallback; rad += 3) {
+        for (let dz = -rad; dz <= rad && !placedFallback; dz += 3) {
+          for (let dx = -rad; dx <= rad && !placedFallback; dx += 3) {
+            const sx = scienceChestPos.gx + dx;
+            const sz = scienceChestPos.gz + dz;
+            if (!isClearOreFreeDry(sx, sz, 9, 9)) continue;
+            // Find adjacent substation spot within 17.5 tiles of any existing grid node
+            const subCandidates: GridCoord[] = [
+              { gx: sx - 2, gz: sz + 3 },
+              { gx: sx + 9, gz: sz + 3 },
+              { gx: sx + 3, gz: sz - 2 },
+              { gx: sx + 3, gz: sz + 9 },
+            ];
+            for (const sc of subCandidates) {
+              if (!isClearOreFreeDry(sc.gx, sc.gz, 2, 2)) continue;
+              const subCx = sc.gx + 0.5;
+              const subCz = sc.gz + 0.5;
+              const reachesGrid = gridNodes.some(
+                (n) => Math.hypot(n.cx - subCx, n.cz - subCz) <= Math.min(n.maxWire, 18) - 0.5
+              );
+              if (!reachesGrid) continue;
+              reserveRect(reserved, sx, sz, 9, 9);
+              reserveRect(reserved, sc.gx, sc.gz, 2, 2);
+              exportSiloBuilds.push(
+                buildMachine('assembler', 'rocket_silo', sx, sz, 0, 'rocket_part'),
+                buildMachine('chest', 'substation', sc.gx, sc.gz, 0)
+              );
+              placedFallback = true;
+              break;
+            }
+          }
+        }
+      }
+    }
+
+    if (exportSiloBuilds.length > 0) {
+      pushBatchAction(
+        3,
+        'export_rocket_silo',
+        'Stage Export Rocket Silo for Metallurgic Science',
+        'Place an efficiency-tuned export Rocket Silo next to Metallurgic Science so your Interplanetary Transport Ship can haul packs straight to Capys World Labs.',
+        exportSiloBuilds
+      );
+    }
+  }
+
   return {
     ok: true,
     adopted: false,

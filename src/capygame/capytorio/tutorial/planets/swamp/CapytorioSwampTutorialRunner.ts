@@ -12,7 +12,10 @@ import type {
   StarterTutorialHost,
   StarterTutorialPlanetTelemetry,
 } from '../../CapytorioTutorialRunnerCore';
-import type { GridCoord } from '../../CapytorioTutorialSpatialCore';
+import {
+  withTutorialFreeBuild,
+  type GridCoord,
+} from '../../CapytorioTutorialSpatialCore';
 import {
   CapytorioPlanetTutorialBase,
   type PlanetTutorialStepAction,
@@ -115,6 +118,17 @@ export class CapytorioSwampTutorialRunner extends CapytorioPlanetTutorialBase {
 
     if (action.customTag === 'configure_swamp_controls') {
       this.applyPlanetControlSpecs(this.inserterConfigs, this.circuitLinks, this.initialStocks);
+      withTutorialFreeBuild(this.engine, () => {
+        const machines = this.engine.getMachineListReadonly();
+        for (let i = 0; i < machines.length; i++) {
+          const m = machines[i];
+          if (m.variantItemId !== 'rocket_silo') continue;
+          const already = m.modules?.length ?? 0;
+          for (let k = already; k < 3; k++) {
+            this.engine.installModuleOnMachine(m.gx, m.gz, 'efficiency_module_2');
+          }
+        }
+      });
       return { ok: true };
     }
 
@@ -168,14 +182,20 @@ export class CapytorioSwampTutorialRunner extends CapytorioPlanetTutorialBase {
 
   private countAgriculturalSciencePacks(): number {
     this.ensureStructuralCacheSynced();
+    let siloCargo = 0;
+    const machines = this.engine.getMachineListReadonly();
+    for (let i = 0; i < machines.length; i++) {
+      const cargo = machines[i].siloState?.cargoInventory?.['agricultural_science_pack'] ?? 0;
+      if (cargo > 0) siloCargo += cargo;
+    }
     if (this.scienceChestPos && this.scienceBiochamberPos) {
       const fastCount =
         (this.cachedScienceChest?.outputBuffer['agricultural_science_pack'] ?? 0) +
-        (this.cachedScienceBiochamber?.outputBuffer['agricultural_science_pack'] ?? 0);
+        (this.cachedScienceBiochamber?.outputBuffer['agricultural_science_pack'] ?? 0) +
+        siloCargo;
       if (fastCount > 0) return fastCount;
     }
-    let total = 0;
-    const machines = this.engine.getMachineListReadonly();
+    let total = siloCargo;
     for (let i = 0; i < machines.length; i++) {
       const m = machines[i];
       const out = m.outputBuffer['agricultural_science_pack'] ?? 0;

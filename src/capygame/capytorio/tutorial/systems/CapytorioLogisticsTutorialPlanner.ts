@@ -32,6 +32,10 @@ import {
   isRectClearOfOrePatches,
   spineLocalToWorld,
 } from '../CapytorioTutorialSpinePlanner';
+import {
+  getMainGridNodes,
+  planMultiTierPoleRelayOrNull,
+} from '../CapytorioTutorialRouters';
 
 export const LOGISTICS_TUTORIAL_REQUIRED_TECHS = [
   'forager_bee_robotics',
@@ -580,6 +584,45 @@ export function planCapytorioLogisticsTutorial(
       label: 'Accumulator (Beeport night buffer)',
     },
   ];
+
+  // Tie standalone Beeport districts into the Main Electric Grid (Spine setbacks already connect within 18t wire reach)
+  if (!coords.snappedToSpineSetback) {
+    const mainGridNodes = getMainGridNodes(engine);
+    if (mainGridNodes.length > 0) {
+      const relayReserved = new Set<string>();
+      reserveRect(relayReserved, coords.origin.gx, coords.origin.gz, DISTRICT_W, DISTRICT_H);
+      for (const m of engine.getMachineListReadonly()) {
+        const fp = engine.getMachineFootprint(m);
+        reserveRect(relayReserved, m.gx, m.gz, fp.width, fp.height);
+      }
+      const relayPoles = planMultiTierPoleRelayOrNull(
+        engine,
+        { gx: substationPos.gx, gz: substationPos.gz, toolId: 'substation' },
+        mainGridNodes,
+        relayReserved
+      );
+      if (relayPoles && relayPoles.length > 0) {
+        const allRelayOreClear = relayPoles.every((p) => {
+          const dim = p.toolId === 'big_electric_pole' || p.toolId === 'substation' ? 2 : 1;
+          return isRectClearOfOrePatches({ gx: p.gx, gz: p.gz, width: dim, height: dim }, oreZones, 0);
+        });
+        if (allRelayOreClear) {
+          for (let i = 0; i < relayPoles.length; i++) {
+            const p = relayPoles[i];
+            powerBuilds.push({
+              kind: 'place_machine',
+              gx: p.gx,
+              gz: p.gz,
+              dir: 0,
+              machineType: 'chest',
+              toolId: p.toolId,
+              label: `Main Grid Tie-In Pole #${i + 1} (Beeport grid)`,
+            });
+          }
+        }
+      }
+    }
+  }
 
   const beeportBuilds: PlannedMachineBuild[] = [
     {

@@ -293,6 +293,31 @@ test('About CapyGame version and SemVer sync across package.json, package-lock.j
     Array.from({ length: 18 }, (_, i) => i + 1),
     'CAPYTORIO_TUTORIALS campaignOrder must form a unique contiguous sequence 1..18'
   );
+  // Wave B: #13 Transport Ship precedes #14 Lava, #15 Zappy, #16 Swamp, #17 Penguin, #18 Booped Planet
+  assert.equal(
+    CAPYTORIO_TUTORIALS.find((t) => t.id === 'capytorio_space_ship_autopilot')?.campaignOrder,
+    13
+  );
+  assert.equal(
+    CAPYTORIO_TUTORIALS.find((t) => t.id === 'capytorio_lava_world_autopilot')?.campaignOrder,
+    14
+  );
+  assert.equal(
+    CAPYTORIO_TUTORIALS.find((t) => t.id === 'capytorio_zappy_world_autopilot')?.campaignOrder,
+    15
+  );
+  assert.equal(
+    CAPYTORIO_TUTORIALS.find((t) => t.id === 'capytorio_swamp_world_autopilot')?.campaignOrder,
+    16
+  );
+  assert.equal(
+    CAPYTORIO_TUTORIALS.find((t) => t.id === 'capytorio_penguin_world_autopilot')?.campaignOrder,
+    17
+  );
+  assert.equal(
+    CAPYTORIO_TUTORIALS.find((t) => t.id === 'capytorio_booped_planet_autopilot')?.campaignOrder,
+    18
+  );
   assert.equal(getCapytorioPediaEntry('', catalog)?.id, CAPYPEDIA_ABOUT_ENTRY_ID);
   assert.equal(getCapytorioPediaEntry(null, catalog)?.id, CAPYPEDIA_ABOUT_ENTRY_ID);
   assert.equal(getCapytorioPediaEntry(undefined, catalog)?.id, CAPYPEDIA_ABOUT_ENTRY_ID);

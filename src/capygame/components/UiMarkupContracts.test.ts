@@ -746,6 +746,50 @@ describe('UiMarkupContracts — CapytorioTutorialDirectorBar', () => {
     assert.equal(isBioWorldAutopilotTutorialId(undefined), false);
   });
 
+  it('Wave B: renders Next #N+1 campaign chaining CTA beside Keep Playing on completed steps 1..17 and omits it on #18 and non-campaign tutorials', () => {
+    const html1 = renderDirectorBar(
+      buildBaseDirectorSnapshot({ tutorialId: 'starter_factory', status: 'completed' }),
+      { onStartNextTutorial: noop }
+    );
+    assert.ok(html1.includes('data-testid="autopilot-next-campaign-btn"'), 'Completed #1 must render Next CTA');
+    assert.ok(html1.includes('Next: #2'), 'Completed #1 must chain to #2 Coal Power');
+
+    const html12 = renderDirectorBar(
+      buildBaseDirectorSnapshot({ tutorialId: 'space_science', status: 'completed' }),
+      { onStartNextTutorial: noop }
+    );
+    assert.ok(
+      html12.includes('Next: #13 Space Platform Transport Ship'),
+      'Completed #12 Space Science must chain to #13 Space Platform Transport Ship'
+    );
+
+    const html17 = renderDirectorBar(
+      buildBaseDirectorSnapshot({ tutorialId: 'penguin_world', status: 'completed' }),
+      { onStartNextTutorial: noop }
+    );
+    assert.ok(html17.includes('Next: #18'), 'Completed #17 Penguin World must chain to #18 Booped Planet');
+
+    const html18 = renderDirectorBar(
+      buildBaseDirectorSnapshot({ tutorialId: 'booped_planet', status: 'completed' }),
+      { onStartNextTutorial: noop }
+    );
+    assert.equal(
+      html18.includes('data-testid="autopilot-next-campaign-btn"'),
+      false,
+      'Completed #18 Booped Planet finale must not render a Next CTA'
+    );
+
+    const htmlBio = renderDirectorBar(
+      buildBaseDirectorSnapshot({ tutorialId: 'bio_world', status: 'completed' }),
+      { onStartNextTutorial: noop }
+    );
+    assert.equal(
+      htmlBio.includes('data-testid="autopilot-next-campaign-btn"'),
+      false,
+      'Non-campaign bio_world tutorial must not render a Next CTA'
+    );
+  });
+
   it('renders autopilot-bio-strip and hides starter output strip for bio_world tutorial', () => {
     const html = renderDirectorBar(
       buildBaseDirectorSnapshot({
