@@ -70,6 +70,15 @@ function hasRegisteredPlanetModel(variantItemId?: string): boolean {
   return false;
 }
 
+export const CLASSIC_VARIANT_MESH_KEYS: ReadonlySet<string> = new Set([
+  'assembling_machine_1',
+  'assembling_machine_2',
+  'assembling_machine_3',
+  'burner_inserter',
+  'bulk_inserter',
+  'wooden_chest',
+]);
+
 export function resolveMachineMeshKey(
   type: CapytorioMachineType,
   variantItemId?: string,
@@ -89,6 +98,7 @@ export function resolveMachineMeshKey(
     variantItemId &&
     (DEDICATED_CAPYTORIO_VARIANT_MODELS.has(variantItemId) ||
       hasRegisteredPlanetModel(variantItemId) ||
+      CLASSIC_VARIANT_MESH_KEYS.has(variantItemId) ||
       (visualTheme === 'bio' && isCapytorioBioDedicatedMeshKey(variantItemId)))
   ) {
     return variantItemId;
@@ -365,6 +375,7 @@ export class CapytorioBuildingMeshFactory {
         if (ud.heatGlowMat) g.userData.heatGlowMat = ud.heatGlowMat;
         if (ud.lampBulbMat) g.userData.lampBulbMat = ud.lampBulbMat;
         if (ud.powerSwitchLedMat) g.userData.powerSwitchLedMat = ud.powerSwitchLedMat;
+        if (ud.switchBlade) g.userData.switchBlade = ud.switchBlade;
         if (ud.speakerBeaconMat) g.userData.speakerBeaconMat = ud.speakerBeaconMat;
         if (ud.labCoreMesh) g.userData.labCoreMesh = ud.labCoreMesh;
         if (ud.isRefinery) g.userData.isRefinery = ud.isRefinery;
@@ -471,7 +482,7 @@ export class CapytorioBuildingMeshFactory {
     }
 
     if (type === 'drill') {
-      // Heavy A-frame truss mining rig + hydraulic guide pistons + fluted auger + hazard chute
+      // Heavy A-frame truss electric mining rig + hydraulic guide pistons + fluted auger + power conduits + hazard chute
       const frame = new THREE.Mesh(
         this.host.getCachedMachineGeo('drill_frame', () => {
           const parts: THREE.BufferGeometry[] = [];
@@ -536,7 +547,7 @@ export class CapytorioBuildingMeshFactory {
       const drillTrim = new THREE.Mesh(
         this.host.getCachedMachineGeo('drill_trim', () => {
           const parts: THREE.BufferGeometry[] = [];
-          // Heavy central dark-steel rotary gearbox collar + twin exhaust mufflers
+          // Heavy central dark-steel rotary gearbox collar + electric motor cooling vents
           const wellRing = new THREE.TorusGeometry(0.46, 0.085, 8, 16);
           wellRing.rotateX(Math.PI * 0.5);
           wellRing.translate(0, 1.76, 0);
@@ -546,15 +557,40 @@ export class CapytorioBuildingMeshFactory {
             vent.translate(sx, 1.88, 0.04);
             parts.push(vent);
           }
-          const muffler = new THREE.CylinderGeometry(0.12, 0.14, 0.58, 8);
-          muffler.translate(0.62, 2.02, 0.56);
-          parts.push(muffler);
+          // Rear electrical junction box (replaces diesel muffler so electric drill reads unmistakably electric)
+          const jbox = createChamferedBoxGeometry(0.72, 0.3, 0.34, 0.05);
+          jbox.translate(0, 1.94, 0.56);
+          parts.push(jbox);
           return mergeSimpleIndexedGeometries(parts);
         }),
         this.host.matSteelDark
       );
       drillTrim.castShadow = true;
       g.add(drillTrim);
+
+      // Twin copper high-voltage power conduit busbars + ceramic insulator caps
+      const drillConduits = new THREE.Mesh(
+        this.host.getCachedMachineGeo('drill_conduits', () => {
+          const parts: THREE.BufferGeometry[] = [];
+          for (const sx of [-0.46, 0.46]) {
+            const riser = new THREE.CylinderGeometry(0.06, 0.075, 0.52, 8);
+            riser.translate(sx, 2.04, 0.56);
+            parts.push(riser);
+            const coil = new THREE.TorusGeometry(0.11, 0.03, 6, 12);
+            coil.rotateX(Math.PI * 0.5);
+            coil.translate(sx, 2.24, 0.56);
+            parts.push(coil);
+          }
+          const bus = new THREE.CylinderGeometry(0.05, 0.05, 0.92, 8);
+          bus.rotateZ(Math.PI * 0.5);
+          bus.translate(0, 2.28, 0.56);
+          parts.push(bus);
+          return mergeSimpleIndexedGeometries(parts);
+        }),
+        this.host.matCopper
+      );
+      drillConduits.castShadow = true;
+      g.add(drillConduits);
 
       const augerGroup = new THREE.Group();
       augerGroup.position.set(0, 0.88, 0);
@@ -626,7 +662,9 @@ export class CapytorioBuildingMeshFactory {
       g.userData.statusLamp = lamp;
     } else if (type === 'inserter') {
       // Articulated Factorio servo inserter with hydraulic rods + paired pneumatic pincer claws
-      // Pooled geometry budget strictly <= 22 across all instances (currently 20 total incl. 8 held shapes)
+      // Pooled geometry budget strictly <= 22 across all standard furnace+inserter instances
+      const isBurnerInserter = variantItemId === 'burner_inserter';
+      const isBulkInserter = variantItemId === 'bulk_inserter';
       const ped = new THREE.Mesh(
         this.host.getCachedMachineGeo('ins_ped', () => {
           const lower = new THREE.CylinderGeometry(0.64, 0.76, 0.16, 8);
@@ -645,17 +683,58 @@ export class CapytorioBuildingMeshFactory {
       turret.position.set(0, 0.42, 0);
 
       const turretCollar = new THREE.Mesh(
-        this.host.getCachedMachineGeo('ins_collar', () => {
-          const core = new THREE.CylinderGeometry(0.38, 0.46, 0.24, 8);
-          core.translate(0, 0.1, 0);
-          const servoPod = createChamferedBoxGeometry(0.56, 0.22, 0.42, 0.06);
-          servoPod.translate(0, 0.12, 0.18);
-          return mergeSimpleIndexedGeometries([core, servoPod]);
-        }),
+        this.host.getCachedMachineGeo(
+          isBulkInserter ? 'ins_collar_bulk' : 'ins_collar',
+          () => {
+            const parts: THREE.BufferGeometry[] = [];
+            const core = new THREE.CylinderGeometry(
+              isBulkInserter ? 0.44 : 0.38,
+              isBulkInserter ? 0.52 : 0.46,
+              0.24,
+              8
+            );
+            core.translate(0, 0.1, 0);
+            const servoPod = createChamferedBoxGeometry(
+              isBulkInserter ? 0.76 : 0.56,
+              isBulkInserter ? 0.28 : 0.22,
+              isBulkInserter ? 0.52 : 0.42,
+              0.06
+            );
+            servoPod.translate(0, 0.14, 0.18);
+            parts.push(core, servoPod);
+            if (isBulkInserter) {
+              // Twin heavy hydraulic shoulder fairings
+              for (const sx of [-0.36, 0.36]) {
+                const pod = new THREE.CylinderGeometry(0.11, 0.13, 0.32, 8);
+                pod.translate(sx, 0.22, 0.04);
+                parts.push(pod);
+              }
+            }
+            return mergeSimpleIndexedGeometries(parts);
+          }
+        ),
         accentMat
       );
       turret.add(turretCollar);
       accentMeshes.push(turretCollar);
+
+      if (isBurnerInserter) {
+        // Mini coal firebox & stubby smokestack mounted on rear of burner_inserter turret
+        const firebox = new THREE.Mesh(
+          this.host.getCachedMachineGeo('ins_burner_firebox', () => {
+            const stove = createChamferedBoxGeometry(0.46, 0.36, 0.38, 0.05);
+            stove.translate(0, 0.24, 0.42);
+            const chimney = new THREE.CylinderGeometry(0.08, 0.11, 0.44, 8);
+            chimney.translate(0.14, 0.58, 0.48);
+            const cap = new THREE.CylinderGeometry(0.12, 0.09, 0.07, 8);
+            cap.translate(0.14, 0.82, 0.48);
+            return mergeSimpleIndexedGeometries([stove, chimney, cap]);
+          }),
+          this.host.matSteelDark
+        );
+        firebox.castShadow = true;
+        turret.add(firebox);
+      }
 
       const shoulderPivot = new THREE.Group();
       shoulderPivot.position.set(0, 0.22, 0);
@@ -756,8 +835,13 @@ export class CapytorioBuildingMeshFactory {
       wristPivot.position.set(0, 0, -INSERTER_FOREARM_LEN);
 
       const wristHub = new THREE.Mesh(
-        this.host.getCachedMachineGeo('ins_wrist', () => {
-          const hub = createChamferedBoxGeometry(0.36, 0.15, 0.24, 0.04);
+        this.host.getCachedMachineGeo(isBulkInserter ? 'ins_wrist_bulk' : 'ins_wrist', () => {
+          const hub = createChamferedBoxGeometry(
+            isBulkInserter ? 0.5 : 0.36,
+            isBulkInserter ? 0.18 : 0.15,
+            isBulkInserter ? 0.34 : 0.24,
+            0.04
+          );
           const collar = new THREE.CylinderGeometry(0.1, 0.1, 0.18, 8);
           collar.rotateX(Math.PI * 0.5);
           collar.translate(0, 0, 0.12);
@@ -767,23 +851,42 @@ export class CapytorioBuildingMeshFactory {
       );
       wristPivot.add(wristHub);
 
-      // Curved pneumatic pincer claws (shared 1 geo mirrored via scale.x = -1, animated on hold!)
-      const jawGeo = this.host.getCachedMachineGeo('ins_jaw', () => {
-        const upperFinger = new THREE.BoxGeometry(0.065, 0.16, 0.14);
-        upperFinger.rotateZ(-0.22);
-        upperFinger.translate(-0.02, -0.08, 0);
-        const lowerTip = new THREE.BoxGeometry(0.055, 0.15, 0.12);
-        lowerTip.rotateZ(0.32);
-        lowerTip.translate(0.01, -0.21, 0);
-        return mergeSimpleIndexedGeometries([upperFinger, lowerTip]);
-      });
+      // Curved pneumatic pincer claws (wide dual-finger scoop jaws for bulk_inserter)
+      const jawGeo = this.host.getCachedMachineGeo(
+        isBulkInserter ? 'ins_bulk_jaw' : 'ins_jaw',
+        () => {
+          if (isBulkInserter) {
+            const parts: THREE.BufferGeometry[] = [];
+            for (const fz of [-0.11, 0.11]) {
+              const upper = new THREE.BoxGeometry(0.08, 0.2, 0.11);
+              upper.rotateZ(-0.24);
+              upper.translate(-0.03, -0.09, fz);
+              const tip = new THREE.BoxGeometry(0.075, 0.18, 0.11);
+              tip.rotateZ(0.36);
+              tip.translate(0.015, -0.24, fz);
+              parts.push(upper, tip);
+            }
+            const scoopBar = new THREE.BoxGeometry(0.06, 0.08, 0.32);
+            scoopBar.translate(0.01, -0.28, 0);
+            parts.push(scoopBar);
+            return mergeSimpleIndexedGeometries(parts);
+          }
+          const upperFinger = new THREE.BoxGeometry(0.065, 0.16, 0.14);
+          upperFinger.rotateZ(-0.22);
+          upperFinger.translate(-0.02, -0.08, 0);
+          const lowerTip = new THREE.BoxGeometry(0.055, 0.15, 0.12);
+          lowerTip.rotateZ(0.32);
+          lowerTip.translate(0.01, -0.21, 0);
+          return mergeSimpleIndexedGeometries([upperFinger, lowerTip]);
+        }
+      );
       const jawL = new THREE.Mesh(jawGeo, this.host.matBrass);
-      jawL.position.set(-0.15, -0.05, 0);
+      jawL.position.set(isBulkInserter ? -0.19 : -0.15, -0.05, 0);
       wristPivot.add(jawL);
 
       const jawR = new THREE.Mesh(jawGeo, this.host.matBrass);
       jawR.scale.x = -1;
-      jawR.position.set(0.15, -0.05, 0);
+      jawR.position.set(isBulkInserter ? 0.19 : 0.15, -0.05, 0);
       wristPivot.add(jawR);
 
       // Single shared-geometry held item mesh swapping geometry + cached multi-tone material (16x fewer scene nodes!)
@@ -908,20 +1011,36 @@ export class CapytorioBuildingMeshFactory {
       g.add(furnaceOutPort);
     } else if (type === 'assembler') {
       // Chamfered heavy industrial chassis + gantry + real toothed meshing spur gears + stamping press
+      // Tier-specific hardware differentiates AM1 (riveted industrial), AM2 (fluid port), and AM3 (twin pistons + speed fins)
+      const isAm2 = variantItemId === 'assembling_machine_2';
+      const isAm3 = variantItemId === 'assembling_machine_3';
       const hull = new THREE.Mesh(
-        this.host.getCachedMachineGeo('asm_hull', () => {
-          const parts: THREE.BufferGeometry[] = [];
-          const body = createChamferedBoxGeometry(1.9, 0.96, 1.9, 0.22);
-          body.translate(0, 0.72, 0);
-          parts.push(body);
-          // Side radiator louvre pods
-          for (const sx of [-0.94, 0.94]) {
-            const pod = createChamferedBoxGeometry(0.22, 0.62, 1.12, 0.06);
-            pod.translate(sx, 0.74, 0);
-            parts.push(pod);
+        this.host.getCachedMachineGeo(
+          isAm3 ? 'asm3_hull' : isAm2 ? 'asm2_hull' : 'asm_hull',
+          () => {
+            const parts: THREE.BufferGeometry[] = [];
+            const body = createChamferedBoxGeometry(1.9, 0.96, 1.9, 0.22);
+            body.translate(0, 0.72, 0);
+            parts.push(body);
+            // Side radiator louvre pods
+            for (const sx of [-0.94, 0.94]) {
+              const pod = createChamferedBoxGeometry(0.22, 0.62, 1.12, 0.06);
+              pod.translate(sx, 0.74, 0);
+              parts.push(pod);
+            }
+            if (isAm3) {
+              // 4 sculpted speed-module cooling fins at upper corners
+              for (const sx of [-0.88, 0.88]) {
+                for (const sz of [-0.72, 0.72]) {
+                  const fin = createChamferedBoxGeometry(0.24, 0.48, 0.24, 0.05);
+                  fin.translate(sx, 1.38, sz);
+                  parts.push(fin);
+                }
+              }
+            }
+            return mergeSimpleIndexedGeometries(parts);
           }
-          return mergeSimpleIndexedGeometries(parts);
-        }),
+        ),
         accentMat
       );
       hull.castShadow = true;
@@ -957,17 +1076,62 @@ export class CapytorioBuildingMeshFactory {
       g.add(gantry);
 
       const hood = new THREE.Mesh(
-        this.host.getCachedMachineGeo('asm_hood', () => {
+        this.host.getCachedMachineGeo(isAm3 ? 'asm3_hood' : 'asm_hood', () => {
+          const parts: THREE.BufferGeometry[] = [];
           const deck = createChamferedBoxGeometry(1.5, 0.26, 1.5, 0.16);
           deck.translate(0, 1.34, 0);
-          const pressHousing = new THREE.CylinderGeometry(0.2, 0.24, 0.36, 10);
-          pressHousing.translate(0, 1.98, -0.34);
-          return mergeSimpleIndexedGeometries([deck, pressHousing]);
+          parts.push(deck);
+          if (isAm3) {
+            for (const px of [-0.34, 0.34]) {
+              const housing = new THREE.CylinderGeometry(0.18, 0.22, 0.42, 10);
+              housing.translate(px, 1.98, -0.34);
+              parts.push(housing);
+            }
+            const crown = createChamferedBoxGeometry(1.24, 0.14, 0.36, 0.04);
+            crown.translate(0, 2.2, -0.34);
+            parts.push(crown);
+          } else {
+            const pressHousing = new THREE.CylinderGeometry(0.2, 0.24, 0.36, 10);
+            pressHousing.translate(0, 1.98, -0.34);
+            parts.push(pressHousing);
+          }
+          return mergeSimpleIndexedGeometries(parts);
         }),
         this.host.matSteelLight
       );
       hood.castShadow = true;
       g.add(hood);
+
+      if (isAm2 || isAm3) {
+        // Prominent copper fluid-port collar & valve wheel reflecting fluid-recipe support on AM2 & AM3
+        const fluidPort = new THREE.Mesh(
+          this.host.getCachedMachineGeo(isAm3 ? 'asm3_fluid_port' : 'asm2_fluid_port', () => {
+            const parts: THREE.BufferGeometry[] = [];
+            const pipe = new THREE.CylinderGeometry(0.16, 0.18, 0.44, 10);
+            pipe.rotateX(Math.PI * 0.5);
+            pipe.translate(0, 0.62, 1.0);
+            const flange = new THREE.CylinderGeometry(0.26, 0.26, 0.1, 10);
+            flange.rotateX(Math.PI * 0.5);
+            flange.translate(0, 0.62, 1.18);
+            const valve = new THREE.TorusGeometry(0.18, 0.035, 6, 12);
+            valve.rotateX(Math.PI * 0.5);
+            valve.translate(0, 0.94, 0.98);
+            parts.push(pipe, flange, valve);
+            if (isAm3) {
+              // High-speed brass stabilizer rails spanning top deck
+              for (const rx of [-0.74, 0.74]) {
+                const rail = new THREE.BoxGeometry(0.1, 0.12, 1.48);
+                rail.translate(rx, 1.54, 0.08);
+                parts.push(rail);
+              }
+            }
+            return mergeSimpleIndexedGeometries(parts);
+          }),
+          isAm3 ? this.host.matBrass : this.host.matCopper
+        );
+        fluidPort.castShadow = true;
+        g.add(fluidPort);
+      }
 
       // True toothed meshing spur gears (10-tooth brass + 8-tooth steel, center distance = 0.76)
       const gearA = new THREE.Mesh(
@@ -986,9 +1150,21 @@ export class CapytorioBuildingMeshFactory {
       gearB.castShadow = true;
       g.add(gearB);
 
-      // Reciprocating stamping press piston head
+      // Reciprocating stamping press piston head (twin pistons on AM3!)
       const pressHead = new THREE.Mesh(
-        this.host.getCachedMachineGeo('asm_press', () => {
+        this.host.getCachedMachineGeo(isAm3 ? 'asm3_press' : 'asm_press', () => {
+          if (isAm3) {
+            const parts: THREE.BufferGeometry[] = [];
+            for (const px of [-0.34, 0.34]) {
+              const shaft = new THREE.CylinderGeometry(0.085, 0.085, 0.5, 8);
+              shaft.translate(px, 0.2, 0);
+              parts.push(shaft);
+            }
+            const ram = createChamferedBoxGeometry(0.96, 0.15, 0.38, 0.05);
+            ram.translate(0, -0.06, 0);
+            parts.push(ram);
+            return mergeSimpleIndexedGeometries(parts);
+          }
           const shaft = new THREE.CylinderGeometry(0.09, 0.09, 0.48, 8);
           shaft.translate(0, 0.18, 0);
           const ram = createChamferedBoxGeometry(0.44, 0.14, 0.36, 0.05);
@@ -1182,7 +1358,7 @@ export class CapytorioBuildingMeshFactory {
       g.add(labPylons);
       accentMeshes.push(labPylons);
 
-      // Geodesic brass meridian dome cage
+      // Geodesic brass meridian dome cage (pre-scaled vertically to counteract 2.86x1.72x2.86 dome squash!)
       const domeRibs = new THREE.Mesh(
         this.host.getCachedMachineGeo('lab_ribs', () => {
           const parts: THREE.BufferGeometry[] = [];
@@ -1191,13 +1367,14 @@ export class CapytorioBuildingMeshFactory {
           eqRing.translate(0, 0.72, 0);
           parts.push(eqRing);
           for (let i = 0; i < 3; i++) {
-            const arc = new THREE.TorusGeometry(0.91, 0.032, 6, 16, Math.PI);
+            const arc = new THREE.TorusGeometry(0.91, 0.034, 6, 16, Math.PI);
+            arc.scale(1, 1.48, 1);
             arc.rotateY((i * Math.PI) / 3);
             arc.translate(0, 0.72, 0);
             parts.push(arc);
           }
-          const finial = new THREE.CylinderGeometry(0.08, 0.14, 0.18, 8);
-          finial.translate(0, 1.66, 0);
+          const finial = new THREE.CylinderGeometry(0.08, 0.15, 0.24, 8);
+          finial.translate(0, 2.12, 0);
           parts.push(finial);
           return mergeSimpleIndexedGeometries(parts);
         }),
@@ -1205,33 +1382,38 @@ export class CapytorioBuildingMeshFactory {
       );
       g.add(domeRibs);
 
+      // Stationary aspect-compensated wrapper keeps tumbling gyro rings & core circular inside dome (0.68 < 0.88)
+      const labInnerWrap = new THREE.Group();
+      labInnerWrap.position.y = 1.38;
+      labInnerWrap.scale.set(1, 1.48, 1);
+      g.add(labInnerWrap);
+
       const core = new THREE.Mesh(
-        this.host.getCachedMachineGeo('lab_core', () => new THREE.OctahedronGeometry(0.36, 0)),
+        this.host.getCachedMachineGeo('lab_core', () => new THREE.OctahedronGeometry(0.34, 0)),
         this.host.matLabCoreIdle
       );
-      core.position.y = 1.18;
-      g.add(core);
+      labInnerWrap.add(core);
       g.userData.labCoreMesh = core;
+      g.userData.labCoreBaseY = 0;
 
       const labRingA = new THREE.Mesh(
-        this.host.getCachedMachineGeo('lab_ringA', () => new THREE.TorusGeometry(0.56, 0.036, 6, 20)),
+        this.host.getCachedMachineGeo('lab_ringA', () => new THREE.TorusGeometry(0.54, 0.036, 6, 20)),
         this.host.matBrass
       );
-      labRingA.position.y = 1.18;
-      g.add(labRingA);
+      labInnerWrap.add(labRingA);
 
       const labRingB = new THREE.Mesh(
-        this.host.getCachedMachineGeo('lab_ringB', () => new THREE.TorusGeometry(0.68, 0.03, 6, 20)),
+        this.host.getCachedMachineGeo('lab_ringB', () => new THREE.TorusGeometry(0.66, 0.032, 6, 20)),
         this.host.matCopper
       );
-      labRingB.position.y = 1.18;
-      g.add(labRingB);
+      labInnerWrap.add(labRingB);
 
       const dome = new THREE.Mesh(
-        this.host.getCachedMachineGeo(
-          'lab_dome',
-          () => new THREE.SphereGeometry(0.88, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.54)
-        ),
+        this.host.getCachedMachineGeo('lab_dome', () => {
+          const sph = new THREE.SphereGeometry(0.88, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.54);
+          sph.scale(1, 1.48, 1);
+          return sph;
+        }),
         this.host.matLabGlass
       );
       dome.position.y = 0.7;
@@ -1662,29 +1844,41 @@ export class CapytorioBuildingMeshFactory {
       g.userData.beltDeckMeshes = tunnelDeckMeshes;
     } else if (type === 'chest') {
       // Chamfered reinforced supply chest with corner steel brackets, X-braced lid & locking clasp
+      const isWoodenChest = variantItemId === 'wooden_chest';
       const body = new THREE.Mesh(
-        this.host.getCachedMachineGeo('chest_body', () => {
+        this.host.getCachedMachineGeo(isWoodenChest ? 'chest_wood_body' : 'chest_body', () => {
           const parts: THREE.BufferGeometry[] = [];
           const crate = createChamferedBoxGeometry(1.56, 0.84, 1.56, 0.12);
           crate.translate(0, 0.64, 0);
           parts.push(crate);
-          // Stamped reinforcement side ribs
-          for (const off of [-0.36, 0.36]) {
-            const ribZ = new THREE.BoxGeometry(0.12, 0.72, 1.62);
-            ribZ.translate(off, 0.64, 0);
-            parts.push(ribZ);
-            const ribX = new THREE.BoxGeometry(1.62, 0.72, 0.12);
-            ribX.translate(0, 0.64, off);
-            parts.push(ribX);
+          if (isWoodenChest) {
+            // Horizontal plank slat trims along crate sides
+            for (const py of [0.42, 0.84]) {
+              const slatZ = new THREE.BoxGeometry(1.62, 0.14, 1.62);
+              slatZ.translate(0, py, 0);
+              parts.push(slatZ);
+            }
+          } else {
+            // Stamped reinforcement side ribs
+            for (const off of [-0.36, 0.36]) {
+              const ribZ = new THREE.BoxGeometry(0.12, 0.72, 1.62);
+              ribZ.translate(off, 0.64, 0);
+              parts.push(ribZ);
+              const ribX = new THREE.BoxGeometry(1.62, 0.72, 0.12);
+              ribX.translate(0, 0.64, off);
+              parts.push(ribX);
+            }
           }
           return mergeSimpleIndexedGeometries(parts);
         }),
-        accentMat
+        isWoodenChest ? this.host.variantMats.timber : accentMat
       );
       body.castShadow = true;
       body.receiveShadow = true;
       g.add(body);
-      accentMeshes.push(body);
+      if (!isWoodenChest) {
+        accentMeshes.push(body);
+      }
 
       const brackets = new THREE.Mesh(
         this.host.getCachedMachineGeo('chest_brackets', () => {
@@ -1713,7 +1907,7 @@ export class CapytorioBuildingMeshFactory {
       g.add(brackets);
 
       const lid = new THREE.Mesh(
-        this.host.getCachedMachineGeo('chest_lid', () => {
+        this.host.getCachedMachineGeo(isWoodenChest ? 'chest_wood_lid' : 'chest_lid', () => {
           const parts: THREE.BufferGeometry[] = [];
           const cap = createChamferedBoxGeometry(1.66, 0.22, 1.66, 0.14);
           cap.translate(0, 1.16, 0);
@@ -1731,7 +1925,7 @@ export class CapytorioBuildingMeshFactory {
           }
           return mergeSimpleIndexedGeometries(parts);
         }),
-        this.host.matBrass
+        isWoodenChest ? this.host.variantMats.timber : this.host.matBrass
       );
       lid.castShadow = true;
       g.add(lid);

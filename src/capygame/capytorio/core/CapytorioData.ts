@@ -228,7 +228,7 @@ export const CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE: Record<string, CapytorioPlacea
   steel_furnace: { baseType: 'furnace', tierMult: 2.0, tintHex: 0x64748b },
   electric_furnace: { baseType: 'furnace', tierMult: 2.0, tintHex: 0xf97316 },
   recycler: { baseType: 'furnace', tierMult: 0.5, tintHex: 0x64748b },
-  assembling_machine_1: { baseType: 'assembler', tierMult: 1.0, tintHex: 0x60a5fa },
+  assembling_machine_1: { baseType: 'assembler', tierMult: 1.0, tintHex: 0xb8aa94 },
   assembling_machine_2: { baseType: 'assembler', tierMult: 1.5, tintHex: 0x3b82f6 },
   assembling_machine_3: { baseType: 'assembler', tierMult: 2.5, tintHex: 0xeab308 },
   foundry: { baseType: 'assembler', tierMult: 4.0, tintHex: 0xf97316 },

@@ -411,8 +411,8 @@ test('Capytorio3DRenderer constructs distinct procedural 3D meshes & ghosts for 
       itemGeosByShape: Record<string, THREE.BufferGeometry>;
     };
 
-    // 1. All 67 dedicated building variants produce distinct meshKey groups & transparent ghosts
-    assert.equal(DEDICATED_CAPYTORIO_VARIANT_MODELS.size, 67);
+    // 1. All 69 dedicated building variants produce distinct meshKey groups & transparent ghosts
+    assert.equal(DEDICATED_CAPYTORIO_VARIANT_MODELS.size, 69);
     const seenGeoSignatures = new Set<string>();
     for (const variantId of DEDICATED_CAPYTORIO_VARIANT_MODELS) {
       const mapping = CAPYTORIO_PLACEABLE_ITEM_TO_MACHINE[variantId];
@@ -1796,6 +1796,92 @@ test('Capytorio3DRenderer Wave 1 visual fixes: Classic pumpjack/centrifuge/steam
     renderer.dispose();
   }
 });
+
+test('Capytorio3DRenderer Wave 2 visual upgrades: Classic accumulator live glow, tier-distinct assemblers/inserters/chests, hinged power_switch, flanged pipes & rail viaduct parapets', () => {
+  const renderer = new Capytorio3DRenderer();
+  try {
+    renderer.setVisualTheme('classic');
+    const internal = renderer as unknown as {
+      createCompositeMachineMesh: (type: string, variantItemId?: string) => THREE.Group;
+      disposeMachineGroupPerInstanceMaterials: (group: THREE.Group) => void;
+    };
+
+    // 1. Classic accumulator exposes per-instance live accumulatorGlowMat and disposes cleanly
+    const acc = internal.createCompositeMachineMesh('generator', 'accumulator');
+    const accGlowMat = acc.userData.accumulatorGlowMat as THREE.MeshStandardMaterial | undefined;
+    assert.ok(accGlowMat && accGlowMat.isMeshStandardMaterial, 'Classic accumulator must expose live accumulatorGlowMat');
+    internal.disposeMachineGroupPerInstanceMaterials(acc);
+    assert.equal(acc.userData.accumulatorGlowMat, undefined, 'Classic accumulatorGlowMat must dispose cleanly');
+
+    // 2. Classic AM1/AM2/AM3, burner/bulk inserters, and wooden_chest get distinct pooled meshKeys & silhouettes
+    const am1 = internal.createCompositeMachineMesh('assembler', 'assembling_machine_1');
+    const am2 = internal.createCompositeMachineMesh('assembler', 'assembling_machine_2');
+    const am3 = internal.createCompositeMachineMesh('assembler', 'assembling_machine_3');
+    assert.equal(am1.userData.meshKey, 'assembling_machine_1');
+    assert.equal(am2.userData.meshKey, 'assembling_machine_2');
+    assert.equal(am3.userData.meshKey, 'assembling_machine_3');
+    assert.ok(am2.children.length > am1.children.length, 'AM2 must include distinct copper fluid port hardware');
+    assert.notEqual(
+      (am3.userData.pressHead as THREE.Mesh).geometry,
+      (am1.userData.pressHead as THREE.Mesh).geometry,
+      'AM3 must use distinct twin-piston pressHead geometry'
+    );
+
+    const burnerIns = internal.createCompositeMachineMesh('inserter', 'burner_inserter');
+    const bulkIns = internal.createCompositeMachineMesh('inserter', 'bulk_inserter');
+    assert.equal(burnerIns.userData.meshKey, 'burner_inserter');
+    assert.equal(bulkIns.userData.meshKey, 'bulk_inserter');
+    assert.notEqual(
+      (bulkIns.userData.jawL as THREE.Mesh).geometry,
+      (burnerIns.userData.jawL as THREE.Mesh).geometry,
+      'bulk_inserter must use wide dual-finger scoop jaws'
+    );
+
+    const woodChest = internal.createCompositeMachineMesh('chest', 'wooden_chest');
+    assert.equal(woodChest.userData.meshKey, 'wooden_chest');
+    assert.equal((woodChest.userData.accentMeshes as unknown[]).length, 0, 'Classic wooden_chest uses matte timber material rather than metallic accent tint');
+
+    // 3. Classic power_switch exposes hinged switchBlade animated open/closed by sync()
+    const eng = new CapytorioFactoryEngine();
+    eng.freeBuildMode = true;
+    eng.bioInstantBuildBypass = true;
+    const swRes = eng.placeMachine('power_switch', 6, 0, 0);
+    assert.equal(swRes.ok, true);
+    const swMachine = eng.getMachineAt(6, 0)!;
+    swMachine.powerSwitchClosed = false;
+    renderer.sync(eng, capytorioGridToWorldX(6), capytorioGridToWorldZ(0), 0.016, 1.0, true, 30);
+    const activeGroups = (renderer as unknown as { activeMachineGroups: Map<string, THREE.Group> }).activeMachineGroups;
+    const swGrp = activeGroups.get('6,0');
+    const swBlade = swGrp?.userData.switchBlade as THREE.Object3D | undefined;
+    assert.ok(swGrp && swBlade, 'Classic power_switch must expose hinged switchBlade');
+    assert.equal(swBlade.matrixAutoUpdate, true, 'Classic power_switch switchBlade must remain unfrozen (matrixAutoUpdate=true) for WebGL animation');
+    assert.ok(swBlade.rotation.z > 0.5, 'Open power_switch must swing knife blade upward');
+    swMachine.powerSwitchClosed = true;
+    renderer.sync(eng, capytorioGridToWorldX(6), capytorioGridToWorldZ(0), 0.016, 1.1, true, 30);
+    assert.equal(swBlade.rotation.z, 0, 'Closed power_switch must seat knife blade flat');
+
+    // 4. Classic steam_turbine rotor and Classic lab gyro rings are wrapped inside stationary Y-compensated groups (zero wobble/dome clipping)
+    const turb = internal.createCompositeMachineMesh('generator', 'steam_turbine');
+    const turbRotor = turb.userData.flywheel as THREE.Mesh;
+    assert.ok(turbRotor && turbRotor.parent && turbRotor.parent !== turb, 'steam_turbine rotor must sit inside stationary aspect-compensated wrapper');
+    assert.ok(turbRotor.parent.scale.y > 1.4, 'steam_turbine rotor wrapper must hold Y aspect scale outside Z rotation');
+
+    const classicLab = internal.createCompositeMachineMesh('lab', 'lab');
+    const labRingB = classicLab.userData.labRingB as THREE.Mesh;
+    assert.ok(labRingB && labRingB.parent && labRingB.parent !== classicLab, 'Classic lab gyro rings must sit inside stationary aspect-compensated wrapper');
+    assert.equal(classicLab.userData.labCoreBaseY, 0, 'Wrapped Classic lab core must oscillate around local y=0 inside its wrapper');
+
+    // 5. Classic pipe renderer uses satin metalness (<= 0.6) and flanged geometry
+    const pipeRenderer = (renderer as unknown as {
+      fluidPipeRenderer: { hubMat: THREE.MeshStandardMaterial; armMat: THREE.MeshStandardMaterial };
+    }).fluidPipeRenderer;
+    assert.ok(pipeRenderer.hubMat.metalness <= 0.6, `Classic pipe hub metalness should be satin <= 0.6, got ${pipeRenderer.hubMat.metalness}`);
+    assert.ok(pipeRenderer.armMat.metalness <= 0.6, `Classic pipe arm metalness should be satin <= 0.6, got ${pipeRenderer.armMat.metalness}`);
+  } finally {
+    renderer.dispose();
+  }
+});
+
 
 
 

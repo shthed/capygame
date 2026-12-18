@@ -160,7 +160,10 @@ import {
   createSculptedCliffEscarpmentGeometry,
   createSculptedCliffMesaCapGeometry,
   createSculptedCliffScreeGeometry,
+  createSolarCellTexture,
   createWaterRippleTexture,
+  createWoodGrainTexture,
+  createConcreteMasonryTexture,
   dirToRotY,
   evalUndergroundBeltItemRampPose,
   freezeStaticMachineGroupMatrices,
@@ -1099,6 +1102,9 @@ export class Capytorio3DRenderer {
     const hazardTex = createHazardStripeTexture();
     const brickTex = createKilnBrickTexture();
     const brickBumpTex = createKilnBrickBumpTexture();
+    const solarCellTex = createSolarCellTexture();
+    const woodGrainTex = createWoodGrainTexture();
+    const concreteTex = createConcreteMasonryTexture();
     this.industrialPlateBumpTex = plateBumpTex;
     this.paintedEnamelTex = paintedEnamelTex;
     if (steelDarkTex) this.sharedTextures.push(steelDarkTex);
@@ -1108,6 +1114,9 @@ export class Capytorio3DRenderer {
     if (hazardTex) this.sharedTextures.push(hazardTex);
     if (brickTex) this.sharedTextures.push(brickTex);
     if (brickBumpTex) this.sharedTextures.push(brickBumpTex);
+    if (solarCellTex) this.sharedTextures.push(solarCellTex);
+    if (woodGrainTex) this.sharedTextures.push(woodGrainTex);
+    if (concreteTex) this.sharedTextures.push(concreteTex);
 
     // 1x1 neutral white texture so bump-only industrial materials share the exact same
     // MeshStandardMaterial (map + bumpMap) WebGL2 program as textured steel/hazard/brick.
@@ -1282,7 +1291,8 @@ export class Capytorio3DRenderer {
       envMapIntensity: 0.45,
     });
     this.matTimber = new THREE.MeshStandardMaterial({
-      color: 0x845326,
+      color: woodGrainTex ? 0xffffff : 0x845326,
+      map: woodGrainTex ?? null,
       roughness: 0.88,
       metalness: 0.03,
       envMapIntensity: 0.32,
@@ -1294,11 +1304,12 @@ export class Capytorio3DRenderer {
       envMapIntensity: 0.4,
     });
     this.matSolarBlue = new THREE.MeshStandardMaterial({
-      color: 0x1d4ed8,
+      color: solarCellTex ? 0xffffff : 0x1d4ed8,
+      map: solarCellTex ?? null,
       emissive: 0x0f172a,
-      emissiveIntensity: 0.35,
-      roughness: 0.34,
-      metalness: 0.38,
+      emissiveIntensity: 0.32,
+      roughness: 0.32,
+      metalness: 0.34,
       envMapIntensity: 0.52,
     });
     this.matCyanGlow = new THREE.MeshStandardMaterial({
@@ -1326,12 +1337,13 @@ export class Capytorio3DRenderer {
       envMapIntensity: 0.45,
     });
     this.matConcrete = new THREE.MeshStandardMaterial({
-      color: 0x737d8c,
+      color: concreteTex ? 0xffffff : 0x7a8594,
+      map: concreteTex ?? null,
       bumpMap: plateBumpTex ?? null,
       bumpScale: 0.045,
-      roughness: 0.92,
+      roughness: 0.9,
       metalness: 0.04,
-      envMapIntensity: 0.32,
+      envMapIntensity: 0.34,
     });
     this.variantMats = {
       steelDark: this.matSteelDark,
@@ -6569,12 +6581,18 @@ export class Capytorio3DRenderer {
         const powerSwitchLedMat = group.userData.powerSwitchLedMat as
           | THREE.MeshStandardMaterial
           | undefined;
-        if (powerSwitchLedMat) {
+        const switchBlade = group.userData.switchBlade as THREE.Object3D | undefined;
+        if (powerSwitchLedMat || switchBlade) {
           const closed = m.powerSwitchClosed !== false && m.circuitEnabled !== false;
-          const hex = closed ? 0x22c55e : 0xef4444;
-          powerSwitchLedMat.color.setHex(hex);
-          powerSwitchLedMat.emissive.setHex(hex);
-          powerSwitchLedMat.emissiveIntensity = closed ? 1.5 : 0.9;
+          if (powerSwitchLedMat) {
+            const hex = closed ? 0x22c55e : 0xef4444;
+            powerSwitchLedMat.color.setHex(hex);
+            powerSwitchLedMat.emissive.setHex(hex);
+            powerSwitchLedMat.emissiveIntensity = closed ? 1.5 : 0.9;
+          }
+          if (switchBlade) {
+            switchBlade.rotation.z = closed ? 0 : 0.72;
+          }
         }
         const speakerBeaconMat = group.userData.speakerBeaconMat as
           | THREE.MeshStandardMaterial
@@ -6811,8 +6829,9 @@ export class Capytorio3DRenderer {
         } else if (m.type === 'lab' && group.userData.spinPart) {
           const labActive = m.craftProgress > 0.01;
           const core = group.userData.spinPart as THREE.Object3D;
+          const coreBaseY = (group.userData.labCoreBaseY as number | undefined) ?? 1.18;
           core.rotation.y = timeSec * (labActive ? 4.8 : 2.2);
-          core.position.y = 1.18 + Math.sin(timeSec * 3.2) * 0.07;
+          core.position.y = coreBaseY + Math.sin(timeSec * 3.2) * 0.07;
           const ringA = group.userData.labRingA as THREE.Object3D | undefined;
           if (ringA) {
             ringA.rotation.x = timeSec * (labActive ? 2.6 : 1.1);

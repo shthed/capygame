@@ -17,10 +17,12 @@ import type { ElectricPoleNode, ElectricWireEdge } from '../../networks/Capytori
 
 const MAX_MYCELIUM_EDGES = 1536;
 const HYPHA_SUBDIVS = 8;
-const MAX_HYPHA_VERTS = MAX_MYCELIUM_EDGES * HYPHA_SUBDIVS * 2;
+const MAX_HYPHA_VERTS = MAX_MYCELIUM_EDGES * HYPHA_SUBDIVS * 6; // 2 triangles (6 verts) per ribbon segment
 const MAX_PULSE_NODES = 1024;
 const MAX_PREVIEW_EDGES = 12;
-const MAX_PREVIEW_VERTS = MAX_PREVIEW_EDGES * HYPHA_SUBDIVS * 2;
+const MAX_PREVIEW_VERTS = MAX_PREVIEW_EDGES * HYPHA_SUBDIVS * 6;
+const VEIN_HALF_WIDTH = 0.085;
+const PREVIEW_HALF_WIDTH = 0.1;
 
 const _mat4 = new THREE.Matrix4();
 const _pos = new THREE.Vector3();
@@ -28,35 +30,88 @@ const _quat = new THREE.Quaternion();
 const _scale = new THREE.Vector3(1, 1, 1);
 const _color = new THREE.Color();
 
+function writeRibbonQuad(
+  posBuf: Float32Array,
+  colBuf: Float32Array | null,
+  vertIdx: number,
+  x0: number,
+  y0: number,
+  z0: number,
+  x1: number,
+  y1: number,
+  z1: number,
+  halfW: number,
+  r: number,
+  g: number,
+  b: number
+): number {
+  const sdx = x1 - x0;
+  const sdz = z1 - z0;
+  const slen = Math.max(0.001, Math.hypot(sdx, sdz));
+  const rx = (-sdz / slen) * halfW;
+  const rz = (sdx / slen) * halfW;
+
+  const ax = x0 - rx;
+  const az = z0 - rz;
+  const bx = x0 + rx;
+  const bz = z0 + rz;
+  const cx = x1 + rx;
+  const cz = z1 + rz;
+  const dx = x1 - rx;
+  const dz = z1 - rz;
+
+  let o = vertIdx * 3;
+  // Triangle 1: A -> B -> C
+  posBuf[o] = ax; posBuf[o + 1] = y0; posBuf[o + 2] = az;
+  posBuf[o + 3] = bx; posBuf[o + 4] = y0; posBuf[o + 5] = bz;
+  posBuf[o + 6] = cx; posBuf[o + 7] = y1; posBuf[o + 8] = cz;
+  // Triangle 2: A -> C -> D
+  posBuf[o + 9] = ax; posBuf[o + 10] = y0; posBuf[o + 11] = az;
+  posBuf[o + 12] = cx; posBuf[o + 13] = y1; posBuf[o + 14] = cz;
+  posBuf[o + 15] = dx; posBuf[o + 16] = y1; posBuf[o + 17] = dz;
+
+  if (colBuf) {
+    for (let k = 0; k < 6; k++) {
+      colBuf[o] = r;
+      colBuf[o + 1] = g;
+      colBuf[o + 2] = b;
+      o += 3;
+    }
+  }
+  return vertIdx + 6;
+}
+
 export class CapytorioMyceliumRenderer {
   public readonly root = new THREE.Group();
 
   private readonly veinPositions = new Float32Array(MAX_HYPHA_VERTS * 3);
   private readonly veinColors = new Float32Array(MAX_HYPHA_VERTS * 3);
   private readonly veinGeo = new THREE.BufferGeometry();
-  private readonly veinMat = new THREE.LineBasicMaterial({
+  private readonly veinMat = new THREE.MeshBasicMaterial({
     vertexColors: true,
     transparent: true,
-    opacity: 0.62,
+    opacity: 0.72,
     depthWrite: false,
+    side: THREE.DoubleSide,
   });
-  private readonly veinLines: THREE.LineSegments;
+  private readonly veinLines: THREE.Mesh;
 
   private readonly previewPositions = new Float32Array(MAX_PREVIEW_VERTS * 3);
   private readonly previewGeo = new THREE.BufferGeometry();
-  private readonly previewMat = new THREE.LineBasicMaterial({
+  private readonly previewMat = new THREE.MeshBasicMaterial({
     color: 0x5eead4,
     transparent: true,
-    opacity: 0.96,
+    opacity: 0.92,
     depthWrite: false,
+    side: THREE.DoubleSide,
   });
-  private readonly previewLines: THREE.LineSegments;
+  private readonly previewLines: THREE.Mesh;
 
-  private readonly pulseGeo = new THREE.SphereGeometry(0.14, 6, 5);
+  private readonly pulseGeo = new THREE.SphereGeometry(0.16, 6, 5);
   private readonly pulseMat = new THREE.MeshBasicMaterial({
     color: 0xffffff,
     transparent: true,
-    opacity: 0.85,
+    opacity: 0.88,
     depthWrite: false,
   });
   private readonly pulseMesh: THREE.InstancedMesh;
@@ -70,14 +125,14 @@ export class CapytorioMyceliumRenderer {
     this.veinGeo.setAttribute('position', new THREE.BufferAttribute(this.veinPositions, 3));
     this.veinGeo.setAttribute('color', new THREE.BufferAttribute(this.veinColors, 3));
     this.veinGeo.setDrawRange(0, 0);
-    this.veinLines = new THREE.LineSegments(this.veinGeo, this.veinMat);
+    this.veinLines = new THREE.Mesh(this.veinGeo, this.veinMat);
     this.veinLines.frustumCulled = false;
     this.veinLines.renderOrder = 1;
     this.root.add(this.veinLines);
 
     this.previewGeo.setAttribute('position', new THREE.BufferAttribute(this.previewPositions, 3));
     this.previewGeo.setDrawRange(0, 0);
-    this.previewLines = new THREE.LineSegments(this.previewGeo, this.previewMat);
+    this.previewLines = new THREE.Mesh(this.previewGeo, this.previewMat);
     this.previewLines.frustumCulled = false;
     this.previewLines.renderOrder = 2;
     this.root.add(this.previewLines);
@@ -130,7 +185,8 @@ export class CapytorioMyceliumRenderer {
     }
 
     // Brighten subterranean mycelium web cleanly whenever holding or hovering a mushroom!
-    this.veinMat.opacity = brightHighlight ? 0.96 : 0.72;
+    this.veinMat.opacity = brightHighlight ? 0.94 : 0.68;
+    const halfW = brightHighlight ? VEIN_HALF_WIDTH * 1.25 : VEIN_HALF_WIDTH;
 
     let vertIdx = 0;
     let pulseIdx = 0;
@@ -179,27 +235,27 @@ export class CapytorioMyceliumRenderer {
 
         const x0 = ax + dx * t0 + perpX * w0;
         const z0 = az + dz * t0 + perpZ * w0;
-        const y0 = getTerrainYAtWorld(x0, z0) + 0.09;
+        const y0 = getTerrainYAtWorld(x0, z0) + 0.085;
 
         const x1 = ax + dx * t1 + perpX * w1;
         const z1 = az + dz * t1 + perpZ * w1;
-        const y1 = getTerrainYAtWorld(x1, z1) + 0.09;
+        const y1 = getTerrainYAtWorld(x1, z1) + 0.085;
 
-        const o = vertIdx * 3;
-        this.veinPositions[o] = x0;
-        this.veinPositions[o + 1] = y0;
-        this.veinPositions[o + 2] = z0;
-        this.veinPositions[o + 3] = x1;
-        this.veinPositions[o + 4] = y1;
-        this.veinPositions[o + 5] = z1;
-
-        this.veinColors[o] = r;
-        this.veinColors[o + 1] = g;
-        this.veinColors[o + 2] = b;
-        this.veinColors[o + 3] = r;
-        this.veinColors[o + 4] = g;
-        this.veinColors[o + 5] = b;
-        vertIdx += 2;
+        vertIdx = writeRibbonQuad(
+          this.veinPositions,
+          this.veinColors,
+          vertIdx,
+          x0,
+          y0,
+          z0,
+          x1,
+          y1,
+          z1,
+          halfW,
+          r,
+          g,
+          b
+        );
       }
 
       // Traveling bioluminescent nutrient pulse bead gliding along the underground hypha!
@@ -208,9 +264,9 @@ export class CapytorioMyceliumRenderer {
         const pw = Math.sin(pt * Math.PI * 2 + phaseSeed) * Math.sin(pt * Math.PI) * wanderAmp;
         const px = ax + dx * pt + perpX * pw;
         const pz = az + dz * pt + perpZ * pw;
-        const py = getTerrainYAtWorld(px, pz) + 0.09;
+        const py = getTerrainYAtWorld(px, pz) + 0.1;
         _pos.set(px, py, pz);
-        const beadScale = brightHighlight ? 1.25 : 0.85;
+        const beadScale = brightHighlight ? 1.25 : 0.88;
         _scale.set(beadScale, beadScale * 0.65, beadScale);
         _mat4.compose(_pos, _quat, _scale);
         this.pulseMesh.setMatrixAt(pulseIdx, _mat4);
@@ -221,8 +277,11 @@ export class CapytorioMyceliumRenderer {
     }
 
     this.veinGeo.setDrawRange(0, vertIdx);
-    (this.veinGeo.getAttribute('position') as THREE.BufferAttribute).needsUpdate = true;
-    (this.veinGeo.getAttribute('color') as THREE.BufferAttribute).needsUpdate = true;
+    this.veinLines.visible = vertIdx > 0;
+    if (vertIdx > 0) {
+      (this.veinGeo.getAttribute('position') as THREE.BufferAttribute).needsUpdate = true;
+      (this.veinGeo.getAttribute('color') as THREE.BufferAttribute).needsUpdate = true;
+    }
 
     this.pulseMesh.count = pulseIdx;
     this.pulseMesh.visible = pulseIdx > 0;
@@ -256,14 +315,23 @@ export class CapytorioMyceliumRenderer {
           const z0 = oz + dz * u0 + perpZ * w0;
           const x1 = ox + dx * u1 + perpX * w1;
           const z1 = oz + dz * u1 + perpZ * w1;
-          const o = prevVertIdx * 3;
-          this.previewPositions[o] = x0;
-          this.previewPositions[o + 1] = getTerrainYAtWorld(x0, z0) + 0.08;
-          this.previewPositions[o + 2] = z0;
-          this.previewPositions[o + 3] = x1;
-          this.previewPositions[o + 4] = getTerrainYAtWorld(x1, z1) + 0.08;
-          this.previewPositions[o + 5] = z1;
-          prevVertIdx += 2;
+          const y0 = getTerrainYAtWorld(x0, z0) + 0.095;
+          const y1 = getTerrainYAtWorld(x1, z1) + 0.095;
+          prevVertIdx = writeRibbonQuad(
+            this.previewPositions,
+            null,
+            prevVertIdx,
+            x0,
+            y0,
+            z0,
+            x1,
+            y1,
+            z1,
+            PREVIEW_HALF_WIDTH,
+            1,
+            1,
+            1
+          );
         }
       }
     }

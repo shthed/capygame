@@ -25,6 +25,76 @@ import {
   isCapytorioBioFrontierModelVariant,
 } from './CapytorioBioFrontierModels';
 
+function mergeSimpleIndexedGeometries(geos: THREE.BufferGeometry[]): THREE.BufferGeometry {
+  let totalVerts = 0;
+  let totalIndices = 0;
+  for (let i = 0; i < geos.length; i++) {
+    const pos = geos[i].getAttribute('position');
+    const idx = geos[i].getIndex();
+    totalVerts += pos.count;
+    totalIndices += idx ? idx.count : pos.count;
+  }
+  const positions = new Float32Array(totalVerts * 3);
+  const normals = new Float32Array(totalVerts * 3);
+  const indices = totalVerts > 65535 ? new Uint32Array(totalIndices) : new Uint16Array(totalIndices);
+  let vOff = 0;
+  let iOff = 0;
+  for (let i = 0; i < geos.length; i++) {
+    const g = geos[i];
+    if (!g.getAttribute('normal')) g.computeVertexNormals();
+    const pos = g.getAttribute('position');
+    const norm = g.getAttribute('normal');
+    const idx = g.getIndex();
+    for (let v = 0; v < pos.count; v++) {
+      const dst = (vOff + v) * 3;
+      positions[dst] = pos.getX(v);
+      positions[dst + 1] = pos.getY(v);
+      positions[dst + 2] = pos.getZ(v);
+      normals[dst] = norm.getX(v);
+      normals[dst + 1] = norm.getY(v);
+      normals[dst + 2] = norm.getZ(v);
+    }
+    if (idx) {
+      for (let k = 0; k < idx.count; k++) indices[iOff + k] = idx.getX(k) + vOff;
+      iOff += idx.count;
+    } else {
+      for (let k = 0; k < pos.count; k++) indices[iOff + k] = k + vOff;
+      iOff += pos.count;
+    }
+    vOff += pos.count;
+    g.dispose();
+  }
+  const out = new THREE.BufferGeometry();
+  out.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  out.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+  out.setIndex(new THREE.BufferAttribute(indices, 1));
+  out.computeBoundingSphere();
+  return out;
+}
+
+function createSpurGearGeometry(
+  teeth: number,
+  outerR: number,
+  rootR: number,
+  hubR: number,
+  depth: number
+): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+  const rim = new THREE.CylinderGeometry(rootR, rootR, depth, Math.max(10, teeth * 2));
+  const hub = new THREE.CylinderGeometry(hubR, hubR, depth * 1.4, 8);
+  parts.push(rim, hub);
+  const toothW = (2 * Math.PI * rootR) / (teeth * 2.4);
+  const toothLen = Math.max(0.02, outerR - rootR);
+  for (let i = 0; i < teeth; i++) {
+    const a = (i / teeth) * Math.PI * 2;
+    const t = new THREE.BoxGeometry(toothW, depth * 0.92, toothLen);
+    t.translate(0, 0, rootR + toothLen * 0.45);
+    t.rotateY(a);
+    parts.push(t);
+  }
+  return mergeSimpleIndexedGeometries(parts);
+}
+
 const bioGeoCache = new Map<string, THREE.BufferGeometry>();
 const bioMatCache = new Map<string, THREE.MeshStandardMaterial>();
 
@@ -257,19 +327,33 @@ export function createBioMachineModel(
       emissiveIntensity: 0.55,
       roughness: 0.38,
     });
+    const gillMat = cachedMat('bio_mush_gill_cyan', {
+      color: 0xccfbf1,
+      emissive: 0x2dd4bf,
+      emissiveIntensity: 0.78,
+      roughness: 0.3,
+    });
+    const spotMat = cachedMat('bio_mush_spot_cream', { color: 0xfefce8, roughness: 0.5 });
     const mossMat = cachedMat('bio_moss_ring', { color: 0x365314, roughness: 0.9 });
-    addPart(root, cachedGeo('bio_moss_1x1', () => new THREE.CylinderGeometry(0.55, 0.68, 0.16, 10)), mossMat, 0, 0.08, 0);
+    addPart(root, cachedGeo('bio_moss_1x1', () => new THREE.CylinderGeometry(0.58, 0.72, 0.16, 10)), mossMat, 0, 0.08, 0);
     // 3 glowing sprout stalks scaling taller with quality while keeping footprint strictly inside 1x1
-    const h = 1.65 * qScale;
-    const r = 0.52 * Math.min(1.12, 0.94 + qScale * 0.08);
+    const h = 1.68 * qScale;
+    const r = 0.54 * Math.min(1.12, 0.94 + qScale * 0.08);
     addPart(root, cachedGeo('bio_stalk_s', () => new THREE.CylinderGeometry(0.11, 0.18, 1.0, 8)), stemMat, 0, h * 0.5, 0, 0, 0, 0, 1, h, 1);
+    // Stem veil collar + glowing gill underside + pale cap speckles
+    addPart(root, cachedGeo('bio_mush_veil', () => new THREE.TorusGeometry(0.16, 0.045, 6, 10)), stemMat, 0, h * 0.66, 0, Math.PI * 0.5, 0, 0);
     addPart(root, cachedGeo('bio_cap_dome', () => new THREE.SphereGeometry(1.0, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.56)), capMat, 0, h * 0.92, 0, 0, 0, 0, r, r * 0.72, r);
-    addPart(root, cachedGeo('bio_stalk_s', () => new THREE.CylinderGeometry(0.11, 0.18, 1.0, 8)), stemMat, -0.26, h * 0.32, 0.2, 0.12, 0, 0.22, 0.7, h * 0.62, 0.7);
-    addPart(root, cachedGeo('bio_cap_dome', () => new THREE.SphereGeometry(1.0, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.56)), capMat, -0.34, h * 0.62, 0.24, 0.1, 0, 0.2, r * 0.58, r * 0.45, r * 0.58);
-    addPart(root, cachedGeo('bio_stalk_s', () => new THREE.CylinderGeometry(0.11, 0.18, 1.0, 8)), stemMat, 0.24, h * 0.26, -0.2, -0.1, 0, -0.2, 0.6, h * 0.5, 0.6);
-    addPart(root, cachedGeo('bio_cap_dome', () => new THREE.SphereGeometry(1.0, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.56)), capMat, 0.3, h * 0.5, -0.24, -0.1, 0, -0.2, r * 0.5, r * 0.38, r * 0.5);
+    addPart(root, cachedGeo('bio_gill_disc', () => new THREE.CylinderGeometry(0.88, 0.2, 0.12, 12)), gillMat, 0, h * 0.9, 0, 0, 0, 0, r * 0.96, 1, r * 0.96);
+    for (let si = 0; si < 4; si++) {
+      const sa = (si / 4) * Math.PI * 2 + 0.35;
+      addPart(root, cachedGeo('bio_cap_spot', () => new THREE.SphereGeometry(0.08, 6, 5)), spotMat, Math.cos(sa) * r * 0.58, h * 0.92 + r * 0.48, Math.sin(sa) * r * 0.58, 0, 0, 0, 1, 0.5, 1);
+    }
+    addPart(root, cachedGeo('bio_stalk_s', () => new THREE.CylinderGeometry(0.11, 0.18, 1.0, 8)), stemMat, -0.28, h * 0.32, 0.22, 0.12, 0, 0.22, 0.7, h * 0.62, 0.7);
+    addPart(root, cachedGeo('bio_cap_dome', () => new THREE.SphereGeometry(1.0, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.56)), capMat, -0.36, h * 0.62, 0.26, 0.1, 0, 0.2, r * 0.58, r * 0.45, r * 0.58);
+    addPart(root, cachedGeo('bio_stalk_s', () => new THREE.CylinderGeometry(0.11, 0.18, 1.0, 8)), stemMat, 0.26, h * 0.26, -0.22, -0.1, 0, -0.2, 0.6, h * 0.5, 0.6);
+    addPart(root, cachedGeo('bio_cap_dome', () => new THREE.SphereGeometry(1.0, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.56)), capMat, 0.32, h * 0.5, -0.26, -0.1, 0, -0.2, r * 0.5, r * 0.38, r * 0.5);
     if (qScale > 1.05) {
-      addPart(root, cachedGeo('bio_spore_halo', () => new THREE.TorusGeometry(1.0, 0.08, 8, 24)), capMat, 0, h * 0.78, 0, Math.PI * 0.5, 0, 0, r * 0.78, r * 0.78, 1);
+      addPart(root, cachedGeo('bio_spore_halo', () => new THREE.TorusGeometry(1.0, 0.08, 8, 24)), gillMat, 0, h * 0.78, 0, Math.PI * 0.5, 0, 0, r * 0.78, r * 0.78, 1);
     }
     return root;
   }
@@ -288,11 +372,20 @@ export function createBioMachineModel(
       emissiveIntensity: 0.85,
       roughness: 0.3,
     });
-    const h = 2.45 * qScale;
-    const r = 0.78 * Math.min(1.12, 0.94 + qScale * 0.08);
+    const mossMat = cachedMat('bio_moss_ring', { color: 0x365314, roughness: 0.9 });
+    const spotMat = cachedMat('bio_mush_spot_cream', { color: 0xfefce8, roughness: 0.5 });
+    const h = 2.48 * qScale;
+    const r = 0.8 * Math.min(1.12, 0.94 + qScale * 0.08);
+    // Mossy root base + flared root buttresses
+    addPart(root, cachedGeo('bio_moss_1x1', () => new THREE.CylinderGeometry(0.58, 0.72, 0.16, 10)), mossMat, 0, 0.08, 0);
     addPart(root, cachedGeo('bio_stalk_m', () => new THREE.CylinderGeometry(0.16, 0.28, 1.0, 10)), stemMat, 0, h * 0.5, 0, 0, 0, 0, 1, h, 1);
+    addPart(root, cachedGeo('bio_mush_veil_m', () => new THREE.TorusGeometry(0.24, 0.06, 6, 12)), stemMat, 0, h * 0.68, 0, Math.PI * 0.5, 0, 0);
     addPart(root, cachedGeo('bio_cap_dome', () => new THREE.SphereGeometry(1.0, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.56)), capMat, 0, h * 0.9, 0, 0, 0, 0, r, r * 0.68, r);
     addPart(root, cachedGeo('bio_gill_disc', () => new THREE.CylinderGeometry(0.88, 0.2, 0.14, 12)), gillMat, 0, h * 0.88, 0, 0, 0, 0, r, 1, r);
+    for (let si = 0; si < 5; si++) {
+      const sa = (si / 5) * Math.PI * 2;
+      addPart(root, cachedGeo('bio_cap_spot', () => new THREE.SphereGeometry(0.08, 6, 5)), spotMat, Math.cos(sa) * r * 0.58, h * 0.9 + r * 0.46, Math.sin(sa) * r * 0.58, 0, 0, 0, 1.2, 0.55, 1.2);
+    }
     if (qScale > 1.05) {
       addPart(root, cachedGeo('bio_spore_halo', () => new THREE.TorusGeometry(1.0, 0.08, 8, 24)), gillMat, 0, h * 1.12, 0, Math.PI * 0.5, 0, 0, r * 0.72, r * 0.72, 1);
     }
@@ -307,14 +400,34 @@ export function createBioMachineModel(
       emissiveIntensity: 0.65,
       roughness: 0.32,
     });
-    const h = 3.85 * qScale;
-    const r = 1.15 * Math.min(1.15, 0.94 + qScale * 0.09);
+    const gillMat = cachedMat('bio_mush_gill_indigo', {
+      color: 0xe0e7ff,
+      emissive: 0x818cf8,
+      emissiveIntensity: 0.88,
+      roughness: 0.26,
+    });
+    const mossMat = cachedMat('bio_moss_ring', { color: 0x365314, roughness: 0.9 });
+    const spotMat = cachedMat('bio_mush_spot_cream', { color: 0xfefce8, roughness: 0.5 });
+    const h = 3.9 * qScale;
+    const r = 1.18 * Math.min(1.15, 0.94 + qScale * 0.09);
+    // Mossy root mound + radiating root knuckles inside 2x2 footprint
+    addPart(root, cachedGeo('bio_moss_2x2', () => new THREE.CylinderGeometry(0.95, 1.28, 0.22, 10)), mossMat, 0, 0.11, 0);
     addPart(root, cachedGeo('bio_stalk_b', () => new THREE.CylinderGeometry(0.24, 0.48, 1.0, 10)), stemMat, 0, h * 0.5, 0, 0, 0, 0, 1, h, 1);
-    // Tiered spore-relay shelf caps along the spire
-    addPart(root, cachedGeo('bio_cap_dome', () => new THREE.SphereGeometry(1.0, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.56)), capMat, 0, h * 0.52, 0, 0, 0, 0, r * 0.72, r * 0.32, r * 0.72);
+    addPart(root, cachedGeo('bio_mush_veil_b', () => new THREE.TorusGeometry(0.38, 0.08, 6, 12)), stemMat, 0, h * 0.72, 0, Math.PI * 0.5, 0, 0);
+    // Tiered spore-relay shelf brackets + glowing gills along the spire
+    for (let bi = 0; bi < 3; bi++) {
+      const ba = (bi / 3) * Math.PI * 2 + 0.3;
+      const by = h * (0.34 + bi * 0.15);
+      addPart(root, cachedGeo('bio_cap_dome', () => new THREE.SphereGeometry(1.0, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.56)), capMat, Math.cos(ba) * 0.42, by, Math.sin(ba) * 0.42, 0, 0, 0, 0.56, 0.22, 0.56);
+    }
     addPart(root, cachedGeo('bio_cap_dome', () => new THREE.SphereGeometry(1.0, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.56)), capMat, 0, h * 0.92, 0, 0, 0, 0, r, r * 0.6, r);
+    addPart(root, cachedGeo('bio_gill_disc', () => new THREE.CylinderGeometry(0.88, 0.2, 0.14, 12)), gillMat, 0, h * 0.9, 0, 0, 0, 0, r, 1, r);
+    for (let si = 0; si < 6; si++) {
+      const sa = (si / 6) * Math.PI * 2;
+      addPart(root, cachedGeo('bio_cap_spot', () => new THREE.SphereGeometry(0.08, 6, 5)), spotMat, Math.cos(sa) * r * 0.58, h * 0.92 + r * 0.4, Math.sin(sa) * r * 0.58, 0, 0, 0, 1.5, 0.65, 1.5);
+    }
     if (qScale > 1.05) {
-      addPart(root, cachedGeo('bio_spore_halo', () => new THREE.TorusGeometry(1.0, 0.08, 8, 24)), capMat, 0, h * 1.14, 0, Math.PI * 0.5, 0, 0, r * 0.78, r * 0.78, 1);
+      addPart(root, cachedGeo('bio_spore_halo', () => new THREE.TorusGeometry(1.0, 0.08, 8, 24)), gillMat, 0, h * 1.14, 0, Math.PI * 0.5, 0, 0, r * 0.78, r * 0.78, 1);
     }
     return normalizeBioModel(root, 1.92, 1.44, 1.92);
   }
@@ -333,19 +446,32 @@ export function createBioMachineModel(
       emissiveIntensity: 0.9,
       roughness: 0.25,
     });
-    const h = 3.1 * qScale;
+    const mossMat = cachedMat('bio_moss_ring', { color: 0x365314, roughness: 0.9 });
+    const spotMat = cachedMat('bio_mush_spot_cream', { color: 0xfefce8, roughness: 0.5 });
+    const h = 3.15 * qScale;
     const r = 1.68 * Math.min(1.12, 0.94 + qScale * 0.08);
+    // Mossy bed + 6 radiating bioluminescent root veins strictly within 2x2 tile bounds
+    addPart(root, cachedGeo('bio_moss_2x2', () => new THREE.CylinderGeometry(0.95, 1.28, 0.22, 10)), mossMat, 0, 0.11, 0, 0, 0, 0, 1.32, 1, 1.32);
+    for (let ri = 0; ri < 6; ri++) {
+      const ra = (ri / 6) * Math.PI * 2;
+      addPart(root, cachedGeo('bio_sub_root_vein', () => new THREE.CylinderGeometry(0.08, 0.14, 1.55, 6)), gillMat, Math.cos(ra) * 0.92, 0.14, Math.sin(ra) * 0.92, 0, -ra, -Math.PI * 0.5);
+    }
     addPart(root, cachedGeo('bio_stalk_sub', () => new THREE.CylinderGeometry(0.45, 0.72, 1.0, 12)), stemMat, 0, h * 0.48, 0, 0, 0, 0, 1, h, 1);
+    addPart(root, cachedGeo('bio_mush_veil_sub', () => new THREE.TorusGeometry(0.58, 0.11, 6, 14)), stemMat, 0, h * 0.66, 0, Math.PI * 0.5, 0, 0);
     addPart(root, cachedGeo('bio_cap_dome', () => new THREE.SphereGeometry(1.0, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.56)), capMat, 0, h * 0.88, 0, 0, 0, 0, r, r * 0.58, r);
     addPart(root, cachedGeo('bio_gill_disc', () => new THREE.CylinderGeometry(0.88, 0.2, 0.14, 12)), gillMat, 0, h * 0.86, 0, 0, 0, 0, r, 1, r);
+    for (let si = 0; si < 6; si++) {
+      const sa = (si / 6) * Math.PI * 2 + 0.25;
+      addPart(root, cachedGeo('bio_cap_spot', () => new THREE.SphereGeometry(0.08, 6, 5)), spotMat, Math.cos(sa) * r * 0.6, h * 0.88 + r * 0.4, Math.sin(sa) * r * 0.6, 0, 0, 0, 1.8, 0.7, 1.8);
+    }
     if (qScale > 1.05) {
       addPart(root, cachedGeo('bio_spore_halo', () => new THREE.TorusGeometry(1.0, 0.08, 8, 24)), gillMat, 0, h * 1.14, 0, Math.PI * 0.5, 0, 0, r * 0.76, r * 0.76, 1);
     }
     // Baby glowcap fairy ring at base
     for (let i = 0; i < 4; i++) {
       const a = (i / 4) * Math.PI * 2 + 0.4;
-      addPart(root, cachedGeo('bio_stalk_s', () => new THREE.CylinderGeometry(0.11, 0.18, 1.0, 8)), stemMat, Math.cos(a) * 0.92, 0.45, Math.sin(a) * 0.92, 0, 0, 0, 0.75, 0.9, 0.75);
-      addPart(root, cachedGeo('bio_cap_dome', () => new THREE.SphereGeometry(1.0, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.56)), capMat, Math.cos(a) * 0.92, 0.88, Math.sin(a) * 0.92, 0, 0, 0, 0.38, 0.26, 0.38);
+      addPart(root, cachedGeo('bio_stalk_s', () => new THREE.CylinderGeometry(0.11, 0.18, 1.0, 8)), stemMat, Math.cos(a) * 1.15, 0.45, Math.sin(a) * 1.15, 0, 0, 0, 0.75, 0.9, 0.75);
+      addPart(root, cachedGeo('bio_cap_dome', () => new THREE.SphereGeometry(1.0, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.56)), capMat, Math.cos(a) * 1.15, 0.88, Math.sin(a) * 1.15, 0, 0, 0, 0.38, 0.26, 0.38);
     }
     return normalizeBioModel(root, 1.92, 1.44, 1.92);
   }
@@ -358,25 +484,53 @@ export function createBioMachineModel(
       emissiveIntensity: 0.78,
       roughness: 0.26,
     });
+    const gillMat = cachedMat('bio_beacon_gill', {
+      color: 0xf3e8ff,
+      emissive: 0xd8b4fe,
+      emissiveIntensity: 0.9,
+      roughness: 0.24,
+    });
     const ringMat = cachedMat('bio_beacon_spore_ring', {
       color: 0xfde047,
       emissive: 0xfacc15,
       emissiveIntensity: 0.95,
       roughness: 0.2,
     });
-    const h = 3.2 * qScale;
-    const r = 1.9 * Math.min(1.12, 0.94 + qScale * 0.08);
-    addPart(root, cachedGeo('bio_stalk_bcn', () => new THREE.CylinderGeometry(0.5, 0.85, 1.0, 12)), stemMat, 0, h * 0.48, 0, 0, 0, 0, 1, h, 1);
-    addPart(root, cachedGeo('bio_cap_dome', () => new THREE.SphereGeometry(1.0, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.56)), capMat, 0, h * 0.88, 0, 0, 0, 0, r, r * 0.52, r);
-    // Glowing spore-broadcast halo ring floating around the mushroom crown (plus extra rings at high quality!)
-    addPart(root, cachedGeo('bio_spore_halo', () => new THREE.TorusGeometry(1.0, 0.08, 8, 24)), ringMat, 0, h * 1.14, 0, Math.PI * 0.5, 0, 0, r * 0.85, r * 0.85, 1);
-    if (qScale > 1.05) {
-      addPart(root, cachedGeo('bio_spore_halo', () => new THREE.TorusGeometry(1.0, 0.08, 8, 24)), ringMat, 0, h * 1.28, 0, Math.PI * 0.5 + 0.22, 0, 0.18, r * 0.66, r * 0.66, 1);
+    const mossMat = cachedMat('bio_moss_ring', { color: 0x365314, roughness: 0.9 });
+    const spotMat = cachedMat('bio_mush_spot_cream', { color: 0xfefce8, roughness: 0.5 });
+    const h = 3.25 * qScale;
+    const r = 1.92 * Math.min(1.12, 0.94 + qScale * 0.08);
+    // Mossy root base + fairy ring of 6 mini bioluminescent sprouts inside 3x3 footprint
+    addPart(root, cachedGeo('bio_moss_3x3', () => new THREE.CylinderGeometry(1.68, 2.15, 0.26, 12)), mossMat, 0, 0.13, 0);
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2 + 0.2;
+      addPart(root, cachedGeo('bio_stalk_s', () => new THREE.CylinderGeometry(0.11, 0.18, 1.0, 8)), stemMat, Math.cos(a) * 1.98, 0.42, Math.sin(a) * 1.98, 0, 0, 0, 0.85, 0.84, 0.85);
+      addPart(root, cachedGeo('bio_cap_dome', () => new THREE.SphereGeometry(1.0, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.56)), capMat, Math.cos(a) * 1.98, 0.82, Math.sin(a) * 1.98, 0, 0, 0, 0.42, 0.28, 0.42);
     }
-    if (qScale > 1.45) {
-      addPart(root, cachedGeo('bio_beacon_crown_gem', () => new THREE.OctahedronGeometry(0.42, 0)), ringMat, 0, h * 1.44, 0);
+    addPart(root, cachedGeo('bio_stalk_bcn', () => new THREE.CylinderGeometry(0.5, 0.88, 1.0, 12)), stemMat, 0, h * 0.48, 0, 0, 0, 0, 1, h, 1);
+    addPart(root, cachedGeo('bio_mush_veil_bcn', () => new THREE.TorusGeometry(0.68, 0.12, 6, 14)), stemMat, 0, h * 0.65, 0, Math.PI * 0.5, 0, 0);
+    addPart(root, cachedGeo('bio_cap_dome', () => new THREE.SphereGeometry(1.0, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.56)), capMat, 0, h * 0.88, 0, 0, 0, 0, r, r * 0.54, r);
+    addPart(root, cachedGeo('bio_gill_disc', () => new THREE.CylinderGeometry(0.88, 0.2, 0.14, 12)), gillMat, 0, h * 0.86, 0, 0, 0, 0, r * 0.98, 1, r * 0.98);
+    for (let si = 0; si < 7; si++) {
+      const sa = (si / 7) * Math.PI * 2;
+      addPart(root, cachedGeo('bio_cap_spot', () => new THREE.SphereGeometry(0.08, 6, 5)), spotMat, Math.cos(sa) * r * 0.62, h * 0.88 + r * 0.36, Math.sin(sa) * r * 0.62, 0, 0, 0, 2.0, 0.72, 2.0);
     }
-    return normalizeBioModel(root, 2.86, 1.72, 2.86);
+    // Live counter-rotating golden & violet spore-broadcast halo rings + spinning crown gem (un-sheared inside normalizeBioModel!)
+    const labRingA = addPart(root, cachedGeo('bio_spore_halo', () => new THREE.TorusGeometry(1.0, 0.08, 8, 24)), ringMat, 0, h * 1.16, 0, Math.PI * 0.5, 0, 0, r * 0.88, r * 0.88, 1);
+    labRingA.castShadow = false;
+    const labRingB = addPart(root, cachedGeo('bio_spore_halo', () => new THREE.TorusGeometry(1.0, 0.08, 8, 24)), gillMat, 0, h * 1.28, 0, Math.PI * 0.5 + 0.25, 0, 0.2, r * 0.66, r * 0.66, 1);
+    labRingB.castShadow = false;
+    const crownGem = addPart(root, cachedGeo('bio_beacon_crown_gem', () => new THREE.OctahedronGeometry(0.42, 0)), ringMat, 0, h * 1.38, 0);
+    crownGem.castShadow = false;
+    if (qScale > 1.25) {
+      addPart(root, cachedGeo('bio_spore_halo', () => new THREE.TorusGeometry(1.0, 0.08, 8, 24)), ringMat, 0, h * 1.48, 0, Math.PI * 0.5 - 0.18, 0, -0.18, r * 0.5, r * 0.5, 1);
+    }
+    normalizeBioModel(root, 2.86, 1.72, 2.86);
+    root.userData.spinPart = crownGem;
+    root.userData.labRingA = labRingA;
+    root.userData.labRingB = labRingB;
+    root.userData.isBeaconAntennas = true;
+    return root;
   }
 
   // =========================================================================
@@ -394,6 +548,7 @@ export function createBioMachineModel(
     const railWoodMat = cachedMat('bio_stack_rail_wood', { color: 0x78350f, roughness: 0.85 });
     const frameMat = cachedMat(`bio_bench_frame_${tier}`, { color: benchHex, roughness: 0.55, metalness: 0.25 });
     const ironMat = cachedMat('bio_tool_iron', { color: 0x94a3b8, roughness: 0.35, metalness: 0.75 });
+    const brassMat = cachedMat('bio_tool_brass', { color: 0xeab308, roughness: 0.35, metalness: 0.65 });
     const blueprintMat = cachedMat('bio_blueprint_scroll', { color: 0x2563eb, roughness: 0.7 });
     const lampMat = cachedMat('bio_bench_lamp', {
       color: 0xfef08a,
@@ -409,8 +564,46 @@ export function createBioMachineModel(
     addPart(root, cachedGeo('bio_workbench_leg', () => new THREE.BoxGeometry(0.26, 1.22, 0.26)), frameMat, 1.65, 0.61, -1.25);
     addPart(root, cachedGeo('bio_workbench_leg', () => new THREE.BoxGeometry(0.26, 1.22, 0.26)), frameMat, -1.65, 0.61, 0.15);
     addPart(root, cachedGeo('bio_workbench_leg', () => new THREE.BoxGeometry(0.26, 1.22, 0.26)), frameMat, 1.65, 0.61, 0.15);
-    // Back pegboard tool rack + tabletop vise + blueprint scroll
+    // Back pegboard tool rack + hanging hammer, wrench, and saw silhouettes + vise + blueprint scroll
     addPart(root, cachedGeo('bio_pegboard', () => new THREE.BoxGeometry(3.6, 1.42, 0.14)), frameMat, 0, 2.08, -1.42);
+    addPart(
+      root,
+      cachedGeo('bio_peg_tools_metal', () => {
+        const parts: THREE.BufferGeometry[] = [];
+        // Hammer head (left)
+        const hamHead = new THREE.BoxGeometry(0.36, 0.14, 0.1);
+        hamHead.translate(-0.78, 2.42, -1.32);
+        // Open-end wrench (center)
+        const wrShaft = new THREE.BoxGeometry(0.11, 0.56, 0.06);
+        wrShaft.translate(0.0, 2.16, -1.32);
+        const wrHead = new THREE.TorusGeometry(0.14, 0.045, 5, 10);
+        wrHead.translate(0.0, 2.46, -1.32);
+        // Hand saw blade (right)
+        const sawBlade = new THREE.BoxGeometry(0.68, 0.2, 0.04);
+        sawBlade.rotateZ(-0.18);
+        sawBlade.translate(0.86, 2.14, -1.32);
+        parts.push(hamHead, wrShaft, wrHead, sawBlade);
+        return mergeSimpleIndexedGeometries(parts);
+      }),
+      ironMat,
+      0,
+      0,
+      0
+    );
+    addPart(
+      root,
+      cachedGeo('bio_peg_tools_wood', () => {
+        const hamHandle = new THREE.BoxGeometry(0.09, 0.52, 0.07);
+        hamHandle.translate(-0.78, 2.12, -1.32);
+        const sawGrip = new THREE.BoxGeometry(0.18, 0.24, 0.08);
+        sawGrip.translate(0.46, 2.2, -1.32);
+        return mergeSimpleIndexedGeometries([hamHandle, sawGrip]);
+      }),
+      railWoodMat,
+      0,
+      0,
+      0
+    );
     addPart(root, cachedGeo('bio_vise', () => new THREE.BoxGeometry(0.55, 0.34, 0.48)), ironMat, -1.28, 1.54, -0.68);
     addPart(root, cachedGeo('bio_bp_scroll', () => new THREE.BoxGeometry(0.92, 0.04, 0.66)), blueprintMat, 1.12, 1.43, -0.65, 0, -0.12, 0);
     // Low rustic wooden sleepers on grass framing the live Input Stack (left) and Output Stack (right)
@@ -423,20 +616,37 @@ export function createBioMachineModel(
     normalizeBioModel(root, 2.86, 1.72, 2.86);
 
     // Animated InstancedMachineBatcher `assembler` hooks placed directly in root space (scaled by [2.86, 1.72, 2.86]):
-    // - gearA: spinning side flywheel grinder on pegboard
-    // - gearB: pegboard cog
-    // - pressHead: workshop mallet offset in Y so st.pressY (~1.66) taps cleanly above the workbench
+    // - gearA: spoked toothed brass craft wheel on pegboard
+    // - gearB: toothed steel workshop cog
+    // - pressHead: sculpted workshop mallet (head + handle!) offset in Y so st.pressY (~1.66) taps cleanly above workbench
     // - statusLamp: cozy workbench lantern above pegboard (pre-compensated so orb stays spherical!)
-    const gearA = addPart(root, cachedGeo('bio_bench_wheel', () => new THREE.CylinderGeometry(0.14, 0.14, 0.08, 12)), ironMat, -0.49, 1.0, -0.43);
-    const gearB = addPart(root, cachedGeo('bio_bench_cog', () => new THREE.CylinderGeometry(0.1, 0.1, 0.07, 10)), ironMat, 0.46, 1.27, -0.43);
+    const gearA = addPart(
+      root,
+      cachedGeo('bio_bench_wheel', () => createSpurGearGeometry(10, 0.18, 0.13, 0.045, 0.08)),
+      brassMat,
+      -0.49,
+      1.04,
+      -0.43
+    );
+    const gearB = addPart(
+      root,
+      cachedGeo('bio_bench_cog', () => createSpurGearGeometry(8, 0.13, 0.095, 0.035, 0.075)),
+      ironMat,
+      0.46,
+      1.28,
+      -0.43
+    );
     const pressHead = addPart(
       root,
       cachedGeo('bio_dog_mallet', () => {
-        const g = new THREE.BoxGeometry(0.14, 0.15, 0.22);
-        g.translate(0, -0.62, 0);
-        return g;
+        const head = new THREE.CylinderGeometry(0.085, 0.085, 0.24, 10);
+        head.rotateX(Math.PI * 0.5);
+        head.translate(0, -0.62, 0);
+        const handle = new THREE.CylinderGeometry(0.026, 0.032, 0.32, 8);
+        handle.translate(0, -0.44, 0);
+        return mergeSimpleIndexedGeometries([head, handle]);
       }),
-      ironMat,
+      woodMat,
       0.02,
       1.66,
       -0.16
@@ -477,11 +687,15 @@ export function createBioMachineModel(
       metalness: isElec ? 0.32 : isSteel ? 0.28 : 0.05,
     });
     const trimMat = cachedMat(`bio_smelter_trim_${variantItemId}`, {
-      color: isElec ? 0x38bdf8 : 0xb45309,
-      emissive: isElec ? 0x0284c7 : 0x000000,
-      emissiveIntensity: isElec ? 0.42 : 0,
-      roughness: 0.45,
-      metalness: 0.35,
+      color: isElec ? 0xd97706 : 0xb45309,
+      roughness: 0.42,
+      metalness: isElec ? 0.58 : 0.35,
+    });
+    const elecGlowMat = cachedMat('bio_smelter_elec_glow', {
+      color: 0x38bdf8,
+      emissive: 0x0ea5e9,
+      emissiveIntensity: 1.15,
+      roughness: 0.2,
     });
     const hearthMat = cachedMat('bio_smelter_hearth', {
       color: 0xf97316,
@@ -493,17 +707,68 @@ export function createBioMachineModel(
     const mouldBedMat = cachedMat('bio_mould_bed', { color: 0x27272a, roughness: 0.78, metalness: 0.25 });
     const spoutMat = cachedMat('bio_spout_iron', { color: 0x52525b, roughness: 0.48, metalness: 0.52 });
 
-    // Smelter kiln dome + chimney sitting directly on the meadow grass (zero flat base slab!)
     const kilnX = isElec ? -1.05 : -0.68;
     const kilnZ = isElec ? -0.78 : -0.58;
     const kilnR = isElec ? 1.28 : 0.96;
-    const kilnH = isElec ? 2.25 : 1.85;
-    addPart(root, cachedGeo(`bio_kiln_${isElec ? 3 : 2}`, () => new THREE.CylinderGeometry(kilnR * 0.8, kilnR, kilnH, 12)), bodyMat, kilnX, kilnH * 0.5, kilnZ);
-    // Stone/iron collar ring around kiln waist
-    addPart(root, cachedGeo(`bio_kiln_band_${isElec ? 3 : 2}`, () => new THREE.CylinderGeometry(kilnR * 0.94, kilnR * 0.96, 0.2, 12)), trimMat, kilnX, kilnH * 0.48, kilnZ);
-    addPart(root, cachedGeo('bio_kiln_chimney', () => new THREE.CylinderGeometry(0.28, 0.36, 1.25, 8)), trimMat, kilnX - 0.12, kilnH + 0.48, kilnZ - 0.08);
-    // Glowing molten hearth crucible mouth facing forward-right (hooked to `hearthMesh` for live smelting glow!)
-    const hearthMesh = addPart(root, cachedGeo('bio_kiln_mouth', () => new THREE.BoxGeometry(0.88, 0.72, 0.34)), hearthMat, kilnX + 0.08, 0.62, kilnZ + kilnR * 0.82);
+    const kilnH = isElec ? 2.1 : 1.85;
+
+    let hearthMesh: THREE.Mesh;
+    if (isElec) {
+      // Chimney-FREE open-top glowing Electric Induction Crucible ringed by copper-vine coils!
+      addPart(root, cachedGeo('bio_elec_crucible_base', () => new THREE.CylinderGeometry(kilnR * 0.96, kilnR * 1.06, kilnH * 0.78, 12)), bodyMat, kilnX, kilnH * 0.39, kilnZ);
+      addPart(root, cachedGeo('bio_elec_crucible_lip', () => new THREE.TorusGeometry(kilnR * 0.92, 0.2, 8, 16)), bodyMat, kilnX, kilnH * 0.78, kilnZ, Math.PI * 0.5, 0, 0);
+      // 3 stacked glowing copper-vine induction coils wrapping the crucible
+      for (let ci = 0; ci < 3; ci++) {
+        addPart(root, cachedGeo('bio_elec_vine_coil', () => new THREE.TorusGeometry(kilnR * 1.04, 0.1, 6, 16)), trimMat, kilnX, 0.48 + ci * 0.52, kilnZ, Math.PI * 0.5, 0, 0);
+      }
+      // Twin upright cyan-glowing induction arcs flanking the open crucible
+      for (const sx of [-0.88, 0.88]) {
+        addPart(root, cachedGeo('bio_elec_coil_post', () => new THREE.CylinderGeometry(0.14, 0.18, 0.88, 8)), trimMat, kilnX + sx, kilnH * 0.96, kilnZ);
+        addPart(root, cachedGeo('bio_elec_coil_halo', () => new THREE.TorusGeometry(0.24, 0.055, 6, 12)), elecGlowMat, kilnX + sx, kilnH * 1.12, kilnZ, Math.PI * 0.5, 0, 0);
+      }
+      // Open-top molten induction pool + front crucible glow window (hooked to hearthMesh!)
+      hearthMesh = addPart(
+        root,
+        cachedGeo('bio_elec_crucible_pool', () => {
+          const topPool = new THREE.CylinderGeometry(kilnR * 0.76, kilnR * 0.72, 0.18, 12);
+          topPool.translate(0, kilnH * 0.72, 0);
+          const frontWin = new THREE.BoxGeometry(0.92, 0.58, 0.24);
+          frontWin.translate(0.08, 0.62, kilnR * 0.92);
+          return mergeSimpleIndexedGeometries([topPool, frontWin]);
+        }),
+        hearthMat,
+        kilnX,
+        0,
+        kilnZ
+      );
+    } else {
+      // Domed stone kiln or twin-flue steel forge sitting directly on the meadow grass
+      addPart(root, cachedGeo('bio_kiln_2', () => new THREE.CylinderGeometry(kilnR * 0.8, kilnR, kilnH, 12)), bodyMat, kilnX, kilnH * 0.5, kilnZ);
+      // Rounded masonry kiln dome cap
+      addPart(root, cachedGeo('bio_kiln_dome_cap', () => new THREE.SphereGeometry(kilnR * 0.82, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.52)), bodyMat, kilnX, kilnH * 0.94, kilnZ, 0, 0, 0, 1, 0.72, 1);
+      // Tension iron bands around kiln waist
+      addPart(root, cachedGeo('bio_kiln_band_2', () => new THREE.TorusGeometry(kilnR * 0.94, 0.085, 6, 14)), trimMat, kilnX, kilnH * 0.45, kilnZ, Math.PI * 0.5, 0, 0);
+      if (isSteel) {
+        addPart(root, cachedGeo('bio_kiln_band_2', () => new THREE.TorusGeometry(kilnR * 0.94, 0.085, 6, 14)), trimMat, kilnX, kilnH * 0.78, kilnZ, Math.PI * 0.5, 0, 0);
+        // Twin angled forged-steel flues + pleated leather/iron bellows
+        for (const fx of [-0.36, 0.36]) {
+          addPart(root, cachedGeo('bio_steel_flue_pipe', () => new THREE.CylinderGeometry(0.22, 0.28, 1.32, 8)), spoutMat, kilnX + fx, kilnH + 0.66, kilnZ - 0.08, 0, 0, fx * 0.18);
+          addPart(root, cachedGeo('bio_steel_flue_hood', () => new THREE.CylinderGeometry(0.32, 0.24, 0.24, 8)), trimMat, kilnX + fx * 1.12, kilnH + 1.34, kilnZ - 0.08);
+        }
+        // Pleated bellows chamber on left side
+        for (let bi = 0; bi < 3; bi++) {
+          addPart(root, cachedGeo('bio_steel_bellows_pleat', () => new THREE.BoxGeometry(0.76, 0.14, 0.6)), trimMat, kilnX - 1.02, 0.22 + bi * 0.18, kilnZ + 0.34, 0, 0.24, bi * 0.08);
+        }
+      } else {
+        // Stone Furnace single chimney + cobble hearth apron stones
+        addPart(root, cachedGeo('bio_kiln_chimney', () => new THREE.CylinderGeometry(0.28, 0.36, 1.25, 8)), trimMat, kilnX - 0.08, kilnH + 0.62, kilnZ - 0.06);
+        for (const cx of [-0.52, 0, 0.52]) {
+          addPart(root, cachedGeo('bio_stone_cobble', () => new THREE.DodecahedronGeometry(0.22, 0)), bodyMat, kilnX + cx, 0.12, kilnZ + kilnR + 0.18, 0.3, cx, 0, 1.2, 0.62, 1.1);
+        }
+      }
+      // Glowing molten hearth crucible mouth facing forward-right (hooked to `hearthMesh` for live smelting glow!)
+      hearthMesh = addPart(root, cachedGeo('bio_kiln_mouth', () => new THREE.BoxGeometry(0.88, 0.72, 0.34)), hearthMat, kilnX + 0.08, 0.62, kilnZ + kilnR * 0.82);
+    }
 
     // Side cast-iron pouring spout extending from smelter toward the open-top square plate moulds
     const mouldX = isElec ? 0.95 : 0.88;
@@ -526,11 +791,6 @@ export function createBioMachineModel(
     addSquarePlateMould(root, mouldX, mouldZ1, mouldSize, mouldWallMat, mouldBedMat);
     addSquarePlateMould(root, mouldX, mouldZ2, mouldSize, mouldWallMat, mouldBedMat);
 
-    if (isSteel) {
-      // Heavy riveted steel bellows & twin-flue hood distinguish Steel Forge from Stone Furnace
-      addPart(root, cachedGeo('bio_steel_bellows', () => new THREE.BoxGeometry(0.68, 0.52, 0.56)), trimMat, kilnX - 0.95, 0.36, kilnZ + 0.38, 0, 0.25, 0);
-      addPart(root, cachedGeo('bio_steel_flue_hood', () => new THREE.CylinderGeometry(0.42, 0.3, 0.34, 8)), spoutMat, kilnX - 0.12, kilnH + 1.15, kilnZ - 0.08);
-    }
     root.userData.hearthMesh = hearthMesh;
     return isElec ? normalizeBioModel(root, 2.86, 1.72, 2.86) : normalizeBioModel(root, 1.92, 1.44, 1.92);
   }
@@ -547,7 +807,9 @@ export function createBioMachineModel(
     variantItemId === 'stack_inserter'
   ) {
     const isLong = variantItemId === 'long_handed_inserter';
-    const isStack = variantItemId === 'stack_inserter' || variantItemId === 'bulk_inserter';
+    const isBulk = variantItemId === 'bulk_inserter';
+    const isRoyalStack = variantItemId === 'stack_inserter';
+    const isStack = isRoyalStack || isBulk;
     const frogHex =
       variantItemId === 'burner_inserter'
         ? 0x65a30d
@@ -555,13 +817,22 @@ export function createBioMachineModel(
           ? 0x0ea5e9
           : isLong
             ? 0xef4444
-            : variantItemId === 'stack_inserter'
+            : isRoyalStack
               ? 0xf59e0b
-              : variantItemId === 'bulk_inserter'
+              : isBulk
                 ? 0x22c55e
                 : 0x4ade80;
     const lilyMat = cachedMat('bio_frog_lilypad', { color: 0x15803d, roughness: 0.75 });
+    const stumpMat = cachedMat('bio_frog_stump', { color: 0x78350f, roughness: 0.86 });
     const frogMat = cachedMat(`bio_frog_skin_${frogHex}`, { color: frogHex, roughness: 0.42, metalness: 0.08 });
+    const bellyMat = cachedMat('bio_frog_belly', { color: 0xfef9c3, roughness: 0.55 });
+    const crownMat = cachedMat('bio_frog_crown_gold', {
+      color: 0xfacc15,
+      emissive: 0xd97706,
+      emissiveIntensity: 0.35,
+      roughness: 0.25,
+      metalness: 0.72,
+    });
     const eyeWhiteMat = cachedMat('bio_frog_eye_w', { color: 0xfefce8, roughness: 0.2 });
     const pupilMat = cachedMat('bio_frog_pupil', { color: 0x09090b, roughness: 0.1 });
     const tongueMat = cachedMat('bio_frog_tongue', {
@@ -571,15 +842,67 @@ export function createBioMachineModel(
       roughness: 0.22,
     });
 
-    // Lilypad & mossy stump base
-    addPart(root, cachedGeo('bio_lily_base', () => new THREE.CylinderGeometry(0.72, 0.78, 0.16, 12)), lilyMat, 0, 0.08, 0);
+    // Notched lilypad + mossy wooden stump base
+    addPart(
+      root,
+      cachedGeo('bio_lily_pad_notched', () => new THREE.CylinderGeometry(0.76, 0.8, 0.1, 14, 1, false, 0.25, Math.PI * 2 - 0.5)),
+      lilyMat,
+      0,
+      0.05,
+      0
+    );
+    addPart(root, cachedGeo('bio_lily_stump', () => new THREE.CylinderGeometry(0.46, 0.54, 0.18, 9)), stumpMat, 0, 0.16, 0);
 
     // Swiveling Frog / Chameleon / Bullfrog body (`turret`)
     const turret = new THREE.Group();
     turret.position.set(0, 0.24, 0);
     root.add(turret);
-    const bodyScale = isStack ? 1.22 : isLong ? 0.92 : 1.0;
-    addPart(turret, cachedGeo('bio_frog_body', () => new THREE.SphereGeometry(0.46, 10, 8)), frogMat, 0, 0.34, 0, 0, 0, 0, bodyScale, bodyScale * 0.82, bodyScale * 1.12);
+    const bodyScale = isRoyalStack ? 1.26 : isBulk ? 1.18 : isLong ? 0.92 : 1.0;
+    addPart(
+      turret,
+      cachedGeo(`bio_frog_body_${variantItemId}`, () => {
+        const parts: THREE.BufferGeometry[] = [];
+        const torso = new THREE.SphereGeometry(0.46, 10, 8);
+        torso.scale(bodyScale * (isBulk ? 1.12 : 1.0), bodyScale * 0.82, bodyScale * 1.12);
+        torso.translate(0, 0.34, 0);
+        parts.push(torso);
+        // Crouched frog hind haunches & webbed feet flanking torso!
+        for (const sx of [-1, 1]) {
+          const thigh = new THREE.SphereGeometry(0.22, 8, 6);
+          thigh.scale(0.82 * bodyScale, 0.95 * bodyScale, 1.38 * bodyScale);
+          thigh.translate(sx * 0.42 * bodyScale, 0.22 * bodyScale, -0.14 * bodyScale);
+          parts.push(thigh);
+          const foot = new THREE.BoxGeometry(0.18 * bodyScale, 0.06, 0.26 * bodyScale);
+          foot.translate(sx * 0.48 * bodyScale, 0.05, 0.06 * bodyScale);
+          parts.push(foot);
+        }
+        // Wide smiling mouth ridge at front (+Z)
+        const snout = new THREE.SphereGeometry(0.24, 8, 6);
+        snout.scale((isBulk ? 1.5 : 1.25) * bodyScale, 0.55 * bodyScale, 0.78 * bodyScale);
+        snout.translate(0, 0.28 * bodyScale, 0.36 * bodyScale);
+        parts.push(snout);
+        if (isLong) {
+          // Chameleon dorsal head crest + curled spiral tail at rear (-Z)
+          const crest = new THREE.ConeGeometry(0.18, 0.42, 6);
+          crest.rotateX(-0.48);
+          crest.translate(0, 0.74, -0.12);
+          const tail = new THREE.TorusGeometry(0.22, 0.065, 6, 12, Math.PI * 1.45);
+          tail.rotateY(Math.PI * 0.5);
+          tail.translate(0, 0.24, -0.56);
+          parts.push(crest, tail);
+        }
+        return mergeSimpleIndexedGeometries(parts);
+      }),
+      frogMat,
+      0,
+      0,
+      0
+    );
+    if (isRoyalStack) {
+      // Giant Bullfrog puffed golden vocal sac + tiny royal gold crown!
+      addPart(turret, cachedGeo('bio_bullfrog_sac', () => new THREE.SphereGeometry(0.32, 8, 6)), bellyMat, 0, 0.22, 0.48, 0, 0, 0, 1.15, 0.85, 0.95);
+      addPart(turret, cachedGeo('bio_bullfrog_crown', () => new THREE.CylinderGeometry(0.22, 0.16, 0.18, 6)), crownMat, 0, 0.94, 0.04);
+    }
     // Bulging frog eyes
     addPart(turret, cachedGeo('bio_frog_eye', () => new THREE.SphereGeometry(0.14, 8, 6)), eyeWhiteMat, -0.22 * bodyScale, 0.68 * bodyScale, 0.24 * bodyScale);
     addPart(turret, cachedGeo('bio_frog_eye', () => new THREE.SphereGeometry(0.14, 8, 6)), eyeWhiteMat, 0.22 * bodyScale, 0.68 * bodyScale, 0.24 * bodyScale);
@@ -660,6 +983,13 @@ export function createBioMachineModel(
       metalness: variantItemId === 'steel_chest' ? 0.55 : 0.12,
     });
     const swirlMat = cachedMat('bio_snail_swirl', { color: 0xfffbeb, roughness: 0.45 });
+    const calyxMat = cachedMat('bio_snail_calyx', { color: 0x16a34a, roughness: 0.65 });
+    const stamenMat = cachedMat('bio_snail_stamen', {
+      color: 0xfef08a,
+      emissive: 0xfacc15,
+      emissiveIntensity: 0.85,
+      roughness: 0.25,
+    });
     const eyeMat = cachedMat('bio_snail_eye', { color: 0x1c1917, roughness: 0.2 });
 
     // Soft snail foot & peeking head
@@ -669,21 +999,89 @@ export function createBioMachineModel(
     addPart(root, cachedGeo('bio_snail_stalk', () => new THREE.CylinderGeometry(0.035, 0.045, 0.38, 6)), bodyMat, 0.14, 0.52, 0.62, 0.35, 0, -0.18);
     addPart(root, cachedGeo('bio_snail_eye_b', () => new THREE.SphereGeometry(0.06, 6, 6)), eyeMat, -0.18, 0.7, 0.74);
     addPart(root, cachedGeo('bio_snail_eye_b', () => new THREE.SphereGeometry(0.06, 6, 6)), eyeMat, 0.18, 0.7, 0.74);
-    // Giant coiled spiral shell (main cargo vault!)
-    addPart(root, cachedGeo('bio_snail_shell_main', () => new THREE.CylinderGeometry(0.62, 0.62, 0.68, 14)), shellMat, 0, 0.82, -0.14, 0, 0, Math.PI * 0.5);
-    addPart(root, cachedGeo('bio_snail_spiral_ring', () => new THREE.TorusGeometry(0.38, 0.09, 8, 16)), swirlMat, -0.35, 0.82, -0.14, 0, Math.PI * 0.5, 0);
-    addPart(root, cachedGeo('bio_snail_spiral_ring', () => new THREE.TorusGeometry(0.38, 0.09, 8, 16)), swirlMat, 0.35, 0.82, -0.14, 0, Math.PI * 0.5, 0);
-    // Distinct pheromone blossom crowns per Logistic Snail role so players & bees tell them apart at a glance!
-    if (variantItemId === 'active_provider_chest') {
-      addPart(root, cachedGeo('bio_snail_blossom_active', () => new THREE.ConeGeometry(0.28, 0.42, 6)), shellMat, 0, 1.58, -0.14, Math.PI, 0, 0);
-    } else if (variantItemId === 'passive_provider_chest') {
-      addPart(root, cachedGeo('bio_snail_blossom_passive', () => new THREE.OctahedronGeometry(0.24, 0)), shellMat, 0, 1.52, -0.14);
-    } else if (variantItemId === 'storage_chest') {
-      addPart(root, cachedGeo('bio_snail_blossom_storage', () => new THREE.DodecahedronGeometry(0.24, 0)), shellMat, 0, 1.54, -0.14);
-    } else if (variantItemId === 'buffer_chest') {
-      addPart(root, cachedGeo('bio_snail_blossom_buffer', () => new THREE.TorusKnotGeometry(0.16, 0.055, 24, 6)), shellMat, 0, 1.56, -0.14);
-    } else if (variantItemId === 'requester_chest') {
-      addPart(root, cachedGeo('bio_snail_blossom_requester', () => new THREE.IcosahedronGeometry(0.25, 0)), shellMat, 0, 1.54, -0.14);
+    // Multi-whorl coiled spiral snail shell (tapered outer whorl + mid-whorl + apex dome!)
+    addPart(
+      root,
+      cachedGeo('bio_snail_shell_coiled', () => {
+        const parts: THREE.BufferGeometry[] = [];
+        const outerWhorl = new THREE.TorusGeometry(0.42, 0.27, 10, 16);
+        outerWhorl.rotateY(Math.PI * 0.5);
+        parts.push(outerWhorl);
+        const core = new THREE.SphereGeometry(0.46, 12, 10);
+        core.scale(0.84, 1.0, 1.02);
+        parts.push(core);
+        for (const sx of [-0.34, 0.34]) {
+          const midWhorl = new THREE.TorusGeometry(0.24, 0.11, 8, 14);
+          midWhorl.rotateY(Math.PI * 0.5);
+          midWhorl.translate(sx, 0, 0);
+          const apex = new THREE.SphereGeometry(0.14, 8, 6);
+          apex.translate(sx * 1.24, 0, 0);
+          parts.push(midWhorl, apex);
+        }
+        return mergeSimpleIndexedGeometries(parts);
+      }),
+      shellMat,
+      0,
+      0.82,
+      -0.14
+    );
+    // Contrasting cream shell spiral stripe band
+    addPart(
+      root,
+      cachedGeo('bio_snail_spiral_stripe', () => {
+        const parts: THREE.BufferGeometry[] = [];
+        for (const sx of [-0.36, 0.36]) {
+          const ring = new THREE.TorusGeometry(0.32, 0.055, 6, 14);
+          ring.rotateY(Math.PI * 0.5);
+          ring.translate(sx, 0, 0);
+          parts.push(ring);
+        }
+        const ridge = new THREE.TorusGeometry(0.62, 0.048, 6, 16);
+        ridge.rotateY(Math.PI * 0.5);
+        parts.push(ridge);
+        return mergeSimpleIndexedGeometries(parts);
+      }),
+      swirlMat,
+      0,
+      0.82,
+      -0.14
+    );
+    // Sculpted 5-petal glowing pheromone blossoms + green calyx + golden stamen per Logistic Snail role!
+    if (isLogistic) {
+      addPart(root, cachedGeo('bio_snail_blossom_calyx', () => new THREE.CylinderGeometry(0.22, 0.12, 0.16, 6)), calyxMat, 0, 1.48, -0.14);
+      const petalTilt =
+        variantItemId === 'active_provider_chest'
+          ? 0.52
+          : variantItemId === 'passive_provider_chest'
+            ? 0.85
+            : variantItemId === 'storage_chest'
+              ? 1.05
+              : variantItemId === 'buffer_chest'
+                ? 0.68
+                : 0.38;
+      const petalCount =
+        variantItemId === 'buffer_chest' ? 6 : variantItemId === 'requester_chest' ? 4 : 5;
+      addPart(
+        root,
+        cachedGeo(`bio_snail_blossom_${variantItemId}`, () => {
+          const parts: THREE.BufferGeometry[] = [];
+          for (let pi = 0; pi < petalCount; pi++) {
+            const ang = (pi / petalCount) * Math.PI * 2;
+            const petal = new THREE.SphereGeometry(0.16, 7, 5);
+            petal.scale(0.68, 1.45, 0.32);
+            petal.rotateX(petalTilt);
+            petal.translate(0, 0.18, 0.15);
+            petal.rotateY(ang);
+            parts.push(petal);
+          }
+          return mergeSimpleIndexedGeometries(parts);
+        }),
+        shellMat,
+        0,
+        1.52,
+        -0.14
+      );
+      addPart(root, cachedGeo('bio_snail_blossom_stamen', () => new THREE.SphereGeometry(0.12, 8, 6)), stamenMat, 0, 1.64, -0.14);
     }
     return root;
   }
@@ -693,6 +1091,7 @@ export function createBioMachineModel(
   // =========================================================================
   if (variantItemId === 'beeport') {
     const woodMat = cachedMat('bio_hive_stand', { color: 0x78350f, roughness: 0.8 });
+    const darkMat = cachedMat('bio_kennel_door', { color: 0x1c1917, roughness: 0.95 });
     const combMat = cachedMat('bio_hive_comb', {
       color: 0xf59e0b,
       emissive: 0xd97706,
@@ -711,7 +1110,23 @@ export function createBioMachineModel(
     const h = 3.2 * qScale;
     const r = 1.95 * Math.min(1.1, 0.95 + qScale * 0.06);
     addPart(root, cachedGeo('bio_hive_hex_1', () => new THREE.CylinderGeometry(0.88, 1.0, 1.0, 6)), combMat, 0, 0.24 + h * 0.42, 0, 0, 0, 0, r, h * 0.84, r);
+    // Stacked horizontal woven golden skep coil rings + dripping honey beads
+    for (let si = 0; si < 3; si++) {
+      const sy = 0.24 + h * (0.24 + si * 0.24);
+      const sr = r * (0.98 - si * 0.04);
+      addPart(root, cachedGeo('bio_hive_skep_ring', () => new THREE.TorusGeometry(1.0, 0.09, 6, 12)), honeyMat, 0, sy, 0, Math.PI * 0.5, 0, 0, sr, sr, 1);
+    }
     addPart(root, cachedGeo('bio_hive_dome', () => new THREE.SphereGeometry(1.0, 10, 8, 0, Math.PI * 2, 0, Math.PI * 0.52)), honeyMat, 0, 0.24 + h * 0.82, 0, 0, 0, 0, r * 0.92, r * 0.55, r * 0.92);
+    // Arched timber bee-landing porch + dark recessed hive entrance slots on 4 cardinal faces
+    for (let fi = 0; fi < 4; fi++) {
+      const fa = (fi / 4) * Math.PI * 2;
+      const dist = r * 0.92;
+      addPart(root, cachedGeo('bio_hive_slot', () => new THREE.BoxGeometry(0.72, 0.48, 0.2)), darkMat, Math.sin(fa) * dist, 0.68, Math.cos(fa) * dist, 0, fa, 0);
+      addPart(root, cachedGeo('bio_hive_porch', () => new THREE.BoxGeometry(1.08, 0.14, 0.54)), woodMat, Math.sin(fa) * (dist + 0.22), 0.4, Math.cos(fa) * (dist + 0.22), 0, fa, 0);
+      addPart(root, cachedGeo('bio_hive_porch_arch', () => new THREE.TorusGeometry(0.46, 0.08, 6, 10, Math.PI)), woodMat, Math.sin(fa) * (dist + 0.12), 0.78, Math.cos(fa) * (dist + 0.12), 0, fa, 0);
+      // Dripping golden honey bead beneath the crown rim
+      addPart(root, cachedGeo('bio_hive_honey_drop', () => new THREE.SphereGeometry(0.16, 7, 5)), honeyMat, Math.sin(fa + 0.4) * r * 0.92, 0.24 + h * 0.78, Math.cos(fa + 0.4) * r * 0.92, 0, 0, 0, 0.85, 1.55, 0.85);
+    }
     // Royal honeycomb crown spire & halo ring for higher-quality Beeports
     if (qScale > 1.05) {
       const spireH = 0.72 * qScale;
@@ -768,22 +1183,90 @@ export function createBioMachineModel(
     const postMat = cachedMat('bio_hitch_wood', { color: 0x92400e, roughness: 0.82 });
     const ringMat = cachedMat('bio_hitch_gold', { color: 0xfbbf24, roughness: 0.25, metalness: 0.8 });
     const stoneMat = cachedMat('bio_hitch_stone', { color: 0x78716c, roughness: 0.85 });
-    addPart(root, cachedGeo('bio_hitch_cobble', () => new THREE.CylinderGeometry(0.42, 0.52, 0.18, 8)), stoneMat, 0, 0.09, -0.35);
-    addPart(root, cachedGeo('bio_hitch_pole', () => new THREE.CylinderGeometry(0.16, 0.2, 1.55, 8)), postMat, 0, 0.78, -0.35);
-    addPart(root, cachedGeo('bio_hitch_ring', () => new THREE.TorusGeometry(0.24, 0.055, 8, 14)), ringMat, 0, 1.05, -0.1);
+    const ropeMat = cachedMat('bio_miner_rope', { color: 0xd6b06b, roughness: 0.85 });
+    const mossMat = cachedMat('bio_moss_ring', { color: 0x365314, roughness: 0.9 });
+    const lanternCapMat = cachedMat('bio_hitch_lantern_cap', {
+      color: 0xfde047,
+      emissive: 0xf59e0b,
+      emissiveIntensity: 0.72,
+      roughness: 0.3,
+    });
+    // Mossy cobble cluster base
+    addPart(root, cachedGeo('bio_hitch_cobble', () => new THREE.CylinderGeometry(0.46, 0.58, 0.18, 8)), stoneMat, 0, 0.09, -0.35);
+    addPart(root, cachedGeo('bio_hitch_moss_pad', () => new THREE.CylinderGeometry(0.62, 0.72, 0.09, 8)), mossMat, 0, 0.045, -0.35);
+    addPart(root, cachedGeo('bio_hitch_pole', () => new THREE.CylinderGeometry(0.16, 0.21, 1.62, 8)), postMat, 0, 0.81, -0.35);
+    // Wooden cross-brace hook arm + coiled hemp rope + golden hitch ring + glowing mushroom lantern cap
+    addPart(root, cachedGeo('bio_hitch_crossbar', () => new THREE.BoxGeometry(0.68, 0.12, 0.14)), postMat, 0, 1.24, -0.35);
+    addPart(root, cachedGeo('bio_hitch_rope_wrap', () => new THREE.TorusGeometry(0.22, 0.055, 6, 12)), ropeMat, 0, 0.72, -0.35, Math.PI * 0.5, 0, 0);
+    addPart(root, cachedGeo('bio_hitch_rope_wrap', () => new THREE.TorusGeometry(0.22, 0.055, 6, 12)), ropeMat, 0, 0.84, -0.35, Math.PI * 0.5, 0, 0);
+    addPart(root, cachedGeo('bio_hitch_ring', () => new THREE.TorusGeometry(0.24, 0.055, 8, 14)), ringMat, 0, 1.08, -0.1);
+    addPart(root, cachedGeo('bio_hitch_cap_glow', () => new THREE.SphereGeometry(0.32, 10, 7, 0, Math.PI * 2, 0, Math.PI * 0.56)), lanternCapMat, 0, 1.58, -0.35, 0, 0, 0, 1.0, 0.72, 1.0);
     return root;
   }
 
   if (variantItemId === 'dog_shift_kennel') {
     const timberMat = cachedMat('bio_kennel_timber', { color: 0xb45309, roughness: 0.78 });
+    const postMat = cachedMat('bio_hitch_wood', { color: 0x78350f, roughness: 0.84 });
     const roofMat = cachedMat('bio_kennel_roof', { color: 0x15803d, roughness: 0.72 });
+    const mossMat = cachedMat('bio_moss_ring', { color: 0x365314, roughness: 0.9 });
+    const stoneMat = cachedMat('bio_hitch_stone', { color: 0x78716c, roughness: 0.85 });
     const doorMat = cachedMat('bio_kennel_door', { color: 0x1c1917, roughness: 0.95 });
-    const bowlMat = cachedMat('bio_kennel_bowl', { color: 0xf97316, roughness: 0.45 });
-    addPart(root, cachedGeo('bio_kennel_body', () => new THREE.BoxGeometry(4.8, 2.3, 4.4)), timberMat, 0, 1.15, 0);
-    addPart(root, cachedGeo('bio_kennel_roof_g', () => new THREE.ConeGeometry(3.9, 1.9, 4)), roofMat, 0, 3.1, 0, 0, Math.PI * 0.25, 0);
-    addPart(root, cachedGeo('bio_kennel_arch', () => new THREE.CylinderGeometry(0.82, 0.82, 0.4, 12)), doorMat, 0, 0.85, 2.15, Math.PI * 0.5, 0, 0);
-    // Welcoming Fresh Orange treat bowl right beside the doggy door!
-    addPart(root, cachedGeo('bio_treat_bowl', () => new THREE.CylinderGeometry(0.55, 0.42, 0.24, 10)), bowlMat, 1.75, 0.12, 2.45);
+    const bowlMat = cachedMat('bio_kennel_bowl', { color: 0x92400e, roughness: 0.6 });
+    const orangeMat = cachedMat('bio_kennel_orange', { color: 0xf97316, roughness: 0.42 });
+    const lanternMat = cachedMat('bio_kennel_lantern', {
+      color: 0xfef08a,
+      emissive: 0xfacc15,
+      emissiveIntensity: 1.25,
+      roughness: 0.2,
+    });
+    // Mossy cobble entry apron + timber cottage walls with framed corner posts
+    addPart(root, cachedGeo('bio_kennel_apron', () => new THREE.CylinderGeometry(1.55, 1.75, 0.14, 10)), stoneMat, 0, 0.07, 2.25, 0, 0, 0, 1.35, 1, 0.65);
+    addPart(root, cachedGeo('bio_kennel_body', () => new THREE.BoxGeometry(4.6, 2.2, 4.2)), timberMat, 0, 1.12, 0);
+    for (const cx of [-2.28, 2.28]) {
+      for (const cz of [-2.08, 2.08]) {
+        addPart(root, cachedGeo('bio_kennel_cpost', () => new THREE.BoxGeometry(0.28, 2.32, 0.28)), postMat, cx, 1.16, cz);
+      }
+    }
+    // Pitched shingled gable roof + overhanging eaves + mossy ridge beam + tiny stone chimney
+    addPart(
+      root,
+      cachedGeo('bio_kennel_gable_roof', () => {
+        const slopeL = new THREE.BoxGeometry(3.45, 0.26, 5.05);
+        slopeL.rotateZ(0.56);
+        slopeL.translate(-1.38, 2.94, 0);
+        const slopeR = new THREE.BoxGeometry(3.45, 0.26, 5.05);
+        slopeR.rotateZ(-0.56);
+        slopeR.translate(1.38, 2.94, 0);
+        const gableF = new THREE.CylinderGeometry(0.01, 2.45, 1.56, 3);
+        gableF.scale(1.0, 1.0, 0.08);
+        gableF.translate(0, 2.94, 2.06);
+        const gableB = new THREE.CylinderGeometry(0.01, 2.45, 1.56, 3);
+        gableB.scale(1.0, 1.0, 0.08);
+        gableB.translate(0, 2.94, -2.06);
+        return mergeSimpleIndexedGeometries([slopeL, slopeR, gableF, gableB]);
+      }),
+      roofMat,
+      0,
+      0,
+      0
+    );
+    addPart(root, cachedGeo('bio_kennel_ridge', () => new THREE.BoxGeometry(0.38, 0.28, 5.22)), mossMat, 0, 3.82, 0);
+    addPart(root, cachedGeo('bio_kennel_chimney', () => new THREE.BoxGeometry(0.68, 1.15, 0.68)), stoneMat, -1.45, 3.72, -1.1);
+    // Framed recessed dark arched doggy doorway + warm glowing porch lantern overhead
+    addPart(root, cachedGeo('bio_kennel_door_frame', () => new THREE.TorusGeometry(0.92, 0.14, 6, 12, Math.PI)), postMat, 0, 0.92, 2.14);
+    addPart(root, cachedGeo('bio_kennel_arch', () => new THREE.CylinderGeometry(0.82, 0.82, 0.28, 12)), doorMat, 0, 0.88, 2.04, Math.PI * 0.5, 0, 0);
+    addPart(root, cachedGeo('bio_kennel_door_rect', () => new THREE.BoxGeometry(1.64, 0.92, 0.28)), doorMat, 0, 0.46, 2.04);
+    addPart(root, cachedGeo('bio_kennel_lantern_g', () => new THREE.SphereGeometry(0.24, 8, 6)), lanternMat, 0, 2.26, 2.38);
+    // Welcoming wooden treat bowl heaped with Fresh Oranges beside the doorway!
+    addPart(root, cachedGeo('bio_treat_bowl', () => new THREE.CylinderGeometry(0.62, 0.46, 0.26, 10)), bowlMat, 1.78, 0.13, 2.48);
+    for (const [ox, oy, oz] of [
+      [1.62, 0.3, 2.44],
+      [1.92, 0.3, 2.44],
+      [1.78, 0.3, 2.64],
+      [1.78, 0.46, 2.5],
+    ]) {
+      addPart(root, cachedGeo('bio_treat_orange', () => new THREE.SphereGeometry(0.18, 7, 5)), orangeMat, ox, oy, oz);
+    }
     return root;
   }
 
@@ -893,6 +1376,7 @@ export function createBioMachineModel(
   if (variantItemId === 'burner_mining_drill') {
     // 2x2 tiles (5.0m x 5.0m, native [1,1,1]). Asymmetric output at x = -1.25 (flips to +1.25), output edge z = -2.5m.
     const postMat = cachedMat('bio_hitch_wood', { color: 0x92400e, roughness: 0.82 });
+    const barkMat = cachedMat('bio_miner_bark', { color: 0x5c3416, roughness: 0.9 });
     const ringMat = cachedMat('bio_hitch_gold', { color: 0xfbbf24, roughness: 0.25, metalness: 0.8 });
     const stoneMat = cachedMat('bio_hitch_stone', { color: 0x78716c, roughness: 0.85 });
     const pitMat = cachedMat('bio_miner_pit_earth', { color: 0x4b3621, roughness: 0.95 });
@@ -903,21 +1387,31 @@ export function createBioMachineModel(
       roughness: 0.25,
     });
 
-    // Asymmetric output hitching post & dig-hollow (centered on output lane x = -1.25)
+    // Asymmetric output hitching post + lean-to brace + dig-hollow & rubble rocks (centered on output lane x = -1.25)
     const chuteGroup = new THREE.Group();
     chuteGroup.position.set(-1.25, 0, 0);
     addPart(chuteGroup, cachedGeo('bio_bminer_cobble', () => new THREE.CylinderGeometry(0.32, 0.42, 0.14, 8)), stoneMat, -0.58, 0.07, -1.95);
-    addPart(chuteGroup, cachedGeo('bio_bminer_post', () => new THREE.CylinderGeometry(0.14, 0.18, 1.45, 8)), postMat, -0.58, 0.72, -1.95);
+    addPart(chuteGroup, cachedGeo('bio_bminer_post', () => new THREE.CylinderGeometry(0.14, 0.18, 1.48, 8)), postMat, -0.58, 0.74, -1.95);
+    addPart(chuteGroup, cachedGeo('bio_bminer_brace', () => new THREE.BoxGeometry(0.12, 1.08, 0.12)), barkMat, -0.58, 0.56, -1.52, -0.58, 0, 0);
     addPart(chuteGroup, cachedGeo('bio_bminer_ring', () => new THREE.TorusGeometry(0.18, 0.042, 6, 10)), ringMat, -0.4, 0.95, -1.95, 0, Math.PI * 0.5, 0);
     addPart(chuteGroup, cachedGeo('bio_bminer_pit', () => new THREE.CylinderGeometry(0.88, 1.05, 0.1, 10)), pitMat, 0, 0.05, 1.35);
+    for (const [rx, rz] of [
+      [-0.75, 1.82],
+      [0.68, 1.75],
+      [0.05, 2.08],
+    ]) {
+      addPart(chuteGroup, cachedGeo('bio_miner_rock', () => new THREE.DodecahedronGeometry(0.24, 0)), stoneMat, rx, 0.14, rz, rx, rz, 0, 1.1, 0.7, 1.0);
+    }
     root.add(chuteGroup);
     root.userData.asymmetricChute = chuteGroup;
 
-    // Opposing cozy stone-ringed Coal Campfire Basket warming the miner dog (flips opposite chute!)
+    // Opposing cozy stone-ringed Coal Campfire Basket with crossed firewood logs warming the miner dog (flips opposite chute!)
     const mirrorPart = new THREE.Group();
     mirrorPart.position.set(1.2, 0, 0);
     addPart(mirrorPart, cachedGeo('bio_bminer_fire_ring', () => new THREE.TorusGeometry(0.68, 0.18, 6, 10)), stoneMat, 0, 0.16, 0.15, Math.PI * 0.5, 0, 0);
-    const hearthMesh = addPart(mirrorPart, cachedGeo('bio_bminer_embers', () => new THREE.ConeGeometry(0.54, 0.42, 8)), emberMat, 0, 0.28, 0.15);
+    addPart(mirrorPart, cachedGeo('bio_bminer_log', () => new THREE.CylinderGeometry(0.09, 0.1, 1.02, 7)), barkMat, 0, 0.22, 0.15, 0.24, 0.4, Math.PI * 0.5);
+    addPart(mirrorPart, cachedGeo('bio_bminer_log', () => new THREE.CylinderGeometry(0.09, 0.1, 1.02, 7)), barkMat, 0, 0.24, 0.15, -0.24, -0.8, Math.PI * 0.5);
+    const hearthMesh = addPart(mirrorPart, cachedGeo('bio_bminer_embers', () => new THREE.ConeGeometry(0.54, 0.46, 8)), emberMat, 0, 0.34, 0.15);
     root.add(mirrorPart);
     root.userData.asymmetricMirrorPart = mirrorPart;
     root.userData.hearthMesh = hearthMesh;
@@ -927,6 +1421,7 @@ export function createBioMachineModel(
   if (variantItemId === 'big_mining_drill') {
     // 5x5 tiles (12.5m x 12.5m, native [1,1,1], output edge z = -6.25m, centered x = 0)
     const postMat = cachedMat('bio_big_miner_wood', { color: 0x7c2d12, roughness: 0.8 });
+    const barkMat = cachedMat('bio_miner_bark', { color: 0x5c3416, roughness: 0.9 });
     const ringMat = cachedMat('bio_big_miner_gold', { color: 0xfacc15, roughness: 0.22, metalness: 0.85 });
     const stoneMat = cachedMat('bio_hitch_stone', { color: 0x78716c, roughness: 0.85 });
     const pitMat = cachedMat('bio_miner_pit_earth', { color: 0x4b3621, roughness: 0.95 });
@@ -936,20 +1431,32 @@ export function createBioMachineModel(
       emissiveIntensity: 0.65,
       roughness: 0.35,
     });
+    const lanternMat = cachedMat('bio_big_miner_lantern', {
+      color: 0xfef08a,
+      emissive: 0xfacc15,
+      emissiveIntensity: 1.25,
+      roughness: 0.2,
+    });
 
     for (const sx of [-1.48, 1.48]) {
       addPart(root, cachedGeo('bio_big_miner_cobble', () => new THREE.CylinderGeometry(0.55, 0.7, 0.24, 8)), stoneMat, sx, 0.12, -5.35);
       addPart(root, cachedGeo('bio_big_miner_post', () => new THREE.CylinderGeometry(0.24, 0.32, 2.75, 8)), postMat, sx, 1.38, -5.35);
+      // Diagonal A-frame gantry buttress legs bracing the heavy timber hitch arch
+      addPart(root, cachedGeo('bio_big_miner_brace', () => new THREE.BoxGeometry(0.2, 2.25, 0.2)), barkMat, sx * 1.28, 1.05, -4.85, -0.35, 0, sx > 0 ? 0.28 : -0.28);
       addPart(root, cachedGeo('bio_big_miner_cap_g', () => new THREE.SphereGeometry(0.45, 10, 6, 0, Math.PI * 2, 0, Math.PI * 0.55)), glowCapMat, sx, 2.72, -5.35, 0, 0, 0, 1.15, 0.72, 1.15);
+      // Hanging warm work lanterns flanking the hitch crossbar
+      addPart(root, cachedGeo('bio_big_miner_lamp_g', () => new THREE.SphereGeometry(0.26, 8, 6)), lanternMat, sx * 0.68, 2.02, -5.25);
     }
-    addPart(root, cachedGeo('bio_big_miner_beam', () => new THREE.CylinderGeometry(0.16, 0.16, 3.25, 8)), postMat, 0, 2.32, -5.35, 0, 0, Math.PI * 0.5);
+    addPart(root, cachedGeo('bio_big_miner_beam', () => new THREE.CylinderGeometry(0.18, 0.18, 3.45, 8)), postMat, 0, 2.34, -5.35, 0, 0, Math.PI * 0.5);
     addPart(root, cachedGeo('bio_big_miner_ring', () => new THREE.TorusGeometry(0.32, 0.068, 8, 14)), ringMat, 0, 1.92, -5.3);
+    const crownLantern = addPart(root, cachedGeo('bio_big_miner_status', () => new THREE.SphereGeometry(0.34, 8, 6)), lanternMat, 0, 2.72, -5.35);
+    crownLantern.castShadow = false;
 
-    // Grand excavated mega ore crater at far digging end (z = +3.55)
+    // Grand excavated mega ore crater + spoil boulder heaps at far digging end (z = +3.55)
     addPart(root, cachedGeo('bio_big_miner_pit', () => new THREE.CylinderGeometry(2.1, 2.45, 0.16, 14)), pitMat, 0, 0.08, 3.55);
-    for (let i = 0; i < 6; i++) {
-      const a = (i / 6) * Math.PI * 2 + 0.3;
-      addPart(root, cachedGeo('bio_big_miner_rock', () => new THREE.DodecahedronGeometry(0.46, 0)), stoneMat, Math.cos(a) * 2.25, 0.28, 3.55 + Math.sin(a) * 1.95, i * 0.5, i * 0.9, 0, 1.2, 0.7, 1.0);
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2 + 0.25;
+      addPart(root, cachedGeo('bio_big_miner_rock', () => new THREE.DodecahedronGeometry(0.48, 0)), stoneMat, Math.cos(a) * 2.35, 0.32, 3.55 + Math.sin(a) * 2.05, i * 0.5, i * 0.9, 0, 1.25, 0.76, 1.05);
     }
     return root;
   }
@@ -964,8 +1471,8 @@ export function createBioMachineModel(
     const petalMat = cachedMat('bio_sun_petal', {
       color: 0xfacc15,
       emissive: 0xd97706,
-      emissiveIntensity: 0.22,
-      roughness: 0.45,
+      emissiveIntensity: 0.24,
+      roughness: 0.42,
     });
     const seedMat = cachedMat('bio_sun_seed', { color: 0x451a03, roughness: 0.85 });
 
@@ -976,6 +1483,18 @@ export function createBioMachineModel(
       [-1.35, -1.3, 1.72, 0.72],
       [1.42, 1.28, 1.82, 0.76],
     ];
+    const petalCrownGeo = cachedGeo('bio_sun_petals_12', () => {
+      const parts: THREE.BufferGeometry[] = [];
+      for (let pi = 0; pi < 12; pi++) {
+        const ang = (pi / 12) * Math.PI * 2;
+        const petal = new THREE.SphereGeometry(0.32, 7, 5);
+        petal.scale(0.68, 0.22, 1.68);
+        petal.translate(0, 0.04 + (pi % 2) * 0.03, 0.82);
+        petal.rotateY(ang);
+        parts.push(petal);
+      }
+      return mergeSimpleIndexedGeometries(parts);
+    });
     const solarTiltHeads: THREE.Group[] = [];
     for (let bi = 0; bi < blooms.length; bi++) {
       const [bx, bz, h, s] = blooms[bi];
@@ -984,12 +1503,13 @@ export function createBioMachineModel(
       // Paired broad green leaves halfway up each stalk
       addPart(root, cachedGeo('bio_sun_leaf_g', () => new THREE.SphereGeometry(0.42, 7, 5)), leafMat, bx - 0.36 * s, h * 0.48, bz, 0.2, 0, 0.55, 1.2 * s, 0.22 * s, 0.68 * s);
       addPart(root, cachedGeo('bio_sun_leaf_g', () => new THREE.SphereGeometry(0.42, 7, 5)), leafMat, bx + 0.36 * s, h * 0.62, bz, -0.2, 0, -0.55, 1.2 * s, 0.22 * s, 0.68 * s);
-      // Sun-tracking blossom pivot group (tracks engine.solarOutput01 dynamically!)
+      // Sun-tracking blossom pivot group with radial sculpted 12-petal crown + green sepal cup + domed seed disk!
       const headPivot = new THREE.Group();
       headPivot.position.set(bx, h + 0.04, bz);
       headPivot.rotation.set(0.32, bi * 0.4, 0);
-      addPart(headPivot, cachedGeo('bio_sun_crown', () => new THREE.CylinderGeometry(1.18, 1.05, 0.14, 12)), petalMat, 0, 0.04, 0, 0, 0, 0, s, 1, s);
-      addPart(headPivot, cachedGeo('bio_sun_disk', () => new THREE.CylinderGeometry(0.68, 0.72, 0.18, 10)), seedMat, 0, 0.09, 0.03, 0, 0, 0, s, 1, s);
+      addPart(headPivot, cachedGeo('bio_sun_sepal', () => new THREE.CylinderGeometry(0.74, 0.32, 0.18, 10)), stemMat, 0, -0.06, 0, 0, 0, 0, s, 1, s);
+      addPart(headPivot, petalCrownGeo, petalMat, 0, 0.04, 0, 0, 0, 0, s, 1, s);
+      addPart(headPivot, cachedGeo('bio_sun_disk', () => new THREE.SphereGeometry(0.68, 10, 7, 0, Math.PI * 2, 0, Math.PI * 0.52)), seedMat, 0, 0.05, 0, 0, 0, 0, s, 0.38 * s, s);
       root.add(headPivot);
       solarTiltHeads.push(headPivot);
     }
@@ -1181,9 +1701,16 @@ export function createBioMachineModel(
   ) {
     const timberMat = cachedMat('bio_hitch_wood', { color: 0x92400e, roughness: 0.82 });
     const stoneMat = cachedMat('bio_hitch_stone', { color: 0x78716c, roughness: 0.85 });
+    const mossMat = cachedMat('bio_moss_ring', { color: 0x365314, roughness: 0.9 });
+    const lanternMat = cachedMat('bio_kennel_lantern', {
+      color: 0xfef08a,
+      emissive: 0xfacc15,
+      emissiveIntensity: 1.25,
+      roughness: 0.2,
+    });
     const tierHex =
       variantItemId === 'turbo_splitter'
-        ? 0x65a30d
+        ? 0x22c55e
         : variantItemId === 'express_splitter'
           ? 0x3b82f6
           : variantItemId === 'fast_splitter'
@@ -1197,18 +1724,47 @@ export function createBioMachineModel(
       roughness: 0.35,
     });
 
-    // 3 rustic timber posts grounded on grass cobbles framing the two open dog-belt archways (`x = -2.35, 0, +2.35`)
+    // 3 rustic timber posts grounded on grass cobbles framing the two open dog-belt archways (`x = -2.32, 0, +2.32`)
     for (const px of [-2.32, 0, 2.32]) {
       addPart(root, cachedGeo('bio_split_cobble', () => new THREE.CylinderGeometry(0.24, 0.32, 0.14, 7)), stoneMat, px, 0.07, 0);
       addPart(root, cachedGeo('bio_split_post', () => new THREE.CylinderGeometry(0.13, 0.16, 1.55, 8)), timberMat, px, 0.78, 0);
     }
-    // Overhead carved timber crossbar + colorful tier ribbon canopy spanning both dog lanes
-    addPart(root, cachedGeo('bio_split_beam', () => new THREE.BoxGeometry(4.92, 0.22, 0.42)), timberMat, 0, 1.52, 0);
-    const canopy = addPart(root, cachedGeo('bio_split_canopy', () => new THREE.BoxGeometry(4.65, 0.18, 0.92)), canopyMat, 0, 1.72, 0);
+    // Diagonal corner knee-braces supporting the overhead archway crossbar
+    for (const [bx, rotZ] of [
+      [-2.04, -0.78],
+      [-0.28, 0.78],
+      [0.28, -0.78],
+      [2.04, 0.78],
+    ]) {
+      addPart(root, cachedGeo('bio_split_brace', () => new THREE.BoxGeometry(0.1, 0.44, 0.12)), timberMat, bx, 1.36, 0, 0, 0, rotZ);
+    }
+    // Warm hanging lanterns flanking the central divider post
+    for (const lx of [-0.34, 0.34]) {
+      addPart(root, cachedGeo('bio_split_lantern', () => new THREE.SphereGeometry(0.13, 7, 5)), lanternMat, lx, 1.24, 0.18);
+    }
+    // Overhead carved timber crossbar + pitched gabled tier-colored shingle canopy + mossy ridge
+    addPart(root, cachedGeo('bio_split_beam', () => new THREE.BoxGeometry(4.94, 0.22, 0.42)), timberMat, 0, 1.52, 0);
+    const canopy = addPart(
+      root,
+      cachedGeo('bio_split_canopy_gable', () => {
+        const slopeF = new THREE.BoxGeometry(4.82, 0.14, 0.62);
+        slopeF.rotateX(0.32);
+        slopeF.translate(0, 1.78, -0.26);
+        const slopeB = new THREE.BoxGeometry(4.82, 0.14, 0.62);
+        slopeB.rotateX(-0.32);
+        slopeB.translate(0, 1.78, 0.26);
+        return mergeSimpleIndexedGeometries([slopeF, slopeB]);
+      }),
+      canopyMat,
+      0,
+      0,
+      0
+    );
+    addPart(root, cachedGeo('bio_split_ridge', () => new THREE.BoxGeometry(4.88, 0.12, 0.18)), mossMat, 0, 1.9, 0);
     root.userData.accentMeshes = [canopy];
     // Twin bright direction chevrons pointing toward -Z output side over left & right dog lanes
     for (const lx of [-1.25, 1.25]) {
-      addPart(root, cachedGeo('bio_split_arrow_g', () => new THREE.ConeGeometry(0.28, 0.56, 4)), arrowMat, lx, 1.88, -0.08, -Math.PI * 0.5, 0, 0);
+      addPart(root, cachedGeo('bio_split_arrow_g', () => new THREE.ConeGeometry(0.28, 0.56, 4)), arrowMat, lx, 2.04, -0.08, -Math.PI * 0.5, 0, 0);
     }
     return root;
   }

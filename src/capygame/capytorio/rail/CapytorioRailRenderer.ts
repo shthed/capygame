@@ -148,43 +148,87 @@ const CAP_GHOST_SUPPORTS = 256;
  * one rail unit along Z (`[-0.82, 0, 0.82]`) so both real tracks and translucent ghost tracks
  * read unmistakably as railway ties.
  */
-function createMultiSleeperGeometry(): THREE.BufferGeometry {
-  const offsets = [-0.82, 0, 0.82];
-  const base = new THREE.BoxGeometry(2.18, 0.1, 0.34);
-  const basePos = base.getAttribute('position');
-  const baseNorm = base.getAttribute('normal');
-  const baseIdx = base.getIndex();
-
-  const vertPerBox = basePos.count;
-  const idxPerBox = baseIdx ? baseIdx.count : vertPerBox;
-  const positions = new Float32Array(vertPerBox * offsets.length * 3);
-  const normals = new Float32Array(vertPerBox * offsets.length * 3);
-  const indices = new Uint16Array(idxPerBox * offsets.length);
-
-  for (let bi = 0; bi < offsets.length; bi++) {
-    const zOff = offsets[bi];
-    const vBase = bi * vertPerBox;
-    for (let vi = 0; vi < vertPerBox; vi++) {
-      const dst = (vBase + vi) * 3;
-      positions[dst] = basePos.getX(vi);
-      positions[dst + 1] = basePos.getY(vi);
-      positions[dst + 2] = basePos.getZ(vi) + zOff;
-      normals[dst] = baseNorm.getX(vi);
-      normals[dst + 1] = baseNorm.getY(vi);
-      normals[dst + 2] = baseNorm.getZ(vi);
-    }
-    const iBase = bi * idxPerBox;
-    for (let ii = 0; ii < idxPerBox; ii++) {
-      indices[iBase + ii] = vBase + (baseIdx ? baseIdx.getX(ii) : ii);
-    }
+function mergeRailLocalParts(parts: THREE.BufferGeometry[]): THREE.BufferGeometry {
+  let totalVerts = 0;
+  let totalIdx = 0;
+  for (let i = 0; i < parts.length; i++) {
+    const pos = parts[i].getAttribute('position');
+    const idx = parts[i].getIndex();
+    totalVerts += pos.count;
+    totalIdx += idx ? idx.count : pos.count;
   }
-  base.dispose();
-
+  const positions = new Float32Array(totalVerts * 3);
+  const normals = new Float32Array(totalVerts * 3);
+  const indices = totalVerts > 65535 ? new Uint32Array(totalIdx) : new Uint16Array(totalIdx);
+  let vOff = 0;
+  let iOff = 0;
+  for (let i = 0; i < parts.length; i++) {
+    const g = parts[i];
+    const pos = g.getAttribute('position');
+    let norm = g.getAttribute('normal');
+    if (!norm) {
+      g.computeVertexNormals();
+      norm = g.getAttribute('normal');
+    }
+    for (let v = 0; v < pos.count; v++) {
+      const dst = (vOff + v) * 3;
+      positions[dst] = pos.getX(v);
+      positions[dst + 1] = pos.getY(v);
+      positions[dst + 2] = pos.getZ(v);
+      normals[dst] = norm.getX(v);
+      normals[dst + 1] = norm.getY(v);
+      normals[dst + 2] = norm.getZ(v);
+    }
+    const idx = g.getIndex();
+    if (idx) {
+      for (let k = 0; k < idx.count; k++) indices[iOff + k] = vOff + idx.getX(k);
+      iOff += idx.count;
+    } else {
+      for (let k = 0; k < pos.count; k++) indices[iOff + k] = vOff + k;
+      iOff += pos.count;
+    }
+    vOff += pos.count;
+    g.dispose();
+  }
   const merged = new THREE.BufferGeometry();
   merged.setAttribute('position', new THREE.BufferAttribute(positions, 3));
   merged.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
   merged.setIndex(new THREE.BufferAttribute(indices, 1));
   return merged;
+}
+
+function createMultiSleeperGeometry(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+  // Low tapered crushed-gravel ballast bed underneath the 3 timber ties
+  const ballast = new THREE.BoxGeometry(2.54, 0.04, 2.48);
+  ballast.translate(0, -0.04, 0);
+  parts.push(ballast);
+  const offsets = [-0.82, 0, 0.82];
+  for (const zOff of offsets) {
+    const tie = new THREE.BoxGeometry(2.18, 0.1, 0.34);
+    tie.translate(0, 0.01, zOff);
+    parts.push(tie);
+  }
+  return mergeRailLocalParts(parts);
+}
+
+function createClassicViaductDeckGeometry(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+  // Main concrete bridge deck seated flush beneath crushed-gravel ballast
+  const deck = new THREE.BoxGeometry(4.4, 0.52, 1.0);
+  deck.translate(0, 0.04, 0);
+  parts.push(deck);
+  // Underside structural box-girder spine
+  const girder = new THREE.BoxGeometry(2.6, 0.24, 1.0);
+  girder.translate(0, -0.32, 0);
+  parts.push(girder);
+  // Raised left & right safety parapet curbs
+  for (const sx of [-2.06, 2.06]) {
+    const curb = new THREE.BoxGeometry(0.28, 0.28, 1.0);
+    curb.translate(sx, 0.42, 0);
+    parts.push(curb);
+  }
+  return mergeRailLocalParts(parts);
 }
 
 /**
@@ -394,9 +438,9 @@ export class CapytorioRailRenderer implements CapytorioRailRendererHandle {
     const steelRailMat = this.trackMat(
       new THREE.MeshStandardMaterial({
         color: 0xdbe4ef,
-        roughness: 0.32,
-        metalness: 0.8,
-        envMapIntensity: 0.5,
+        roughness: 0.34,
+        metalness: 0.62,
+        envMapIntensity: 0.55,
       })
     );
     const concreteMat = this.trackMat(
@@ -503,18 +547,18 @@ export class CapytorioRailRenderer implements CapytorioRailRendererHandle {
     );
     const tankMat = this.trackMat(
       new THREE.MeshStandardMaterial({
-        color: 0x4d5d42,
-        roughness: 0.66,
-        metalness: 0.34,
-        envMapIntensity: 0.35,
+        color: 0x627052,
+        roughness: 0.62,
+        metalness: 0.3,
+        envMapIntensity: 0.4,
       })
     );
     const tankTurretMat = this.trackMat(
       new THREE.MeshStandardMaterial({
-        color: 0x596b4d,
-        roughness: 0.62,
-        metalness: 0.36,
-        envMapIntensity: 0.38,
+        color: 0x7a8a67,
+        roughness: 0.56,
+        metalness: 0.32,
+        envMapIntensity: 0.44,
       })
     );
     const spiderBodyMat = this.trackMat(
@@ -610,7 +654,7 @@ export class CapytorioRailRenderer implements CapytorioRailRendererHandle {
     this.classicTieGeo = multiSleeperGeo;
     this.bioTieGeo = this.trackGeo(buildBioMultiSleeperGeometry());
     const railBarGeo = this.trackGeo(new THREE.BoxGeometry(0.18, 0.16, 1.0));
-    const viaductGeo = this.trackGeo(new THREE.BoxGeometry(4.4, 0.55, 1.0));
+    const viaductGeo = this.trackGeo(createClassicViaductDeckGeometry());
     const rampGeo = this.trackGeo(
       buildClassicRailRampGeometry(
         CAPYTORIO_RAIL_RAMP_LENGTH_TILES * CAPYTORIO_TILE_SIZE,

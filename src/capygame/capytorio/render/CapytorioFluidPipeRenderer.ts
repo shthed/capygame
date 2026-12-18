@@ -324,13 +324,26 @@ export class CapytorioFluidPipeRenderer {
     this.root.name = 'CapytorioFluidPipeRoot';
     this.root.userData.ignoreCameraFade = true;
 
-    // 1. Central pipe hub (octagonal iron manifold body + Bio gnarled root-knot vine hub)
-    this.hubGeo = new THREE.CylinderGeometry(0.44, 0.48, 0.72, 10);
-    this.hubGeo.translate(0, 0.36, 0);
+    // 1. Central pipe hub (flanged octagonal iron manifold + feet + bezel; Bio gnarled root-knot vine hub)
+    const hubCore = new THREE.CylinderGeometry(0.42, 0.46, 0.72, 10);
+    hubCore.translate(0, 0.36, 0);
+    const hubFlangeTop = new THREE.CylinderGeometry(0.51, 0.51, 0.1, 10);
+    hubFlangeTop.translate(0, 0.67, 0);
+    const hubFlangeBot = new THREE.CylinderGeometry(0.54, 0.56, 0.12, 10);
+    hubFlangeBot.translate(0, 0.06, 0);
+    const hubBezel = new THREE.TorusGeometry(0.31, 0.055, 6, 12);
+    hubBezel.rotateX(Math.PI * 0.5);
+    hubBezel.translate(0, 0.74, 0);
+    const hubFootA = new THREE.BoxGeometry(0.18, 0.14, 0.94);
+    hubFootA.translate(0.36, 0.07, 0);
+    const hubFootB = new THREE.BoxGeometry(0.18, 0.14, 0.94);
+    hubFootB.translate(-0.36, 0.07, 0);
+    this.hubGeo = mergeFluidGeoParts([hubCore, hubFlangeTop, hubFlangeBot, hubBezel, hubFootA, hubFootB]);
     this.hubMat = new THREE.MeshStandardMaterial({
-      color: 0x6c7785,
-      roughness: 0.48,
-      metalness: 0.76,
+      color: 0x768393,
+      roughness: 0.44,
+      metalness: 0.54,
+      envMapIntensity: 0.55,
     });
     const vineKnotCore = new THREE.CylinderGeometry(0.42, 0.56, 0.68, 9);
     vineKnotCore.translate(0, 0.34, 0);
@@ -357,15 +370,24 @@ export class CapytorioFluidPipeRenderer {
     this.hubMesh.frustumCulled = false;
     this.root.add(this.hubMesh);
 
-    // 2. Directional pipe arm along -Z (iron cylinder + Bio hollow leaf-budded living vine)
+    // 2. Directional pipe arm along -Z (flanged bolted iron pipe + Bio hollow leaf-budded living vine)
     const armLen = HALF_TILE + 0.04;
-    this.armGeo = new THREE.CylinderGeometry(0.32, 0.32, armLen, 10);
-    this.armGeo.rotateX(Math.PI * 0.5);
-    this.armGeo.translate(0, PIPE_CENTER_Y, -HALF_TILE * 0.5);
+    const armBarrel = new THREE.CylinderGeometry(0.31, 0.31, armLen, 10);
+    armBarrel.rotateX(Math.PI * 0.5);
+    armBarrel.translate(0, PIPE_CENTER_Y, -HALF_TILE * 0.5);
+    const armFlangeEnd = new THREE.CylinderGeometry(0.4, 0.4, 0.12, 10);
+    armFlangeEnd.rotateX(Math.PI * 0.5);
+    armFlangeEnd.translate(0, PIPE_CENTER_Y, -HALF_TILE + 0.1);
+    const armClamp = new THREE.TorusGeometry(0.35, 0.05, 6, 10);
+    armClamp.translate(0, PIPE_CENTER_Y, -HALF_TILE * 0.52);
+    const armFoot = new THREE.BoxGeometry(0.44, 0.26, 0.16);
+    armFoot.translate(0, 0.13, -HALF_TILE * 0.52);
+    this.armGeo = mergeFluidGeoParts([armBarrel, armFlangeEnd, armClamp, armFoot]);
     this.armMat = new THREE.MeshStandardMaterial({
-      color: 0x8692a2,
-      roughness: 0.42,
-      metalness: 0.78,
+      color: 0x8e9bab,
+      roughness: 0.4,
+      metalness: 0.55,
+      envMapIntensity: 0.55,
     });
     const vineStem = new THREE.CylinderGeometry(0.29, 0.33, armLen, 9);
     vineStem.rotateX(Math.PI * 0.5);
@@ -462,13 +484,27 @@ export class CapytorioFluidPipeRenderer {
     this.arrowMesh.frustumCulled = false;
     this.root.add(this.arrowMesh);
 
-    // 7. Ground-level flat copper Heat Pipe hub (Classic) + Bio gnarled Ember-Root knot hub
-    this.heatHubGeo = new THREE.BoxGeometry(1.16, 0.16, 1.16);
-    this.heatHubGeo.translate(0, 0.08, 0);
+    // 7. Ground-level ribbed copper Heat Pipe hub (Classic) + Bio gnarled Ember-Root knot hub
+    const heatHubParts: THREE.BufferGeometry[] = [];
+    const heatHubBase = new THREE.BoxGeometry(1.18, 0.14, 1.18);
+    heatHubBase.translate(0, 0.07, 0);
+    heatHubParts.push(heatHubBase);
+    const heatHubCap = new THREE.BoxGeometry(0.96, 0.08, 0.96);
+    heatHubCap.translate(0, 0.14, 0);
+    heatHubParts.push(heatHubCap);
+    for (const bx of [-0.46, 0.46]) {
+      for (const bz of [-0.46, 0.46]) {
+        const bolt = new THREE.CylinderGeometry(0.07, 0.07, 0.12, 6);
+        bolt.translate(bx, 0.16, bz);
+        heatHubParts.push(bolt);
+      }
+    }
+    this.heatHubGeo = mergeFluidGeoParts(heatHubParts);
     this.heatHubMat = new THREE.MeshStandardMaterial({
-      color: 0xc8743a,
-      roughness: 0.36,
-      metalness: 0.82,
+      color: 0xd47d42,
+      roughness: 0.38,
+      metalness: 0.58,
+      envMapIntensity: 0.55,
     });
     const emberKnotCenter = new THREE.CylinderGeometry(0.46, 0.62, 0.24, 9);
     emberKnotCenter.translate(0, 0.12, 0);
@@ -495,14 +531,23 @@ export class CapytorioFluidPipeRenderer {
     this.heatHubMesh.frustumCulled = false;
     this.root.add(this.heatHubMesh);
 
-    // 8. Directional Heat Pipe arm along -Z (Classic flat copper + Bio ground-hugging ember-root tendril)
+    // 8. Directional Heat Pipe arm along -Z (Classic finned copper radiator + Bio ground-hugging ember-root tendril)
     const heatArmLen = HALF_TILE + 0.06;
-    this.heatArmGeo = new THREE.BoxGeometry(0.82, 0.16, heatArmLen);
-    this.heatArmGeo.translate(0, 0.08, -HALF_TILE * 0.5);
+    const heatArmParts: THREE.BufferGeometry[] = [];
+    const heatArmBar = new THREE.BoxGeometry(0.8, 0.15, heatArmLen);
+    heatArmBar.translate(0, 0.075, -HALF_TILE * 0.5);
+    heatArmParts.push(heatArmBar);
+    for (const fz of [-0.36, -0.68, -1.0]) {
+      const fin = new THREE.BoxGeometry(0.94, 0.18, 0.1);
+      fin.translate(0, 0.09, fz);
+      heatArmParts.push(fin);
+    }
+    this.heatArmGeo = mergeFluidGeoParts(heatArmParts);
     this.heatArmMat = new THREE.MeshStandardMaterial({
-      color: 0xd98546,
-      roughness: 0.34,
-      metalness: 0.84,
+      color: 0xe08d4f,
+      roughness: 0.36,
+      metalness: 0.58,
+      envMapIntensity: 0.55,
     });
     const emberTrunk = new THREE.CylinderGeometry(0.24, 0.3, heatArmLen, 8);
     emberTrunk.rotateX(Math.PI * 0.5);

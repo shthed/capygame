@@ -31,6 +31,7 @@ export function freezeStaticMachineGroupMatrices(group: THREE.Group): void {
   addPart(ud.pressHead);
   addPart(ud.flywheel);
   addPart(ud.gateLeaf);
+  addPart(ud.switchBlade);
   addPart(ud.labRingA);
   addPart(ud.labRingB);
   addPart(ud.nuclearCore);
@@ -792,6 +793,125 @@ export function createKilnBrickBumpTexture(): THREE.CanvasTexture | null {
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
   tex.repeat.set(2, 2);
+  return tex;
+}
+
+export function createSolarCellTexture(): THREE.CanvasTexture | null {
+  if (typeof document === 'undefined') return null;
+  const canvas = document.createElement('canvas');
+  canvas.width = 128;
+  canvas.height = 128;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+
+  // Deep photovoltaic blue wafer background
+  ctx.fillStyle = '#173ca8';
+  ctx.fillRect(0, 0, 128, 128);
+  const cells = 4;
+  const cellW = 128 / cells;
+  for (let r = 0; r < cells; r++) {
+    for (let c = 0; c < cells; c++) {
+      const x = c * cellW;
+      const y = r * cellW;
+      ctx.fillStyle = (r + c) % 2 === 0 ? '#1d4ed8' : '#1e40af';
+      ctx.fillRect(x + 2, y + 2, cellW - 4, cellW - 4);
+      // Subtle diagonal crystal sheen
+      ctx.fillStyle = 'rgba(147, 197, 253, 0.14)';
+      ctx.fillRect(x + 3, y + 3, cellW - 6, 5);
+      // Fine silver collector busbars
+      ctx.fillStyle = 'rgba(203, 213, 225, 0.55)';
+      ctx.fillRect(x + cellW * 0.33, y + 2, 1.2, cellW - 4);
+      ctx.fillRect(x + cellW * 0.67, y + 2, 1.2, cellW - 4);
+    }
+  }
+  // Crisp silver cell grid seams
+  ctx.strokeStyle = '#94a3b8';
+  ctx.lineWidth = 2;
+  for (let i = 0; i <= cells; i++) {
+    const p = i * cellW;
+    ctx.beginPath();
+    ctx.moveTo(p, 0);
+    ctx.lineTo(p, 128);
+    ctx.moveTo(0, p);
+    ctx.lineTo(128, p);
+    ctx.stroke();
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(2, 2);
+  tex.anisotropy = 4;
+  return tex;
+}
+
+export function createWoodGrainTexture(): THREE.CanvasTexture | null {
+  if (typeof document === 'undefined') return null;
+  const canvas = document.createElement('canvas');
+  canvas.width = 128;
+  canvas.height = 128;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+
+  ctx.fillStyle = '#8b5a2b';
+  ctx.fillRect(0, 0, 128, 128);
+  const planks = 4;
+  const plankH = 128 / planks;
+  const plankTones = ['#925e2e', '#7e4f24', '#8b5728', '#996432'];
+  for (let p = 0; p < planks; p++) {
+    const y = p * plankH;
+    ctx.fillStyle = plankTones[p % plankTones.length];
+    ctx.fillRect(0, y + 1, 128, plankH - 2);
+    // Warm woodgrain streaks
+    for (let g = 0; g < 6; g++) {
+      ctx.fillStyle = g % 2 === 0 ? 'rgba(69, 34, 12, 0.16)' : 'rgba(254, 215, 170, 0.10)';
+      ctx.fillRect(0, y + 3 + g * 4.5, 128, 2);
+    }
+    // Plank groove seam
+    ctx.fillStyle = 'rgba(42, 22, 8, 0.55)';
+    ctx.fillRect(0, y, 128, 2);
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.anisotropy = 4;
+  return tex;
+}
+
+export function createConcreteMasonryTexture(): THREE.CanvasTexture | null {
+  if (typeof document === 'undefined') return null;
+  const canvas = document.createElement('canvas');
+  canvas.width = 128;
+  canvas.height = 128;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+
+  ctx.fillStyle = '#7c8796';
+  ctx.fillRect(0, 0, 128, 128);
+  // Subtle aggregate speckle
+  for (let i = 0; i < 240; i++) {
+    const x = (i * 47) % 128;
+    const y = (i * 83 + Math.floor(i / 8) * 19) % 128;
+    ctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.08)' : 'rgba(15,23,42,0.10)';
+    ctx.fillRect(x, y, 2, 2);
+  }
+  // Poured-concrete panel expansion joints
+  ctx.strokeStyle = 'rgba(30, 41, 59, 0.36)';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(1, 1, 62, 62);
+  ctx.strokeRect(65, 1, 62, 62);
+  ctx.strokeRect(1, 65, 62, 62);
+  ctx.strokeRect(65, 65, 62, 62);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(2, 2);
+  tex.anisotropy = 4;
   return tex;
 }
 

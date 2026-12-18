@@ -105,8 +105,10 @@ export const DEDICATED_CAPYTORIO_VARIANT_MODELS = new Set<string>([
   'programmable_speaker',
   'display_panel',
   'active_provider_chest',
+  'passive_provider_chest',
   'storage_chest',
   'buffer_chest',
+  'requester_chest',
   // Space Platforms & Orbital Logistics (Milestone 3)
   'cargo_landing_pad',
   'cargo_bay',
@@ -348,19 +350,29 @@ export function buildDedicatedVariantModel(
   }
 
   if (variantItemId === 'big_electric_pole') {
+    const footings = addCastReceive(
+      new THREE.Mesh(
+        getCachedGeo('var_big_pole_footings', () => {
+          const parts: THREE.BufferGeometry[] = [];
+          for (const sx of [-0.66, 0.66]) {
+            for (const sz of [-0.66, 0.66]) {
+              const pad = chamferedBox(0.38, 0.24, 0.38, 0.05);
+              pad.translate(sx, 0.12, sz);
+              parts.push(pad);
+            }
+          }
+          return mergeGeos(parts);
+        }),
+        mats.concrete
+      )
+    );
+    g.add(footings);
+
     const tower = addCastReceive(
       new THREE.Mesh(
         getCachedGeo('var_big_pole_tower', () => {
           const parts: THREE.BufferGeometry[] = [];
-          // 4 concrete-bolted footings
-          for (const sx of [-0.66, 0.66]) {
-            for (const sz of [-0.66, 0.66]) {
-              const pad = chamferedBox(0.36, 0.22, 0.36, 0.05);
-              pad.translate(sx, 0.11, sz);
-              parts.push(pad);
-            }
-          }
-          // 4 tall angled truss legs meeting near top spire
+          // 4 tall angled galvanized truss legs meeting near top spire
           for (const sx of [-1, 1]) {
             for (const sz of [-1, 1]) {
               const leg = new THREE.CylinderGeometry(0.055, 0.1, 3.38, 6);
@@ -393,7 +405,7 @@ export function buildDedicatedVariantModel(
           parts.push(armMain, armTop, spire);
           return mergeGeos(parts);
         }),
-        mats.steelDark
+        mats.steelLight
       )
     );
     g.add(tower);
@@ -1025,9 +1037,6 @@ export function buildDedicatedVariantModel(
             rib.translate(Math.cos(ang) * 0.78, 0.86, Math.sin(ang) * 0.78);
             parts.push(rib);
           }
-          const cap = new THREE.CylinderGeometry(0.68, 0.78, 0.18, 8);
-          cap.translate(0, 1.56, 0);
-          parts.push(cap);
           return mergeGeos(parts);
         }),
         mats.steelDark
@@ -1035,27 +1044,52 @@ export function buildDedicatedVariantModel(
     );
     g.add(bank);
 
+    const upperCap = addCastReceive(
+      new THREE.Mesh(
+        getCachedGeo('var_accum_cap', () => {
+          const cap = new THREE.CylinderGeometry(0.7, 0.8, 0.22, 8);
+          cap.translate(0, 1.58, 0);
+          const collar = new THREE.TorusGeometry(0.56, 0.045, 6, 16);
+          collar.rotateX(Math.PI * 0.5);
+          collar.translate(0, 1.7, 0);
+          return mergeGeos([cap, collar]);
+        }),
+        mats.steelLight
+      )
+    );
+    g.add(upperCap);
+
+    // Per-instance live-animated charge glow material synced from m.accumulatorEnergyMj
+    const accumulatorGlowMat = new THREE.MeshStandardMaterial({
+      color: 0x38bdf8,
+      emissive: 0x0ea5e9,
+      emissiveIntensity: 0.75,
+      roughness: 0.22,
+      metalness: 0.12,
+    });
     const chargeRings = addCastReceive(
       new THREE.Mesh(
         getCachedGeo('var_accum_rings', () => {
           const parts: THREE.BufferGeometry[] = [];
           for (const ry of [0.56, 0.88, 1.2]) {
-            const ring = new THREE.TorusGeometry(0.81, 0.068, 8, 16);
+            const ring = new THREE.TorusGeometry(0.81, 0.072, 8, 16);
             ring.rotateX(Math.PI * 0.5);
             ring.translate(0, ry, 0);
             parts.push(ring);
           }
-          const topOrb = new THREE.SphereGeometry(0.24, 10, 8);
-          topOrb.translate(0, 1.72, 0);
+          const topOrb = new THREE.SphereGeometry(0.26, 10, 8);
+          topOrb.scale(1, 1.25, 1);
+          topOrb.translate(0, 1.76, 0);
           parts.push(topOrb);
           return mergeGeos(parts);
         }),
-        mats.cyanGlow
+        accumulatorGlowMat
       ),
       false,
       false
     );
     g.add(chargeRings);
+    g.userData.accumulatorGlowMat = accumulatorGlowMat;
 
     const terminals = addCastReceive(
       new THREE.Mesh(
@@ -1063,9 +1097,9 @@ export function buildDedicatedVariantModel(
           const parts: THREE.BufferGeometry[] = [];
           for (const tx of [-0.42, 0.42]) {
             const post = new THREE.CylinderGeometry(0.1, 0.13, 0.44, 8);
-            post.translate(tx, 1.82, 0);
-            const cap = new THREE.CylinderGeometry(0.15, 0.15, 0.08, 8);
-            cap.translate(tx, 2.04, 0);
+            post.translate(tx, 1.84, 0);
+            const cap = new THREE.CylinderGeometry(0.16, 0.16, 0.09, 8);
+            cap.translate(tx, 2.08, 0);
             parts.push(post, cap);
           }
           return mergeGeos(parts);
@@ -1208,8 +1242,8 @@ export function buildDedicatedVariantModel(
   }
 
   if (variantItemId === 'boiler') {
-    // Native 3x2 tile boiler (7.5m wide X by 5.0m deep Z) with horizontal steam drum,
-    // side water inlet/passthrough manifolds, rear steam outlet nozzle, and twin smokestacks.
+    // Native 3x2 tile boiler (7.5m wide X by 5.0m deep Z) with contrasting steelLight riveted steam drum,
+    // side water inlet/passthrough manifolds, rear steam outlet nozzle, brass relief valves & overhead ember slit.
     const hull = addCastReceive(
       new THREE.Mesh(
         getCachedGeo('var_boiler_hull', () => {
@@ -1220,11 +1254,6 @@ export function buildDedicatedVariantModel(
           const firebox = chamferedBox(5.2, 1.55, 3.1, 0.14);
           firebox.translate(0, 1.05, 0.18);
           parts.push(firebox);
-          // Horizontal riveted boiler drum spanning X
-          const drum = new THREE.CylinderGeometry(1.05, 1.05, 6.2, 14);
-          drum.rotateZ(Math.PI * 0.5);
-          drum.translate(0, 2.05, -0.1);
-          parts.push(drum);
           // Side water passthrough pipe collars (West -X & East +X)
           for (const sx of [-3.48, 3.48]) {
             const collar = new THREE.CylinderGeometry(0.46, 0.46, 0.45, 10);
@@ -1237,11 +1266,14 @@ export function buildDedicatedVariantModel(
           steamOut.rotateX(Math.PI * 0.5);
           steamOut.translate(0, 0.66, -2.18);
           parts.push(steamOut);
-          // Twin cast-iron chimneys
+          // Twin cast-iron chimneys with flared spark arrestors
           for (const cx of [-1.45, 1.45]) {
             const stack = new THREE.CylinderGeometry(0.32, 0.42, 1.85, 10);
             stack.translate(cx, 3.35, 0.35);
             parts.push(stack);
+            const lip = new THREE.CylinderGeometry(0.42, 0.34, 0.18, 10);
+            lip.translate(cx, 4.3, 0.35);
+            parts.push(lip);
           }
           return mergeGeos(parts);
         }),
@@ -1249,6 +1281,28 @@ export function buildDedicatedVariantModel(
       )
     );
     g.add(hull);
+
+    const steamDrum = addCastReceive(
+      new THREE.Mesh(
+        getCachedGeo('var_boiler_drum', () => {
+          const parts: THREE.BufferGeometry[] = [];
+          const drum = new THREE.CylinderGeometry(1.06, 1.06, 6.24, 14);
+          drum.rotateZ(Math.PI * 0.5);
+          drum.translate(0, 2.05, -0.1);
+          parts.push(drum);
+          // Hemispherical bolted end domes
+          for (const ex of [-3.12, 3.12]) {
+            const endCap = new THREE.SphereGeometry(1.04, 12, 8);
+            endCap.scale(0.38, 1, 1);
+            endCap.translate(ex, 2.05, -0.1);
+            parts.push(endCap);
+          }
+          return mergeGeos(parts);
+        }),
+        mats.steelLight
+      )
+    );
+    g.add(steamDrum);
 
     const trim = addCastReceive(
       new THREE.Mesh(
@@ -1264,6 +1318,16 @@ export function buildDedicatedVariantModel(
           gaugePipe.rotateX(Math.PI * 0.5);
           gaugePipe.translate(0, 1.55, -1.35);
           parts.push(gaugePipe);
+          // Twin brass safety relief valves + pressure dome on top of drum
+          for (const vx of [-0.62, 0.62]) {
+            const valve = new THREE.CylinderGeometry(0.16, 0.22, 0.44, 8);
+            valve.translate(vx, 3.24, -0.16);
+            parts.push(valve);
+            const wheel = new THREE.TorusGeometry(0.2, 0.04, 6, 12);
+            wheel.rotateX(Math.PI * 0.5);
+            wheel.translate(vx, 3.48, -0.16);
+            parts.push(wheel);
+          }
           return mergeGeos(parts);
         }),
         mats.copper
@@ -1276,7 +1340,10 @@ export function buildDedicatedVariantModel(
         getCachedGeo('var_boiler_hearth', () => {
           const grate = new THREE.BoxGeometry(2.6, 0.76, 0.24);
           grate.translate(0, 0.96, 1.72);
-          return grate;
+          // Overhead glowing ember vent slit visible from oblique/top-down camera!
+          const topVent = new THREE.BoxGeometry(2.4, 0.14, 0.46);
+          topVent.translate(0, 1.84, 1.24);
+          return mergeGeos([grate, topVent]);
         }),
         mats.furnaceHearthIdle
       ),
@@ -1289,37 +1356,59 @@ export function buildDedicatedVariantModel(
   }
 
   if (variantItemId === 'steam_turbine') {
-    const casing = addCastReceive(
+    // 3x5 scaled [2.86, 1.78, 4.72] -> horizontal cylinders & rotor pre-scaled vertically (~1.5x) so drums read round!
+    const drumYScale = 1.52;
+    const baseSaddles = addCastReceive(
       new THREE.Mesh(
-        getCachedGeo('var_turbine_casing', () => {
+        getCachedGeo('var_turbine_saddles', () => {
           const parts: THREE.BufferGeometry[] = [];
-          // Multi-stage stepped horizontal turbine drums along Z
-          const hp = new THREE.CylinderGeometry(0.44, 0.48, 0.42, 12);
-          hp.rotateX(Math.PI * 0.5);
-          hp.translate(0, 0.92, -0.58);
-          const mp = new THREE.CylinderGeometry(0.56, 0.58, 0.48, 12);
-          mp.rotateX(Math.PI * 0.5);
-          mp.translate(0, 0.96, -0.06);
-          const lp = new THREE.CylinderGeometry(0.68, 0.68, 0.54, 12);
-          lp.rotateX(Math.PI * 0.5);
-          lp.translate(0, 1.0, 0.5);
-          parts.push(hp, mp, lp);
-          // Cooling ribs around stages
-          for (const rz of [-0.66, -0.48, -0.18, 0.06, 0.36, 0.64]) {
-            const rad = rz < -0.3 ? 0.5 : rz < 0.2 ? 0.61 : 0.72;
-            const rib = new THREE.TorusGeometry(rad, 0.042, 6, 16);
-            rib.translate(0, 0.96, rz);
-            parts.push(rib);
-          }
-          // Heavy bed saddles
-          for (const sz of [-0.54, 0.48]) {
-            const saddle = new THREE.BoxGeometry(1.32, 0.46, 0.24);
-            saddle.translate(0, 0.42, sz);
+          for (const sz of [-0.56, 0.0, 0.52]) {
+            const saddle = new THREE.BoxGeometry(1.42, 0.54, 0.2);
+            saddle.translate(0, 0.48, sz);
             parts.push(saddle);
+          }
+          // Heavy horizontal bolted split-flange rails flanking stepped turbine casing
+          for (const sx of [-0.66, 0.66]) {
+            const rail = new THREE.BoxGeometry(0.14, 0.16, 1.48);
+            rail.translate(sx, 1.14, -0.02);
+            parts.push(rail);
           }
           return mergeGeos(parts);
         }),
         mats.steelDark
+      )
+    );
+    g.add(baseSaddles);
+
+    const casing = addCastReceive(
+      new THREE.Mesh(
+        getCachedGeo('var_turbine_casing', () => {
+          const parts: THREE.BufferGeometry[] = [];
+          // Multi-stage stepped horizontal steelLight turbine drums along Z (pre-scaled Y to stay circular!)
+          const hp = new THREE.CylinderGeometry(0.44, 0.48, 0.44, 14);
+          hp.rotateX(Math.PI * 0.5);
+          hp.scale(1, drumYScale, 1);
+          hp.translate(0, 1.12, -0.58);
+          const mp = new THREE.CylinderGeometry(0.56, 0.58, 0.48, 14);
+          mp.rotateX(Math.PI * 0.5);
+          mp.scale(1, drumYScale, 1);
+          mp.translate(0, 1.18, -0.06);
+          const lp = new THREE.CylinderGeometry(0.68, 0.68, 0.54, 14);
+          lp.rotateX(Math.PI * 0.5);
+          lp.scale(1, drumYScale, 1);
+          lp.translate(0, 1.24, 0.5);
+          parts.push(hp, mp, lp);
+          // Cooling ribs around stages
+          for (const rz of [-0.66, -0.48, -0.18, 0.06, 0.36, 0.64]) {
+            const rad = rz < -0.3 ? 0.5 : rz < 0.2 ? 0.61 : 0.72;
+            const rib = new THREE.TorusGeometry(rad, 0.04, 6, 16);
+            rib.scale(1, drumYScale, 1);
+            rib.translate(0, 1.18, rz);
+            parts.push(rib);
+          }
+          return mergeGeos(parts);
+        }),
+        mats.steelLight
       )
     );
     g.add(casing);
@@ -1327,8 +1416,8 @@ export function buildDedicatedVariantModel(
     const generatorBox = addCastReceive(
       new THREE.Mesh(
         getCachedGeo('var_turbine_genbox', () => {
-          const box = chamferedBox(1.12, 0.78, 0.52, 0.08);
-          box.translate(0, 0.86, 0.74);
+          const box = chamferedBox(1.14, 1.18, 0.52, 0.08);
+          box.translate(0, 1.06, 0.76);
           return box;
         }),
         accentMat
@@ -1341,21 +1430,33 @@ export function buildDedicatedVariantModel(
       new THREE.Mesh(
         getCachedGeo('var_turbine_manifold', () => {
           const parts: THREE.BufferGeometry[] = [];
-          const exhaust = new THREE.CylinderGeometry(0.24, 0.3, 0.72, 10);
-          exhaust.translate(0, 1.66, -0.06);
+          const exhaust = new THREE.CylinderGeometry(0.24, 0.3, 0.76, 10);
+          exhaust.translate(0, 2.28, -0.06);
           parts.push(exhaust);
-          for (const sx of [-0.66, 0.66]) {
+          for (const sx of [-0.68, 0.68]) {
             const pipe = new THREE.CylinderGeometry(0.11, 0.11, 1.44, 8);
             pipe.rotateX(Math.PI * 0.5);
-            pipe.translate(sx, 0.88, -0.04);
+            pipe.scale(1, drumYScale, 1);
+            pipe.translate(sx, 1.14, -0.04);
             parts.push(pipe);
           }
+          // Windowed brass front rotor shroud collar
+          const shroud = new THREE.TorusGeometry(0.45, 0.055, 6, 16);
+          shroud.scale(1, drumYScale, 1);
+          shroud.translate(0, 1.12, -0.84);
+          parts.push(shroud);
           return mergeGeos(parts);
         }),
         mats.copper
       )
     );
     g.add(manifold);
+
+    // Keep spinning rotor geometry circular inside a stationary Y-compensated wrapper so it never wobbles or clips shroud!
+    const rotorWrap = new THREE.Group();
+    rotorWrap.position.set(0, 1.12, -0.9);
+    rotorWrap.scale.set(1, drumYScale, 1);
+    g.add(rotorWrap);
 
     const rotor = addCastReceive(
       new THREE.Mesh(
@@ -1376,8 +1477,7 @@ export function buildDedicatedVariantModel(
         mats.brass
       )
     );
-    rotor.position.set(0, 0.92, -0.88);
-    g.add(rotor);
+    rotorWrap.add(rotor);
     g.userData.flywheel = rotor;
     g.userData.flywheelAxisZ = true;
     return true;
@@ -1470,13 +1570,11 @@ export function buildDedicatedVariantModel(
       new THREE.Mesh(
         getCachedGeo('var_beacon_base', () => {
           const parts: THREE.BufferGeometry[] = [];
-          const tier1 = new THREE.CylinderGeometry(0.92, 1.04, 0.42, 8);
+          const tier1 = new THREE.CylinderGeometry(0.92, 1.04, 0.44, 8);
           tier1.translate(0, 0.44, 0);
-          const tier2 = new THREE.CylinderGeometry(0.68, 0.84, 0.46, 8);
-          tier2.translate(0, 0.88, 0);
-          const spire = new THREE.CylinderGeometry(0.12, 0.24, 1.18, 8);
-          spire.translate(0, 1.56, 0);
-          parts.push(tier1, tier2, spire);
+          const spire = new THREE.CylinderGeometry(0.12, 0.24, 1.48, 8);
+          spire.translate(0, 1.74, 0);
+          parts.push(tier1, spire);
           return mergeGeos(parts);
         }),
         mats.steelDark
@@ -1484,15 +1582,27 @@ export function buildDedicatedVariantModel(
     );
     g.add(base);
 
+    const upperCollar = addCastReceive(
+      new THREE.Mesh(
+        getCachedGeo('var_beacon_collar', () => {
+          const tier2 = new THREE.CylinderGeometry(0.68, 0.86, 0.5, 8);
+          tier2.translate(0, 0.92, 0);
+          return tier2;
+        }),
+        mats.steelLight
+      )
+    );
+    g.add(upperCollar);
+
     const bayAccent = addCastReceive(
       new THREE.Mesh(
         getCachedGeo('var_beacon_bays', () => {
           const parts: THREE.BufferGeometry[] = [];
           for (let i = 0; i < 4; i++) {
             const ang = (i * Math.PI) / 2;
-            const bay = chamferedBox(0.46, 0.36, 0.24, 0.04);
+            const bay = chamferedBox(0.46, 0.4, 0.24, 0.04);
             bay.rotateY(-ang);
-            bay.translate(Math.cos(ang) * 0.82, 0.56, Math.sin(ang) * 0.82);
+            bay.translate(Math.cos(ang) * 0.82, 0.58, Math.sin(ang) * 0.82);
             parts.push(bay);
           }
           return mergeGeos(parts);
@@ -1507,7 +1617,8 @@ export function buildDedicatedVariantModel(
       new THREE.Mesh(
         getCachedGeo('var_beacon_emitter', () => {
           const orb = new THREE.OctahedronGeometry(0.28, 1);
-          orb.translate(0, 2.16, 0);
+          orb.scale(1, 1.52, 1);
+          orb.translate(0, 2.52, 0);
           return orb;
         }),
         mats.cyanGlow
@@ -1517,25 +1628,30 @@ export function buildDedicatedVariantModel(
     );
     g.add(emitter);
 
+    const ringWrap = new THREE.Group();
+    ringWrap.position.set(0, 2.04, 0);
+    ringWrap.scale.set(1, 1.48, 1);
+    g.add(ringWrap);
+
     const ringA = addCastReceive(
       new THREE.Mesh(
-        getCachedGeo('var_beacon_ring_a', () => new THREE.TorusGeometry(0.66, 0.048, 8, 18)),
+        getCachedGeo('var_beacon_ring_a', () => new THREE.TorusGeometry(0.64, 0.048, 8, 18)),
         mats.steelLight
       )
     );
-    ringA.position.set(0, 1.72, 0);
-    g.add(ringA);
+    ringA.position.set(0, -0.08, 0);
+    ringWrap.add(ringA);
 
     const ringB = addCastReceive(
       new THREE.Mesh(
-        getCachedGeo('var_beacon_ring_b', () => new THREE.TorusGeometry(0.48, 0.042, 8, 18)),
+        getCachedGeo('var_beacon_ring_b', () => new THREE.TorusGeometry(0.48, 0.044, 8, 18)),
         mats.cyanGlow
       ),
       false,
       false
     );
-    ringB.position.set(0, 1.92, 0);
-    g.add(ringB);
+    ringB.position.set(0, 0.12, 0);
+    ringWrap.add(ringB);
 
     g.userData.spinPart = emitter;
     g.userData.labRingA = ringA;
@@ -1549,19 +1665,19 @@ export function buildDedicatedVariantModel(
       new THREE.Mesh(
         getCachedGeo('var_radar_tripod', () => {
           const parts: THREE.BufferGeometry[] = [];
-          const cabinet = chamferedBox(0.92, 0.52, 0.82, 0.06);
-          cabinet.translate(0, 0.48, 0);
+          const cabinet = chamferedBox(0.92, 0.56, 0.82, 0.06);
+          cabinet.translate(0, 0.5, 0);
           parts.push(cabinet);
           for (let i = 0; i < 3; i++) {
             const ang = (i * Math.PI * 2) / 3 + Math.PI / 6;
-            const leg = new THREE.CylinderGeometry(0.08, 0.13, 1.24, 6);
+            const leg = new THREE.CylinderGeometry(0.08, 0.13, 1.36, 6);
             leg.rotateZ(Math.cos(ang) * 0.24);
             leg.rotateX(-Math.sin(ang) * 0.24);
-            leg.translate(Math.cos(ang) * 0.52, 0.82, Math.sin(ang) * 0.52);
+            leg.translate(Math.cos(ang) * 0.52, 0.88, Math.sin(ang) * 0.52);
             parts.push(leg);
           }
-          const hub = new THREE.CylinderGeometry(0.28, 0.36, 0.32, 10);
-          hub.translate(0, 1.38, 0);
+          const hub = new THREE.CylinderGeometry(0.28, 0.36, 0.36, 10);
+          hub.translate(0, 1.5, 0);
           parts.push(hub);
           return mergeGeos(parts);
         }),
@@ -1571,7 +1687,7 @@ export function buildDedicatedVariantModel(
     g.add(tripod);
 
     const dishGroup = new THREE.Group();
-    dishGroup.position.set(0, 1.62, 0);
+    dishGroup.position.set(0, 1.78, 0);
     g.add(dishGroup);
 
     const dish = addCastReceive(
@@ -1589,12 +1705,14 @@ export function buildDedicatedVariantModel(
           ];
           const bowl = new THREE.LatheGeometry(pts, 14);
           bowl.rotateX(Math.PI * 0.36);
-          bowl.translate(0, 0.28, 0.12);
-          const feedRod = new THREE.CylinderGeometry(0.04, 0.05, 0.64, 6);
+          bowl.scale(1, 1.38, 1);
+          bowl.translate(0, 0.34, 0.12);
+          const feedRod = new THREE.CylinderGeometry(0.04, 0.05, 0.72, 6);
           feedRod.rotateX(Math.PI * 0.36);
-          feedRod.translate(0, 0.44, -0.22);
+          feedRod.translate(0, 0.56, -0.24);
           const feedHead = new THREE.SphereGeometry(0.11, 8, 6);
-          feedHead.translate(0, 0.56, -0.48);
+          feedHead.scale(1, 1.45, 1);
+          feedHead.translate(0, 0.72, -0.52);
           return mergeGeos([bowl, feedRod, feedHead]);
         }),
         mats.steelLight
@@ -1605,9 +1723,10 @@ export function buildDedicatedVariantModel(
     const dishRim = addCastReceive(
       new THREE.Mesh(
         getCachedGeo('var_radar_rim', () => {
-          const rim = new THREE.TorusGeometry(0.85, 0.045, 6, 16);
+          const rim = new THREE.TorusGeometry(0.85, 0.048, 6, 16);
           rim.rotateX(Math.PI * 0.86);
-          rim.translate(0, 0.48, -0.18);
+          rim.scale(1, 1.38, 1);
+          rim.translate(0, 0.6, -0.18);
           return rim;
         }),
         accentMat
@@ -2095,9 +2214,17 @@ export function buildDedicatedVariantModel(
           const b1 = new THREE.TorusGeometry(0.93, 0.048, 6, 12);
           b1.rotateX(Math.PI * 0.5);
           b1.translate(0, 0.62, 0);
+          const b2 = new THREE.TorusGeometry(0.76, 0.04, 6, 12);
+          b2.rotateX(Math.PI * 0.5);
+          b2.translate(0, 1.24, 0);
           const arch = new THREE.TorusGeometry(0.38, 0.07, 6, 10, Math.PI);
           arch.translate(0, 0.66, -0.88);
-          return mergeGeos([b1, arch]);
+          // Chimney grate bars spanning top opening
+          const grateA = new THREE.BoxGeometry(0.56, 0.06, 0.06);
+          grateA.translate(0, 2.31, 0);
+          const grateB = new THREE.BoxGeometry(0.06, 0.06, 0.56);
+          grateB.translate(0, 2.31, 0);
+          return mergeGeos([b1, b2, arch, grateA, grateB]);
         }),
         mats.steelDark
       )
@@ -2105,71 +2232,97 @@ export function buildDedicatedVariantModel(
     g.add(bands);
 
     const hearth = new THREE.Mesh(
-      getCachedGeo('var_furn_hearth', () => new THREE.BoxGeometry(0.68, 0.52, 0.18)),
+      getCachedGeo('var_furn_hearth', () => {
+        const front = new THREE.BoxGeometry(0.68, 0.52, 0.18);
+        front.translate(0, 0.5, -0.86);
+        // Glowing chimney ember vent disc visible from top-down camera!
+        const topGlow = new THREE.CylinderGeometry(0.3, 0.3, 0.08, 8);
+        topGlow.translate(0, 2.27, 0);
+        return mergeGeos([front, topGlow]);
+      }),
       mats.furnaceHearthIdle
     );
-    hearth.position.set(0, 0.5, -0.86);
     g.add(hearth);
     g.userData.hearthMesh = hearth;
     return true;
   }
 
   if (variantItemId === 'steel_furnace') {
-    const hood = addCastReceive(
+    const baseAndStacks = addCastReceive(
       new THREE.Mesh(
-        getCachedGeo('var_steel_furn_hood', () => {
+        getCachedGeo('var_steel_furn_base', () => {
           const parts: THREE.BufferGeometry[] = [];
-          const body = chamferedBox(1.76, 1.04, 1.68, 0.14);
-          body.translate(0, 0.76, 0);
-          const slopedTop = chamferedBox(1.38, 0.44, 1.32, 0.16);
-          slopedTop.translate(0, 1.44, 0.04);
-          parts.push(body, slopedTop);
-          // Dual angled exhaust cowls
+          const body = chamferedBox(1.78, 0.88, 1.7, 0.14);
+          body.translate(0, 0.68, 0);
+          parts.push(body);
+          // Dual angled exhaust cowls with flared caps
           for (const sx of [-0.46, 0.46]) {
-            const stack = new THREE.CylinderGeometry(0.18, 0.24, 0.96, 8);
-            stack.translate(sx, 1.98, 0.26);
+            const stack = new THREE.CylinderGeometry(0.18, 0.24, 1.02, 8);
+            stack.translate(sx, 2.02, 0.26);
             parts.push(stack);
+            const lip = new THREE.CylinderGeometry(0.24, 0.19, 0.12, 8);
+            lip.translate(sx, 2.54, 0.26);
+            parts.push(lip);
           }
           return mergeGeos(parts);
         }),
         mats.steelDark
       )
     );
-    g.add(hood);
+    g.add(baseAndStacks);
 
     const plating = addCastReceive(
       new THREE.Mesh(
         getCachedGeo('var_steel_furn_plating', () => {
-          const visor = chamferedBox(1.24, 0.24, 0.24, 0.04);
-          visor.translate(0, 1.18, -0.86);
-          const ductL = new THREE.BoxGeometry(0.18, 0.88, 0.96);
-          ductL.translate(-0.92, 0.74, 0);
-          const ductR = new THREE.BoxGeometry(0.18, 0.88, 0.96);
-          ductR.translate(0.92, 0.74, 0);
-          return mergeGeos([visor, ductL, ductR]);
+          // Bright steelLight upper sloped hood + front visor + side ducts for crisp industrial contrast
+          const slopedTop = chamferedBox(1.48, 0.52, 1.42, 0.16);
+          slopedTop.translate(0, 1.38, 0.02);
+          const visor = chamferedBox(1.26, 0.24, 0.26, 0.04);
+          visor.translate(0, 1.14, -0.86);
+          const ductL = new THREE.BoxGeometry(0.18, 0.88, 0.98);
+          ductL.translate(-0.94, 0.74, 0);
+          const ductR = new THREE.BoxGeometry(0.18, 0.88, 0.98);
+          ductR.translate(0.94, 0.74, 0);
+          return mergeGeos([slopedTop, visor, ductL, ductR]);
         }),
         mats.steelLight
       )
     );
     g.add(plating);
 
-    const brassTrim = addCastReceive(
+    const copperBaffles = addCastReceive(
       new THREE.Mesh(
         getCachedGeo('var_steel_furn_brass', () => {
-          const cap = new THREE.CylinderGeometry(0.28, 0.34, 0.18, 8);
-          cap.translate(0, 1.72, -0.18);
-          return cap;
+          const parts: THREE.BufferGeometry[] = [];
+          const cap = new THREE.CylinderGeometry(0.28, 0.34, 0.2, 8);
+          cap.translate(0, 1.74, -0.2);
+          parts.push(cap);
+          // Side copper heat-exchanger baffles
+          for (const sx of [-0.98, 0.98]) {
+            for (const fz of [-0.28, 0, 0.28]) {
+              const baffle = new THREE.BoxGeometry(0.12, 0.62, 0.1);
+              baffle.translate(sx, 0.76, fz);
+              parts.push(baffle);
+            }
+          }
+          return mergeGeos(parts);
         }),
-        mats.brass
+        mats.copper
       )
     );
-    g.add(brassTrim);
+    g.add(copperBaffles);
 
     const hearth = new THREE.Mesh(
-      getCachedGeo('var_steel_furn_hearth', () => new THREE.BoxGeometry(0.96, 0.56, 0.16)),
+      getCachedGeo('var_steel_furn_hearth', () => {
+        const front = new THREE.BoxGeometry(0.96, 0.56, 0.16);
+        front.translate(0, 0.62, -0.86);
+        // Overhead glowing ember slit visible from top-down camera!
+        const topSlit = new THREE.BoxGeometry(0.84, 0.1, 0.24);
+        topSlit.translate(0, 1.66, -0.46);
+        return mergeGeos([front, topSlit]);
+      }),
       mats.furnaceHearthIdle
     );
-    hearth.position.set(0, 0.62, -0.86);
     g.add(hearth);
     g.userData.hearthMesh = hearth;
     return true;
@@ -2212,14 +2365,19 @@ export function buildDedicatedVariantModel(
         getCachedGeo('var_elec_furn_coils', () => {
           const parts: THREE.BufferGeometry[] = [];
           for (const sx of [-0.52, 0.52]) {
-            const col = new THREE.CylinderGeometry(0.24, 0.28, 0.5, 10);
-            col.translate(sx, 1.42, 0.12);
+            const col = new THREE.CylinderGeometry(0.24, 0.28, 0.56, 10);
+            col.translate(sx, 1.44, 0.12);
             parts.push(col);
             const ring = new THREE.TorusGeometry(0.32, 0.055, 6, 14);
             ring.rotateX(Math.PI * 0.5);
             ring.translate(sx, 1.38, 0.12);
             parts.push(ring);
           }
+          // Overhead copper induction busbar linking twin coils
+          const bus = new THREE.CylinderGeometry(0.06, 0.06, 1.06, 8);
+          bus.rotateZ(Math.PI * 0.5);
+          bus.translate(0, 1.62, 0.12);
+          parts.push(bus);
           return mergeGeos(parts);
         }),
         mats.copper
@@ -2232,11 +2390,18 @@ export function buildDedicatedVariantModel(
         getCachedGeo('var_elec_furn_glow', () => {
           const parts: THREE.BufferGeometry[] = [];
           for (const sx of [-0.52, 0.52]) {
-            const topRing = new THREE.TorusGeometry(0.28, 0.048, 6, 14);
+            const lowerRing = new THREE.TorusGeometry(0.31, 0.05, 6, 14);
+            lowerRing.rotateX(Math.PI * 0.5);
+            lowerRing.translate(sx, 1.5, 0.12);
+            const topRing = new THREE.TorusGeometry(0.28, 0.055, 6, 14);
             topRing.rotateX(Math.PI * 0.5);
-            topRing.translate(sx, 1.6, 0.12);
-            parts.push(topRing);
+            topRing.translate(sx, 1.72, 0.12);
+            parts.push(lowerRing, topRing);
           }
+          // Glowing central top crucible induction window
+          const windowDisc = new THREE.CylinderGeometry(0.24, 0.24, 0.08, 12);
+          windowDisc.translate(0, 1.24, -0.34);
+          parts.push(windowDisc);
           return mergeGeos(parts);
         }),
         mats.cyanGlow
@@ -2427,7 +2592,7 @@ export function buildDedicatedVariantModel(
           const drum = new THREE.CylinderGeometry(0.84, 0.88, 1.08, 16);
           drum.translate(0, 0.72, 0);
           const dome = new THREE.SphereGeometry(0.84, 14, 8, 0, Math.PI * 2, 0, Math.PI * 0.5);
-          dome.scale(1, 0.34, 1);
+          dome.scale(1, 0.42, 1);
           dome.translate(0, 1.24, 0);
           parts.push(drum, dome);
           // Corner pipe nozzles
@@ -2437,8 +2602,8 @@ export function buildDedicatedVariantModel(
             [-0.78, 0.78],
             [0.78, 0.78],
           ]) {
-            const nozzle = new THREE.CylinderGeometry(0.14, 0.16, 0.38, 8);
-            nozzle.translate(nx, 0.32, nz);
+            const nozzle = new THREE.CylinderGeometry(0.14, 0.16, 0.4, 8);
+            nozzle.translate(nx, 0.34, nz);
             parts.push(nozzle);
           }
           return mergeGeos(parts);
@@ -2458,6 +2623,27 @@ export function buildDedicatedVariantModel(
             ring.translate(0, by, 0);
             parts.push(ring);
           }
+          // Vertical side catwalk ladder + top safety railing ring
+          for (const lx of [-0.14, 0.14]) {
+            const rail = new THREE.BoxGeometry(0.035, 1.12, 0.04);
+            rail.translate(lx, 0.86, -0.9);
+            parts.push(rail);
+          }
+          for (const ry of [0.46, 0.72, 0.98, 1.24]) {
+            const rung = new THREE.BoxGeometry(0.28, 0.03, 0.04);
+            rung.translate(0, ry, -0.9);
+            parts.push(rung);
+          }
+          const guardRing = new THREE.TorusGeometry(0.68, 0.028, 6, 16);
+          guardRing.rotateX(Math.PI * 0.5);
+          guardRing.translate(0, 1.56, 0);
+          parts.push(guardRing);
+          for (let i = 0; i < 6; i++) {
+            const ang = (i * Math.PI) / 3;
+            const post = new THREE.CylinderGeometry(0.022, 0.022, 0.24, 6);
+            post.translate(Math.cos(ang) * 0.68, 1.44, Math.sin(ang) * 0.68);
+            parts.push(post);
+          }
           return mergeGeos(parts);
         }),
         mats.steelDark
@@ -2465,15 +2651,36 @@ export function buildDedicatedVariantModel(
     );
     g.add(bands);
 
+    // Top fluid sight-gauge glass dome + brass shutoff wheel valve
+    const sightGauge = addCastReceive(
+      new THREE.Mesh(
+        getCachedGeo('var_storage_tank_sight', () => {
+          const dome = new THREE.CylinderGeometry(0.32, 0.34, 0.22, 12);
+          dome.translate(0, 1.58, 0);
+          return dome;
+        }),
+        mats.cyanGlow
+      ),
+      false,
+      false
+    );
+    g.add(sightGauge);
+
     const trimCap = addCastReceive(
       new THREE.Mesh(
         getCachedGeo('var_storage_tank_trim', () => {
-          const collar = new THREE.TorusGeometry(0.34, 0.045, 6, 14);
+          const collar = new THREE.TorusGeometry(0.35, 0.048, 6, 14);
           collar.rotateX(Math.PI * 0.5);
-          collar.translate(0, 1.48, 0);
-          return collar;
+          collar.translate(0, 1.5, 0);
+          // Brass top shutoff handwheel offset from sight gauge
+          const stem = new THREE.CylinderGeometry(0.04, 0.045, 0.26, 8);
+          stem.translate(0.46, 1.56, 0.22);
+          const wheel = new THREE.TorusGeometry(0.14, 0.028, 6, 12);
+          wheel.rotateX(Math.PI * 0.5);
+          wheel.translate(0.46, 1.7, 0.22);
+          return mergeGeos([collar, stem, wheel]);
         }),
-        accentMat
+        mats.brass
       )
     );
     g.add(trimCap);
@@ -2482,32 +2689,32 @@ export function buildDedicatedVariantModel(
   }
 
   if (variantItemId === 'oil_refinery') {
-    // 3x3 twin distillation towers, catwalk rings, horizontal heat exchanger, copper manifold, flare stack
+    // 5x5 twin steelLight distillation towers, dark structural truss frame, horizontal reboiler, 5 accurate copper fluid stubs & flare stack
     const towers = addCastReceive(
       new THREE.Mesh(
         getCachedGeo('var_refinery_towers', () => {
           const parts: THREE.BufferGeometry[] = [];
-          // Main tall fractionator tower
-          const towerA = new THREE.CylinderGeometry(0.34, 0.42, 2.08, 12);
-          towerA.translate(-0.44, 1.28, -0.18);
+          // Main tall fractionator tower (bright steelLight for silhouette readability)
+          const towerA = new THREE.CylinderGeometry(0.34, 0.42, 2.24, 12);
+          towerA.translate(-0.44, 1.36, -0.18);
           const domeA = new THREE.SphereGeometry(0.34, 10, 8);
-          domeA.translate(-0.44, 2.32, -0.18);
+          domeA.scale(1, 1.35, 1);
+          domeA.translate(-0.44, 2.48, -0.18);
           // Secondary catalytic cracker tower
-          const towerB = new THREE.CylinderGeometry(0.28, 0.34, 1.66, 12);
-          towerB.translate(0.46, 1.06, -0.24);
+          const towerB = new THREE.CylinderGeometry(0.28, 0.34, 1.82, 12);
+          towerB.translate(0.46, 1.14, -0.24);
           const domeB = new THREE.SphereGeometry(0.28, 10, 8);
-          domeB.translate(0.46, 1.88, -0.24);
-          // Horizontal reboiler drum at rear
-          const drum = new THREE.CylinderGeometry(0.32, 0.32, 1.42, 10);
+          domeB.scale(1, 1.35, 1);
+          domeB.translate(0.46, 2.04, -0.24);
+          // Horizontal reboiler drum at rear (pre-scaled Y to stay round under 5x5 [4.72, 2.35, 4.72])
+          const drum = new THREE.CylinderGeometry(0.3, 0.3, 1.44, 12);
           drum.rotateZ(Math.PI * 0.5);
-          drum.translate(0, 0.68, 0.52);
-          // Flare stack
-          const flare = new THREE.CylinderGeometry(0.08, 0.13, 2.38, 8);
-          flare.translate(0.76, 1.42, 0.56);
-          parts.push(towerA, domeA, towerB, domeB, drum, flare);
+          drum.scale(1, 1.45, 1);
+          drum.translate(0, 0.74, 0.54);
+          parts.push(towerA, domeA, towerB, domeB, drum);
           return mergeGeos(parts);
         }),
-        mats.steelDark
+        mats.steelLight
       )
     );
     g.add(towers);
@@ -2516,18 +2723,35 @@ export function buildDedicatedVariantModel(
       new THREE.Mesh(
         getCachedGeo('var_refinery_catwalks', () => {
           const parts: THREE.BufferGeometry[] = [];
-          for (const cy of [1.14, 1.72]) {
+          // Structural dark-steel corner gantry truss + tower rings + flare stack + reboiler saddles
+          for (const cy of [1.14, 1.78]) {
             const ring = new THREE.TorusGeometry(0.48, 0.045, 6, 14);
             ring.rotateX(Math.PI * 0.5);
             ring.translate(-0.44, cy, -0.18);
             parts.push(ring);
           }
-          const bridge = new THREE.BoxGeometry(0.92, 0.08, 0.28);
-          bridge.translate(0.02, 1.42, -0.22);
+          const ringB = new THREE.TorusGeometry(0.4, 0.04, 6, 14);
+          ringB.rotateX(Math.PI * 0.5);
+          ringB.translate(0.46, 1.48, -0.24);
+          parts.push(ringB);
+          const bridge = new THREE.BoxGeometry(0.96, 0.09, 0.3);
+          bridge.translate(0.02, 1.48, -0.22);
           parts.push(bridge);
+          // Corner frame columns bracing the distillation deck
+          for (const fx of [-0.88, 0.88]) {
+            for (const fz of [-0.72, 0.72]) {
+              const col = new THREE.BoxGeometry(0.08, 1.48, 0.08);
+              col.translate(fx, 0.96, fz);
+              parts.push(col);
+            }
+          }
+          // Flare stack
+          const flare = new THREE.CylinderGeometry(0.08, 0.14, 2.6, 8);
+          flare.translate(0.76, 1.54, 0.56);
+          parts.push(flare);
           return mergeGeos(parts);
         }),
-        mats.steelLight
+        mats.steelDark
       )
     );
     g.add(catwalks);
@@ -2538,13 +2762,27 @@ export function buildDedicatedVariantModel(
           const parts: THREE.BufferGeometry[] = [];
           const bridgePipe = new THREE.CylinderGeometry(0.09, 0.09, 1.06, 8);
           bridgePipe.rotateZ(Math.PI * 0.5);
-          bridgePipe.translate(0.02, 1.66, -0.2);
+          bridgePipe.translate(0.02, 1.72, -0.2);
           parts.push(bridgePipe);
-          for (const px of [-0.52, 0, 0.52]) {
-            const outPipe = new THREE.CylinderGeometry(0.09, 0.09, 0.42, 8);
+          // 3 front output pipe stubs (-Z: petroleum gas, light oil, heavy oil)
+          for (const px of [-0.56, 0, 0.56]) {
+            const outPipe = new THREE.CylinderGeometry(0.09, 0.09, 0.52, 8);
             outPipe.rotateX(Math.PI * 0.5);
-            outPipe.translate(px, 0.46, -0.88);
-            parts.push(outPipe);
+            outPipe.translate(px, 0.44, -0.92);
+            const flange = new THREE.CylinderGeometry(0.14, 0.14, 0.08, 8);
+            flange.rotateX(Math.PI * 0.5);
+            flange.translate(px, 0.44, -1.16);
+            parts.push(outPipe, flange);
+          }
+          // 2 rear input pipe stubs (+Z: crude oil & water)
+          for (const px of [-0.42, 0.42]) {
+            const inPipe = new THREE.CylinderGeometry(0.09, 0.09, 0.52, 8);
+            inPipe.rotateX(Math.PI * 0.5);
+            inPipe.translate(px, 0.44, 0.92);
+            const flange = new THREE.CylinderGeometry(0.14, 0.14, 0.08, 8);
+            flange.rotateX(Math.PI * 0.5);
+            flange.translate(px, 0.44, 1.16);
+            parts.push(inPipe, flange);
           }
           return mergeGeos(parts);
         }),
@@ -2556,9 +2794,12 @@ export function buildDedicatedVariantModel(
     const flareTip = addCastReceive(
       new THREE.Mesh(
         getCachedGeo('var_refinery_flare_tip', () => {
-          const flame = new THREE.ConeGeometry(0.14, 0.36, 8);
-          flame.translate(0.76, 2.74, 0.56);
-          return flame;
+          const outer = new THREE.ConeGeometry(0.18, 0.52, 8);
+          outer.translate(0.76, 3.06, 0.56);
+          const crown = new THREE.SphereGeometry(0.14, 8, 6);
+          crown.scale(1, 1.4, 1);
+          crown.translate(0.76, 2.92, 0.56);
+          return mergeGeos([outer, crown]);
         }),
         mats.rubyGlow
       ),
@@ -3451,18 +3692,11 @@ export function buildDedicatedVariantModel(
       new THREE.Mesh(
         getCachedGeo('var_beeport_beacons', () => {
           const parts: THREE.BufferGeometry[] = [];
-          // Glowing golden-honey honeycomb landing ring + corner charge globes
+          // Glowing golden-honey honeycomb landing ring
           const ring = new THREE.TorusGeometry(0.72, 0.055, 6, 6);
           ring.rotateX(Math.PI * 0.5);
           ring.translate(0, 1.28, 0);
           parts.push(ring);
-          for (const px of [-0.84, 0.84]) {
-            for (const pz of [-0.84, 0.84]) {
-              const tip = new THREE.SphereGeometry(0.1, 8, 6);
-              tip.translate(px, 1.78, pz);
-              parts.push(tip);
-            }
-          }
           return mergeGeos(parts);
         }),
         mats.hazardYellow
@@ -3471,6 +3705,28 @@ export function buildDedicatedVariantModel(
       false
     );
     g.add(beacons);
+
+    // Emissive spherical corner charge globes (pre-scaled vertically to counteract 4x4 [3.8, 2.02, 3.8] squash!)
+    const chargeGlobes = addCastReceive(
+      new THREE.Mesh(
+        getCachedGeo('var_beeport_charge_globes', () => {
+          const parts: THREE.BufferGeometry[] = [];
+          for (const px of [-0.84, 0.84]) {
+            for (const pz of [-0.84, 0.84]) {
+              const tip = new THREE.SphereGeometry(0.11, 8, 6);
+              tip.scale(1, 1.82, 1);
+              tip.translate(px, 1.82, pz);
+              parts.push(tip);
+            }
+          }
+          return mergeGeos(parts);
+        }),
+        mats.cyanGlow
+      ),
+      false,
+      false
+    );
+    g.add(chargeGlobes);
 
     // Wireless golden beehive charge antenna mast spinning smoothly
     const mastSpin = new THREE.Mesh(
@@ -3488,16 +3744,16 @@ export function buildDedicatedVariantModel(
     g.userData.spinPart = mastSpin;
     g.userData.isRadarDish = true;
 
-    // 6 pooled hovering buzzing mini-bees (matches getBeeportFleetCount max of 6)
+    // 6 pooled hovering buzzing mini-bees (pre-scaled vertically to stay plump under 4x4 [3.8, 2.02, 3.8]!)
     // Animated in sync() with zero per-frame allocations!
     const droneBodyGeo = getCachedGeo('var_beeport_drone_body', () => {
       const abdomen = new THREE.SphereGeometry(0.15, 8, 6);
-      abdomen.scale(0.95, 0.85, 1.45);
-      const wingL = new THREE.BoxGeometry(0.32, 0.02, 0.14);
-      wingL.translate(-0.18, 0.12, 0.02);
+      abdomen.scale(0.95, 1.62, 1.45);
+      const wingL = new THREE.BoxGeometry(0.32, 0.03, 0.14);
+      wingL.translate(-0.18, 0.18, 0.02);
       wingL.rotateZ(0.28);
-      const wingR = new THREE.BoxGeometry(0.32, 0.02, 0.14);
-      wingR.translate(0.18, 0.12, 0.02);
+      const wingR = new THREE.BoxGeometry(0.32, 0.03, 0.14);
+      wingR.translate(0.18, 0.18, 0.02);
       wingR.rotateZ(-0.28);
       return mergeGeos([abdomen, wingL, wingR]);
     });
@@ -3698,36 +3954,153 @@ export function buildDedicatedVariantModel(
     variantItemId === 'constant_combinator' ||
     variantItemId === 'selector_combinator'
   ) {
-    const is1x1 = variantItemId === 'constant_combinator';
+    const isConstant = variantItemId === 'constant_combinator';
+    const isArith = variantItemId === 'arithmetic_combinator';
+    const isDecider = variantItemId === 'decider_combinator';
+    const isSelector = variantItemId === 'selector_combinator';
     const w = CAPYTORIO_TILE_SIZE * 0.82;
-    const d = is1x1 ? CAPYTORIO_TILE_SIZE * 0.82 : CAPYTORIO_TILE_SIZE * 1.68;
+    const d = isConstant ? CAPYTORIO_TILE_SIZE * 0.82 : CAPYTORIO_TILE_SIZE * 1.68;
+
     const board = addCastReceive(
       new THREE.Mesh(
         getCachedGeo(`var_${variantItemId}_body`, () => {
+          const parts: THREE.BufferGeometry[] = [];
           const chassis = chamferedBox(w, 0.56, d, 0.06);
           chassis.translate(0, 0.34, 0);
-          const terminalA = new THREE.BoxGeometry(w * 0.72, 0.18, 0.22);
-          terminalA.translate(0, 0.68, -d * 0.32);
-          const terminalB = new THREE.BoxGeometry(w * 0.72, 0.18, 0.22);
-          terminalB.translate(0, 0.68, d * 0.32);
-          return mergeGeos([chassis, terminalA, terminalB]);
+          parts.push(chassis);
+          if (isConstant) {
+            const hood = chamferedBox(w * 0.86, 0.24, d * 0.82, 0.05);
+            hood.rotateX(-0.18);
+            hood.translate(0, 0.66, 0.02);
+            parts.push(hood);
+          } else {
+            // Input (+Z) & Output (-Z) wire binding blocks
+            const terminalA = new THREE.BoxGeometry(w * 0.76, 0.2, 0.24);
+            terminalA.translate(0, 0.68, -d * 0.36);
+            const terminalB = new THREE.BoxGeometry(w * 0.76, 0.2, 0.24);
+            terminalB.translate(0, 0.68, d * 0.36);
+            parts.push(terminalA, terminalB);
+          }
+          return mergeGeos(parts);
         }),
         mats.steelDark
       )
     );
     g.add(board);
-    const ledMat =
-      variantItemId === 'arithmetic_combinator'
-        ? mats.cyanGlow
-        : variantItemId === 'decider_combinator'
-          ? mats.emeraldGlow
-          : variantItemId === 'selector_combinator'
-            ? mats.rubyGlow
-            : mats.hazardYellow;
+
+    // Contrasting steelLight bezel frame + directional I/O flow chevron on 1x2 combinators
+    const bezel = addCastReceive(
+      new THREE.Mesh(
+        getCachedGeo(`var_${variantItemId}_bezel`, () => {
+          const parts: THREE.BufferGeometry[] = [];
+          if (isConstant) {
+            const plate = chamferedBox(w * 0.74, 0.08, d * 0.68, 0.03);
+            plate.rotateX(-0.18);
+            plate.translate(0, 0.79, 0.02);
+            parts.push(plate);
+          } else {
+            const frame = chamferedBox(w * 0.76, 0.16, d * 0.48, 0.04);
+            frame.rotateX(isArith ? -0.22 : -0.14);
+            frame.translate(0, 0.68, 0);
+            parts.push(frame);
+            // Output arrow pointing toward -Z
+            const arrow = new THREE.ConeGeometry(0.2, 0.34, 3);
+            arrow.scale(1, 1, 0.25);
+            arrow.rotateX(-Math.PI * 0.5);
+            arrow.translate(0, 0.8, -d * 0.36);
+            parts.push(arrow);
+            if (isSelector) {
+              const mast = new THREE.CylinderGeometry(0.035, 0.05, 0.68, 8);
+              mast.translate(w * 0.28, 1.02, d * 0.32);
+              parts.push(mast);
+            }
+          }
+          return mergeGeos(parts);
+        }),
+        mats.steelLight
+      )
+    );
+    g.add(bezel);
+
+    // Distinct copper/brass hardware per combinator role
+    const hardware = addCastReceive(
+      new THREE.Mesh(
+        getCachedGeo(`var_${variantItemId}_hw`, () => {
+          const parts: THREE.BufferGeometry[] = [];
+          if (isConstant) {
+            // 4 raised brass rotary selector dials
+            for (const dx of [-0.36, 0.36]) {
+              for (const dz of [-0.28, 0.22]) {
+                const dial = new THREE.CylinderGeometry(0.16, 0.19, 0.18, 10);
+                dial.translate(dx, 0.88, dz);
+                parts.push(dial);
+              }
+            }
+          } else if (isArith) {
+            // Twin copper calculator bus lugs + rotary arithmetic drum
+            for (const lx of [-0.52, 0.52]) {
+              const lug = new THREE.CylinderGeometry(0.08, 0.1, 0.34, 8);
+              lug.translate(lx, 0.78, d * 0.28);
+              parts.push(lug);
+            }
+            const drum = new THREE.CylinderGeometry(0.12, 0.12, w * 0.54, 10);
+            drum.rotateZ(Math.PI * 0.5);
+            drum.translate(0, 0.84, 0.38);
+            parts.push(drum);
+          } else if (isDecider) {
+            // Raised brass comparator relay bar separating dual LED banks
+            const bar = new THREE.BoxGeometry(w * 0.66, 0.12, 0.14);
+            bar.translate(0, 0.82, 0);
+            const relay = new THREE.CylinderGeometry(0.12, 0.12, 0.22, 8);
+            relay.translate(0, 0.88, 0);
+            parts.push(bar, relay);
+          } else {
+            // Stepped selector rotary index dial
+            const baseDial = new THREE.CylinderGeometry(0.32, 0.36, 0.16, 10);
+            baseDial.translate(-0.1, 0.82, 0.12);
+            const knob = new THREE.CylinderGeometry(0.18, 0.22, 0.2, 8);
+            knob.translate(-0.1, 0.96, 0.12);
+            parts.push(baseDial, knob);
+          }
+          return mergeGeos(parts);
+        }),
+        isArith ? mats.copper : mats.brass
+      )
+    );
+    g.add(hardware);
+
+    const ledMat = isArith
+      ? mats.cyanGlow
+      : isDecider
+        ? mats.emeraldGlow
+        : isSelector
+          ? mats.rubyGlow
+          : mats.hazardYellow;
     const display = new THREE.Mesh(
       getCachedGeo(`var_${variantItemId}_led`, () => {
-        const screen = new THREE.BoxGeometry(w * 0.62, 0.1, d * 0.42);
-        screen.translate(0, 0.66, 0);
+        if (isConstant) {
+          const bar = new THREE.BoxGeometry(w * 0.56, 0.08, 0.22);
+          bar.translate(0, 0.82, -0.58);
+          return bar;
+        }
+        if (isDecider) {
+          // Dual split comparison LED windows
+          const left = new THREE.BoxGeometry(w * 0.54, 0.09, d * 0.14);
+          left.translate(0, 0.78, -0.44);
+          const right = new THREE.BoxGeometry(w * 0.54, 0.09, d * 0.14);
+          right.translate(0, 0.78, 0.44);
+          return mergeGeos([left, right]);
+        }
+        if (isSelector) {
+          const visor = new THREE.BoxGeometry(w * 0.54, 0.09, d * 0.18);
+          visor.translate(0, 0.78, -0.52);
+          const tip = new THREE.SphereGeometry(0.11, 8, 6);
+          tip.translate(w * 0.28, 1.38, d * 0.32);
+          return mergeGeos([visor, tip]);
+        }
+        const screen = new THREE.BoxGeometry(w * 0.58, 0.09, d * 0.32);
+        screen.rotateX(-0.22);
+        screen.translate(0, 0.78, -0.06);
         return screen;
       }),
       ledMat
@@ -3740,35 +4113,73 @@ export function buildDedicatedVariantModel(
     const post = addCastReceive(
       new THREE.Mesh(
         getCachedGeo('var_small_lamp_post', () => {
+          const parts: THREE.BufferGeometry[] = [];
           const foot = new THREE.CylinderGeometry(0.46, 0.56, 0.28, 8);
           foot.translate(0, 0.14, 0);
-          const stem = new THREE.CylinderGeometry(0.14, 0.18, 1.38, 8);
-          stem.translate(0, 0.92, 0);
-          const cap = new THREE.ConeGeometry(0.48, 0.28, 8);
-          cap.translate(0, 1.88, 0);
-          return mergeGeos([foot, stem, cap]);
+          const stem = new THREE.CylinderGeometry(0.14, 0.18, 1.18, 8);
+          stem.translate(0, 0.82, 0);
+          const collar = new THREE.CylinderGeometry(0.36, 0.24, 0.14, 8);
+          collar.translate(0, 1.34, 0);
+          parts.push(foot, stem, collar);
+          // 4 slim protective lantern ribs framing the translucent glass dome without blocking top-down RGB glow!
+          for (let i = 0; i < 4; i++) {
+            const ang = (i * Math.PI) / 2 + Math.PI / 4;
+            const rib = new THREE.BoxGeometry(0.045, 0.52, 0.045);
+            rib.translate(Math.cos(ang) * 0.36, 1.62, Math.sin(ang) * 0.36);
+            parts.push(rib);
+          }
+          return mergeGeos(parts);
         }),
         mats.steelDark
       )
     );
     g.add(post);
+
+    const finial = addCastReceive(
+      new THREE.Mesh(
+        getCachedGeo('var_small_lamp_finial', () => {
+          const ring = new THREE.TorusGeometry(0.35, 0.032, 6, 14);
+          ring.rotateX(Math.PI * 0.5);
+          ring.translate(0, 1.4, 0);
+          const cap = new THREE.CylinderGeometry(0.05, 0.14, 0.16, 8);
+          cap.translate(0, 2.02, 0);
+          return mergeGeos([ring, cap]);
+        }),
+        mats.brass
+      )
+    );
+    g.add(finial);
+
     const lampBulbMat = new THREE.MeshStandardMaterial({
       color: 0xfef3c7,
       emissive: 0xfef08a,
-      emissiveIntensity: 1.4,
-      roughness: 0.22,
+      emissiveIntensity: 1.5,
+      roughness: 0.2,
       metalness: 0.05,
     });
     const bulb = new THREE.Mesh(
       getCachedGeo('var_small_lamp_bulb', () => {
-        const sph = new THREE.SphereGeometry(0.32, 12, 10);
-        sph.translate(0, 1.56, 0);
+        const sph = new THREE.SphereGeometry(0.28, 12, 10);
+        sph.translate(0, 1.64, 0);
         return sph;
       }),
       lampBulbMat
     );
     g.add(bulb);
     g.userData.lampBulbMat = lampBulbMat;
+
+    // Translucent glass lantern dome so RGB light shines brightly upward!
+    const glassDome = new THREE.Mesh(
+      getCachedGeo('var_small_lamp_glass', () => {
+        const dome = new THREE.SphereGeometry(0.4, 12, 10);
+        dome.scale(1, 1.12, 1);
+        dome.translate(0, 1.66, 0);
+        return dome;
+      }),
+      mats.labGlass
+    );
+    glassDome.renderOrder = 3;
+    g.add(glassDome);
     return true;
   }
 
@@ -3780,31 +4191,75 @@ export function buildDedicatedVariantModel(
           base.translate(0, 0.21, 0);
           const housing = chamferedBox(3.4, 0.92, 2.8, 0.14);
           housing.translate(0, 0.84, 0);
-          const leftIns = new THREE.CylinderGeometry(0.32, 0.38, 1.35, 10);
-          leftIns.translate(-1.35, 1.12, 0);
-          const rightIns = new THREE.CylinderGeometry(0.32, 0.38, 1.35, 10);
-          rightIns.translate(1.35, 1.12, 0);
-          return mergeGeos([base, housing, leftIns, rightIns]);
+          return mergeGeos([base, housing]);
         }),
         mats.steelDark
       )
     );
     g.add(body);
-    const copper = addCastReceive(
+
+    // Ribbed high-voltage porcelain ceramic insulators on left & right terminals
+    const insulators = addCastReceive(
       new THREE.Mesh(
-        getCachedGeo('var_power_switch_copper', () => {
+        getCachedGeo('var_power_switch_insulators', () => {
+          const parts: THREE.BufferGeometry[] = [];
+          for (const ix of [-1.35, 1.35]) {
+            const core = new THREE.CylinderGeometry(0.24, 0.3, 1.32, 10);
+            core.translate(ix, 1.16, 0);
+            parts.push(core);
+            for (const ry of [0.84, 1.14, 1.44]) {
+              const skirt = new THREE.TorusGeometry(0.34, 0.075, 6, 14);
+              skirt.rotateX(Math.PI * 0.5);
+              skirt.translate(ix, ry, 0);
+              parts.push(skirt);
+            }
+          }
+          return mergeGeos(parts);
+        }),
+        mats.ceramicWhite
+      )
+    );
+    g.add(insulators);
+
+    const terminalCaps = addCastReceive(
+      new THREE.Mesh(
+        getCachedGeo('var_power_switch_caps', () => {
           const leftCap = new THREE.CylinderGeometry(0.24, 0.24, 0.28, 10);
-          leftCap.translate(-1.35, 1.88, 0);
+          leftCap.translate(-1.35, 1.9, 0);
           const rightCap = new THREE.CylinderGeometry(0.24, 0.24, 0.28, 10);
-          rightCap.translate(1.35, 1.88, 0);
-          const blade = new THREE.BoxGeometry(2.4, 0.18, 0.22);
-          blade.translate(0, 1.86, 0);
-          return mergeGeos([leftCap, rightCap, blade]);
+          rightCap.translate(1.35, 1.9, 0);
+          // Forked right receiver clip
+          const clipF = new THREE.BoxGeometry(0.22, 0.28, 0.08);
+          clipF.translate(1.35, 2.02, -0.14);
+          const clipB = new THREE.BoxGeometry(0.22, 0.28, 0.08);
+          clipB.translate(1.35, 2.02, 0.14);
+          return mergeGeos([leftCap, rightCap, clipF, clipB]);
         }),
         mats.copper
       )
     );
-    g.add(copper);
+    g.add(terminalCaps);
+
+    // Hinged copper knife blade pivoted at left terminal (swings up cleanly when open!)
+    const bladePivot = new THREE.Group();
+    bladePivot.position.set(-1.35, 1.94, 0);
+    const bladeMesh = addCastReceive(
+      new THREE.Mesh(
+        getCachedGeo('var_power_switch_blade', () => {
+          const bar = new THREE.BoxGeometry(2.74, 0.18, 0.2);
+          bar.translate(1.35, 0, 0);
+          const grip = new THREE.CylinderGeometry(0.11, 0.11, 0.44, 8);
+          grip.rotateX(Math.PI * 0.5);
+          grip.translate(2.58, 0.14, 0);
+          return mergeGeos([bar, grip]);
+        }),
+        mats.copper
+      )
+    );
+    bladePivot.add(bladeMesh);
+    g.add(bladePivot);
+    g.userData.switchBlade = bladePivot;
+
     const ledMat = new THREE.MeshStandardMaterial({
       color: 0x22c55e,
       emissive: 0x22c55e,
@@ -3814,9 +4269,10 @@ export function buildDedicatedVariantModel(
     });
     const led = new THREE.Mesh(
       getCachedGeo('var_power_switch_led', () => {
-        const box = new THREE.BoxGeometry(0.7, 0.24, 0.22);
-        box.translate(0, 1.38, 1.42);
-        return box;
+        // Raised top-deck status bar clearly visible from top-down camera + front bevel
+        const topBar = new THREE.BoxGeometry(0.92, 0.16, 0.42);
+        topBar.translate(0, 1.36, 0.92);
+        return topBar;
       }),
       ledMat
     );
@@ -3833,7 +4289,7 @@ export function buildDedicatedVariantModel(
           base.translate(0, 0.21, 0);
           const amp = chamferedBox(1.32, 0.88, 1.32, 0.08);
           amp.translate(0, 0.84, 0);
-          const mast = new THREE.CylinderGeometry(0.16, 0.2, 0.75, 8);
+          const mast = new THREE.CylinderGeometry(0.16, 0.2, 0.78, 8);
           mast.translate(0, 1.62, 0);
           return mergeGeos([base, amp, mast]);
         }),
@@ -3841,18 +4297,41 @@ export function buildDedicatedVariantModel(
       )
     );
     g.add(tower);
+
+    // Front acoustic speaker grille + recessed dark horn throat so megaphone reads hollow!
+    const throatAndGrille = new THREE.Mesh(
+      getCachedGeo('var_speaker_throat', () => {
+        const parts: THREE.BufferGeometry[] = [];
+        const inner = new THREE.ConeGeometry(0.46, 0.72, 12);
+        inner.rotateX(-Math.PI * 0.5);
+        inner.translate(0, 2.04, 0.36);
+        parts.push(inner);
+        for (const gy of [0.64, 0.84, 1.04]) {
+          const slot = new THREE.BoxGeometry(0.96, 0.08, 0.08);
+          slot.translate(0, gy, 0.66);
+          parts.push(slot);
+        }
+        return mergeGeos(parts);
+      }),
+      mats.darkVoid
+    );
+    g.add(throatAndGrille);
+
     const horn = addCastReceive(
       new THREE.Mesh(
         getCachedGeo('var_speaker_horn', () => {
-          const cone = new THREE.ConeGeometry(0.56, 1.05, 12);
+          const cone = new THREE.ConeGeometry(0.58, 1.08, 12);
           cone.rotateX(-Math.PI * 0.5);
-          cone.translate(0, 2.02, 0.18);
-          return cone;
+          cone.translate(0, 2.04, 0.16);
+          const lip = new THREE.TorusGeometry(0.57, 0.055, 6, 16);
+          lip.translate(0, 2.04, 0.68);
+          return mergeGeos([cone, lip]);
         }),
         mats.brass
       )
     );
     g.add(horn);
+
     const beaconMat = new THREE.MeshStandardMaterial({
       color: 0xfacc15,
       emissive: 0xf59e0b,
@@ -3863,7 +4342,7 @@ export function buildDedicatedVariantModel(
     const beacon = new THREE.Mesh(
       getCachedGeo('var_speaker_beacon', () => {
         const sph = new THREE.SphereGeometry(0.22, 10, 8);
-        sph.translate(0, 2.42, -0.18);
+        sph.translate(0, 2.46, -0.18);
         return sph;
       }),
       beaconMat
@@ -3874,27 +4353,47 @@ export function buildDedicatedVariantModel(
   }
 
   if (variantItemId === 'display_panel') {
+    const tiltRad = -0.55;
     const frame = addCastReceive(
       new THREE.Mesh(
         getCachedGeo('var_display_panel_frame', () => {
+          const parts: THREE.BufferGeometry[] = [];
           const base = chamferedBox(1.92, 0.32, 1.92, 0.08);
           base.translate(0, 0.16, 0);
-          const stand = chamferedBox(1.38, 0.52, 0.65, 0.06);
-          stand.translate(0, 0.54, -0.25);
-          const bezel = chamferedBox(1.78, 1.24, 0.24, 0.06);
-          bezel.rotateX(-0.32);
-          bezel.translate(0, 1.22, 0.04);
-          return mergeGeos([base, stand, bezel]);
+          const stand = chamferedBox(1.38, 0.58, 0.72, 0.06);
+          stand.translate(0, 0.56, -0.22);
+          parts.push(base, stand);
+          // Rear cooling louvers on support pedestal
+          for (const ly of [0.46, 0.64]) {
+            const louver = new THREE.BoxGeometry(1.06, 0.08, 0.12);
+            louver.translate(0, ly, -0.58);
+            parts.push(louver);
+          }
+          return mergeGeos(parts);
         }),
         mats.steelDark
       )
     );
     g.add(frame);
+
+    const bezel = addCastReceive(
+      new THREE.Mesh(
+        getCachedGeo('var_display_panel_bezel', () => {
+          const shell = chamferedBox(1.86, 1.32, 0.24, 0.06);
+          shell.rotateX(tiltRad);
+          shell.translate(0, 1.18, 0.08);
+          return shell;
+        }),
+        mats.steelLight
+      )
+    );
+    g.add(bezel);
+
     const screen = new THREE.Mesh(
       getCachedGeo('var_display_panel_screen', () => {
-        const scr = new THREE.BoxGeometry(1.44, 0.92, 0.08);
-        scr.rotateX(-0.32);
-        scr.translate(0, 1.24, 0.14);
+        const scr = new THREE.BoxGeometry(1.52, 0.98, 0.08);
+        scr.rotateX(tiltRad);
+        scr.translate(0, 1.24, 0.16);
         return scr;
       }),
       mats.cyanGlow
@@ -3905,41 +4404,98 @@ export function buildDedicatedVariantModel(
 
   if (
     variantItemId === 'active_provider_chest' ||
+    variantItemId === 'passive_provider_chest' ||
     variantItemId === 'storage_chest' ||
-    variantItemId === 'buffer_chest'
+    variantItemId === 'buffer_chest' ||
+    variantItemId === 'requester_chest'
   ) {
+    const antennaH =
+      variantItemId === 'active_provider_chest'
+        ? 0.72
+        : variantItemId === 'passive_provider_chest'
+          ? 0.62
+          : variantItemId === 'requester_chest'
+            ? 0.56
+            : variantItemId === 'buffer_chest'
+              ? 0.48
+              : 0.4;
     const crate = addCastReceive(
       new THREE.Mesh(
         getCachedGeo(`var_${variantItemId}_crate`, () => {
-          const box = chamferedBox(1.48, 1.05, 1.48, 0.08);
+          const parts: THREE.BufferGeometry[] = [];
+          const box = chamferedBox(1.54, 1.02, 1.54, 0.09);
           box.translate(0, 0.58, 0);
-          const antennaH =
-            variantItemId === 'active_provider_chest'
-              ? 0.56
-              : variantItemId === 'buffer_chest'
-                ? 0.44
-                : 0.36;
-          const antenna = new THREE.CylinderGeometry(0.06, 0.08, antennaH, 8);
-          antenna.translate(0.46, 1.05 + antennaH * 0.5, -0.46);
-          return mergeGeos([box, antenna]);
+          parts.push(box);
+          // Corner vertical reinforcement brackets
+          for (const cx of [-0.72, 0.72]) {
+            for (const cz of [-0.72, 0.72]) {
+              const post = new THREE.BoxGeometry(0.18, 1.06, 0.18);
+              post.translate(cx, 0.6, cz);
+              parts.push(post);
+            }
+          }
+          // Stamped side ribs
+          for (const off of [-0.34, 0.34]) {
+            const ribZ = new THREE.BoxGeometry(0.1, 0.76, 1.6);
+            ribZ.translate(off, 0.58, 0);
+            const ribX = new THREE.BoxGeometry(1.6, 0.76, 0.1);
+            ribX.translate(0, 0.58, off);
+            parts.push(ribZ, ribX);
+          }
+          return mergeGeos(parts);
         }),
         mats.steelDark
       )
     );
     g.add(crate);
-    const lidMat = accentMat;
+
     const lid = addCastReceive(
       new THREE.Mesh(
         getCachedGeo(`var_${variantItemId}_lid`, () => {
-          const top = chamferedBox(1.52, 0.24, 1.52, 0.05);
+          const top = chamferedBox(1.62, 0.24, 1.62, 0.06);
           top.translate(0, 1.18, 0);
-          return top;
+          const band = new THREE.BoxGeometry(1.62, 0.14, 1.62);
+          band.translate(0, 0.62, 0);
+          return mergeGeos([top, band]);
         }),
-        lidMat
+        accentMat
       )
     );
     g.add(lid);
     accentMeshes.push(lid);
+
+    const mast = addCastReceive(
+      new THREE.Mesh(
+        getCachedGeo(`var_${variantItemId}_mast`, () => {
+          const pole = new THREE.CylinderGeometry(0.055, 0.085, antennaH, 8);
+          pole.translate(0.48, 1.24 + antennaH * 0.5, -0.48);
+          const collar = new THREE.TorusGeometry(0.12, 0.03, 6, 12);
+          collar.rotateX(Math.PI * 0.5);
+          collar.translate(0.48, 1.32, -0.48);
+          return mergeGeos([pole, collar]);
+        }),
+        mats.steelLight
+      )
+    );
+    g.add(mast);
+
+    const orbMat =
+      variantItemId === 'requester_chest'
+        ? mats.cyanGlow
+        : variantItemId === 'buffer_chest'
+          ? mats.emeraldGlow
+          : variantItemId === 'passive_provider_chest' || variantItemId === 'active_provider_chest'
+            ? mats.rubyGlow
+            : mats.hazardYellow;
+    const beaconOrb = new THREE.Mesh(
+      getCachedGeo(`var_${variantItemId}_orb`, () => {
+        const orb = new THREE.SphereGeometry(0.14, 8, 6);
+        orb.translate(0.48, 1.26 + antennaH, -0.48);
+        return orb;
+      }),
+      orbMat
+    );
+    g.add(beaconOrb);
     return true;
   }
 
