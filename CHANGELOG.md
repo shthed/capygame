@@ -1,6 +1,6 @@
 # Changelog
 
-## [1.152.0] - 2026-12-18 ([#255](https://github.com/shthed/capygame/pull/255))
+## [1.152.0] - 2026-12-18 ([#256](https://github.com/shthed/capygame/pull/256))
 
 - **Procedural Surface Grain & Grounded Megastructure Shadows:** Added shared procedural wood-bark, moss-stone, and brushed-metal micro-bump textures across Living Bio-World buildings and Classic and Bio railway infrastructure so timber, stone, and forged metal catch sunlight with tactile depth instead of flat shading. Extended soft ground contact-shadow decals to every large composite megastructure—including Oil Refineries, Nuclear Reactors, Foundries, Rocket Silos, and Space Platform Hubs—so massive factories sit firmly on terrain at every zoom level (see the [Capytorio Reference](./CAPYTORIO.md)). *(Est. ~1.5d by hand / ~35m AI)*
 - **Volumetric 3D Catenary Power & Circuit Cables:** Replaced hairline 1-pixel overhead power lines and red/green circuit wires with true 3D sagging copper power cables, glowing cyan pole-placement preview cables, and terrain-following 3D red and green circuit cables that remain crisp and legible across high-DPI displays and mobile screens. *(Est. ~1.5d by hand / ~30m AI)*

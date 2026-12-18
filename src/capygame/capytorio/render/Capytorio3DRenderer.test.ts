@@ -2176,6 +2176,15 @@ test('Capytorio3DRenderer Wave 7 cross-cutting polish: PBR bump helpers, externa
     assert.equal(internal.circuitGreenCableMesh.count, 4, 'One green circuit wire must emit 4 catenary cable segments');
     assert.equal(internal.circuitRedCableMesh.visible, true);
     assert.equal(internal.circuitGreenCableMesh.visible, true);
+    const circuitSegMat = new THREE.Matrix4();
+    const circuitSegPos = new THREE.Vector3();
+    internal.circuitRedCableMesh.getMatrixAt(0, circuitSegMat);
+    circuitSegPos.setFromMatrixPosition(circuitSegMat);
+    const expectedCircuitX = capytorioGridToWorldX(-2.5);
+    assert.ok(
+      Math.abs(circuitSegPos.x - expectedCircuitX) < 5.0,
+      `3D red circuit cable must sit in Capytorio world space near ${expectedCircuitX.toFixed(1)}, got ${circuitSegPos.x.toFixed(1)}`
+    );
 
     const tankGlass = internal.fluidPipeRenderer.root.getObjectByName(
       'CapytorioTankGaugeGlass'
@@ -2219,6 +2228,11 @@ test('Capytorio3DRenderer Wave 7 cross-cutting polish: PBR bump helpers, externa
     const stopSigns = railRenderer.root.getObjectByName('CapytorioTrainStopSigns') as THREE.Group | undefined;
     assert.ok(stopSigns && stopSigns.children.length === 2, 'Train stop must create front and back signboard planes');
     assert.equal(stopSigns.children[0].userData.signLabel, 'North Iron Hub');
+
+    // Live rename via setTrainStopConfig updates 3D nameplate even without topologyRevision bump
+    railNet.setTrainStopConfig(stopRes.id, { name: 'South Copper Yard' });
+    renderer.sync(eng, capytorioGridToWorldX(2), capytorioGridToWorldZ(2), 0.05, 4.32, true, 42);
+    assert.equal(stopSigns.children[0].userData.signLabel, 'South Copper Yard');
 
     // Shoreline foam attribute & shader uniforms
     const shoreAttr = internal.waterDeckGeo.getAttribute('aShoreMask');

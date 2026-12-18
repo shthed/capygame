@@ -342,11 +342,7 @@ export class CapytorioPowerWireRenderer {
   ): void {
     if (Number.isFinite(dt) && dt > 0) this.elapsedSec += dt;
     const net = engine.electricNetwork;
-    // Reference LineSegments mirror visibility flags (their LineBasicMaterial.visible = false skips redundant rasterization)
-    this.wireLines.visible = !hideOverheadWires;
-    if (hideOverheadWires) {
-      this.previewLines.visible = false;
-    }
+    // Reference LineSegments mirror visibility flags below (their LineBasicMaterial.visible = false skips redundant rasterization)
 
     // 1. Rebuild static sagging 3D copper cables & supply-area quads when surface network, graph revision, or ground height changes
     const wireSyncRev = net.revision * 1009 + engine.groundHeightRevision;

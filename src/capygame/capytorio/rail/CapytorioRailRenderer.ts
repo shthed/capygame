@@ -301,10 +301,17 @@ export class CapytorioRailRenderer implements CapytorioRailRendererHandle {
   private readonly stopSignGroup = new THREE.Group();
   private readonly stopSignGeo: THREE.BufferGeometry;
   private readonly stopSignEntries = new Map<
-    string,
-    { front: THREE.Mesh; back: THREE.Mesh; mat: THREE.MeshBasicMaterial; labelKey: string }
+    number,
+    {
+      front: THREE.Mesh;
+      back: THREE.Mesh;
+      mat: THREE.MeshBasicMaterial;
+      rawName: string;
+      rawColorHex: number | undefined;
+      isBio: boolean;
+    }
   >();
-  private readonly stopSignSeenKeysScratch = new Set<string>();
+  private readonly stopSignSeenKeysScratch = new Set<number>();
   private readonly signalPostInstanced: THREE.InstancedMesh;
   private readonly signalLampInstanced: THREE.InstancedMesh;
   private readonly chainSignalPostInstanced: THREE.InstancedMesh;
@@ -1638,16 +1645,10 @@ export class CapytorioRailRenderer implements CapytorioRailRendererHandle {
           this.stopFrameInstanced.setMatrixAt(stopCount, _dummy.matrix);
           stopCount++;
 
-          const key = `${st.id}`;
+          const key = st.id;
           this.stopSignSeenKeysScratch.add(key);
-          const accentHex =
-            typeof st.colorHex === 'number' && Number.isFinite(st.colorHex)
-              ? `#${(st.colorHex & 0xffffff).toString(16).padStart(6, '0')}`
-              : isBioStop
-                ? '#f59e0b'
-                : '#38bdf8';
-          const stationName = (st.name || `Stop ${st.id}`).trim();
-          const labelKey = `${stationName}|${isBioStop ? 'bio' : 'classic'}|${accentHex}`;
+          const rawName = st.name || '';
+          const rawColorHex = st.colorHex;
           let entry = this.stopSignEntries.get(key);
           if (!entry) {
             const mat = new THREE.MeshBasicMaterial({
@@ -1661,11 +1662,31 @@ export class CapytorioRailRenderer implements CapytorioRailRendererHandle {
             front.name = `TrainStopSignFront_${st.id}`;
             back.name = `TrainStopSignBack_${st.id}`;
             this.stopSignGroup.add(front, back);
-            entry = { front, back, mat, labelKey: '' };
+            entry = {
+              front,
+              back,
+              mat,
+              rawName: '\0',
+              rawColorHex: undefined,
+              isBio: !isBioStop,
+            };
             this.stopSignEntries.set(key, entry);
           }
-          if (entry.labelKey !== labelKey) {
-            entry.labelKey = labelKey;
+          if (
+            entry.rawName !== rawName ||
+            entry.rawColorHex !== rawColorHex ||
+            entry.isBio !== isBioStop
+          ) {
+            entry.rawName = rawName;
+            entry.rawColorHex = rawColorHex;
+            entry.isBio = isBioStop;
+            const accentHex =
+              typeof rawColorHex === 'number' && Number.isFinite(rawColorHex)
+                ? `#${(rawColorHex & 0xffffff).toString(16).padStart(6, '0')}`
+                : isBioStop
+                  ? '#f59e0b'
+                  : '#38bdf8';
+            const stationName = (rawName || `Stop ${st.id}`).trim();
             const tex = getCachedSignboardTexture(stationName, {
               bgHex: isBioStop ? '#3f2412' : '#0f172a',
               borderHex: isBioStop ? '#b45309' : '#f59e0b',
@@ -1727,6 +1748,43 @@ export class CapytorioRailRenderer implements CapytorioRailRendererHandle {
       } else {
         this.blockLineGeometry.setDrawRange(0, 0);
         this.blockLines.visible = false;
+      }
+    } else if (railNetwork && this.stopSignEntries.size > 0) {
+      // Zero-allocation live rename / recolor check on stationary frames (setTrainStopConfig does not bump topologyRevision)
+      const isBioStop = this.visualTheme === 'bio';
+      const stops = railNetwork.getAllTrainStops();
+      for (let i = 0; i < stops.length; i++) {
+        const st = stops[i];
+        const entry = this.stopSignEntries.get(st.id);
+        if (!entry) continue;
+        const rawName = st.name || '';
+        const rawColorHex = st.colorHex;
+        if (
+          entry.rawName !== rawName ||
+          entry.rawColorHex !== rawColorHex ||
+          entry.isBio !== isBioStop
+        ) {
+          entry.rawName = rawName;
+          entry.rawColorHex = rawColorHex;
+          entry.isBio = isBioStop;
+          const accentHex =
+            typeof rawColorHex === 'number' && Number.isFinite(rawColorHex)
+              ? `#${(rawColorHex & 0xffffff).toString(16).padStart(6, '0')}`
+              : isBioStop
+                ? '#f59e0b'
+                : '#38bdf8';
+          const stationName = (rawName || `Stop ${st.id}`).trim();
+          const tex = getCachedSignboardTexture(stationName, {
+            bgHex: isBioStop ? '#3f2412' : '#0f172a',
+            borderHex: isBioStop ? '#b45309' : '#f59e0b',
+            textHex: isBioStop ? '#fef3c7' : '#f8fafc',
+            accentHex,
+          });
+          entry.mat.map = tex;
+          entry.mat.needsUpdate = true;
+          entry.front.userData.signLabel = stationName;
+          entry.back.userData.signLabel = stationName;
+        }
       }
     }
 

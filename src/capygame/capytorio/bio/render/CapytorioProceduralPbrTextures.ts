@@ -12,7 +12,7 @@ let _barkBumpTex: THREE.CanvasTexture | null = null;
 let _mossBumpTex: THREE.CanvasTexture | null = null;
 let _metalBumpTex: THREE.CanvasTexture | null = null;
 
-const SIGNBOARD_CACHE_LIMIT = 64;
+const SIGNBOARD_CACHE_LIMIT = 256;
 const _signboardTexCache = new Map<string, THREE.CanvasTexture>();
 
 export interface SignboardTextureOptions {

@@ -1099,7 +1099,13 @@ export class Capytorio3DRenderer {
   private readonly displayPanelSignGeo = new THREE.PlaneGeometry(1.46, 0.92);
   private readonly displayPanelSignEntries = new Map<
     string,
-    { mesh: THREE.Mesh; mat: THREE.MeshBasicMaterial; labelKey: string }
+    {
+      mesh: THREE.Mesh;
+      mat: THREE.MeshBasicMaterial;
+      rawText: string;
+      rawSub: string;
+      isBio: boolean;
+    }
   >();
   private readonly displayPanelSeenKeysScratch = new Set<string>();
   private readonly botMatrixScratch = new THREE.Matrix4();
@@ -1612,7 +1618,7 @@ export class Capytorio3DRenderer {
         )
         .replace(
           '#include <begin_vertex>',
-          `#include <begin_vertex>\nvDeckUnitPos = position.xz * ${deckHalfSizeInv.toFixed(6)};\nvShoreMask = aShoreMask;\nvShoreWorldXZ = position.xz;`
+          `#include <begin_vertex>\nvDeckUnitPos = position.xz * ${deckHalfSizeInv.toFixed(6)};\nvShoreMask = aShoreMask;\nvShoreWorldXZ = (modelMatrix * vec4(position, 1.0)).xz;`
         );
       shader.fragmentShader = shader.fragmentShader
         .replace(
@@ -4926,9 +4932,9 @@ export class Capytorio3DRenderer {
       for (const m of engine.machines.values()) {
         const fp = engine.getMachineFootprint(m);
         this.circuitMachinePosScratch.set(m.id, {
-          x: (m.gx + (fp.width - 1) * 0.5) * CAPYTORIO_TILE_SIZE,
+          x: capytorioGridToWorldX(m.gx + (fp.width - 1) * 0.5),
           y: engine.getMachineGroundHeight(m),
-          z: (m.gz + (fp.height - 1) * 0.5) * CAPYTORIO_TILE_SIZE,
+          z: capytorioGridToWorldZ(m.gz + (fp.height - 1) * 0.5),
         });
       }
       const CIRCUIT_CATENARY_SUBDIVS = 4;
@@ -6456,6 +6462,7 @@ export class Capytorio3DRenderer {
       this.lastStaticBatchValid = false;
     }
 
+    this.displayPanelSeenKeysScratch.clear();
     if (useDetailedMachines || useDetailedBelts || renderItemsAtScale) {
       // 3c. Select visible 16x16 tile spatial chunks (O(visible) instead of scanning all 1,958+ machines)
       const visChunks = this.renderSpatialVisibleChunksScratch;
@@ -6825,7 +6832,6 @@ export class Capytorio3DRenderer {
       }
 
       // 3e. Non-belt machines pass across visible spatial chunks only
-      this.displayPanelSeenKeysScratch.clear();
       const isBioDisplayTheme = this.visualTheme === 'bio';
       for (let ci = 0; ci < visChunks.length; ci++) {
         const cNonBelts = visChunks[ci].nonBelts;
@@ -6888,7 +6894,7 @@ export class Capytorio3DRenderer {
             const sy = ne.baseSy * subPixelShrink;
             const sz = ne.baseSz * subPixelShrink;
 
-            // Dynamic canvas signboard face flush onto display_panel screens (Classic & Bio)
+            // Dynamic canvas signboard face flush onto display_panel screens (Classic & Bio, zero steady-state allocs)
             if (m.variantItemId === 'display_panel') {
               this.displayPanelSeenKeysScratch.add(k);
               const rawText =
@@ -6897,14 +6903,12 @@ export class Capytorio3DRenderer {
                 m.activeDisplayIcon ||
                 m.displayPanelConfig?.iconItemId ||
                 'SIGNAL';
-              const displayLabel = rawText.replace(/_/g, ' ').toUpperCase();
-              const subIcon =
+              const rawSub =
                 m.activeDisplayLabel && m.activeDisplayIcon
-                  ? m.activeDisplayIcon.replace(/_/g, ' ')
+                  ? m.activeDisplayIcon
                   : m.displayPanelConfig?.label && m.displayPanelConfig?.iconItemId
-                    ? m.displayPanelConfig.iconItemId.replace(/_/g, ' ')
+                    ? m.displayPanelConfig.iconItemId
                     : '';
-              const labelKey = `${displayLabel}|${subIcon}|${isBioDisplayTheme ? 'bio' : 'classic'}`;
               let dpEntry = this.displayPanelSignEntries.get(k);
               if (!dpEntry) {
                 const dpMat = new THREE.MeshBasicMaterial({
@@ -6917,11 +6921,25 @@ export class Capytorio3DRenderer {
                 dpMesh.name = `DisplayPanelSign_${m.id}`;
                 dpMesh.rotation.order = 'YXZ';
                 this.displayPanelSignGroup.add(dpMesh);
-                dpEntry = { mesh: dpMesh, mat: dpMat, labelKey: '' };
+                dpEntry = {
+                  mesh: dpMesh,
+                  mat: dpMat,
+                  rawText: '\0',
+                  rawSub: '\0',
+                  isBio: !isBioDisplayTheme,
+                };
                 this.displayPanelSignEntries.set(k, dpEntry);
               }
-              if (dpEntry.labelKey !== labelKey) {
-                dpEntry.labelKey = labelKey;
+              if (
+                dpEntry.rawText !== rawText ||
+                dpEntry.rawSub !== rawSub ||
+                dpEntry.isBio !== isBioDisplayTheme
+              ) {
+                dpEntry.rawText = rawText;
+                dpEntry.rawSub = rawSub;
+                dpEntry.isBio = isBioDisplayTheme;
+                const displayLabel = rawText.replace(/_/g, ' ').toUpperCase();
+                const subIcon = rawSub ? rawSub.replace(/_/g, ' ') : '';
                 const tex = getCachedSignboardTexture(displayLabel, {
                   bgHex: isBioDisplayTheme ? '#ecfccb' : '#0f172a',
                   borderHex: isBioDisplayTheme ? '#7c4a21' : '#38bdf8',
