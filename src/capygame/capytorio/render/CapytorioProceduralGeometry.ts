@@ -31,6 +31,7 @@ export function freezeStaticMachineGroupMatrices(group: THREE.Group): void {
   addPart(ud.pressHead);
   addPart(ud.flywheel);
   addPart(ud.gateLeaf);
+  addPart(ud.switchBlade);
   addPart(ud.labRingA);
   addPart(ud.labRingB);
   addPart(ud.nuclearCore);

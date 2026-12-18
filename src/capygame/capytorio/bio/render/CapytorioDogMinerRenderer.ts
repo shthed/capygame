@@ -424,7 +424,7 @@ export class CapytorioDogMinerRenderer {
         this.segMesh.setColorAt(segIdx, _color);
         segIdx++;
         if ((s === 1 || s === visSegs - 1) && pawIdx + 2 <= MAX_SCULPTED_DOGS * 4) {
-          for (const side of [-1, 1]) {
+          for (let side = -1; side <= 1; side += 2) {
             const trot = Math.sin(safeTimeSec * 9 + s + side) * 0.09;
             _pos.set(
               CAPYTORIO_WORLD_ORIGIN_X + sx + rightX * side * 0.28 + sinY * trot,
@@ -581,7 +581,7 @@ export class CapytorioDogMinerRenderer {
           this.segMesh.setColorAt(segIdx, _color);
           segIdx++;
           if ((ni === 2 || ni === nodeCount - 2) && pawIdx + 2 <= MAX_SCULPTED_DOGS * 4) {
-            for (const side of [-1, 1]) {
+            for (let side = -1; side <= 1; side += 2) {
               _pos.set(
                 CAPYTORIO_WORLD_ORIGIN_X + lx + nPerpX * side * 0.3,
                 groundY + 0.07,

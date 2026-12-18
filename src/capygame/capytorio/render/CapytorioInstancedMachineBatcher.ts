@@ -305,6 +305,7 @@ const DYNAMIC_USERDATA_KEYS: readonly string[] = [
   'heatGlowMat',
   'lampBulbMat',
   'powerSwitchLedMat',
+  'switchBlade',
   'speakerBeaconMat',
   'solarTiltHeads',
   'accumulatorGlowMat',

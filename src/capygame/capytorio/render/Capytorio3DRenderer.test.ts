@@ -1852,13 +1852,26 @@ test('Capytorio3DRenderer Wave 2 visual upgrades: Classic accumulator live glow,
     renderer.sync(eng, capytorioGridToWorldX(6), capytorioGridToWorldZ(0), 0.016, 1.0, true, 30);
     const activeGroups = (renderer as unknown as { activeMachineGroups: Map<string, THREE.Group> }).activeMachineGroups;
     const swGrp = activeGroups.get('6,0');
-    assert.ok(swGrp && swGrp.userData.switchBlade, 'Classic power_switch must expose hinged switchBlade');
-    assert.ok((swGrp.userData.switchBlade as THREE.Object3D).rotation.z > 0.5, 'Open power_switch must swing knife blade upward');
+    const swBlade = swGrp?.userData.switchBlade as THREE.Object3D | undefined;
+    assert.ok(swGrp && swBlade, 'Classic power_switch must expose hinged switchBlade');
+    assert.equal(swBlade.matrixAutoUpdate, true, 'Classic power_switch switchBlade must remain unfrozen (matrixAutoUpdate=true) for WebGL animation');
+    assert.ok(swBlade.rotation.z > 0.5, 'Open power_switch must swing knife blade upward');
     swMachine.powerSwitchClosed = true;
     renderer.sync(eng, capytorioGridToWorldX(6), capytorioGridToWorldZ(0), 0.016, 1.1, true, 30);
-    assert.equal((swGrp.userData.switchBlade as THREE.Object3D).rotation.z, 0, 'Closed power_switch must seat knife blade flat');
+    assert.equal(swBlade.rotation.z, 0, 'Closed power_switch must seat knife blade flat');
 
-    // 4. Classic pipe renderer uses satin metalness (<= 0.6) and flanged geometry
+    // 4. Classic steam_turbine rotor and Classic lab gyro rings are wrapped inside stationary Y-compensated groups (zero wobble/dome clipping)
+    const turb = internal.createCompositeMachineMesh('generator', 'steam_turbine');
+    const turbRotor = turb.userData.flywheel as THREE.Mesh;
+    assert.ok(turbRotor && turbRotor.parent && turbRotor.parent !== turb, 'steam_turbine rotor must sit inside stationary aspect-compensated wrapper');
+    assert.ok(turbRotor.parent.scale.y > 1.4, 'steam_turbine rotor wrapper must hold Y aspect scale outside Z rotation');
+
+    const classicLab = internal.createCompositeMachineMesh('lab', 'lab');
+    const labRingB = classicLab.userData.labRingB as THREE.Mesh;
+    assert.ok(labRingB && labRingB.parent && labRingB.parent !== classicLab, 'Classic lab gyro rings must sit inside stationary aspect-compensated wrapper');
+    assert.equal(classicLab.userData.labCoreBaseY, 0, 'Wrapped Classic lab core must oscillate around local y=0 inside its wrapper');
+
+    // 5. Classic pipe renderer uses satin metalness (<= 0.6) and flanged geometry
     const pipeRenderer = (renderer as unknown as {
       fluidPipeRenderer: { hubMat: THREE.MeshStandardMaterial; armMat: THREE.MeshStandardMaterial };
     }).fluidPipeRenderer;

@@ -6829,8 +6829,9 @@ export class Capytorio3DRenderer {
         } else if (m.type === 'lab' && group.userData.spinPart) {
           const labActive = m.craftProgress > 0.01;
           const core = group.userData.spinPart as THREE.Object3D;
+          const coreBaseY = (group.userData.labCoreBaseY as number | undefined) ?? 1.18;
           core.rotation.y = timeSec * (labActive ? 4.8 : 2.2);
-          core.position.y = 1.18 + Math.sin(timeSec * 3.2) * 0.07;
+          core.position.y = coreBaseY + Math.sin(timeSec * 3.2) * 0.07;
           const ringA = group.userData.labRingA as THREE.Object3D | undefined;
           if (ringA) {
             ringA.rotation.x = timeSec * (labActive ? 2.6 : 1.1);

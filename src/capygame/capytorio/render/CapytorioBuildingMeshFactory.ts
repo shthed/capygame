@@ -1382,39 +1382,31 @@ export class CapytorioBuildingMeshFactory {
       );
       g.add(domeRibs);
 
+      // Stationary aspect-compensated wrapper keeps tumbling gyro rings & core circular inside dome (0.68 < 0.88)
+      const labInnerWrap = new THREE.Group();
+      labInnerWrap.position.y = 1.38;
+      labInnerWrap.scale.set(1, 1.48, 1);
+      g.add(labInnerWrap);
+
       const core = new THREE.Mesh(
-        this.host.getCachedMachineGeo('lab_core', () => {
-          const oct = new THREE.OctahedronGeometry(0.36, 0);
-          oct.scale(1, 1.45, 1);
-          return oct;
-        }),
+        this.host.getCachedMachineGeo('lab_core', () => new THREE.OctahedronGeometry(0.34, 0)),
         this.host.matLabCoreIdle
       );
-      core.position.y = 1.38;
-      g.add(core);
+      labInnerWrap.add(core);
       g.userData.labCoreMesh = core;
+      g.userData.labCoreBaseY = 0;
 
       const labRingA = new THREE.Mesh(
-        this.host.getCachedMachineGeo('lab_ringA', () => {
-          const t = new THREE.TorusGeometry(0.56, 0.04, 6, 20);
-          t.scale(1, 1.36, 1);
-          return t;
-        }),
+        this.host.getCachedMachineGeo('lab_ringA', () => new THREE.TorusGeometry(0.54, 0.036, 6, 20)),
         this.host.matBrass
       );
-      labRingA.position.y = 1.38;
-      g.add(labRingA);
+      labInnerWrap.add(labRingA);
 
       const labRingB = new THREE.Mesh(
-        this.host.getCachedMachineGeo('lab_ringB', () => {
-          const t = new THREE.TorusGeometry(0.68, 0.034, 6, 20);
-          t.scale(1, 1.36, 1);
-          return t;
-        }),
+        this.host.getCachedMachineGeo('lab_ringB', () => new THREE.TorusGeometry(0.66, 0.032, 6, 20)),
         this.host.matCopper
       );
-      labRingB.position.y = 1.38;
-      g.add(labRingB);
+      labInnerWrap.add(labRingB);
 
       const dome = new THREE.Mesh(
         this.host.getCachedMachineGeo('lab_dome', () => {

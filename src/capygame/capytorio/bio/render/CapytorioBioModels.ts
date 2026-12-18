@@ -454,7 +454,7 @@ export function createBioMachineModel(
     addPart(root, cachedGeo('bio_moss_2x2', () => new THREE.CylinderGeometry(0.95, 1.28, 0.22, 10)), mossMat, 0, 0.11, 0, 0, 0, 0, 1.32, 1, 1.32);
     for (let ri = 0; ri < 6; ri++) {
       const ra = (ri / 6) * Math.PI * 2;
-      addPart(root, cachedGeo('bio_sub_root_vein', () => new THREE.CylinderGeometry(0.08, 0.14, 1.55, 6)), gillMat, Math.cos(ra) * 0.92, 0.14, Math.sin(ra) * 0.92, Math.PI * 0.5, -ra, 0);
+      addPart(root, cachedGeo('bio_sub_root_vein', () => new THREE.CylinderGeometry(0.08, 0.14, 1.55, 6)), gillMat, Math.cos(ra) * 0.92, 0.14, Math.sin(ra) * 0.92, 0, -ra, -Math.PI * 0.5);
     }
     addPart(root, cachedGeo('bio_stalk_sub', () => new THREE.CylinderGeometry(0.45, 0.72, 1.0, 12)), stemMat, 0, h * 0.48, 0, 0, 0, 0, 1, h, 1);
     addPart(root, cachedGeo('bio_mush_veil_sub', () => new THREE.TorusGeometry(0.58, 0.11, 6, 14)), stemMat, 0, h * 0.66, 0, Math.PI * 0.5, 0, 0);

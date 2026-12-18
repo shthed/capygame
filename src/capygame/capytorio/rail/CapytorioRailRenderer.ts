@@ -214,18 +214,18 @@ function createMultiSleeperGeometry(): THREE.BufferGeometry {
 
 function createClassicViaductDeckGeometry(): THREE.BufferGeometry {
   const parts: THREE.BufferGeometry[] = [];
-  // Main concrete bridge deck
-  const deck = new THREE.BoxGeometry(4.4, 0.42, 1.0);
-  deck.translate(0, 0, 0);
+  // Main concrete bridge deck seated flush beneath crushed-gravel ballast
+  const deck = new THREE.BoxGeometry(4.4, 0.52, 1.0);
+  deck.translate(0, 0.04, 0);
   parts.push(deck);
   // Underside structural box-girder spine
   const girder = new THREE.BoxGeometry(2.6, 0.24, 1.0);
-  girder.translate(0, -0.3, 0);
+  girder.translate(0, -0.32, 0);
   parts.push(girder);
   // Raised left & right safety parapet curbs
   for (const sx of [-2.06, 2.06]) {
     const curb = new THREE.BoxGeometry(0.28, 0.28, 1.0);
-    curb.translate(sx, 0.34, 0);
+    curb.translate(sx, 0.42, 0);
     parts.push(curb);
   }
   return mergeRailLocalParts(parts);

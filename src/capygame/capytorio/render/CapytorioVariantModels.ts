@@ -1452,6 +1452,12 @@ export function buildDedicatedVariantModel(
     );
     g.add(manifold);
 
+    // Keep spinning rotor geometry circular inside a stationary Y-compensated wrapper so it never wobbles or clips shroud!
+    const rotorWrap = new THREE.Group();
+    rotorWrap.position.set(0, 1.12, -0.9);
+    rotorWrap.scale.set(1, drumYScale, 1);
+    g.add(rotorWrap);
+
     const rotor = addCastReceive(
       new THREE.Mesh(
         getCachedGeo('var_turbine_rotor', () => {
@@ -1466,15 +1472,12 @@ export function buildDedicatedVariantModel(
           }
           const rim = new THREE.TorusGeometry(0.38, 0.045, 6, 16);
           parts.push(rim);
-          const merged = mergeGeos(parts);
-          merged.scale(1, drumYScale, 1);
-          return merged;
+          return mergeGeos(parts);
         }),
         mats.brass
       )
     );
-    rotor.position.set(0, 1.12, -0.9);
-    g.add(rotor);
+    rotorWrap.add(rotor);
     g.userData.flywheel = rotor;
     g.userData.flywheelAxisZ = true;
     return true;
@@ -1625,33 +1628,30 @@ export function buildDedicatedVariantModel(
     );
     g.add(emitter);
 
+    const ringWrap = new THREE.Group();
+    ringWrap.position.set(0, 2.04, 0);
+    ringWrap.scale.set(1, 1.48, 1);
+    g.add(ringWrap);
+
     const ringA = addCastReceive(
       new THREE.Mesh(
-        getCachedGeo('var_beacon_ring_a', () => {
-          const t = new THREE.TorusGeometry(0.66, 0.052, 8, 18);
-          t.scale(1, 1.38, 1);
-          return t;
-        }),
+        getCachedGeo('var_beacon_ring_a', () => new THREE.TorusGeometry(0.64, 0.048, 8, 18)),
         mats.steelLight
       )
     );
-    ringA.position.set(0, 1.92, 0);
-    g.add(ringA);
+    ringA.position.set(0, -0.08, 0);
+    ringWrap.add(ringA);
 
     const ringB = addCastReceive(
       new THREE.Mesh(
-        getCachedGeo('var_beacon_ring_b', () => {
-          const t = new THREE.TorusGeometry(0.48, 0.046, 8, 18);
-          t.scale(1, 1.38, 1);
-          return t;
-        }),
+        getCachedGeo('var_beacon_ring_b', () => new THREE.TorusGeometry(0.48, 0.044, 8, 18)),
         mats.cyanGlow
       ),
       false,
       false
     );
-    ringB.position.set(0, 2.22, 0);
-    g.add(ringB);
+    ringB.position.set(0, 0.12, 0);
+    ringWrap.add(ringB);
 
     g.userData.spinPart = emitter;
     g.userData.labRingA = ringA;
