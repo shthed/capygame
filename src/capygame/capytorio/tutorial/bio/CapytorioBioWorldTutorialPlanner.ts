@@ -29,7 +29,9 @@ import {
   detectLiveFactoryZones,
   doesRectOverlapBehindModuleStrips,
   isCapytorioPlanetaryFluidVent,
+  rectsOverlap,
 } from '../CapytorioTutorialZonePlanner';
+import { attachLiveSpineExclusionsToZoneMap } from '../CapytorioTutorialSpinePlanner';
 
 export const BIO_PHASE_TITLES: readonly string[] = [
   'Starter Bees Build Bio Workshop',
@@ -298,6 +300,14 @@ function tryPlanFallbackHiveNearTree(
 export function planBioWorldTutorialSites(engine: CapytorioFactoryEngine): BioPlanResult {
   const reserved = new Set<string>();
   const liveZones = detectLiveFactoryZones(engine);
+  attachLiveSpineExclusionsToZoneMap(engine, liveZones);
+  const overlapsSpine = (gx: number, gz: number, width: number, height: number): boolean => {
+    const rect = { gx, gz, width, height };
+    for (let i = 0; i < liveZones.spineCorridorExcludeRects.length; i++) {
+      if (rectsOverlap(rect, liveZones.spineCorridorExcludeRects[i])) return true;
+    }
+    return false;
+  };
 
   // Pre-reserve the Starter Friendly Meadow Kennel at (12, 10) with a 1-tile safety margin
   // plus every already-spawned kennel so neither the Bio Workshop nor any power/hive/miner
@@ -324,7 +334,7 @@ export function planBioWorldTutorialSites(engine: CapytorioFactoryEngine): BioPl
   }
 
   // 1. Plan Phase 0 Bio Workshop (3x3 dry, ore-free site near UFO Landing Pad & Friendly Kennel,
-  //    preferring sites clear of behind-module expansion runways)
+  //    preferring sites clear of behind-module expansion runways and never overlapping the Main Spine)
   let workshop: BioWorkshopSite | null = null;
   let workshopFallback: BioWorkshopSite | null = null;
   for (let r = 6; r <= 28 && !workshop; r++) {
@@ -332,6 +342,7 @@ export function planBioWorldTutorialSites(engine: CapytorioFactoryEngine): BioPl
       for (let dx = -r; dx <= r && !workshop; dx++) {
         if (Math.max(Math.abs(dx), Math.abs(dz)) !== r) continue;
         if (r <= 14 && (dx < -2 || dz < -2)) continue;
+        if (overlapsSpine(dx, dz, 3, 3)) continue;
         if (!isRectCleanDryOreFree(engine, dx, dz, 3, 3, reserved)) continue;
         const rim = findExteriorRimPoint(engine, dx, dz, reserved);
         if (!rim) continue;
@@ -383,6 +394,7 @@ export function planBioWorldTutorialSites(engine: CapytorioFactoryEngine): BioPl
     for (let dz = -r; dz <= r; dz += 4) {
       for (let dx = -r; dx <= r; dx += 4) {
         if (Math.max(Math.abs(dx), Math.abs(dz)) !== r) continue;
+        if (overlapsSpine(dx, dz, 4, 4)) continue;
         if (!isRectCleanDryOreFree(engine, dx, dz, 4, 4, reserved)) continue;
         const counts = countForageableCitrusTreesNear(engine, dx, dz, 16, 0, reserved);
         if (counts.totalTrees > 0) anyStandingTreesFound = true;

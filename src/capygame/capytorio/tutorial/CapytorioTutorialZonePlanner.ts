@@ -93,6 +93,8 @@ export interface FactoryZoneMap {
   runwayLogisticsAvoid: Set<string>;
   /** Full-length parametric behind-module expansion strips for Spine bays (O(1) lookup) */
   behindModuleStrips: BehindModuleExclusionStrip[];
+  /** Hard-excluded Main Spine corridor + forward projection rectangles (never relaxed in stamp search) */
+  spineCorridorExcludeRects: WorldRect[];
 }
 
 export interface SpacedStampSearchOptions extends StampSearchOptions {
@@ -902,6 +904,7 @@ export function detectLiveFactoryZones(engine: CapytorioFactoryEngine): FactoryZ
     hardReservedRunways: new Set<string>(),
     runwayLogisticsAvoid: new Set<string>(),
     behindModuleStrips: [],
+    spineCorridorExcludeRects: [],
   };
 
   // 0. Always register the parked UFO Landing Pad zone
@@ -1208,10 +1211,18 @@ export function searchSpacedStampPlacements(
 
   const baseStride = Math.max(1, Math.floor(options.stride ?? 2));
   const strips = zoneMap.behindModuleStrips;
-  const excludeRects: readonly WorldRect[] | undefined =
-    strips.length > 0 ? strips.map((s) => s.rect) : undefined;
+  const hardSpineRects = zoneMap.spineCorridorExcludeRects;
+  const callerExcludeRects = options.excludeRects ?? [];
+  const allExcludeRects: readonly WorldRect[] | undefined =
+    strips.length > 0 || hardSpineRects.length > 0 || callerExcludeRects.length > 0
+      ? [...callerExcludeRects, ...hardSpineRects, ...strips.map((s) => s.rect)]
+      : undefined;
+  const hardOnlyExcludeRects: readonly WorldRect[] | undefined =
+    hardSpineRects.length > 0 || callerExcludeRects.length > 0
+      ? [...callerExcludeRects, ...hardSpineRects]
+      : undefined;
 
-  // Pass 1: Expand search radius outward at full preferred clearance first, excluding behind-module strips!
+  // Pass 1: Expand search radius outward at full preferred clearance first, excluding spine corridor & behind-module strips!
   for (let ri = 0; ri < radiusSteps.length; ri++) {
     const radius = radiusSteps[ri];
     // Use a slightly coarser stride on wide outer rings (> 90 tiles) to keep planning fast (< 25ms)
@@ -1222,7 +1233,7 @@ export function searchSpacedStampPlacements(
       existingZones: zoneMap.zones,
       minZoneClearance: preferredClearance,
       hardRunwayReserved: zoneMap.hardReservedRunways,
-      excludeRects,
+      excludeRects: allExcludeRects,
     });
     if (cands.length > 0) {
       return {
@@ -1246,7 +1257,7 @@ export function searchSpacedStampPlacements(
       existingZones: zoneMap.zones,
       minZoneClearance: clearance,
       hardRunwayReserved: zoneMap.hardReservedRunways,
-      excludeRects,
+      excludeRects: allExcludeRects,
     });
     if (cands.length > 0) {
       return {
@@ -1255,14 +1266,16 @@ export function searchSpacedStampPlacements(
         usedRadius: searchR,
       };
     }
-    if (clearance === 0 && excludeRects) {
-      // Last-resort fallback only if the entire island is covered by behind-module strips
+    if (clearance === 0 && strips.length > 0) {
+      // Last-resort fallback only if the entire island is covered by behind-module strips;
+      // NEVER relax `hardSpineRects` (never place any module in the path of the Main Spine!).
       const fallbackCands = searchBestStampPlacements(engine, stamp, searchCenter, searchR, reserved, {
         ...options,
         stride: effectiveStride,
         existingZones: zoneMap.zones,
         minZoneClearance: 0,
         hardRunwayReserved: zoneMap.hardReservedRunways,
+        excludeRects: hardOnlyExcludeRects,
       });
       if (fallbackCands.length > 0) {
         return {

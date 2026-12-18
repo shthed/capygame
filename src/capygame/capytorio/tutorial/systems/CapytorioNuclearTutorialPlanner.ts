@@ -31,8 +31,12 @@ import {
   detectLiveFactoryZones,
   detectRawOrePatchZones,
   doesRectOverlapBehindModuleStrips,
+  rectsOverlap,
 } from '../CapytorioTutorialZonePlanner';
-import { isRectClearOfOrePatches } from '../CapytorioTutorialSpinePlanner';
+import {
+  attachLiveSpineExclusionsToZoneMap,
+  isRectClearOfOrePatches,
+} from '../CapytorioTutorialSpinePlanner';
 
 export const NUCLEAR_TUTORIAL_REQUIRED_TECHS = [
   'uranium_mining',
@@ -168,6 +172,7 @@ export function planCapytorioNuclearTutorial(
   }
 
   const liveZones = detectLiveFactoryZones(engine);
+  attachLiveSpineExclusionsToZoneMap(engine, liveZones);
   const oreZones = detectRawOrePatchZones(CAPYTORIO_LANDING_PAD_GX, CAPYTORIO_LANDING_PAD_GZ, 160);
   const shorelineSites = findShorelineOffshorePumpSites(
     engine,
@@ -202,6 +207,15 @@ export function planCapytorioNuclearTutorial(
         for (let dx = -44; dx <= 44; dx += 4) {
           const ox = pump.gx + dx - 8;
           const oz = pump.gz + dz - 9;
+          const plantRect: WorldRect = { gx: ox, gz: oz, width: PLANT_W, height: PLANT_H };
+          let hitsSpine = false;
+          for (let si = 0; si < liveZones.spineCorridorExcludeRects.length; si++) {
+            if (rectsOverlap(plantRect, liveZones.spineCorridorExcludeRects[si])) {
+              hitsSpine = true;
+              break;
+            }
+          }
+          if (hitsSpine) continue;
           if (!isPlantPadClear(engine, ox, oz, oreZones, oreBuf, liveZones.hardReservedRunways)) continue;
           // Ensure pump tile itself isn't swallowed by the plant pad
           if (
@@ -221,7 +235,7 @@ export function planCapytorioNuclearTutorial(
             oz + PLANT_H * 0.5 - CAPYTORIO_LANDING_PAD_GZ
           );
           const behindPenalty = doesRectOverlapBehindModuleStrips(
-            { gx: ox, gz: oz, width: PLANT_W, height: PLANT_H },
+            plantRect,
             liveZones.behindModuleStrips
           )
             ? 80

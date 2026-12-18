@@ -1601,7 +1601,8 @@ export function buildZappyWorldTutorialPlan(
     useTwoTileStubs: boolean,
     battFirst: boolean,
     reverseExtra = false,
-    landfillOptions?: TutorialLandfillOptions
+    landfillOptions?: TutorialLandfillOptions,
+    reserveHolmStubs = false
   ): {
     ok: boolean;
     blockedReason?: string;
@@ -1664,6 +1665,7 @@ export function buildZappyWorldTutorialPlan(
     const bStubStoneB: GridCoord[] = [];
     const bStubBattIn: GridCoord[] = [];
     const bStubBattOut: GridCoord[] = [];
+    const bStubHolm: GridCoord[] = [];
     const bStubIron: GridCoord[] = [];
     const bStubCopper: GridCoord[] = [];
     const bStubPlastic: GridCoord[] = [];
@@ -1671,6 +1673,22 @@ export function buildZappyWorldTutorialPlan(
     const bStubHolmPlate: GridCoord[] = [];
     const bStubSupercap: GridCoord[] = [];
     const bStubAccum: GridCoord[] = [];
+    if (reserveHolmStubs) {
+      addPassStubs(
+        bStubHolm,
+        useTwoTileStubs
+          ? [
+              { gx: r1x + 6, gz: r1z - 1 },
+              { gx: r1x + 6, gz: r1z - 2 },
+              { gx: c2x + 12, gz: c2z + 4 },
+              { gx: c2x + 13, gz: c2z + 4 },
+            ]
+          : [
+              { gx: r1x + 6, gz: r1z - 1 },
+              { gx: c2x + 12, gz: c2z + 4 },
+            ]
+      );
+    }
     addPassStubs(
       bStubIce,
       useTwoTileStubs
@@ -1744,7 +1762,6 @@ export function buildZappyWorldTutorialPlan(
       useTwoTileStubs
         ? [
             { gx: r1x + 7, gz: r1z + 13 },
-            { gx: r1x + 7, gz: r1z + 14 },
             { gx: a2x - 1, gz: a2z + 1 },
           ]
         : [
@@ -1758,11 +1775,13 @@ export function buildZappyWorldTutorialPlan(
         ? [
             { gx: r1x + 8, gz: r1z + 13 },
             { gx: r1x + 8, gz: r1z + 14 },
+            { gx: r1x + 8, gz: r1z + 15 },
             { gx: e2x - 1, gz: e2z + 7 },
             { gx: e2x - 2, gz: e2z + 7 },
           ]
         : [
             { gx: r1x + 8, gz: r1z + 13 },
+            { gx: r1x + 8, gz: r1z + 14 },
             { gx: e2x - 1, gz: e2z + 7 },
           ]
     );
@@ -1785,7 +1804,6 @@ export function buildZappyWorldTutorialPlan(
       useTwoTileStubs
         ? [
             { gx: r1x + 10, gz: r1z + 13 },
-            { gx: r1x + 10, gz: r1z + 14 },
             { gx: e2x - 1, gz: e2z + 1 },
             { gx: e2x - 2, gz: e2z + 1 },
           ]
@@ -2035,7 +2053,14 @@ export function buildZappyWorldTutorialPlan(
     // Stone dead-ends at Holmium solution (c2x+11, c2z+6) dir=3 W, while inline inserter at (c2x+11, c2z+7)
     // forwards surplus stone onto (c2x+11, c2z+8) -> Electrolyte (e1x+6, e1z+8)!
     const routeHolmAndStone = (): string | null => {
-      if (!routeSingleBelt({ gx: r1x + 6, gz: r1z + 0 }, { gx: c2x + 11, gz: c2z + 4 }, 3)) {
+      if (
+        !routeSingleBelt(
+          { gx: r1x + 6, gz: r1z + 0 },
+          { gx: c2x + 11, gz: c2z + 4 },
+          3,
+          bStubHolm.length > 0 ? bStubHolm : undefined
+        )
+      ) {
         return 'Could not route Holmium ore belt to Holmium solution plant.';
       }
       const stoneTo2A = routeZappyBelt(
@@ -2172,8 +2197,12 @@ export function buildZappyWorldTutorialPlan(
   if (!routed.ok) routed = routeAllPipesAndBelts(false, false, false);
   if (!routed.ok) routed = routeAllPipesAndBelts(true, true, false);
   if (!routed.ok) routed = routeAllPipesAndBelts(false, true, false);
+  if (!routed.ok) routed = routeAllPipesAndBelts(true, false, true);
   if (!routed.ok) routed = routeAllPipesAndBelts(false, false, true);
+  if (!routed.ok) routed = routeAllPipesAndBelts(true, true, true);
   if (!routed.ok) routed = routeAllPipesAndBelts(false, true, true);
+  if (!routed.ok) routed = routeAllPipesAndBelts(true, false, true, undefined, true);
+  if (!routed.ok) routed = routeAllPipesAndBelts(false, true, true, undefined, true);
   if (!routed.ok) {
     // Conditional Foundation fallback: pave minimal Heavy oil ocean edge tiles so inter-pad belts
     // and pipes cleanly detour around Scrap patches without ever crossing ore tiles, while strictly
@@ -2191,14 +2220,18 @@ export function buildZappyWorldTutorialPlan(
       tileId: 'foundation',
       protectedWaterTiles: protectedOilTiles,
       tileCost: 22,
-      maxTiles: 48,
+      maxTiles: 96,
     };
     routed = routeAllPipesAndBelts(true, false, false, foundationOpts);
     if (!routed.ok) routed = routeAllPipesAndBelts(false, false, false, foundationOpts);
     if (!routed.ok) routed = routeAllPipesAndBelts(true, true, false, foundationOpts);
     if (!routed.ok) routed = routeAllPipesAndBelts(false, true, false, foundationOpts);
+    if (!routed.ok) routed = routeAllPipesAndBelts(true, false, true, foundationOpts);
     if (!routed.ok) routed = routeAllPipesAndBelts(false, false, true, foundationOpts);
+    if (!routed.ok) routed = routeAllPipesAndBelts(true, true, true, foundationOpts);
     if (!routed.ok) routed = routeAllPipesAndBelts(false, true, true, foundationOpts);
+    if (!routed.ok) routed = routeAllPipesAndBelts(true, false, true, foundationOpts, true);
+    if (!routed.ok) routed = routeAllPipesAndBelts(false, true, true, foundationOpts, true);
   }
   if (!routed.ok) {
     return {

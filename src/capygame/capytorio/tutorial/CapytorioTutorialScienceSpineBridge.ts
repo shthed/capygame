@@ -50,6 +50,7 @@ import type {
 } from './CapytorioTutorialStampEngine';
 import {
   DEFAULT_SPINE_CORRIDOR_WIDTH,
+  buildSameSideCorridorAvoidTiles,
   getMainBusLaneTForItem,
   getSpineCorridorLayout,
   planDualSidedSpineLayout,
@@ -1042,8 +1043,48 @@ export function planSpineStage1ScienceForEngine(
     targetPoleBudget: typeof poleBudget,
     preferredTapTiles?: readonly GridCoord[],
     allowReleaseInlineApproach: boolean = true
-  ): ReturnType<typeof buildPlateSplitterTapAndBeltActions> =>
-    buildPlateSplitterTapAndBeltActions(
+  ): ReturnType<typeof buildPlateSplitterTapAndBeltActions> => {
+    let effectiveAvoid: ReadonlySet<string> = corridorAvoidTiles;
+    const destLoc = worldToSpineLocal(rootSegment, destPort.gx, destPort.gz);
+    const destSide: 'A' | 'B' | null =
+      destLoc.t <= spineLayout.sideBSetbackEndT + 1
+        ? 'B'
+        : destLoc.t >= spineLayout.sideASetbackStartT - 1
+          ? 'A'
+          : null;
+    if (destSide && itemId !== 'iron_plate' && itemId !== 'copper_plate') {
+      let sMin = destLoc.s;
+      let sMax = destLoc.s;
+      let hasSameSideSource = false;
+      if (preferredTapTiles && preferredTapTiles.length > 0) {
+        for (let i = 0; i < preferredTapTiles.length; i++) {
+          const pLoc = worldToSpineLocal(rootSegment, preferredTapTiles[i].gx, preferredTapTiles[i].gz);
+          const sameSide =
+            (destSide === 'B' && pLoc.t <= spineLayout.sideBSetbackEndT + 1) ||
+            (destSide === 'A' && pLoc.t >= spineLayout.sideASetbackStartT - 1);
+          if (sameSide) {
+            hasSameSideSource = true;
+            if (pLoc.s < sMin) sMin = pLoc.s;
+            if (pLoc.s > sMax) sMax = pLoc.s;
+          }
+        }
+      } else {
+        // Fallback window along the same side when tapping live non-bus intermediates without explicit tap tiles
+        hasSameSideSource = true;
+        sMin = destLoc.s - 36;
+        sMax = destLoc.s + 36;
+      }
+      if (hasSameSideSource) {
+        effectiveAvoid = buildSameSideCorridorAvoidTiles(
+          rootSegment,
+          corridorAvoidTiles,
+          sMin,
+          sMax,
+          destSide
+        );
+      }
+    }
+    return buildPlateSplitterTapAndBeltActions(
       engine,
       itemId,
       displayName,
@@ -1051,13 +1092,14 @@ export function planSpineStage1ScienceForEngine(
       targetReserved,
       targetPowerNodes,
       targetTappedSources,
-      corridorAvoidTiles,
+      effectiveAvoid,
       targetPoleBudget,
       preferredTapTiles,
       allowReleaseInlineApproach,
       rootSegment.spineDir,
       zoneMap.behindModuleStrips
     );
+  };
 
   const ensureMainBusLane = (
     itemId: 'iron_plate' | 'copper_plate',
@@ -1325,13 +1367,21 @@ export function planSpineStage1ScienceForEngine(
       gx: outPort.gx + CAPYTORIO_DIR_DX[outPort.dir],
       gz: outPort.gz + CAPYTORIO_DIR_DZ[outPort.dir],
     };
+    const startLoc = worldToSpineLocal(rootSegment, startTile.gx, startTile.gz);
+    const goalLoc = worldToSpineLocal(rootSegment, goalTile.gx, goalTile.gz);
+    const sameSideGoal =
+      (prod.side === 'B' && goalLoc.t <= spineLayout.sideBSetbackEndT) ||
+      (prod.side === 'A' && goalLoc.t >= spineLayout.sideASetbackStartT);
+    const avoidSet = sameSideGoal
+      ? buildSameSideCorridorAvoidTiles(rootSegment, corridorAvoidTiles, startLoc.s, goalLoc.s, prod.side)
+      : corridorAvoidTiles;
     return routeVerifiedBelt(
       engine,
       startTile,
       goalTile,
       goalDir,
       reserved,
-      corridorAvoidTiles,
+      avoidSet,
       label,
       thought,
       undefined,
@@ -1548,13 +1598,28 @@ export function planSpineStage1ScienceForEngine(
             if (!redGearLeg.ok) continue;
 
             const feederGearPort = getPort(feederPlaced.instance, 'shared_in_1');
+            const feederGearStartLoc = worldToSpineLocal(rootSegment, outFeedStart.gx, outFeedStart.gz);
+            const feederGearGoalLoc = worldToSpineLocal(rootSegment, feederGearPort.gx, feederGearPort.gz);
+            const feederGearSameSide =
+              (gearPlaced.side === feederPlaced.side) &&
+              ((gearPlaced.side === 'B' && feederGearStartLoc.t <= spineLayout.sideBSetbackEndT) ||
+                (gearPlaced.side === 'A' && feederGearStartLoc.t >= spineLayout.sideASetbackStartT));
+            const feederGearAvoid = feederGearSameSide
+              ? buildSameSideCorridorAvoidTiles(
+                  rootSegment,
+                  corridorAvoidTiles,
+                  feederGearStartLoc.s,
+                  feederGearGoalLoc.s,
+                  gearPlaced.side
+                )
+              : corridorAvoidTiles;
             const feederGearLeg = routeVerifiedBelt(
               engine,
               outFeedStart,
               { gx: feederGearPort.gx, gz: feederGearPort.gz },
               feederGearPort.dir,
               tryRes,
-              corridorAvoidTiles,
+              feederGearAvoid,
               'Shared Gears -> Belt & Inserter Bay',
               'Second half of the Iron Gear splitter feeds the Belt & Inserter assemblers.',
               undefined,
@@ -1584,12 +1649,19 @@ export function planSpineStage1ScienceForEngine(
         placedSplitter = trySplitterAt(gExit, [], reserved);
 
         if (!placedSplitter) {
-          // Jump cleanly under the Main Bus trunks (or any blocking lanes) and place the 50/50 splitter beyond them
+          // Place the 50/50 splitter closest to the Gear bay's own side first before trying interior lanes
           const gExitLocal = worldToSpineLocal(rootSegment, gExit.gx, gExit.gz);
           const candidateTs =
             gearPlaced.side === 'B'
-              ? [...spineLayout.intermediateTracks]
-              : [...spineLayout.scienceReturnTracks, ...spineLayout.intermediateTracks];
+              ? [
+                  ...spineLayout.sideBLocalTracks,
+                  ...[...spineLayout.intermediateTracks].sort((a, b) => a - b),
+                ]
+              : [
+                  ...spineLayout.sideALocalTracks,
+                  ...spineLayout.scienceReturnTracks,
+                  ...[...spineLayout.intermediateTracks].sort((a, b) => b - a),
+                ];
           const candidateSOffsets = [0, 1, -1, 2, -2];
           for (let ci = 0; ci < candidateTs.length && !placedSplitter; ci++) {
             const targetT = candidateTs[ci];
@@ -2161,13 +2233,27 @@ export function planSpineStage1ScienceForEngine(
             gx: outPort.gx + CAPYTORIO_DIR_DX[outPort.dir],
             gz: outPort.gz + CAPYTORIO_DIR_DZ[outPort.dir],
           };
+          const startLoc = worldToSpineLocal(rootSegment, startTile.gx, startTile.gz);
+          const goalLoc = worldToSpineLocal(rootSegment, goalTile.gx, goalTile.gz);
+          const sameSideGoal =
+            (prod.side === 'B' && goalLoc.t <= spineLayout.sideBSetbackEndT) ||
+            (prod.side === 'A' && goalLoc.t >= spineLayout.sideASetbackStartT);
+          const avoidSet = sameSideGoal
+            ? buildSameSideCorridorAvoidTiles(
+                rootSegment,
+                corridorAvoidTiles,
+                startLoc.s,
+                goalLoc.s,
+                prod.side
+              )
+            : corridorAvoidTiles;
           return routeVerifiedBelt(
             engine,
             startTile,
             goalTile,
             goalDir,
             tryRes,
-            corridorAvoidTiles,
+            avoidSet,
             label,
             thought,
             undefined,

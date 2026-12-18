@@ -43,6 +43,7 @@ import {
   attachSpineBehindModuleRunways,
   detectLiveFactoryZones,
   doesRectOverlapBehindModuleStrips,
+  rectsOverlap,
   type BehindModuleExclusionStrip,
 } from './CapytorioTutorialZonePlanner';
 import {
@@ -58,12 +59,15 @@ import {
   synthesizeFluidChemBay,
 } from './CapytorioTutorialBayGenerator';
 import {
+  buildSameSideCorridorAvoidTiles,
   DEFAULT_INTRA_SPINE_BAY_GAP,
   DEFAULT_ORE_MINER_BUFFER_TILES,
+  getSpineCorridorLayout,
   isRectClearOfOrePatches,
   planDualSidedSpineLayout,
   reserveCorridorExpansionAndSetbackLanes,
   reserveCorridorFluidChase,
+  worldToSpineLocal,
 } from './CapytorioTutorialSpinePlanner';
 import {
   createFactoryLibraryContext,
@@ -130,7 +134,8 @@ function findDryOreClearRect(
   reserved: ReadonlySet<string>,
   oreZones: ReturnType<typeof detectLiveFactoryZones>['zones'],
   maxRadius: number = 64,
-  behindModuleStrips?: readonly BehindModuleExclusionStrip[]
+  behindModuleStrips?: readonly BehindModuleExclusionStrip[],
+  spineCorridorExcludeRects?: ReturnType<typeof detectLiveFactoryZones>['spineCorridorExcludeRects']
 ): GridCoord | null {
   const passes: ReadonlyArray<readonly BehindModuleExclusionStrip[] | undefined> =
     behindModuleStrips && behindModuleStrips.length > 0
@@ -144,10 +149,18 @@ function findDryOreClearRect(
           if (Math.abs(dx) !== r && Math.abs(dz) !== r) continue;
           const gx = center.gx + dx;
           const gz = center.gz + dz;
-          if (
-            activeStrips &&
-            doesRectOverlapBehindModuleStrips({ gx, gz, width, height }, activeStrips)
-          ) {
+          const candRect = { gx, gz, width, height };
+          if (spineCorridorExcludeRects && spineCorridorExcludeRects.length > 0) {
+            let hitsSpine = false;
+            for (let si = 0; si < spineCorridorExcludeRects.length; si++) {
+              if (rectsOverlap(candRect, spineCorridorExcludeRects[si])) {
+                hitsSpine = true;
+                break;
+              }
+            }
+            if (hitsSpine) continue;
+          }
+          if (activeStrips && doesRectOverlapBehindModuleStrips(candRect, activeStrips)) {
             continue;
           }
           let blocked = false;
@@ -163,7 +176,7 @@ function findDryOreClearRect(
           if (!canPlaceDryRect(engine, gx, gz, width, height, reserved, true)) continue;
           if (
             !isRectClearOfOrePatches(
-              { gx, gz, width, height },
+              candRect,
               oreZones,
               Math.max(4, DEFAULT_ORE_MINER_BUFFER_TILES - 2)
             )
@@ -495,7 +508,8 @@ export function planSpaceScienceSurfaceStageForEngine(
       reserved,
       oreZones,
       72,
-      zoneMap.behindModuleStrips
+      zoneMap.behindModuleStrips,
+      zoneMap.spineCorridorExcludeRects
     );
   if (!siloOrigin) {
     return {
@@ -577,6 +591,23 @@ export function planSpaceScienceSurfaceStageForEngine(
           gz: plannedSourcePort.gz + CAPYTORIO_DIR_DZ[plannedSourcePort.dir],
         };
         const hasBehind = zoneMap.behindModuleStrips.length > 0;
+        let effectiveAvoid: ReadonlySet<string> = zoneMap.runwayLogisticsAvoid;
+        if (rootSegment) {
+          const layout = getSpineCorridorLayout(rootSegment.corridorWidth);
+          const locFrom = worldToSpineLocal(rootSegment, srcStart.gx, srcStart.gz);
+          const locTo = worldToSpineLocal(rootSegment, feedGx, feedGz);
+          const onSideB = locFrom.t <= layout.sideBSetbackEndT + 1 && locTo.t <= layout.sideBSetbackEndT + 1;
+          const onSideA = locFrom.t >= layout.sideASetbackStartT - 1 && locTo.t >= layout.sideASetbackStartT - 1;
+          if (onSideB || onSideA) {
+            effectiveAvoid = buildSameSideCorridorAvoidTiles(
+              rootSegment,
+              zoneMap.runwayLogisticsAvoid,
+              locFrom.s,
+              locTo.s,
+              onSideB ? 'B' : 'A'
+            );
+          }
+        }
         let routed = routeBeltWithTunnels(
           engine,
           srcStart,
@@ -585,7 +616,7 @@ export function planSpaceScienceSurfaceStageForEngine(
           true,
           24000,
           4,
-          zoneMap.runwayLogisticsAvoid,
+          effectiveAvoid,
           10,
           undefined,
           undefined,
@@ -603,7 +634,7 @@ export function planSpaceScienceSurfaceStageForEngine(
             true,
             24000,
             4,
-            zoneMap.runwayLogisticsAvoid,
+            effectiveAvoid,
             10,
             undefined,
             undefined,
@@ -704,7 +735,8 @@ export function planSpaceScienceSurfaceStageForEngine(
         reserved,
         oreZones,
         72,
-        zoneMap.behindModuleStrips
+        zoneMap.behindModuleStrips,
+        zoneMap.spineCorridorExcludeRects
       );
   if (!padBlock) {
     return {

@@ -40,6 +40,7 @@ import {
   planCorridorHalfBeltMerge,
   planCorridorMainBusTrunk,
   planMainBusExpansionLaneIfNeeded,
+  routeSlimCorridorStreams,
   type CorridorStreamRequest,
 } from './CapytorioTutorialCorridorRouter';
 import {
@@ -64,6 +65,7 @@ import {
   MAIN_BUS_SINGLE_BELT_CAPACITY_PER_SEC,
   SPINE_CORRIDOR_LANES,
   SPINE_BEEPORT_SETBACK_TILES,
+  attachLiveSpineExclusionsToZoneMap,
   buildTutorialArchitecturalZoneOverlay,
   createSpineSegment,
   estimateLiveMainBusDemandPerSec,
@@ -80,6 +82,7 @@ import {
   resolveOrSelectRootSpineSegment,
   selectOptimalSpineAnchorAndDirection,
   spineLocalToWorld,
+  worldToSpineLocal,
 } from './CapytorioTutorialSpinePlanner';
 import {
   planSpineStage1ScienceForEngine,
@@ -89,8 +92,9 @@ import {
   detectLiveFactoryZones,
   detectRawOrePatchZones,
   projectOutwardExpansionStrip,
+  searchSpacedStampPlacements,
 } from './CapytorioTutorialZonePlanner';
-import { routeBeltWithTunnels } from './CapytorioTutorialRouters';
+import { hasPerpBeltFeederInto, routeBeltWithTunnels } from './CapytorioTutorialRouters';
 import { buildPumpedPipeActions } from './CapytorioTutorialScienceStage3Planner';
 
 function createEngineForSeed(seed: number): CapytorioFactoryEngine {
@@ -783,7 +787,7 @@ test('Legacy 16-tile Foundry/EM-ready corridor backward compatibility: 2+2 Main 
     assert.equal(LEGACY_SPINE_CORRIDOR_WIDTH, 16, 'Legacy spine corridor width must remain 16 tiles');
     assert.equal(DEFAULT_SPINE_CORRIDOR_WIDTH, 30, 'Default spine corridor must be 30 tiles wide');
     assert.equal(SPINE_BEEPORT_SETBACK_TILES, 4, 'Beeport setback must be 4 tiles on each corridor edge');
-    assert.equal(DEFAULT_INTRA_SPINE_BAY_GAP, 5, 'Intra-spine bay pitch must leave 5 tiles for Foundries & EM Plants');
+    assert.equal(DEFAULT_INTRA_SPINE_BAY_GAP, 8, 'Intra-spine bay pitch must leave 8 tiles for wider breathing room, Foundries & EM Plants');
 
     const engine = createEngineForSeed(424242);
     const zoneMap = detectLiveFactoryZones(engine);
@@ -1571,6 +1575,186 @@ test('Wave 3: ensureAndExtendMainBus, CapytorioMiningArrayPlanner, and buildTuto
     assert.equal(kinds.has('fluid_chase'), true, 'Zone overlay must include fluid_chase band');
     for (const r of overlay!) {
       assert.ok(r.maxGx >= r.minGx && r.maxGz >= r.minGz, 'Overlay rect bounds must be normalized');
+    }
+  } finally {
+    resetActiveCapytorioMapGenToDefault();
+  }
+});
+
+test('Belt & spine hygiene: zero unintentional underground sideloading, direct same-side setback routing & global Main Spine forward-path exclusion', () => {
+  try {
+    const engine = createEngineForSeed(424242);
+    const zoneMap = detectLiveFactoryZones(engine);
+    const cand = selectOptimalSpineAnchorAndDirection(
+      engine,
+      zoneMap,
+      zoneMap.hardReservedRunways,
+      { searchCenter: { gx: 0, gz: 0 }, corridorWidth: 30, probeLengthS: 56, probeSideDepthT: 20 }
+    );
+    assert.ok(cand, 'Must locate a 30-tile spine anchor on seed 424242');
+    const seg = cand.segment;
+
+    // 1. Zero unintentional underground belt sideloading in routeBeltWithTunnels:
+    //    Place an L-turn directly before a chest wall AND a perpendicular live feeder belt beside a candidate tunnel slot.
+    const base = spineLocalToWorld(seg, 18, 20);
+    // Ensure a small dry patch around base for deterministic A* routing
+    const ox = base.gx;
+    const oz = base.gz;
+    // Place a 1x1 chest obstacle directly East of the L-turn corner (ox, oz+1) -> (ox+1, oz+1) [chest at ox+2, oz+1]
+    engine.placeMachine('wooden_chest', ox + 2, oz + 1, 0);
+    // Place a live perpendicular feeder belt pointing South into (ox+1, oz+1) from (ox+1, oz)
+    engine.placeMachine('transport_belt', ox + 1, oz, 2);
+    assert.equal(
+      hasPerpBeltFeederInto(engine, ox + 1, oz + 1, 1),
+      true,
+      'hasPerpBeltFeederInto must detect live perpendicular belt feeding South into an East-bound tile'
+    );
+    const routed = routeBeltWithTunnels(
+      engine,
+      { gx: ox, gz: oz + 1 },
+      { gx: ox + 5, gz: oz + 1 },
+      new Set<string>(),
+      true,
+      8000,
+      4
+    );
+    assert.ok(routed && routed.path.length > 0, 'routeBeltWithTunnels must find a clean non-sideloaded path');
+    const rPath = routed!.path;
+    for (const pair of routed!.tunnels) {
+      assert.equal(
+        hasPerpBeltFeederInto(engine, pair.entry.gx, pair.entry.gz, pair.dir),
+        false,
+        `Tunnel entrance (${pair.entry.gx},${pair.entry.gz}) dir=${pair.dir} must NEVER have a perpendicular live belt feeder`
+      );
+      assert.equal(
+        hasPerpBeltFeederInto(engine, pair.exit.gx, pair.exit.gz, pair.dir),
+        false,
+        `Tunnel exit (${pair.exit.gx},${pair.exit.gz}) dir=${pair.dir} must NEVER have a perpendicular live belt feeder`
+      );
+      const entryIdx = rPath.findIndex((p) => p.gx === pair.entry.gx && p.gz === pair.entry.gz);
+      if (entryIdx > 0) {
+        const prevPt = rPath[entryIdx - 1];
+        const stepDx = pair.entry.gx - prevPt.gx;
+        const stepDz = pair.entry.gz - prevPt.gz;
+        assert.equal(
+          stepDx === CAPYTORIO_DIR_DX[pair.dir] && stepDz === CAPYTORIO_DIR_DZ[pair.dir],
+          true,
+          `Path step into tunnel entrance (${pair.entry.gx},${pair.entry.gz}) must be strictly collinear with tunnel dir=${pair.dir}`
+        );
+      }
+    }
+
+    // 2. Same-side Side B -> Side B routing via routeSlimCorridorStreams stays in Side B setback (t <= 3), never crossing Main Bus!
+    const engine2 = createEngineForSeed(424242);
+    const sideBSrc = spineLocalToWorld(seg, 6, 0);
+    const sideBDst = spineLocalToWorld(seg, 18, 0);
+    // Block t=8 (as an Iron Main Bus splitter would) to confirm Side B local tracks t=0..3 are prioritized first
+    const reserved2 = new Set<string>();
+    for (let s = 4; s <= 20; s++) {
+      const bTile = spineLocalToWorld(seg, s, 8);
+      reserved2.add(tileKey(bTile.gx, bTile.gz));
+    }
+    const layout30 = getSpineCorridorLayout(seg.corridorWidth);
+    const streamReq: CorridorStreamRequest = {
+      id: 'same_side_b_test',
+      itemId: 'electronic_circuit',
+      source: { coord: sideBSrc, side: 'B', s: 6, t: 0, dir: seg.sideADir },
+      targets: [
+        {
+          coord: sideBDst,
+          side: 'B',
+          s: 18,
+          t: 0,
+          dir: seg.sideBDir,
+          targetTileOccupied: false,
+        },
+      ],
+    };
+    const sameSideRes = routeSlimCorridorStreams(engine2, seg, [streamReq], [], reserved2, {
+      allowedTracks: [...layout30.sideBLocalTracks, ...layout30.intermediateTracks],
+    });
+    assert.equal(sameSideRes.overflowStreams.length, 0, 'Same-side Side B stream must route cleanly');
+    const drags = sameSideRes.dragsByStreamId.get('same_side_b_test') ?? [];
+    assert.ok(drags.length > 0, 'Same-side Side B stream must emit belt drags');
+    for (const drag of drags) {
+      for (const pt of drag.path) {
+        const loc = worldToSpineLocal(seg, pt.gx, pt.gz);
+        assert.ok(
+          loc.t <= layout30.sideBSetbackEndT,
+          `Same-side Side B belt tile (${pt.gx},${pt.gz}) must stay in Side B setback (t<=${layout30.sideBSetbackEndT}), got t=${loc.t}`
+        );
+      }
+    }
+
+    // 3. Global Main Spine forward-path exclusion: searchSpacedStampPlacements never places any module inside spineCorridorExcludeRects
+    const engine3 = createEngineForSeed(424242);
+    // Stage a live 30-tile spine (Side A Labs + Side B Assemblers + live Iron Main Bus trunk)
+    for (const sOff of [4, 8]) {
+      const labW = spineLocalToWorld(seg, sOff, 30);
+      const gearW = spineLocalToWorld(seg, sOff, -3);
+      engine3.placeMachine('lab', labW.gx, labW.gz, seg.spineDir);
+      engine3.placeMachine('assembling_machine_1', gearW.gx, gearW.gz, seg.spineDir, 'iron_gear_wheel');
+    }
+    const ironT3 = getMainBusLaneTForItem(seg, 'iron_plate')!;
+    for (let s = 0; s <= 12; s++) {
+      const w = spineLocalToWorld(seg, s, ironT3);
+      const r = engine3.placeMachine('transport_belt', w.gx, w.gz, seg.spineDir);
+      if (r.ok && r.machine) {
+        r.machine.beltItems = [{ item: 'iron_plate', lane: 0, progress: 0.5 }];
+      }
+    }
+    const zoneMap3 = detectLiveFactoryZones(engine3);
+    attachLiveSpineExclusionsToZoneMap(engine3, zoneMap3);
+    assert.ok(
+      zoneMap3.spineCorridorExcludeRects.length >= 1,
+      'attachLiveSpineExclusionsToZoneMap must populate spineCorridorExcludeRects for a live spine'
+    );
+    const dummyStamp: TutorialStampSpec = {
+      id: 'spine_exclusion_probe',
+      name: 'Spine Exclusion Probe',
+      width: 5,
+      height: 5,
+      allowMirror: false,
+      entries: [
+        {
+          machineType: 'assembler',
+          toolId: 'assembling_machine_1',
+          lx: 1,
+          lz: 1,
+          dir: 0,
+          label: 'Probe Assembler',
+        },
+      ],
+      ports: [],
+    };
+    const deadCenterForwardSpine = spineLocalToWorld(seg, 45, 15);
+    const searchRes = searchSpacedStampPlacements(
+      engine3,
+      dummyStamp,
+      deadCenterForwardSpine,
+      48,
+      new Set<string>(),
+      zoneMap3,
+      { stride: 4, rotations: [0], maxResults: 6, preferredClearance: 6 }
+    );
+    assert.ok(searchRes.candidates.length > 0, 'Must still find valid dry sites outside the Main Spine corridor');
+    for (const c of searchRes.candidates) {
+      const b = c.instance.bounds;
+      for (const corner of [
+        { gx: b.gx, gz: b.gz },
+        { gx: b.gx + b.width - 1, gz: b.gz },
+        { gx: b.gx, gz: b.gz + b.height - 1 },
+        { gx: b.gx + b.width - 1, gz: b.gz + b.height - 1 },
+      ]) {
+        const loc = worldToSpineLocal(seg, corner.gx, corner.gz);
+        const insideForwardSpine =
+          loc.t >= 0 && loc.t < seg.corridorWidth && loc.s >= -16 && loc.s <= 240;
+        assert.equal(
+          insideForwardSpine,
+          false,
+          `Candidate stamp corner (${corner.gx},${corner.gz}) s=${loc.s}, t=${loc.t} must NEVER land inside the Main Spine forward corridor`
+        );
+      }
     }
   } finally {
     resetActiveCapytorioMapGenToDefault();

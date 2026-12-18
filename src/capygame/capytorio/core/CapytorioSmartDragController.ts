@@ -262,6 +262,42 @@ export function stepSmartBeltDragInHost(
             const candEz = step.gz + backDz * span;
             const candM = host.getMachineAt(candEx, candEz);
             if (candM && candM.type === 'belt' && candM.dir === targetDir) {
+              // Never convert a curved corner belt (fed perpendicularly) into an underground
+              // tunnel entrance, and never place an exit hood with a perpendicular side-feeder.
+              const leftDir = ((targetDir + 3) & 3) as CapytorioDirection;
+              const rightDir = ((targetDir + 1) & 3) as CapytorioDirection;
+              const hasPerpFeederAt = (gx: number, gz: number): boolean => {
+                const lM = host.getMachineAt(
+                  gx + DIR_DX[leftDir],
+                  gz + DIR_DZ[leftDir]
+                );
+                if (
+                  lM &&
+                  lM.dir === rightDir &&
+                  (lM.type === 'belt' ||
+                    lM.type === 'splitter' ||
+                    (lM.type === 'tunnel' && host.getTunnelRole(lM) === 'output'))
+                ) {
+                  return true;
+                }
+                const rM = host.getMachineAt(
+                  gx + DIR_DX[rightDir],
+                  gz + DIR_DZ[rightDir]
+                );
+                if (
+                  rM &&
+                  rM.dir === leftDir &&
+                  (rM.type === 'belt' ||
+                    rM.type === 'splitter' ||
+                    (rM.type === 'tunnel' && host.getTunnelRole(rM) === 'output'))
+                ) {
+                  return true;
+                }
+                return false;
+              };
+              if (hasPerpFeederAt(candEx, candEz) || hasPerpFeederAt(step.gx, step.gz)) {
+                break;
+              }
               const ugStock = host.freeBuildMode
                 ? 999
                 : host.getPocketItemCount(beltJumpMap.undergroundToolId);

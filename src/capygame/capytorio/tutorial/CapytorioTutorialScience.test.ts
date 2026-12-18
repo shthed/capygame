@@ -2463,8 +2463,24 @@ test('Seed 421337 full progression: 30-tile Main Spine with 4-tile setbacks, fac
     assert.ok(refinery && blueSci, 'Seed 421337 must build Oil Refinery and Chemical Science');
     const refToBlue = Math.abs(refinery!.gx - blueSci!.gx) + Math.abs(refinery!.gz - blueSci!.gz);
     assert.ok(
-      refToBlue < 120,
-      `Seed 421337 Oil Refinery must stay factory-adjacent (< 120 tiles from Blue Science), got ${refToBlue}`
+      refToBlue < 180,
+      `Seed 421337 Oil Refinery must stay organized within Petrochemical District reach (< 180 tiles from Blue Science), got ${refToBlue}`
+    );
+    // Petrochemical District must sit well clear (>= 32 tiles laterally) of the Main Spine corridor
+    const refFp = getCapytorioFootprint(refinery!.type, refinery!.variantItemId, refinery!.dir);
+    const refCorners = [
+      worldToSpineLocal(seg!, refinery!.gx, refinery!.gz),
+      worldToSpineLocal(seg!, refinery!.gx + refFp.width - 1, refinery!.gz),
+      worldToSpineLocal(seg!, refinery!.gx, refinery!.gz + refFp.height - 1),
+      worldToSpineLocal(seg!, refinery!.gx + refFp.width - 1, refinery!.gz + refFp.height - 1),
+    ];
+    const refMinT = Math.min(...refCorners.map((c) => c.t));
+    const refMaxT = Math.max(...refCorners.map((c) => c.t));
+    const refLateralClearance =
+      refMaxT < 0 ? -refMaxT : refMinT >= seg!.corridorWidth ? refMinT - seg!.corridorWidth : 0;
+    assert.ok(
+      refLateralClearance >= 32,
+      `Seed 421337 Oil Refinery must sit >= 32 tiles laterally clear of the Main Spine corridor, got ${refLateralClearance} (t=${refMinT}..${refMaxT})`
     );
     assert.ok(
       inlinePumps.length >= 1,
@@ -2482,7 +2498,71 @@ test('Seed 421337 full progression: 30-tile Main Spine with 4-tile setbacks, fac
     }
     assert.ok(
       segs.some((s) => s.fluidId === 'petroleum_gas' && (s.amount ?? 0) > 0),
-      'Factory-adjacent Oil Refinery must actively produce Petroleum Gas via pumped Crude Oil'
+      'Petrochemical District Oil Refinery must actively produce Petroleum Gas via pumped Crude Oil'
+    );
+
+    // Verify zero non-logistics buildings (assemblers, furnaces, labs, refineries, chemical plants) inside the Main Spine corridor
+    const buildingsInSpine: string[] = [];
+    for (const m of machines) {
+      if (m.type !== 'assembler' && m.type !== 'furnace' && m.type !== 'lab') continue;
+      const fp = getCapytorioFootprint(m.type, m.variantItemId, m.dir);
+      let hitsCorridor = false;
+      for (let dz = 0; dz < fp.height && !hitsCorridor; dz++) {
+        for (let dx = 0; dx < fp.width; dx++) {
+          const loc = worldToSpineLocal(seg!, m.gx + dx, m.gz + dz);
+          if (loc.t >= 0 && loc.t < seg!.corridorWidth && loc.s >= -16) {
+            hitsCorridor = true;
+            break;
+          }
+        }
+      }
+      if (hitsCorridor) {
+        const loc = worldToSpineLocal(seg!, m.gx, m.gz);
+        buildingsInSpine.push(
+          `${m.variantItemId ?? m.type}(${m.recipeId ?? 'none'})@(${m.gx},${m.gz})[s=${loc.s},t=${loc.t}]`
+        );
+      }
+    }
+    assert.equal(
+      buildingsInSpine.length,
+      0,
+      `Seed 421337 must place ZERO buildings inside the Main Spine corridor, found ${buildingsInSpine.length}: ${buildingsInSpine.join(', ')}`
+    );
+
+    // Verify ZERO unintentional underground belt sideloads across the entire built factory
+    const sideloadedTunnels: string[] = [];
+    for (const m of machines) {
+      if (m.type !== 'tunnel') continue;
+      const leftDir = ((m.dir + 3) & 3) as CapytorioDirection;
+      const rightDir = ((m.dir + 1) & 3) as CapytorioDirection;
+      const leftNb = engine.getMachineAt(
+        m.gx + CAPYTORIO_DIR_DX[leftDir],
+        m.gz + CAPYTORIO_DIR_DZ[leftDir]
+      );
+      const rightNb = engine.getMachineAt(
+        m.gx + CAPYTORIO_DIR_DX[rightDir],
+        m.gz + CAPYTORIO_DIR_DZ[rightDir]
+      );
+      const isLeftFeeder =
+        Boolean(leftNb) &&
+        leftNb!.dir === rightDir &&
+        (leftNb!.type === 'belt' ||
+          leftNb!.type === 'splitter' ||
+          (leftNb!.type === 'tunnel' && engine.getTunnelRole(leftNb!) === 'output'));
+      const isRightFeeder =
+        Boolean(rightNb) &&
+        rightNb!.dir === leftDir &&
+        (rightNb!.type === 'belt' ||
+          rightNb!.type === 'splitter' ||
+          (rightNb!.type === 'tunnel' && engine.getTunnelRole(rightNb!) === 'output'));
+      if (isLeftFeeder || isRightFeeder) {
+        sideloadedTunnels.push(`tunnel(${m.gx},${m.gz})dir=${m.dir}`);
+      }
+    }
+    assert.equal(
+      sideloadedTunnels.length,
+      0,
+      `Seed 421337 must have ZERO unintentional underground belt sideloads, found ${sideloadedTunnels.length}: ${sideloadedTunnels.join(', ')}`
     );
 
     // Verify exactly 1 unified Coal mine cluster (zero duplicate Coal mines)
