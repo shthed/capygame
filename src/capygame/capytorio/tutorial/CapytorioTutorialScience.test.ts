@@ -1491,7 +1491,8 @@ test('Science Stage 3A & 3B end-to-end: Oil Gathering pumpjack naturally trigger
                     ['basic_oil_processing', 'sulfur', 'plastic_bar', 'advanced_circuit', 'pipe', 'engine_unit', 'chemical_science_pack'].includes(
                       m.recipeId ?? ''
                     )) ||
-                  (m.type === 'furnace' && m.variantItemId === 'stone_furnace')
+                  (m.type === 'furnace' &&
+                    (m.variantItemId === 'stone_furnace' || m.variantItemId === 'steel_furnace'))
               )
               .map((m) => ({
                 t: m.type,
@@ -2657,5 +2658,31 @@ test('Seed 421337 full progression: 30-tile Main Spine with 4-tile setbacks, fac
     resetActiveCapytorioMapGenToDefault();
   }
 });
+
+test('Wave A: evaluateSciencePowerHeadroom excludes docked 40 MW UFO bonus when excludeDockedUfoMw=true so late-game ground power blindspots are detected', () => {
+  try {
+    const { engine } = cloneSeed424242FreeBuildStarter();
+    assert.equal(engine.ufoDockedOnLandingPad, true, 'Starter factory must begin with UFO docked on Landing Pad');
+
+    // With UFO included, a lightly-loaded Starter pad passes (40 MW capacity)
+    const withUfo = evaluateSciencePowerHeadroom(engine, 2.5, false);
+    assert.equal(withUfo.needsPowerExpansion, false);
+
+    // Excluding docked UFO bonus exposes 0 MW ground generation and requires power expansion!
+    const withoutUfo = evaluateSciencePowerHeadroom(engine, 2.5, true);
+    assert.equal(
+      withoutUfo.needsPowerExpansion,
+      true,
+      `Excluding docked 40 MW UFO must detect missing ground power: ${JSON.stringify(withoutUfo)}`
+    );
+    assert.ok(
+      withoutUfo.maxCapacityMw < withUfo.maxCapacityMw,
+      `Expected ground capacity (${withoutUfo.maxCapacityMw} MW) < UFO-backed capacity (${withUfo.maxCapacityMw} MW)`
+    );
+  } finally {
+    resetActiveCapytorioMapGenToDefault();
+  }
+});
+
 
 

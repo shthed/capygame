@@ -2688,3 +2688,140 @@ test('Wave 2 Power Audit Escalation: Science runner escalates to Nuclear Power o
   }
 });
 
+test('Wave A: Yellow Science auto-builds zero-mixing Advanced Oil + Solid Fuel wing when only basic_oil_processing exists, and Space Platform wires green-wire sushi-belt chunk caps', () => {
+  try {
+    const orbitalLogistics = new CapytorioOrbitalLogistics();
+    const engine = createSurfaceEngine(424242, orbitalLogistics);
+    const { labAnchors } = stagePowered8PackLabsAndStarterAnchor(engine);
+    for (const tid of [...PURPLE_SCIENCE_PREREQ_TECHS, ...YELLOW_SCIENCE_PREREQ_TECHS, ...SPACE_SCIENCE_PREREQ_TECHS]) {
+      engine.unlockedTechs.add(tid);
+    }
+
+    // Stage a Blue-Science-era basic_oil_processing refinery (produces petroleum_gas only, NO heavy_oil!)
+    let placedBasicRef = false;
+    for (let gx = -30; gx <= 30 && !placedBasicRef; gx += 6) {
+      for (let gz = 25; gz <= 55 && !placedBasicRef; gz += 6) {
+        if (engine.placeMachine('oil_refinery', gx, gz, 0, 'basic_oil_processing').ok) {
+          placedBasicRef = true;
+        }
+      }
+    }
+    assert.equal(placedBasicRef, true, 'Must place basic_oil_processing refinery');
+
+    const yellowPlan = planUtilityScienceStageForEngine(engine, labAnchors);
+    assert.equal(yellowPlan.ok, true, `Yellow Science must succeed with basic_oil_processing present: ${yellowPlan.blockedReason}`);
+    const yellowActions = yellowPlan.plan!.phases.flatMap((p) => p.actions);
+    const advRefAct = yellowActions.find(
+      (a) => a.kind === 'place_machine' && a.toolId === 'oil_refinery' && a.recipeId === 'advanced_oil_processing'
+    );
+    assert.ok(advRefAct, 'Yellow Science must auto-build an advanced_oil_processing refinery when only basic_oil_processing exists');
+    const solidFuelAct = yellowActions.find(
+      (a) => a.kind === 'place_machine' && a.toolId === 'chemical_plant' && a.recipeId === 'solid_fuel_from_light_oil'
+    );
+    assert.ok(solidFuelAct, 'Advanced Oil wing must include solid_fuel_from_light_oil chemical plant for Space Rocket Fuel');
+
+    // Execute Yellow Science plan and confirm zero fluid mixing warnings
+    for (const act of yellowActions) {
+      if (act.kind === 'place_machine') {
+        const toolId = act.toolId ?? CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE[act.machineType];
+        const r = engine.placeMachine(toolId, act.gx, act.gz, act.dir, act.recipeId);
+        assert.equal(r.ok, true, `Yellow action failed (${act.label}@${act.gx},${act.gz}): ${r.reason}`);
+      } else if (act.kind === 'drag_belt_line') {
+        applyBeltDragToEngine(engine, act);
+      } else if (act.kind === 'drag_pipe_line') {
+        applyPipeDragToEngineStrict(engine, act, 'Wave A Yellow Adv Oil');
+      }
+    }
+    for (let i = 0; i < 10; i++) engine.step(0.2);
+    for (const m of engine.machines.values()) {
+      assert.equal(
+        engine.fluidNetwork.hasMixingWarningForMachine(m.id),
+        false,
+        `Machine ${m.variantItemId}@(${m.gx},${m.gz}) must have 0 fluid mixing warnings`
+      );
+    }
+
+    // Verify Space Science Orbital Platform wires green-wire sushi-belt caps (< 12 per asteroid chunk)
+    const spacePlatformEngine = new CapytorioSpacePlatformEngine();
+    const universe = new CapytorioUniverseManager(engine);
+    const plat = spacePlatformEngine.createPlatformFromStarterPack(
+      'capys_world',
+      universe,
+      (surfaceId) => {
+        const eng = new CapytorioFactoryEngine(null, undefined, { preserveActiveMapGen: true, surfaceId });
+        return eng;
+      },
+      'White Science Station'
+    );
+    const platEng = universe.getSurfaceEngine(plat.snapshot.surfaceId)!;
+    const orbitalRes = buildOrbitalWhiteSciencePlatform(platEng);
+    assert.equal(orbitalRes.ok, true, `Orbital platform build failed: ${orbitalRes.reason}`);
+    const gatedCollectors = platEng
+      .getMachineListReadonly()
+      .filter(
+        (m) =>
+          m.type === 'inserter' &&
+          m.circuitBehavior?.enableDisable === true &&
+          m.circuitBehavior.condition?.comparator === '<' &&
+          m.circuitBehavior.condition?.rightConstant === 12
+      );
+    assert.equal(
+      gatedCollectors.length,
+      3,
+      `Orbital Space Platform must wire 3 green-wire sushi-belt cap inserters (< 12), found ${gatedCollectors.length}`
+    );
+
+    // Direct Blue (basic_oil_processing + live water & crude) -> Space Science (skipping Yellow): zero fluid mixing!
+    const directOrbital = new CapytorioOrbitalLogistics();
+    const directEngine = createSurfaceEngine(424242, directOrbital);
+    const { labAnchors: directLabs } = stagePowered8PackLabsAndStarterAnchor(directEngine);
+    for (const tid of [...PURPLE_SCIENCE_PREREQ_TECHS, ...YELLOW_SCIENCE_PREREQ_TECHS, ...SPACE_SCIENCE_PREREQ_TECHS]) {
+      directEngine.unlockedTechs.add(tid);
+    }
+    let stagedDirectBasicRef = false;
+    for (let gx = -30; gx <= 30 && !stagedDirectBasicRef; gx += 6) {
+      for (let gz = 25; gz <= 55 && !stagedDirectBasicRef; gz += 6) {
+        if (directEngine.placeMachine('oil_refinery', gx, gz, 0, 'basic_oil_processing').ok) {
+          stagedDirectBasicRef = true;
+        }
+      }
+    }
+    assert.equal(stagedDirectBasicRef, true, 'Must stage basic_oil_processing refinery for direct Blue->Space test');
+    const directSpacePlan = planSpaceScienceSurfaceStageForEngine(directEngine, directLabs);
+    assert.equal(
+      directSpacePlan.ok,
+      true,
+      `Direct Blue->Space surface plan must succeed: ${directSpacePlan.blockedReason}`
+    );
+    const directActions = directSpacePlan.plan!.phases.flatMap((p) => p.actions);
+    assert.ok(
+      directActions.some(
+        (a) => a.kind === 'place_machine' && a.toolId === 'oil_refinery' && a.recipeId === 'advanced_oil_processing'
+      ),
+      'Direct Blue->Space plan must auto-deploy Advanced Oil refinery for Rocket Fuel'
+    );
+    for (const act of directActions) {
+      if (act.kind === 'place_machine') {
+        const toolId = act.toolId ?? CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE[act.machineType];
+        const r = directEngine.placeMachine(toolId, act.gx, act.gz, act.dir, act.recipeId);
+        assert.equal(r.ok, true, `Direct Blue->Space placeMachine failed (${act.label}@${act.gx},${act.gz}): ${r.reason}`);
+      } else if (act.kind === 'drag_belt_line') {
+        applyBeltDragToEngine(directEngine, act);
+      } else if (act.kind === 'drag_pipe_line') {
+        applyPipeDragToEngineStrict(directEngine, act, 'Wave A Direct Blue->Space');
+      }
+    }
+    for (let i = 0; i < 10; i++) directEngine.step(0.2);
+    for (const m of directEngine.machines.values()) {
+      assert.equal(
+        directEngine.fluidNetwork.hasMixingWarningForMachine(m.id),
+        false,
+        `Direct Blue->Space machine ${m.variantItemId}@(${m.gx},${m.gz}) must have 0 fluid mixing warnings`
+      );
+    }
+  } finally {
+    resetActiveCapytorioMapGenToDefault();
+  }
+});
+
+

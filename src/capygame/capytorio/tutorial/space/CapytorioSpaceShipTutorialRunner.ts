@@ -360,10 +360,84 @@ export class CapytorioSpaceShipTutorialRunner implements CapytorioAutopilotRunne
       return;
     }
 
-    // Seed a starter handful of asteroid chunks into collectors once so crushers,
-    // ammo assembly, and thruster propellant tanks spin up reliably without waiting on orbit RNG.
+    // Seed a starter handful of asteroid chunks into collectors once and wire Factorio 2.0
+    // whole-belt sushi-carousel caps + crusher return-loop priority gates so long routes never jam.
     if (!this.primedPropellantChunks) {
       this.primedPropellantChunks = true;
+      const carouselSensor = this.platformEngine.getMachineAt(10, -2);
+      if (carouselSensor) {
+        this.platformEngine.setMachineCircuitConfigAt(carouselSensor.gx, carouselSensor.gz, {
+          circuitBehavior: {
+            readContents: true,
+            beltReadMode: 'whole_belt',
+          },
+        });
+        const collectorCaps: ReadonlyArray<{
+          gx: number;
+          gz: number;
+          signal: 'metallic_asteroid_chunk' | 'carbonic_asteroid_chunk' | 'oxide_asteroid_chunk';
+        }> = [
+          { gx: 11, gz: -8, signal: 'metallic_asteroid_chunk' },
+          { gx: 11, gz: -2, signal: 'carbonic_asteroid_chunk' },
+          { gx: 11, gz: 4, signal: 'oxide_asteroid_chunk' },
+        ];
+        for (let i = 0; i < collectorCaps.length; i++) {
+          const cap = collectorCaps[i];
+          this.platformEngine.connectCircuitWireAt(
+            carouselSensor.gx,
+            carouselSensor.gz,
+            cap.gx,
+            cap.gz,
+            'green'
+          );
+          this.platformEngine.setMachineCircuitConfigAt(cap.gx, cap.gz, {
+            circuitBehavior: {
+              enableDisable: true,
+              condition: {
+                leftSignal: cap.signal,
+                comparator: '<',
+                rightConstant: 16,
+              },
+            },
+          });
+        }
+      }
+      const crusherPriorityLinks: ReadonlyArray<{
+        beltGx: number;
+        beltGz: number;
+        insGx: number;
+        insGz: number;
+        signal: 'metallic_asteroid_chunk' | 'carbonic_asteroid_chunk' | 'oxide_asteroid_chunk';
+      }> = [
+        { beltGx: 6, beltGz: -11, insGx: 8, insGz: -8, signal: 'metallic_asteroid_chunk' },
+        { beltGx: 6, beltGz: -6, insGx: 8, insGz: -3, signal: 'carbonic_asteroid_chunk' },
+        { beltGx: 6, beltGz: 1, insGx: 8, insGz: 4, signal: 'oxide_asteroid_chunk' },
+      ];
+      for (let i = 0; i < crusherPriorityLinks.length; i++) {
+        const lk = crusherPriorityLinks[i];
+        if (
+          this.platformEngine.getMachineAt(lk.beltGx, lk.beltGz) &&
+          this.platformEngine.getMachineAt(lk.insGx, lk.insGz)
+        ) {
+          this.platformEngine.setMachineCircuitConfigAt(lk.beltGx, lk.beltGz, {
+            circuitBehavior: {
+              readContents: true,
+              beltReadMode: 'whole_belt',
+            },
+          });
+          this.platformEngine.connectCircuitWireAt(lk.beltGx, lk.beltGz, lk.insGx, lk.insGz, 'red');
+          this.platformEngine.setMachineCircuitConfigAt(lk.insGx, lk.insGz, {
+            circuitBehavior: {
+              enableDisable: true,
+              condition: {
+                leftSignal: lk.signal,
+                comparator: '<',
+                rightConstant: 1,
+              },
+            },
+          });
+        }
+      }
       const machines = this.platformEngine.getMachineListReadonly();
       let collectorIdx = 0;
       for (let i = 0; i < machines.length; i++) {

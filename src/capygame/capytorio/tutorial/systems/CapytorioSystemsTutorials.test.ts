@@ -1146,3 +1146,67 @@ test('Wave 2 Spine-Integrated Beeport Setback: Beeport Logistics snaps entire Be
   }
 });
 
+test('Wave A: Logistics ignores an isolated Bio-World Beehive Beeport when a live 30-tile Main Spine setback is available, and Nuclear wires closed Centrifuge->Assembler->Reactor fuel-cell belts', () => {
+  try {
+    // 1. Nuclear fuel wing closed loop: centrifuge -> fuel cell assembler -> belted directly to reactor fuel chests
+    const { engine: nucEngine } = createSystemsEngine(424242);
+    const { snap: nucSnap } = runSystemToCompletion('nuclear', nucEngine, 900, 0.1);
+    assert.equal(nucSnap.status, 'completed', `Nuclear must complete: ${nucSnap.blockedReason ?? nucSnap.actionDetail}`);
+    const nucMachines = Array.from(nucEngine.getMachineListReadonly());
+    const fuelCellBelts = nucMachines.filter((m) => m.type === 'belt' || m.type === 'tunnel');
+    const reactors = nucMachines.filter((m) => m.variantItemId === 'nuclear_reactor');
+    assert.equal(reactors.length, 2, 'Nuclear must place twin 2x1 reactors');
+    assert.ok(
+      fuelCellBelts.length >= 16,
+      `Nuclear fuel wing must belt fresh uranium_fuel_cell from assembler to both reactor fuel chests (found ${fuelCellBelts.length} belt/tunnel tiles)`
+    );
+
+    // 2. Logistics ignores an isolated Bio-World Beehive Beeport (no logistic chests nearby) when a Spine setback exists
+    const { engine: logEngine } = createSystemsEngine(424242);
+    const zoneMap = detectLiveFactoryZones(logEngine);
+    const cand = selectOptimalSpineAnchorAndDirection(logEngine, zoneMap, zoneMap.hardReservedRunways, {
+      searchCenter: { gx: 0, gz: 0 },
+      corridorWidth: DEFAULT_SPINE_CORRIDOR_WIDTH,
+      probeLengthS: 44,
+      probeSideDepthT: 18,
+    });
+    assert.ok(cand);
+    const seg = cand.segment;
+    const policy = resolveBayGenerationPolicy(logEngine);
+    const labInst = instantiateStampOnSpine(synthesizeLabArrayBay(4, policy).baseStamp, seg, 'A', 0, 0);
+    const gearBay = synthesizeDualRowMirroredBay({
+      recipeId: 'iron_gear_wheel',
+      outputItemId: 'iron_gear_wheel',
+      solidInputs: [{ itemId: 'iron_plate', ratePerSec: 12 }],
+      outputRatePerSec: 6,
+      machineCount: 4,
+      policy,
+    });
+    const gearInst = instantiateStampOnSpine(gearBay.baseStamp, seg, 'B', 0, 0);
+    for (const m of [...labInst.machines, ...gearInst.machines]) {
+      const tool = m.toolId ?? CAPYTORIO_STARTER_TOOL_FOR_ARCHETYPE[m.machineType];
+      logEngine.placeMachine(tool, m.gx, m.gz, m.dir, m.recipeId);
+    }
+    // Place an isolated Bio-World Beehive Beeport 40 tiles away with zero logistic chests around it
+    let placedBioHive: { gx: number; gz: number } | null = null;
+    for (let dx = 35; dx <= 65 && !placedBioHive; dx += 5) {
+      const res = logEngine.placeMachine('beeport', dx, -40, 0);
+      if (res.ok) placedBioHive = { gx: dx, gz: -40 };
+    }
+    assert.ok(placedBioHive, 'Must stage isolated Bio-World Beehive Beeport');
+    const logPlan = planCapytorioLogisticsTutorial(logEngine);
+    if (!logPlan.ok) {
+      assert.fail(`Logistics must plan cleanly on Spine despite isolated Bio Beehive: ${logPlan.blockedReason}`);
+    }
+    assert.equal(
+      logPlan.snappedToSpineSetback,
+      true,
+      'Logistics must snap to the Main Spine setback instead of adopting an isolated Bio-World Beehive'
+    );
+  } finally {
+    setActiveCapytorioPlanet('capys_world');
+    resetActiveCapytorioMapGenToDefault();
+  }
+});
+
+

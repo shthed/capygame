@@ -1729,9 +1729,75 @@ export function buildLavaWorldTutorialPlan(engine: CapytorioFactoryEngine): Lava
     3,
     'pad_b_logistics',
     'Wire Foundry Inserters & Stone Byproduct Disposal',
-    'Extract Stone byproducts at > 5.625/s into high-capacity Steel chests so Foundries never stall.',
+    'Extract Stone byproducts at > 5.625/s into buffer chests paired with Stone Overflow Recyclers so Foundries never stall.',
     padBInternalLogistics
   );
+
+  // Sustainable Stone Overflow Recyclers beside Foundry #1 & #2 stone chests (recycles stone -> 25% stone
+  // in a closed 3-belt self-voiding loop, voiding 75% per pass so Metallurgic Science runs indefinitely).
+  const stoneVoidBuilds: PlannedMachineBuild[] = [];
+  const tryAddStoneVoidRecycler = (
+    insGx: number,
+    insGz: number,
+    insDir: CapytorioDirection,
+    recGx: number,
+    recGz: number,
+    poleGx: number,
+    poleGz: number
+  ): void => {
+    // Recycler (2x4, dir=0 North) ejects onto (recGx, recGz-1) -> belt North -> (recGx, recGz-2) East
+    // -> (recGx+1, recGz-2) South -> return fast_inserter at (recGx+1, recGz-1) dir=2 back into (recGx+1, recGz)
+    const beltOutGx = recGx;
+    const beltOutGz = recGz - 1;
+    const beltTurn1Gx = recGx;
+    const beltTurn1Gz = recGz - 2;
+    const beltTurn2Gx = recGx + 1;
+    const beltTurn2Gz = recGz - 2;
+    const retGx = recGx + 1;
+    const retGz = recGz - 1;
+    const needed: Array<{ gx: number; gz: number; w: number; h: number }> = [
+      { gx: insGx, gz: insGz, w: 1, h: 1 },
+      { gx: recGx, gz: recGz, w: 2, h: 4 },
+      { gx: beltOutGx, gz: beltOutGz, w: 1, h: 1 },
+      { gx: beltTurn1Gx, gz: beltTurn1Gz, w: 1, h: 1 },
+      { gx: beltTurn2Gx, gz: beltTurn2Gz, w: 1, h: 1 },
+      { gx: retGx, gz: retGz, w: 1, h: 1 },
+      { gx: poleGx, gz: poleGz, w: 1, h: 1 },
+    ];
+    for (let i = 0; i < needed.length; i++) {
+      const n = needed[i];
+      if (!isDryCliffFreeAvailable(engine, reserved, n.gx, n.gz, n.w, n.h, true)) return;
+      for (let dx = 0; dx < n.w; dx++) {
+        for (let dz = 0; dz < n.h; dz++) {
+          if (oreBlocked.has(tileKey(n.gx + dx, n.gz + dz))) return;
+        }
+      }
+    }
+    for (let i = 0; i < needed.length; i++) {
+      reserveRect(reserved, needed[i].gx, needed[i].gz, needed[i].w, needed[i].h);
+    }
+    stoneVoidBuilds.push(
+      buildMachine('furnace', 'recycler', recGx, recGz, 0),
+      buildMachine('belt', 'fast_transport_belt', beltOutGx, beltOutGz, 0),
+      buildMachine('belt', 'fast_transport_belt', beltTurn1Gx, beltTurn1Gz, 1),
+      buildMachine('belt', 'fast_transport_belt', beltTurn2Gx, beltTurn2Gz, 2),
+      buildMachine('inserter', 'fast_inserter', insGx, insGz, insDir),
+      buildMachine('inserter', 'fast_inserter', retGx, retGz, 2),
+      buildMachine('pole', 'medium_electric_pole', poleGx, poleGz, 0)
+    );
+  };
+  // Both poles sit 8.63 tiles (<= 9.0 max wire reach) from padBSubstation at (bx+7, bz+9)
+  tryAddStoneVoidRecycler(bx - 1, bz + 12, 3, bx - 3, bz + 12, bx - 1, bz + 11);
+  tryAddStoneVoidRecycler(bx + 17, bz + 12, 1, bx + 18, bz + 12, bx + 16, bz + 11);
+  if (stoneVoidBuilds.length > 0) {
+    pushBatchAction(
+      3,
+      'pad_b_stone_voiding',
+      'Install Stone Overflow Voiding Recyclers',
+      'Recycle surplus Stone byproducts in a self-voiding loop so molten Lava Foundries run indefinitely without chest deadlocks.',
+      stoneVoidBuilds
+    );
+  }
   pushBatchAction(
     3,
     'calcite_belt',
