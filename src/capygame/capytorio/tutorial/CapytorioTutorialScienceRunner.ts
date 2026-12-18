@@ -7,6 +7,7 @@
 // Zero Three.js dependencies — 100% unit-testable via node:test.
 
 import {
+  CAPYTORIO_LANDING_PAD_POWER_MW,
   RECIPE_BY_ID,
   TECH_BY_ID,
   type CapytorioItemId,
@@ -670,7 +671,7 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
       projectedAddedMw >= 2.4;
     const rawNet = this.engine.getElectricNetworkSnapshot(1);
     const surfaceGenMw = rawNet
-      ? Math.max(0, rawNet.maxCapacityMw - (this.engine.ufoDockedOnLandingPad ? 40 : 0))
+      ? Math.max(0, rawNet.maxCapacityMw - (this.engine.ufoDockedOnLandingPad ? CAPYTORIO_LANDING_PAD_POWER_MW : 0))
       : 0;
     const excludeDockedUfo =
       isLateGameStage &&

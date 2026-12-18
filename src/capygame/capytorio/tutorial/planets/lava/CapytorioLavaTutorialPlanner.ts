@@ -1734,7 +1734,7 @@ export function buildLavaWorldTutorialPlan(engine: CapytorioFactoryEngine): Lava
   );
 
   // Sustainable Stone Overflow Recyclers beside Foundry #1 & #2 stone chests (recycles stone -> 25% stone
-  // in a self-voiding loop, voiding 75% per pass so Metallurgic Science runs indefinitely).
+  // in a closed 3-belt self-voiding loop, voiding 75% per pass so Metallurgic Science runs indefinitely).
   const stoneVoidBuilds: PlannedMachineBuild[] = [];
   const tryAddStoneVoidRecycler = (
     insGx: number,
@@ -1742,17 +1742,25 @@ export function buildLavaWorldTutorialPlan(engine: CapytorioFactoryEngine): Lava
     insDir: CapytorioDirection,
     recGx: number,
     recGz: number,
-    catchGx: number,
-    catchGz: number,
-    retGx: number,
-    retGz: number,
     poleGx: number,
     poleGz: number
   ): void => {
+    // Recycler (2x4, dir=0 North) ejects onto (recGx, recGz-1) -> belt North -> (recGx, recGz-2) East
+    // -> (recGx+1, recGz-2) South -> return fast_inserter at (recGx+1, recGz-1) dir=2 back into (recGx+1, recGz)
+    const beltOutGx = recGx;
+    const beltOutGz = recGz - 1;
+    const beltTurn1Gx = recGx;
+    const beltTurn1Gz = recGz - 2;
+    const beltTurn2Gx = recGx + 1;
+    const beltTurn2Gz = recGz - 2;
+    const retGx = recGx + 1;
+    const retGz = recGz - 1;
     const needed: Array<{ gx: number; gz: number; w: number; h: number }> = [
       { gx: insGx, gz: insGz, w: 1, h: 1 },
       { gx: recGx, gz: recGz, w: 2, h: 4 },
-      { gx: catchGx, gz: catchGz, w: 1, h: 1 },
+      { gx: beltOutGx, gz: beltOutGz, w: 1, h: 1 },
+      { gx: beltTurn1Gx, gz: beltTurn1Gz, w: 1, h: 1 },
+      { gx: beltTurn2Gx, gz: beltTurn2Gz, w: 1, h: 1 },
       { gx: retGx, gz: retGz, w: 1, h: 1 },
       { gx: poleGx, gz: poleGz, w: 1, h: 1 },
     ];
@@ -1770,14 +1778,17 @@ export function buildLavaWorldTutorialPlan(engine: CapytorioFactoryEngine): Lava
     }
     stoneVoidBuilds.push(
       buildMachine('furnace', 'recycler', recGx, recGz, 0),
-      buildMachine('chest', 'steel_chest', catchGx, catchGz, 0),
+      buildMachine('belt', 'fast_transport_belt', beltOutGx, beltOutGz, 0),
+      buildMachine('belt', 'fast_transport_belt', beltTurn1Gx, beltTurn1Gz, 1),
+      buildMachine('belt', 'fast_transport_belt', beltTurn2Gx, beltTurn2Gz, 2),
       buildMachine('inserter', 'fast_inserter', insGx, insGz, insDir),
       buildMachine('inserter', 'fast_inserter', retGx, retGz, 2),
       buildMachine('pole', 'medium_electric_pole', poleGx, poleGz, 0)
     );
   };
-  tryAddStoneVoidRecycler(bx - 1, bz + 12, 3, bx - 3, bz + 12, bx - 3, bz + 11, bx - 2, bz + 11, bx - 1, bz + 11);
-  tryAddStoneVoidRecycler(bx + 17, bz + 12, 1, bx + 18, bz + 12, bx + 18, bz + 11, bx + 19, bz + 11, bx + 17, bz + 11);
+  // Both poles sit 8.63 tiles (<= 9.0 max wire reach) from padBSubstation at (bx+7, bz+9)
+  tryAddStoneVoidRecycler(bx - 1, bz + 12, 3, bx - 3, bz + 12, bx - 1, bz + 11);
+  tryAddStoneVoidRecycler(bx + 17, bz + 12, 1, bx + 18, bz + 12, bx + 16, bz + 11);
   if (stoneVoidBuilds.length > 0) {
     pushBatchAction(
       3,

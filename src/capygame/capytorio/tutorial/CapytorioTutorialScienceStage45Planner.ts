@@ -363,7 +363,7 @@ function routeBeltBetweenPorts(
   };
 }
 
-interface PlannedFluidTile {
+export interface PlannedFluidTile {
   gx: number;
   gz: number;
   fluidId: CapytorioFluidId;
@@ -1359,22 +1359,28 @@ export function planAdvancedOilAndSolidFuelWingIfNeeded(
   const inst = search.candidates[0].instance;
   reserveInstantiatedStamp(reserved, inst);
 
-  if (plannedPipeFluids) {
-    const tagByLabel = (lbl: string): CapytorioFluidId | null => {
-      if (lbl.includes('Water')) return 'water';
-      if (lbl.includes('Crude')) return 'crude_oil';
-      if (lbl.includes('Heavy Oil')) return 'heavy_oil';
-      if (lbl.includes('Light Oil')) return 'light_oil';
-      if (lbl.includes('Petroleum Gas')) return 'petroleum_gas';
-      return null;
-    };
-    for (let i = 0; i < inst.machines.length; i++) {
-      const m = inst.machines[i];
-      if (m.toolId !== 'pipe' && m.toolId !== 'storage_tank') continue;
-      const fid = tagByLabel(m.label);
-      if (fid) {
-        plannedPipeFluids.set(tileKey(m.gx, m.gz), { gx: m.gx, gz: m.gz, fluidId: fid });
+  const fluidMap = plannedPipeFluids ?? new Map<string, PlannedFluidTile>();
+  const tagByLabel = (lbl: string): CapytorioFluidId | null => {
+    if (lbl.includes('Water')) return 'water';
+    if (lbl.includes('Crude')) return 'crude_oil';
+    if (lbl.includes('Heavy Oil')) return 'heavy_oil';
+    if (lbl.includes('Light Oil')) return 'light_oil';
+    if (lbl.includes('Petroleum Gas')) return 'petroleum_gas';
+    return null;
+  };
+  for (let i = 0; i < inst.machines.length; i++) {
+    const m = inst.machines[i];
+    if (m.toolId !== 'pipe' && m.toolId !== 'storage_tank') continue;
+    const fid = tagByLabel(m.label);
+    if (!fid) continue;
+    if (m.toolId === 'storage_tank') {
+      for (let dx = 0; dx < 3; dx++) {
+        for (let dz = 0; dz < 3; dz++) {
+          fluidMap.set(tileKey(m.gx + dx, m.gz + dz), { gx: m.gx + dx, gz: m.gz + dz, fluidId: fid });
+        }
       }
+    } else {
+      fluidMap.set(tileKey(m.gx, m.gz), { gx: m.gx, gz: m.gz, fluidId: fid });
     }
   }
 
@@ -1399,7 +1405,7 @@ export function planAdvancedOilAndSolidFuelWingIfNeeded(
         waterIn,
         reserved,
         zoneMap.runwayLogisticsAvoid,
-        plannedPipeFluids,
+        fluidMap,
         powerNodes,
         poleBudget
       )
@@ -1414,7 +1420,7 @@ export function planAdvancedOilAndSolidFuelWingIfNeeded(
         crudeIn,
         reserved,
         zoneMap.runwayLogisticsAvoid,
-        plannedPipeFluids,
+        fluidMap,
         powerNodes,
         poleBudget
       )
@@ -1429,7 +1435,7 @@ export function planAdvancedOilAndSolidFuelWingIfNeeded(
         petGasOut,
         reserved,
         zoneMap.runwayLogisticsAvoid,
-        plannedPipeFluids,
+        fluidMap,
         powerNodes,
         poleBudget
       )

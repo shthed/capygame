@@ -54,7 +54,10 @@ import {
   type ScienceTutorialPhase,
   type ScienceTutorialPlanResult,
 } from './CapytorioTutorialSciencePlanner';
-import { planAdvancedOilAndSolidFuelWingIfNeeded } from './CapytorioTutorialScienceStage45Planner';
+import {
+  planAdvancedOilAndSolidFuelWingIfNeeded,
+  type PlannedFluidTile,
+} from './CapytorioTutorialScienceStage45Planner';
 import {
   resolveBayGenerationPolicy,
   synthesizeFluidChemBay,
@@ -455,13 +458,16 @@ export function planSpaceScienceSurfaceStageForEngine(
         );
       }
       // Ensure live Light Oil + Solid Fuel exist via Advanced Oil Processing if not already built
+      const spacePipeFluids = new Map<string, PlannedFluidTile>();
       const advOil = planAdvancedOilAndSolidFuelWingIfNeeded(
         engine,
         zoneMap,
         rootSegment,
         reserved,
         powerNodes,
-        poleBudget
+        poleBudget,
+        spacePipeFluids,
+        true
       );
       if (advOil.actions.length > 0) {
         rfActions.push(...advOil.actions);
@@ -469,28 +475,51 @@ export function planSpaceScienceSurfaceStageForEngine(
       // Wire live Light Oil fluid input and live Solid Fuel belt input into Rocket Fuel bay
       const lightOilPort = pb.instance.ports.find((p) => p.id === 'fluid_in_0');
       if (lightOilPort) {
-        let lightTap = planSpaceLiveFluidTap(
-          'light_oil',
-          'Tap Light Oil to Rocket Fuel Bay',
-          { gx: lightOilPort.gx, gz: lightOilPort.gz }
-        );
-        if (lightTap.length === 0 && advOil.lightOilPort) {
-          const directLight = buildPumpedPipeActions(
-            engine,
-            {
-              gx: advOil.lightOilPort.gx + CAPYTORIO_DIR_DX[advOil.lightOilPort.dir],
-              gz: advOil.lightOilPort.gz + CAPYTORIO_DIR_DZ[advOil.lightOilPort.dir],
-            },
-            { gx: lightOilPort.gx, gz: lightOilPort.gz },
-            reserved,
-            powerNodes,
-            poleBudget,
-            'Pipe Light Oil to Rocket Fuel Bay',
-            'Piping Light Oil from the Advanced Oil Refinery into the Rocket Fuel bay so orbital launches stay fueled automatically.',
-            zoneMap.runwayLogisticsAvoid,
-            'light_oil'
+        const tempForeignFluidBlocked: string[] = [];
+        for (const entry of spacePipeFluids.values()) {
+          if (entry.fluidId === 'light_oil') continue;
+          const selfKey = tileKey(entry.gx, entry.gz);
+          if (!reserved.has(selfKey)) {
+            reserved.add(selfKey);
+            tempForeignFluidBlocked.push(selfKey);
+          }
+          for (let d = 0; d < 4; d++) {
+            const nk = tileKey(entry.gx + CAPYTORIO_DIR_DX[d], entry.gz + CAPYTORIO_DIR_DZ[d]);
+            if (!reserved.has(nk)) {
+              reserved.add(nk);
+              tempForeignFluidBlocked.push(nk);
+            }
+          }
+        }
+        let lightTap: ScienceTutorialAction[] = [];
+        try {
+          lightTap = planSpaceLiveFluidTap(
+            'light_oil',
+            'Tap Light Oil to Rocket Fuel Bay',
+            { gx: lightOilPort.gx, gz: lightOilPort.gz }
           );
-          if (directLight && directLight.length > 0) lightTap = directLight;
+          if (lightTap.length === 0 && advOil.lightOilPort) {
+            const directLight = buildPumpedPipeActions(
+              engine,
+              {
+                gx: advOil.lightOilPort.gx + CAPYTORIO_DIR_DX[advOil.lightOilPort.dir],
+                gz: advOil.lightOilPort.gz + CAPYTORIO_DIR_DZ[advOil.lightOilPort.dir],
+              },
+              { gx: lightOilPort.gx, gz: lightOilPort.gz },
+              reserved,
+              powerNodes,
+              poleBudget,
+              'Pipe Light Oil to Rocket Fuel Bay',
+              'Piping Light Oil from the Advanced Oil Refinery into the Rocket Fuel bay so orbital launches stay fueled automatically.',
+              zoneMap.runwayLogisticsAvoid,
+              'light_oil'
+            );
+            if (directLight && directLight.length > 0) lightTap = directLight;
+          }
+        } finally {
+          for (let i = 0; i < tempForeignFluidBlocked.length; i++) {
+            reserved.delete(tempForeignFluidBlocked[i]);
+          }
         }
         rfActions.push(...lightTap);
       }
