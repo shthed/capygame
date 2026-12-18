@@ -24,6 +24,10 @@ import {
   disposeBioFrontierModelCaches,
   isCapytorioBioFrontierModelVariant,
 } from './CapytorioBioFrontierModels';
+import {
+  applyBioMaterialMicroBump,
+  disposeProceduralPbrTextures,
+} from './CapytorioProceduralPbrTextures';
 
 function mergeSimpleIndexedGeometries(geos: THREE.BufferGeometry[]): THREE.BufferGeometry {
   let totalVerts = 0;
@@ -113,7 +117,7 @@ function cachedMat(
 ): THREE.MeshStandardMaterial {
   let m = bioMatCache.get(key);
   if (!m) {
-    m = new THREE.MeshStandardMaterial(params);
+    m = new THREE.MeshStandardMaterial(applyBioMaterialMicroBump(key, params));
     bioMatCache.set(key, m);
   }
   return m;
@@ -127,6 +131,7 @@ export function disposeBioModelCaches(): void {
   disposeBioExtendedModelCaches();
   disposeBioIndustryModelCaches();
   disposeBioFrontierModelCaches();
+  disposeProceduralPbrTextures();
 }
 
 const BIO_MODEL_VARIANTS = new Set<string>([

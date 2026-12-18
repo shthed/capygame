@@ -10,6 +10,7 @@
  */
 
 import * as THREE from 'three';
+import { applyBioMaterialMicroBump } from './CapytorioProceduralPbrTextures';
 
 const extBioGeoCache = new Map<string, THREE.BufferGeometry>();
 const extBioMatCache = new Map<string, THREE.MeshStandardMaterial>();
@@ -29,7 +30,7 @@ function cachedMat(
 ): THREE.MeshStandardMaterial {
   let m = extBioMatCache.get(key);
   if (!m) {
-    m = new THREE.MeshStandardMaterial(params);
+    m = new THREE.MeshStandardMaterial(applyBioMaterialMicroBump(key, params));
     extBioMatCache.set(key, m);
   }
   return m;

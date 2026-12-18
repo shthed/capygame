@@ -204,6 +204,14 @@ export class CapytorioFluidPipeRenderer {
   private readonly vineWindowMat: THREE.MeshStandardMaterial;
   private readonly windowMesh: THREE.InstancedMesh;
 
+  // Live 0%..100% external vertical sight-glass fill gauges on storage tanks (1 draw call each)
+  private readonly tankGaugeGlassGeo: THREE.BufferGeometry;
+  private readonly tankGaugeGlassMat: THREE.MeshStandardMaterial;
+  private readonly tankGaugeGlassMesh: THREE.InstancedMesh;
+  private readonly tankGaugeFillGeo: THREE.BufferGeometry;
+  private readonly tankGaugeFillMat: THREE.MeshStandardMaterial;
+  private readonly tankGaugeFillMesh: THREE.InstancedMesh;
+
   private readonly linkPositions = new Float32Array(MAX_LINK_VERTS * 3);
   private readonly linkColors = new Float32Array(MAX_LINK_VERTS * 3);
   private readonly linkGeo = new THREE.BufferGeometry();
@@ -312,6 +320,14 @@ export class CapytorioFluidPipeRenderer {
   private readonly winSourceKind = new Uint8Array(MAX_FLUID_WINDOWS); // 0 = machineId, 1 = seam segmentId
   private readonly winSourceId = new Int32Array(MAX_FLUID_WINDOWS);
   private readonly winLastHex = new Int32Array(MAX_FLUID_WINDOWS);
+
+  private cachedTankGaugeCount = 0;
+  private readonly tankGaugeMachineId = new Int32Array(512);
+  private readonly tankGaugeBaseX = new Float32Array(512);
+  private readonly tankGaugeBaseY = new Float32Array(512);
+  private readonly tankGaugeBaseZ = new Float32Array(512);
+  private readonly tankGaugeLastFillQ = new Int16Array(512);
+  private readonly tankGaugeLastHex = new Int32Array(512);
 
   private cachedHeatHubCount = 0;
   private readonly heatHubMachineIds = new Int32Array(MAX_PIPES);
@@ -497,6 +513,53 @@ export class CapytorioFluidPipeRenderer {
     this.windowMesh.visible = false;
     this.windowMesh.frustumCulled = false;
     this.root.add(this.windowMesh);
+
+    // 3b. Live 0%..100% external vertical sight-glass fill gauge on every storage_tank (Classic & Bio)
+    const gaugeGlassTube = new THREE.CylinderGeometry(0.18, 0.18, 1.72, 10);
+    gaugeGlassTube.translate(0, 0.86, 0);
+    this.tankGaugeGlassGeo = gaugeGlassTube;
+    this.tankGaugeGlassMat = new THREE.MeshStandardMaterial({
+      color: 0xdbeafe,
+      roughness: 0.14,
+      metalness: 0.18,
+      transparent: true,
+      opacity: 0.34,
+      depthWrite: false,
+      envMapIntensity: 0.65,
+    });
+    this.tankGaugeGlassMesh = new THREE.InstancedMesh(
+      this.tankGaugeGlassGeo,
+      this.tankGaugeGlassMat,
+      512
+    );
+    this.tankGaugeGlassMesh.name = 'CapytorioTankGaugeGlass';
+    this.tankGaugeGlassMesh.count = 0;
+    this.tankGaugeGlassMesh.visible = false;
+    this.tankGaugeGlassMesh.frustumCulled = false;
+    this.tankGaugeGlassMesh.renderOrder = 4;
+    this.root.add(this.tankGaugeGlassMesh);
+
+    const gaugeFillCol = new THREE.CylinderGeometry(0.135, 0.135, 1.0, 10);
+    gaugeFillCol.translate(0, 0.5, 0);
+    this.tankGaugeFillGeo = gaugeFillCol;
+    this.tankGaugeFillMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      roughness: 0.22,
+      metalness: 0.12,
+      emissive: new THREE.Color(0x1e293b),
+      emissiveIntensity: 0.42,
+    });
+    this.tankGaugeFillMesh = new THREE.InstancedMesh(
+      this.tankGaugeFillGeo,
+      this.tankGaugeFillMat,
+      512
+    );
+    this.tankGaugeFillMesh.name = 'CapytorioTankGaugeFill';
+    this.tankGaugeFillMesh.count = 0;
+    this.tankGaugeFillMesh.visible = false;
+    this.tankGaugeFillMesh.frustumCulled = false;
+    this.tankGaugeFillMesh.renderOrder = 3;
+    this.root.add(this.tankGaugeFillMesh);
 
     // 4. Existing underground pipe links (dashed lines colored by fluid)
     this.linkGeo.setAttribute(
@@ -848,6 +911,7 @@ export class CapytorioFluidPipeRenderer {
       let armCount = 0;
       let portSocketCount = 0;
       let winCount = 0;
+      let tankGaugeCount = 0;
       arrowCount = 0;
       let heatHubCount = 0;
       let heatArmCount = 0;
@@ -1009,6 +1073,35 @@ export class CapytorioFluidPipeRenderer {
             this.winSourceId[winCount] = m.id;
             this.winLastHex[winCount] = winHex;
             winCount++;
+          }
+          if (v === 'storage_tank' && tankGaugeCount < 512) {
+            const tcx = capytorioGridToWorldX(m.gx + 1);
+            const tcz = capytorioGridToWorldZ(m.gz + 1);
+            const gxPos = tcx;
+            const gyPos = pipeGroundY + 0.36;
+            const gzPos = tcz + 2.88;
+            const fill01 = fluidNet.getMachineFluidFillFraction(m.id);
+            const fillQ = Math.round(fill01 * 100);
+            const fillH = 0.06 + 1.58 * fill01;
+            _quat.identity();
+            _pos.set(gxPos, gyPos, gzPos);
+            _scale.set(1, 1, 1);
+            _mat4.compose(_pos, _quat, _scale);
+            this.tankGaugeGlassMesh.setMatrixAt(tankGaugeCount, _mat4);
+
+            _pos.set(gxPos, gyPos + 0.04, gzPos);
+            _scale.set(1, fillH, 1);
+            _mat4.compose(_pos, _quat, _scale);
+            this.tankGaugeFillMesh.setMatrixAt(tankGaugeCount, _mat4);
+            this.tankGaugeFillMesh.setColorAt(tankGaugeCount, _color);
+
+            this.tankGaugeMachineId[tankGaugeCount] = m.id;
+            this.tankGaugeBaseX[tankGaugeCount] = gxPos;
+            this.tankGaugeBaseY[tankGaugeCount] = gyPos + 0.04;
+            this.tankGaugeBaseZ[tankGaugeCount] = gzPos;
+            this.tankGaugeLastFillQ[tankGaugeCount] = fillQ;
+            this.tankGaugeLastHex[tankGaugeCount] = winHex;
+            tankGaugeCount++;
           }
         }
 
@@ -1262,6 +1355,7 @@ export class CapytorioFluidPipeRenderer {
       }
 
       this.cachedWinCount = winCount;
+      this.cachedTankGaugeCount = tankGaugeCount;
       this.cachedHeatHubCount = heatHubCount;
       this.cachedHeatArmCount = heatArmCount;
       this.staticArrowCount = arrowCount;
@@ -1290,6 +1384,20 @@ export class CapytorioFluidPipeRenderer {
         this.windowMesh.instanceMatrix.needsUpdate = true;
         if (this.windowMesh.instanceColor) {
           this.windowMesh.instanceColor.needsUpdate = true;
+        }
+      }
+
+      this.tankGaugeGlassMesh.count = tankGaugeCount;
+      this.tankGaugeGlassMesh.visible = tankGaugeCount > 0;
+      if (tankGaugeCount > 0) {
+        this.tankGaugeGlassMesh.instanceMatrix.needsUpdate = true;
+      }
+      this.tankGaugeFillMesh.count = tankGaugeCount;
+      this.tankGaugeFillMesh.visible = tankGaugeCount > 0;
+      if (tankGaugeCount > 0) {
+        this.tankGaugeFillMesh.instanceMatrix.needsUpdate = true;
+        if (this.tankGaugeFillMesh.instanceColor) {
+          this.tankGaugeFillMesh.instanceColor.needsUpdate = true;
         }
       }
 
@@ -1386,6 +1494,43 @@ export class CapytorioFluidPipeRenderer {
       }
       if (winColorDirty && this.windowMesh.instanceColor) {
         this.windowMesh.instanceColor.needsUpdate = true;
+      }
+
+      if (this.cachedTankGaugeCount > 0) {
+        let tankMatDirty = false;
+        let tankColDirty = false;
+        _quat.identity();
+        for (let ti = 0; ti < this.cachedTankGaugeCount; ti++) {
+          const mid = this.tankGaugeMachineId[ti];
+          const fill01 = fluidNet.getMachineFluidFillFraction(mid);
+          const fillQ = Math.round(fill01 * 100);
+          if (Math.abs(fillQ - this.tankGaugeLastFillQ[ti]) >= 1) {
+            this.tankGaugeLastFillQ[ti] = fillQ;
+            _pos.set(
+              this.tankGaugeBaseX[ti],
+              this.tankGaugeBaseY[ti],
+              this.tankGaugeBaseZ[ti]
+            );
+            _scale.set(1, 0.06 + 1.58 * fill01, 1);
+            _mat4.compose(_pos, _quat, _scale);
+            this.tankGaugeFillMesh.setMatrixAt(ti, _mat4);
+            tankMatDirty = true;
+          }
+          const fid = fluidNet.getPrimaryFluidIdForMachine(mid);
+          const nextHex = fid ? CAPYTORIO_FLUID_SPECS[fid].colorHex : 0x283545;
+          if (nextHex !== this.tankGaugeLastHex[ti]) {
+            this.tankGaugeLastHex[ti] = nextHex;
+            _color.setHex(nextHex);
+            this.tankGaugeFillMesh.setColorAt(ti, _color);
+            tankColDirty = true;
+          }
+        }
+        if (tankMatDirty) {
+          this.tankGaugeFillMesh.instanceMatrix.needsUpdate = true;
+        }
+        if (tankColDirty && this.tankGaugeFillMesh.instanceColor) {
+          this.tankGaugeFillMesh.instanceColor.needsUpdate = true;
+        }
       }
 
       if (
@@ -1782,6 +1927,8 @@ export class CapytorioFluidPipeRenderer {
     this.armMesh.dispose();
     this.portSocketMesh.dispose();
     this.windowMesh.dispose();
+    this.tankGaugeGlassMesh.dispose();
+    this.tankGaugeFillMesh.dispose();
     this.arrowMesh.dispose();
     this.heatHubMesh.dispose();
     this.heatArmMesh.dispose();
@@ -1807,6 +1954,10 @@ export class CapytorioFluidPipeRenderer {
     this.windowMat.dispose();
     this.vineWindowGeo.dispose();
     this.vineWindowMat.dispose();
+    this.tankGaugeGlassGeo.dispose();
+    this.tankGaugeGlassMat.dispose();
+    this.tankGaugeFillGeo.dispose();
+    this.tankGaugeFillMat.dispose();
     this.linkGeo.dispose();
     this.linkMat.dispose();
     this.previewGeo.dispose();

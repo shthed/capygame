@@ -1959,6 +1959,17 @@ export class CapytorioFluidNetwork {
   }
 
   /**
+   * Zero-allocation 0..1 live fluid fill fraction for storage tanks and fluid containers.
+   */
+  public getMachineFluidFillFraction(machineId: number): number {
+    const segId = this.getPrimarySegmentIdForMachine(machineId);
+    const seg = segId ? this.segmentById.get(segId) : undefined;
+    if (!seg || seg.capacity <= 1e-4 || seg.amount <= 1e-4) return 0;
+    const raw = seg.amount / seg.capacity;
+    return raw >= 1 ? 1 : raw <= 0 ? 0 : raw;
+  }
+
+  /**
    * Zero-allocation live fluid segment readout for direct pipe / pipe_to_ground / storage_tank
    * circuit network connections. Writes connected segment's fluidId & live total amount into `out`.
    */

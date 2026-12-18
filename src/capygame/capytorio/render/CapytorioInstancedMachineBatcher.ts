@@ -1818,6 +1818,37 @@ export class CapytorioInstancedMachineBatcher {
   }
 
   /**
+   * Emits a soft radial ground contact-shadow / AO decal for a non-batched composite
+   * machine (megastructures, fluid refineries, animated turrets, etc.) on static-emit frames.
+   */
+  public emitExternalContactShadow(
+    wx: number,
+    groundY: number,
+    wz: number,
+    fpW: number,
+    fpH: number
+  ): void {
+    if (this.skipStaticEmit) return;
+    if (!Number.isFinite(wx) || !Number.isFinite(groundY) || !Number.isFinite(wz)) return;
+    const w = Math.max(1, Number.isFinite(fpW) ? fpW : 1);
+    const h = Math.max(1, Number.isFinite(fpH) ? fpH : 1);
+    setLocalTS3(
+      wx,
+      groundY + 0.025,
+      wz,
+      w * CAPYTORIO_TILE_SIZE * 1.12,
+      1,
+      h * CAPYTORIO_TILE_SIZE * 1.12,
+      _mLocal
+    );
+    this.emitPart(this.contactShadowPool, _mLocal, _WHITE_RGB);
+  }
+
+  public getContactShadowCountForTest(): number {
+    return this.contactShadowPool.count;
+  }
+
+  /**
    * Attempts to render `m` via GPU instancing. Returns `true` if handled (caller skips
    * `activeMachineGroups`), or `false` if this machine should fall back to `activeMachineGroups`.
    */
