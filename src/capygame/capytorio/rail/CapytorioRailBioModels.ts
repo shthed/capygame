@@ -143,10 +143,12 @@ export function buildBioLocomotiveGeometries(): LocomotiveGeometrySet {
   pushBioTimberBogies(darkParts, [-5.35, -4.15, -2.95, 2.95, 4.15, 5.35]);
 
   const trimParts: StaticGeoPart[] = [
-    // Brass collar ring behind head & dangling collar bell anchored directly under the collar
+    // Brass collar ring behind head + crown train bell mounted atop collar + twin side harness bells
     { geo: new THREE.TorusGeometry(1.58, 0.14, 7, 16), x: 0, y: 1.92, z: -3.35 },
-    cyl(0.08, 0.08, 0.34, 8, 0, 1.05, -3.42),
-    sph(0.32, 8, 8, 0, 0.84, -3.46),
+    cyl(0.07, 0.09, 0.32, 8, 0, 3.58, -3.35),
+    cyl(0.16, 0.3, 0.38, 10, 0, 3.82, -3.35),
+    sph(0.24, 8, 8, -1.68, 1.82, -3.35),
+    sph(0.24, 8, 8, 1.68, 1.82, -3.35),
     // Golden harness straps banding each caterpillar segment
     { geo: new THREE.TorusGeometry(1.66, 0.11, 7, 16), x: 0, y: 1.92, z: -0.85 },
     { geo: new THREE.TorusGeometry(1.72, 0.11, 7, 16), x: 0, y: 2.02, z: 1.75 },

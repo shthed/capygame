@@ -1542,12 +1542,12 @@ export class CapytorioBuildingMeshFactory {
       accentMeshes.push(bridge);
 
       const centerDivider = new THREE.Mesh(
-        this.host.getCachedMachineGeo('split_divider', () => {
+        this.host.getCachedMachineGeo('split_divider_v2', () => {
           const wall = createChamferedBoxGeometry(0.32, 0.86, 1.32, 0.06);
           wall.translate(0, 0.55, 0);
-          const bar = new THREE.CylinderGeometry(0.08, 0.08, CAPYTORIO_TILE_SIZE * 1.6, 8);
+          const bar = new THREE.CylinderGeometry(0.035, 0.035, CAPYTORIO_TILE_SIZE * 1.6, 8);
           bar.rotateZ(Math.PI * 0.5);
-          bar.translate(0, 0.99, 0.2);
+          bar.translate(0, 0.96, 0.03);
           return mergeSimpleIndexedGeometries([wall, bar]);
         }),
         this.host.matSteelLight
@@ -1567,25 +1567,25 @@ export class CapytorioBuildingMeshFactory {
       );
       g.add(hazardLintels);
 
-      // Twin animated brass sorting gears/capstans mounted cleanly on the aft half of each lane
-      const rotorGeo = this.host.getCachedMachineGeo('split_rotor_v2', () =>
-        createSpurGearGeometry(6, 0.26, 0.18, 0.06, 0.11)
+      // Twin animated brass sorting gears/capstans mounted cleanly on the aft half of each lane (clear of bar & arrows)
+      const rotorGeo = this.host.getCachedMachineGeo('split_rotor_v3', () =>
+        createSpurGearGeometry(6, 0.24, 0.16, 0.06, 0.11)
       );
       const rotorL = new THREE.Mesh(rotorGeo, this.host.matBrass);
-      rotorL.position.set(-halfSpan, 1.02, 0.30);
+      rotorL.position.set(-halfSpan, 1.02, 0.33);
       g.add(rotorL);
 
       const rotorR = new THREE.Mesh(rotorGeo, this.host.matBrass);
-      rotorR.position.set(halfSpan, 1.02, 0.30);
+      rotorR.position.set(halfSpan, 1.02, 0.33);
       g.add(rotorR);
 
       // Twin crisp bright-yellow directional flow arrows atop the forward half of the splitter bridge pointing -Z (output side)
       const splitArrowBacking = new THREE.Mesh(
-        this.host.getCachedMachineGeo('split_dir_arrow_backing_v2', () => {
+        this.host.getCachedMachineGeo('split_dir_arrow_backing_v3', () => {
           const parts: THREE.BufferGeometry[] = [];
           for (const sx of [-halfSpan, halfSpan]) {
-            const plate = new THREE.BoxGeometry(0.72, 0.04, 0.56);
-            plate.translate(sx, 0.98, -0.24);
+            const plate = new THREE.BoxGeometry(0.72, 0.04, 0.50);
+            plate.translate(sx, 0.98, -0.27);
             parts.push(plate);
           }
           return mergeSimpleIndexedGeometries(parts);
@@ -1595,15 +1595,15 @@ export class CapytorioBuildingMeshFactory {
       g.add(splitArrowBacking);
 
       const splitDirArrows = new THREE.Mesh(
-        this.host.getCachedMachineGeo('split_dir_arrows_v2', () => {
+        this.host.getCachedMachineGeo('split_dir_arrows_v3', () => {
           const parts: THREE.BufferGeometry[] = [];
           for (const sx of [-halfSpan, halfSpan]) {
-            const head = new THREE.ConeGeometry(0.28, 0.34, 3);
+            const head = new THREE.ConeGeometry(0.27, 0.32, 3);
             head.scale(1.0, 1.0, 0.24);
             head.rotateX(-Math.PI * 0.5);
-            head.translate(sx, 1.03, -0.34);
-            const shaft = new THREE.BoxGeometry(0.16, 0.06, 0.22);
-            shaft.translate(sx, 1.03, -0.09);
+            head.translate(sx, 1.03, -0.35);
+            const shaft = new THREE.BoxGeometry(0.15, 0.06, 0.20);
+            shaft.translate(sx, 1.03, -0.12);
             parts.push(head, shaft);
           }
           return mergeSimpleIndexedGeometries(parts);
