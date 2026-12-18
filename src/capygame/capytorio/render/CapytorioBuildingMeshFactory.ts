@@ -77,6 +77,7 @@ export const CLASSIC_VARIANT_MESH_KEYS: ReadonlySet<string> = new Set([
   'burner_inserter',
   'bulk_inserter',
   'wooden_chest',
+  'steel_chest',
 ]);
 
 export function resolveMachineMeshKey(

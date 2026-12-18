@@ -2035,7 +2035,10 @@ test('Capytorio3DRenderer Wave 5 Classic mechanical upgrades: auto-tiling walls,
     assert.ok(nucBox.max.y >= 5.5, `Native nuclear_reactor height must be >= 5.5m (got ${nucBox.max.y.toFixed(2)})`);
     assert.ok(nucBox.max.x >= 6.0 && nucBox.max.z >= 6.0, 'Native nuclear_reactor must span full 5x5 heat ports');
 
-    // 5. Classic steel_chest strongbox is taller than iron_chest
+    // 5. Classic steel_chest strongbox has dedicated meshKey and is taller than iron_chest
+    const { resolveMachineMeshKey } = await import('./CapytorioBuildingMeshFactory');
+    assert.equal(resolveMachineMeshKey('chest', 'steel_chest', 'classic'), 'steel_chest');
+    assert.equal(resolveMachineMeshKey('chest', 'iron_chest', 'classic'), 'chest');
     const ironChest = internal.createCompositeMachineMesh('chest', 'iron_chest');
     const steelChest = internal.createCompositeMachineMesh('chest', 'steel_chest');
     assert.ok(
@@ -2043,11 +2046,11 @@ test('Capytorio3DRenderer Wave 5 Classic mechanical upgrades: auto-tiling walls,
       'steel_chest strongbox must have a taller distinct silhouette than iron_chest'
     );
 
-    // 6. Auto-tiling wallConnectorMesh bridges E-W and N-S adjacent walls & gates
+    // 6. Auto-tiling wallConnectorMesh bridges E-W and N-S walls and pier-aligned gate sides, leaving gate doorway open
     eng.placeMachine('stone_wall', 0, 0, 0);
     eng.placeMachine('stone_wall', 1, 0, 0);
     eng.placeMachine('stone_wall', 0, 1, 0);
-    eng.placeMachine('gate', 1, 1, 0);
+    eng.placeMachine('gate', 1, 1, 0); // dir=0 -> piers on -X/+X, open doorway along N-S
 
     // 7. Live refinery flare, recipe-tinted chemical plant vats, and heating tower smoke puffs
     const refRes = eng.placeMachine('oil_refinery', 6, 0, 0);
@@ -2061,7 +2064,8 @@ test('Capytorio3DRenderer Wave 5 Classic mechanical upgrades: auto-tiling walls,
     htRes.machine!.fuelTimer = 20;
 
     renderer.sync(eng, capytorioGridToWorldX(6), capytorioGridToWorldZ(0), 0.05, 1.0, true, 40);
-    assert.equal(internal.wallConnectorMesh.count, 4, '2x2 wall/gate quad must generate 4 orthogonal connector spans (2 E-W + 2 N-S)');
+    // (0,0)-(1,0) E-W wall, (0,0)-(0,1) N-S wall, (0,1)-(1,1) wall-to-gate pier = 3 spans; (1,0)-(1,1) N-S doorway MUST stay open!
+    assert.equal(internal.wallConnectorMesh.count, 3, '2x2 wall/gate quad must generate 3 spans and leave the gate N-S doorway open');
 
     const refGrp = internal.activeMachineGroups.get('6,0');
     assert.ok(refGrp?.userData.refineryFlare, 'Classic oil_refinery must expose animated refineryFlare');

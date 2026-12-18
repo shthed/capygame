@@ -4624,40 +4624,56 @@ export class Capytorio3DRenderer {
         : this.matConcrete;
       let wc = 0;
       const maxWc = 2048;
-      const isWallOrGate = (v?: string): boolean => v === 'stone_wall' || v === 'gate';
       for (const m of engine.machines.values()) {
-        if (!isWallOrGate(m.variantItemId)) continue;
+        const mVar = m.variantItemId;
+        const mIsWall = mVar === 'stone_wall';
+        const mIsGate = mVar === 'gate';
+        if (!mIsWall && !mIsGate) continue;
         const gA = engine.getMachineGroundHeight(m);
-        // Check +X neighbor (East)
-        if (wc < maxWc) {
+        // Check +X neighbor (East): skip if either endpoint is an E-W doorway gate (dir % 2 === 1) or both are gates
+        if (wc < maxWc && (!mIsGate || m.dir % 2 === 0)) {
           const nbE = engine.getMachineAt(m.gx + 1, m.gz);
-          if (nbE && nbE !== m && isWallOrGate(nbE.variantItemId)) {
-            const gB = engine.getMachineGroundHeight(nbE);
-            _dummy.position.set(
-              CAPYTORIO_WORLD_ORIGIN_X + (m.gx + 0.5) * CAPYTORIO_TILE_SIZE,
-              (gA + gB) * 0.5,
-              CAPYTORIO_WORLD_ORIGIN_Z + m.gz * CAPYTORIO_TILE_SIZE
-            );
-            _dummy.rotation.set(0, 0, 0);
-            _dummy.scale.set(1, 1, 1);
-            _dummy.updateMatrix();
-            this.wallConnectorMesh.setMatrixAt(wc++, _dummy.matrix);
+          if (nbE && nbE !== m) {
+            const nbVar = nbE.variantItemId;
+            const nbIsWall = nbVar === 'stone_wall';
+            const nbIsGate = nbVar === 'gate' && nbE.dir % 2 === 0;
+            if ((nbIsWall || nbIsGate) && !(mIsGate && nbIsGate)) {
+              const gB = engine.getMachineGroundHeight(nbE);
+              const touchesGate = mIsGate || nbIsGate;
+              const shiftX = touchesGate ? (mIsWall ? -0.185 : 0.185) : 0;
+              _dummy.position.set(
+                CAPYTORIO_WORLD_ORIGIN_X + (m.gx + 0.5) * CAPYTORIO_TILE_SIZE + shiftX,
+                (gA + gB) * 0.5,
+                CAPYTORIO_WORLD_ORIGIN_Z + m.gz * CAPYTORIO_TILE_SIZE
+              );
+              _dummy.rotation.set(0, 0, 0);
+              _dummy.scale.set(touchesGate ? 0.62 : 1, 1, 1);
+              _dummy.updateMatrix();
+              this.wallConnectorMesh.setMatrixAt(wc++, _dummy.matrix);
+            }
           }
         }
-        // Check +Z neighbor (South)
-        if (wc < maxWc) {
+        // Check +Z neighbor (South): skip if either endpoint is an N-S doorway gate (dir % 2 === 0) or both are gates
+        if (wc < maxWc && (!mIsGate || m.dir % 2 === 1)) {
           const nbS = engine.getMachineAt(m.gx, m.gz + 1);
-          if (nbS && nbS !== m && isWallOrGate(nbS.variantItemId)) {
-            const gB = engine.getMachineGroundHeight(nbS);
-            _dummy.position.set(
-              CAPYTORIO_WORLD_ORIGIN_X + m.gx * CAPYTORIO_TILE_SIZE,
-              (gA + gB) * 0.5,
-              CAPYTORIO_WORLD_ORIGIN_Z + (m.gz + 0.5) * CAPYTORIO_TILE_SIZE
-            );
-            _dummy.rotation.set(0, Math.PI * 0.5, 0);
-            _dummy.scale.set(1, 1, 1);
-            _dummy.updateMatrix();
-            this.wallConnectorMesh.setMatrixAt(wc++, _dummy.matrix);
+          if (nbS && nbS !== m) {
+            const nbVar = nbS.variantItemId;
+            const nbIsWall = nbVar === 'stone_wall';
+            const nbIsGate = nbVar === 'gate' && nbS.dir % 2 === 1;
+            if ((nbIsWall || nbIsGate) && !(mIsGate && nbIsGate)) {
+              const gB = engine.getMachineGroundHeight(nbS);
+              const touchesGate = mIsGate || nbIsGate;
+              const shiftZ = touchesGate ? (mIsWall ? -0.185 : 0.185) : 0;
+              _dummy.position.set(
+                CAPYTORIO_WORLD_ORIGIN_X + m.gx * CAPYTORIO_TILE_SIZE,
+                (gA + gB) * 0.5,
+                CAPYTORIO_WORLD_ORIGIN_Z + (m.gz + 0.5) * CAPYTORIO_TILE_SIZE + shiftZ
+              );
+              _dummy.rotation.set(0, Math.PI * 0.5, 0);
+              _dummy.scale.set(touchesGate ? 0.62 : 1, 1, 1);
+              _dummy.updateMatrix();
+              this.wallConnectorMesh.setMatrixAt(wc++, _dummy.matrix);
+            }
           }
         }
       }

@@ -250,11 +250,6 @@ export function buildLocomotiveGeometries(): LocomotiveGeometrySet {
     cyl(0.24, 0.24, 0.26, 10, 1.32, 0.68, -7.28, Math.PI * 0.5, 0, 0),
     cyl(0.24, 0.24, 0.26, 10, -1.32, 0.68, 7.28, Math.PI * 0.5, 0, 0),
     cyl(0.24, 0.24, 0.26, 10, 1.32, 0.68, 7.28, Math.PI * 0.5, 0, 0),
-    // Cooling fan hub & blades inside roof cowlings
-    box(1.55, 0.08, 0.22, 0, 2.74, -1.75),
-    box(0.22, 0.08, 1.55, 0, 2.74, -1.75),
-    box(1.55, 0.08, 0.22, 0, 2.74, 0.65),
-    box(0.22, 0.08, 1.55, 0, 2.74, 0.65),
     // Cab roof brass horn & beacon mast
     cyl(0.16, 0.10, 0.52, 8, -0.55, 3.46, 3.35, Math.PI * 0.5, 0, 0),
     cyl(0.16, 0.10, 0.52, 8, 0.55, 3.46, 3.35, Math.PI * 0.5, 0, 0),

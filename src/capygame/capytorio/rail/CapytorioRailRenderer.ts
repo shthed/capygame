@@ -101,6 +101,8 @@ const SPIDER_HIP_ANGLES: readonly number[] = [
   0.42, -0.42, 1.02, -1.02, 1.68, -1.68, 2.28, -2.28,
 ];
 const SPIDER_HIP_RADIUS = 1.65;
+// Classic locomotive roof cooling fan forward offsets along local -Z (matches cowlings at z = -1.75, +0.65)
+const LOCO_FAN_FWD_OFFSETS: readonly number[] = [1.75, -0.65];
 
 // Distinct high-contrast palette for Signal Block debug lines
 const BLOCK_DEBUG_COLORS: readonly number[] = [
@@ -904,7 +906,7 @@ export class CapytorioRailRenderer implements CapytorioRailRendererHandle {
     beamConeGeo.rotateX(Math.PI * 0.5);
     beamConeGeo.translate(0, 0, -4.4);
     this.locoHeadlightInstanced = this.createPool(beamConeGeo, headlightBeamMat, CAP_LOCOS, false, false);
-    const locoFanBladeGeo = new THREE.BoxGeometry(1.18, 0.08, 0.22);
+    const locoFanBladeGeo = new THREE.BoxGeometry(1.48, 0.08, 0.22);
     this.locoFanInstanced = this.createPool(locoFanBladeGeo, chromeTrimMat, CAP_LOCOS * 4, false, false);
 
     this.classicCargoGeos = buildCargoWagonGeometries();
@@ -1691,11 +1693,12 @@ export class CapytorioRailRenderer implements CapytorioRailRendererHandle {
               const fwdZ = -Math.cos(renderYaw);
               const fanRate = 3.5 + trainSpeedAbs * 0.45;
               const fanSpin = timeSec * fanRate + t * 1.17 + c * 0.7;
-              for (const fzOff of [2.5, -1.5]) {
+              for (let fi = 0; fi < LOCO_FAN_FWD_OFFSETS.length; fi++) {
+                const fzOff = LOCO_FAN_FWD_OFFSETS[fi];
                 const fx = lx + fwdX * fzOff;
                 const fz = lz + fwdZ * fzOff;
                 for (let b = 0; b < 2; b++) {
-                  _dummy.position.set(fx, car.ly + 3.04, fz);
+                  _dummy.position.set(fx, car.ly + 2.74, fz);
                   _dummy.rotation.set(renderPitch, renderYaw + fanSpin + b * (Math.PI * 0.5), 0, 'YXZ');
                   _dummy.scale.set(1, 1, 1);
                   _dummy.updateMatrix();
