@@ -28,9 +28,18 @@ import {
 } from './CapytorioDogMinerSystem';
 import {
   createBioMachineModel,
+  disposeBioModelCaches,
   isCapytorioBioDedicatedMeshKey,
   isCapytorioBioModelVariant,
 } from './render/CapytorioBioModels';
+import {
+  getBioMushroomCapBumpTexture,
+  getBioMushroomCapTexture,
+  getBioMushroomGillBumpTexture,
+  getBioMushroomGillTexture,
+  getBioMushroomStemBumpTexture,
+  getBioMushroomStemTexture,
+} from './render/CapytorioProceduralPbrTextures';
 import { CAPYTORIO_BIO_INDUSTRY_MODEL_VARIANTS } from './render/CapytorioBioIndustryModels';
 import { CAPYTORIO_BIO_FRONTIER_MODEL_VARIANTS } from './render/CapytorioBioFrontierModels';
 import { CapytorioMyceliumRenderer } from './render/CapytorioMyceliumRenderer';
@@ -4533,4 +4542,182 @@ test('41. Living Bio-World Wave 6: distinct Bio Assemblers 1/2/3, 4-way Briar wa
     renderer.dispose();
   }
 });
+
+test('42. Realistic Bio-World Mushrooms: matte non-shiny caps, upward cap & downward pleated gill normals, quality scaling bounds, beacon hooks & headless texture safety', () => {
+  // Procedural mushroom PBR textures must fail-soft cleanly in headless Node (no DOM canvas)
+  assert.equal(getBioMushroomCapTexture(), null);
+  assert.equal(getBioMushroomCapBumpTexture(), null);
+  assert.equal(getBioMushroomGillTexture(), null);
+  assert.equal(getBioMushroomGillBumpTexture(), null);
+  assert.equal(getBioMushroomStemTexture(), null);
+  assert.equal(getBioMushroomStemBumpTexture(), null);
+
+  const specs: ReadonlyArray<{
+    id: string;
+    maxHalfXZ: number;
+    minCaps: number;
+    minGills: number;
+    minStems: number;
+  }> = [
+    { id: 'small_electric_pole', maxHalfXZ: 0.72, minCaps: 4, minGills: 4, minStems: 5 },
+    { id: 'medium_electric_pole', maxHalfXZ: 0.96, minCaps: 2, minGills: 2, minStems: 3 },
+    { id: 'big_electric_pole', maxHalfXZ: 0.85, minCaps: 6, minGills: 6, minStems: 4 },
+    { id: 'substation', maxHalfXZ: 1.08, minCaps: 6, minGills: 6, minStems: 7 },
+    { id: 'beacon', maxHalfXZ: 1.05, minCaps: 7, minGills: 7, minStems: 8 },
+  ];
+
+  const tmpV = new THREE.Vector3();
+  const computeExactWorldBox = (root: THREE.Object3D, out: THREE.Box3): void => {
+    out.makeEmpty();
+    root.updateMatrixWorld(true);
+    root.traverse((obj) => {
+      if (!(obj instanceof THREE.Mesh)) return;
+      const pos = obj.geometry.getAttribute('position');
+      if (!pos) return;
+      for (let i = 0; i < pos.count; i++) {
+        tmpV.fromBufferAttribute(pos, i).applyMatrix4(obj.matrixWorld);
+        out.expandByPoint(tmpV);
+      }
+    });
+  };
+  const boxNormal = new THREE.Box3();
+  const boxLegend = new THREE.Box3();
+  const sizeNormal = new THREE.Vector3();
+  const sizeLegend = new THREE.Vector3();
+
+  try {
+    for (const spec of specs) {
+      const normalModel = createBioMachineModel(spec.id, 'normal');
+      const legendModel = createBioMachineModel(spec.id, 'legendary');
+      assert.ok(normalModel, `${spec.id} normal model should build`);
+      assert.ok(legendModel, `${spec.id} legendary model should build`);
+
+      let capCount = 0;
+      let gillCount = 0;
+      let stemCount = 0;
+
+      normalModel!.traverse((obj) => {
+        if (!(obj instanceof THREE.Mesh)) return;
+        const role = obj.userData.bioPartRole as string | undefined;
+        const mat = obj.material as THREE.MeshStandardMaterial;
+        const geo = obj.geometry;
+
+        if (role === 'mushroom_cap') {
+          capCount++;
+          assert.ok(
+            mat.roughness >= 0.84,
+            `${spec.id} mushroom cap must be matte (roughness=${mat.roughness})`
+          );
+          assert.equal(mat.metalness, 0, `${spec.id} mushroom cap must be non-metallic`);
+          assert.ok(
+            mat.envMapIntensity <= 0.22,
+            `${spec.id} mushroom cap envMapIntensity must avoid plastic sky glare (${mat.envMapIntensity})`
+          );
+          assert.ok(
+            mat.emissiveIntensity <= 0.15,
+            `${spec.id} mushroom cap top emissive must stay subtle (${mat.emissiveIntensity})`
+          );
+          assert.ok(geo.getAttribute('uv'), `${spec.id} mushroom cap must have UVs`);
+          const norm = geo.getAttribute('normal');
+          assert.ok(norm && norm.count > 0, `${spec.id} mushroom cap must have vertex normals`);
+          let sumY = 0;
+          for (let i = 0; i < norm.count; i++) sumY += norm.getY(i);
+          assert.ok(
+            sumY / norm.count > 0.2,
+            `${spec.id} mushroom cap normals must face upward (avgY=${(sumY / norm.count).toFixed(3)})`
+          );
+        } else if (role === 'mushroom_gill') {
+          gillCount++;
+          assert.ok(
+            mat.roughness >= 0.72,
+            `${spec.id} mushroom gills must avoid plastic sheen (roughness=${mat.roughness})`
+          );
+          assert.equal(mat.metalness, 0, `${spec.id} mushroom gills must be non-metallic`);
+          assert.ok(
+            mat.emissiveIntensity >= 0.35 && mat.emissiveIntensity <= 0.6,
+            `${spec.id} mushroom gills should carry cozy underside bioluminescence (${mat.emissiveIntensity})`
+          );
+          assert.ok(geo.getAttribute('uv'), `${spec.id} mushroom gill must have UVs`);
+          const norm = geo.getAttribute('normal');
+          assert.ok(norm && norm.count > 0, `${spec.id} mushroom gill must have vertex normals`);
+          let sumY = 0;
+          for (let i = 0; i < norm.count; i++) sumY += norm.getY(i);
+          assert.ok(
+            sumY / norm.count < -0.2,
+            `${spec.id} mushroom gill normals must face downward (avgY=${(sumY / norm.count).toFixed(3)})`
+          );
+        } else if (role === 'mushroom_stem') {
+          stemCount++;
+          assert.ok(
+            mat.roughness >= 0.84,
+            `${spec.id} mushroom stem/veil must be matte (roughness=${mat.roughness})`
+          );
+          assert.equal(mat.metalness, 0, `${spec.id} mushroom stem/veil must be non-metallic`);
+          assert.ok(geo.getAttribute('uv'), `${spec.id} mushroom stem/veil must have UVs`);
+        }
+      });
+
+      assert.ok(capCount >= spec.minCaps, `${spec.id} capCount=${capCount} < ${spec.minCaps}`);
+      assert.ok(gillCount >= spec.minGills, `${spec.id} gillCount=${gillCount} < ${spec.minGills}`);
+      assert.ok(stemCount >= spec.minStems, `${spec.id} stemCount=${stemCount} < ${spec.minStems}`);
+
+      computeExactWorldBox(normalModel!, boxNormal);
+      computeExactWorldBox(legendModel!, boxLegend);
+      boxNormal.getSize(sizeNormal);
+      boxLegend.getSize(sizeLegend);
+
+      // Every velum patch must sit flush on its parent cap surface (zero floating or buried flakes)
+      const capMeshes: THREE.Mesh[] = [];
+      const velumMeshes: THREE.Mesh[] = [];
+      normalModel!.traverse((obj) => {
+        if (!(obj instanceof THREE.Mesh)) return;
+        if (obj.userData.bioPartRole === 'mushroom_cap') capMeshes.push(obj);
+        else if (obj.userData.bioPartRole === 'mushroom_velum') velumMeshes.push(obj);
+      });
+      assert.ok(velumMeshes.length >= 5, `${spec.id} must have at least 5 cap velum patches`);
+      const raycaster = new THREE.Raycaster();
+      const downDir = new THREE.Vector3(0, -1, 0);
+      const patchCenter = new THREE.Vector3();
+      const rayOrigin = new THREE.Vector3();
+      for (let vi = 0; vi < velumMeshes.length; vi++) {
+        const vm = velumMeshes[vi];
+        vm.getWorldPosition(patchCenter);
+        rayOrigin.set(patchCenter.x, patchCenter.y + 0.5, patchCenter.z);
+        raycaster.set(rayOrigin, downDir);
+        const hits = raycaster.intersectObjects(capMeshes, false);
+        assert.ok(hits.length > 0, `${spec.id} velum patch #${vi} must sit above a cap surface`);
+        const dy = Math.abs(patchCenter.y - hits[0].point.y);
+        assert.ok(
+          dy <= 0.015,
+          `${spec.id} velum patch #${vi} must touch cap skin flush (|dy|=${dy.toFixed(4)}m > 0.015m)`
+        );
+      }
+
+      assert.ok(
+        legendModel!.userData && sizeLegend.y > sizeNormal.y * 1.4,
+        `${spec.id} legendary quality must scale noticeably taller (normal=${sizeNormal.y.toFixed(2)}, legendary=${sizeLegend.y.toFixed(2)})`
+      );
+      const maxExtentXZ = Math.max(
+        Math.abs(boxLegend.min.x),
+        Math.abs(boxLegend.max.x),
+        Math.abs(boxLegend.min.z),
+        Math.abs(boxLegend.max.z)
+      );
+      assert.ok(
+        maxExtentXZ <= spec.maxHalfXZ,
+        `${spec.id} legendary horizontal half-extent ${maxExtentXZ.toFixed(3)} exceeded ${spec.maxHalfXZ}`
+      );
+
+      if (spec.id === 'beacon') {
+        assert.ok(normalModel!.userData.spinPart, 'beacon must preserve spinPart');
+        assert.ok(normalModel!.userData.labRingA, 'beacon must preserve labRingA');
+        assert.ok(normalModel!.userData.labRingB, 'beacon must preserve labRingB');
+        assert.equal(normalModel!.userData.isBeaconAntennas, true, 'beacon must preserve isBeaconAntennas');
+      }
+    }
+  } finally {
+    disposeBioModelCaches();
+  }
+});
+
 

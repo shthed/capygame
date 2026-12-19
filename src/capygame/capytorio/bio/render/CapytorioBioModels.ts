@@ -27,6 +27,13 @@ import {
 import {
   applyBioMaterialMicroBump,
   disposeProceduralPbrTextures,
+  getBioMossBumpTexture,
+  getBioMushroomCapBumpTexture,
+  getBioMushroomCapTexture,
+  getBioMushroomGillBumpTexture,
+  getBioMushroomGillTexture,
+  getBioMushroomStemBumpTexture,
+  getBioMushroomStemTexture,
 } from './CapytorioProceduralPbrTextures';
 
 function mergeSimpleIndexedGeometries(geos: THREE.BufferGeometry[]): THREE.BufferGeometry {
@@ -118,6 +125,7 @@ function cachedMat(
   let m = bioMatCache.get(key);
   if (!m) {
     m = new THREE.MeshStandardMaterial(applyBioMaterialMicroBump(key, params));
+    m.name = key;
     bioMatCache.set(key, m);
   }
   return m;
@@ -302,6 +310,579 @@ function normalizeBioModel(root: THREE.Group, sx: number, sy: number, sz: number
   return root;
 }
 
+type BioMushroomCapStyle = 'bonnet' | 'parasol' | 'bolete' | 'mother' | 'shelf';
+
+function weldLatheSeamNormals(
+  geo: THREE.BufferGeometry,
+  pointCount: number,
+  segments: number
+): void {
+  const norm = geo.getAttribute('normal');
+  if (!norm || norm.count < (segments + 1) * pointCount) return;
+  for (let pt = 0; pt < pointCount; pt++) {
+    const a = pt;
+    const b = segments * pointCount + pt;
+    const nx = norm.getX(a) + norm.getX(b);
+    const ny = norm.getY(a) + norm.getY(b);
+    const nz = norm.getZ(a) + norm.getZ(b);
+    const len = Math.hypot(nx, ny, nz) || 1;
+    norm.setXYZ(a, nx / len, ny / len, nz / len);
+    norm.setXYZ(b, nx / len, ny / len, nz / len);
+  }
+  norm.needsUpdate = true;
+}
+
+function evalMushroomRimWave(
+  style: BioMushroomCapStyle,
+  phi: number
+): { rMul: number; yOff: number } {
+  if (style === 'bonnet') {
+    const rMul = 1 + 0.042 * Math.sin(phi * 5 + 0.4) + 0.022 * Math.cos(phi * 8 - 0.5) + 0.014 * Math.sin(phi * 16);
+    const yOff = 0.036 * Math.sin(phi * 5 + 0.8) + 0.018 * Math.cos(phi * 7 - 0.3);
+    return { rMul, yOff };
+  }
+  if (style === 'parasol') {
+    const rMul = 1 + 0.048 * Math.sin(phi * 5 + 0.9) + 0.026 * Math.cos(phi * 8 + 0.2) + 0.012 * Math.sin(phi * 13);
+    const yOff = 0.044 * Math.sin(phi * 5 + 1.2) + 0.022 * Math.cos(phi * 8 - 0.4);
+    return { rMul, yOff };
+  }
+  if (style === 'bolete') {
+    const rMul = 1 + 0.036 * Math.sin(phi * 4 + 0.3) + 0.024 * Math.cos(phi * 7 + 0.9);
+    const yOff = 0.032 * Math.sin(phi * 4 + 0.7) + 0.018 * Math.cos(phi * 6 - 0.5);
+    return { rMul, yOff };
+  }
+  if (style === 'shelf') {
+    const rMul = 1 + 0.068 * Math.sin(phi * 7 + 0.2) + 0.034 * Math.cos(phi * 11 - 0.3);
+    const yOff = 0.042 * Math.sin(phi * 6 + 0.4) + 0.024 * Math.cos(phi * 10);
+    return { rMul, yOff };
+  }
+  // 'mother' — majestic ancient undulating toadstool canopy
+  const rMul = 1 + 0.062 * Math.sin(phi * 6 + 0.5) + 0.034 * Math.cos(phi * 9 - 0.4) + 0.016 * Math.sin(phi * 15);
+  const yOff = 0.064 * Math.sin(phi * 6 + 0.9) + 0.032 * Math.cos(phi * 9 + 0.3);
+  return { rMul, yOff };
+}
+
+const BIO_MUSHROOM_CAP_PROFILES: Record<
+  BioMushroomCapStyle,
+  ReadonlyArray<readonly [number, number]>
+> = {
+  bonnet: [
+    [0.90, -0.05],
+    [0.99, -0.01],
+    [1.02, 0.07],
+    [0.96, 0.22],
+    [0.86, 0.40],
+    [0.72, 0.56],
+    [0.54, 0.70],
+    [0.34, 0.80],
+    [0.16, 0.86],
+    [0.001, 0.88],
+  ],
+  parasol: [
+    [0.91, -0.04],
+    [1.01, 0.00],
+    [1.03, 0.07],
+    [0.95, 0.17],
+    [0.82, 0.29],
+    [0.64, 0.40],
+    [0.44, 0.50],
+    [0.24, 0.59],
+    [0.11, 0.68],
+    [0.001, 0.71],
+  ],
+  bolete: [
+    [0.86, -0.05],
+    [0.97, -0.01],
+    [1.02, 0.08],
+    [0.99, 0.21],
+    [0.90, 0.35],
+    [0.74, 0.48],
+    [0.52, 0.58],
+    [0.28, 0.64],
+    [0.10, 0.66],
+    [0.001, 0.67],
+  ],
+  mother: [
+    [0.93, -0.03],
+    [1.03, 0.02],
+    [1.02, 0.09],
+    [0.92, 0.16],
+    [0.78, 0.26],
+    [0.60, 0.36],
+    [0.40, 0.46],
+    [0.21, 0.54],
+    [0.09, 0.59],
+    [0.001, 0.61],
+  ],
+  shelf: [
+    [0.96, -0.02],
+    [1.02, 0.02],
+    [0.95, 0.08],
+    [0.82, 0.12],
+    [0.66, 0.18],
+    [0.48, 0.21],
+    [0.28, 0.26],
+    [0.10, 0.29],
+    [0.001, 0.30],
+  ],
+};
+
+const BIO_MUSHROOM_GILL_PARAMS: Record<
+  BioMushroomCapStyle,
+  readonly [innerR: number, outerR: number, innerY: number, outerY: number]
+> = {
+  bonnet: [0.15, 0.90, -0.02, -0.045],
+  parasol: [0.15, 0.91, -0.02, -0.04],
+  bolete: [0.18, 0.87, -0.02, -0.05],
+  mother: [0.20, 0.93, -0.01, -0.03],
+  shelf: [0.06, 0.95, 0.0, -0.02],
+};
+
+function evalOrganicCapDisplacement(
+  style: BioMushroomCapStyle,
+  baseR: number,
+  phi: number
+): { radialScale: number; dy: number } {
+  const isShelf = style === 'shelf';
+  const { rMul, yOff } = evalMushroomRimWave(style, phi);
+  const bodyBump = 0.018 * Math.sin(phi * 3 + 0.7) + 0.012 * Math.cos(phi * 5 - 0.4);
+  const rimWeight = Math.min(1, Math.max(0, (baseR - 0.18) / 0.82));
+  const smoothRim = rimWeight * rimWeight * (3 - 2 * rimWeight);
+  const crownWeight = Math.min(1, baseR / 0.35);
+  const radialScale = 1 + (rMul - 1) * smoothRim + (isShelf ? 0 : bodyBump * 0.45 * crownWeight);
+  const ridgeY = isShelf
+    ? 0.018 * Math.sin(baseR * Math.PI * 5) * crownWeight
+    : 0.012 * Math.sin(phi * 14) * smoothRim;
+  const dy = yOff * smoothRim + bodyBump * crownWeight * (1 - smoothRim * 0.4) + ridgeY;
+  return { radialScale, dy };
+}
+
+function sampleOrganicMushroomCapSurface(
+  style: BioMushroomCapStyle,
+  baseR: number,
+  phi: number
+): { lx: number; ly: number; lz: number; slopeTan: number } {
+  // Upper cap surface spans monotonically decreasing radii from index 2 (outermost lip) to apex
+  const profile = BIO_MUSHROOM_CAP_PROFILES[style];
+  const startIdx = style === 'shelf' ? 1 : 2;
+  let segIdx = startIdx;
+  for (let i = startIdx; i < profile.length - 1; i++) {
+    if (baseR <= profile[i][0] && baseR >= profile[i + 1][0]) {
+      segIdx = i;
+      break;
+    }
+    segIdx = i;
+  }
+  const [r0, y0] = profile[segIdx];
+  const [r1, y1] = profile[segIdx + 1];
+  const span = Math.max(0.0001, r0 - r1);
+  const t = Math.min(1, Math.max(0, (r0 - baseR) / span));
+  const baseY = y0 + (y1 - y0) * t;
+  const baseSlopeTan = Math.max(0, (y1 - y0) / span);
+
+  const { radialScale, dy } = evalOrganicCapDisplacement(style, baseR, phi);
+  const rFinal = baseR * radialScale;
+  return {
+    lx: Math.sin(phi) * rFinal,
+    ly: baseY + dy,
+    lz: Math.cos(phi) * rFinal,
+    slopeTan: baseSlopeTan / Math.max(0.5, radialScale),
+  };
+}
+
+function createOrganicMushroomCapGeometry(style: BioMushroomCapStyle): THREE.BufferGeometry {
+  const raw = BIO_MUSHROOM_CAP_PROFILES[style];
+  const pts = raw.map(([r, y]) => new THREE.Vector2(r, y));
+  const isShelf = style === 'shelf';
+  const segments = isShelf ? 16 : 26;
+  const phiStart = isShelf ? -Math.PI * 0.58 : 0;
+  const phiLength = isShelf ? Math.PI * 1.16 : Math.PI * 2;
+  const geo = new THREE.LatheGeometry(pts, segments, phiStart, phiLength);
+  const pos = geo.getAttribute('position');
+  const pCount = pts.length;
+
+  for (let seg = 0; seg <= segments; seg++) {
+    const phi = phiStart + (seg / segments) * phiLength;
+    for (let pt = 0; pt < pCount; pt++) {
+      const idx = seg * pCount + pt;
+      const x = pos.getX(idx);
+      const y = pos.getY(idx);
+      const z = pos.getZ(idx);
+      const baseR = pts[pt].x;
+      const { radialScale, dy } = evalOrganicCapDisplacement(style, baseR, phi);
+      pos.setXYZ(idx, x * radialScale, y + dy, z * radialScale);
+    }
+  }
+  pos.needsUpdate = true;
+  geo.computeVertexNormals();
+  if (!isShelf) {
+    weldLatheSeamNormals(geo, pCount, segments);
+  }
+  geo.computeBoundingSphere();
+  return geo;
+}
+
+function createOrganicMushroomGillGeometry(
+  style: BioMushroomCapStyle,
+  innerR: number,
+  outerR: number,
+  innerY: number,
+  outerY: number
+): THREE.BufferGeometry {
+  const isShelf = style === 'shelf';
+  const segments = isShelf ? 16 : 26;
+  const phiStart = isShelf ? -Math.PI * 0.58 : 0;
+  const phiLength = isShelf ? Math.PI * 1.16 : Math.PI * 2;
+  const archY = Math.max(innerY, outerY) + (isShelf ? 0.015 : 0.085);
+  // Ordered inner -> outer so LatheGeometry front faces point downward (normal.y < 0)
+  const pts = [
+    new THREE.Vector2(innerR, innerY),
+    new THREE.Vector2(innerR + (outerR - innerR) * 0.25, innerY + (archY - innerY) * 0.72),
+    new THREE.Vector2(innerR + (outerR - innerR) * 0.58, archY),
+    new THREE.Vector2(innerR + (outerR - innerR) * 0.85, outerY + (archY - outerY) * 0.42),
+    new THREE.Vector2(outerR, outerY),
+  ];
+  const geo = new THREE.LatheGeometry(pts, segments, phiStart, phiLength);
+  const pos = geo.getAttribute('position');
+  const pCount = pts.length;
+
+  for (let seg = 0; seg <= segments; seg++) {
+    const phi = phiStart + (seg / segments) * phiLength;
+    const { rMul, yOff } = evalMushroomRimWave(style, phi);
+    for (let pt = 0; pt < pCount; pt++) {
+      const idx = seg * pCount + pt;
+      const t = pt / (pCount - 1);
+      const smooth = t * t * (3 - 2 * t);
+      const x = pos.getX(idx);
+      const y = pos.getY(idx);
+      const z = pos.getZ(idx);
+      const scaleR = 1 + (rMul - 1) * smooth;
+      pos.setXYZ(idx, x * scaleR, y + yOff * smooth, z * scaleR);
+    }
+  }
+  pos.needsUpdate = true;
+  geo.computeVertexNormals();
+  if (!isShelf) {
+    weldLatheSeamNormals(geo, pCount, segments);
+  }
+  geo.computeBoundingSphere();
+  return geo;
+}
+
+function getCachedMushroomCapGeometry(style: BioMushroomCapStyle): THREE.BufferGeometry {
+  return cachedGeo(`bio_mush_cap_${style}`, () => createOrganicMushroomCapGeometry(style));
+}
+
+function getCachedMushroomGillGeometry(style: BioMushroomCapStyle): THREE.BufferGeometry {
+  const [innerR, outerR, innerY, outerY] = BIO_MUSHROOM_GILL_PARAMS[style];
+  return cachedGeo(`bio_mush_gill_${style}`, () =>
+    createOrganicMushroomGillGeometry(style, innerR, outerR, innerY, outerY)
+  );
+}
+
+function stalkOffsetAt(t: number, bendX: number, bendZ: number): { dx: number; dz: number } {
+  const curve = Math.sin(t * Math.PI) * 0.72 + t * t * 0.28;
+  return { dx: bendX * curve, dz: bendZ * curve };
+}
+
+function createOrganicMushroomStalkGeometry(
+  baseR: number,
+  midR: number,
+  topR: number,
+  bendX: number,
+  bendZ: number,
+  fluteAmp = 0.055
+): THREE.BufferGeometry {
+  // Normalized y = 0..1 planted directly on ground with swollen volva root bulb and top gill flare
+  const pts = [
+    new THREE.Vector2(baseR * 0.84, 0.0),
+    new THREE.Vector2(baseR * 1.18, 0.05),
+    new THREE.Vector2(baseR * 1.06, 0.12),
+    new THREE.Vector2(midR * 1.12, 0.24),
+    new THREE.Vector2(midR, 0.44),
+    new THREE.Vector2(midR * 0.90, 0.64),
+    new THREE.Vector2(topR * 0.96, 0.82),
+    new THREE.Vector2(topR * 1.12, 0.95),
+    new THREE.Vector2(topR * 1.24, 1.0),
+  ];
+  const segments = 16;
+  const geo = new THREE.LatheGeometry(pts, segments);
+  const pos = geo.getAttribute('position');
+  const pCount = pts.length;
+
+  for (let seg = 0; seg <= segments; seg++) {
+    const phi = (seg / segments) * Math.PI * 2;
+    for (let pt = 0; pt < pCount; pt++) {
+      const idx = seg * pCount + pt;
+      const t = pts[pt].y;
+      const { dx, dz } = stalkOffsetAt(t, bendX, bendZ);
+      const flute =
+        1 +
+        fluteAmp * Math.cos(phi * 7 + t * 1.4) +
+        fluteAmp * 0.45 * Math.sin(phi * 11 - t * 2.1);
+      const x = pos.getX(idx) * flute + dx;
+      const z = pos.getZ(idx) * flute + dz;
+      pos.setXYZ(idx, x, t, z);
+    }
+  }
+  pos.needsUpdate = true;
+  geo.computeVertexNormals();
+  weldLatheSeamNormals(geo, pCount, segments);
+  geo.computeBoundingSphere();
+  return geo;
+}
+
+function createMushroomVeilSkirtGeometry(
+  innerR: number,
+  outerR: number,
+  height: number
+): THREE.BufferGeometry {
+  // Closed thin double-wall pleated annulus skirt (FrontSide-only, manifold, zero extra draw calls)
+  const midR = innerR + (outerR - innerR) * 0.58;
+  const pts = [
+    new THREE.Vector2(outerR * 0.91, 0.0),
+    new THREE.Vector2(outerR, 0.0),
+    new THREE.Vector2(midR * 1.04, height * 0.45),
+    new THREE.Vector2(innerR * 1.03, height),
+    new THREE.Vector2(innerR * 0.93, height * 0.96),
+    new THREE.Vector2(midR * 0.95, height * 0.42),
+    new THREE.Vector2(outerR * 0.91, 0.0),
+  ];
+  const segments = 20;
+  const geo = new THREE.LatheGeometry(pts, segments);
+  const pos = geo.getAttribute('position');
+  const pCount = pts.length;
+
+  for (let seg = 0; seg <= segments; seg++) {
+    const phi = (seg / segments) * Math.PI * 2;
+    const pleat = 1 + 0.085 * Math.sin(phi * 8 + 0.4) + 0.045 * Math.cos(phi * 13);
+    const hemWave = height * (0.18 * Math.sin(phi * 8 - 0.3) + 0.09 * Math.cos(phi * 5));
+    for (let pt = 0; pt < pCount; pt++) {
+      const idx = seg * pCount + pt;
+      const y = pos.getY(idx);
+      const drape = 1 - Math.min(1, y / Math.max(0.001, height));
+      const smooth = drape * drape;
+      const rScale = 1 + (pleat - 1) * smooth;
+      pos.setXYZ(idx, pos.getX(idx) * rScale, y + hemWave * smooth, pos.getZ(idx) * rScale);
+    }
+  }
+  pos.needsUpdate = true;
+  geo.computeVertexNormals();
+  weldLatheSeamNormals(geo, pCount, segments);
+  geo.computeBoundingSphere();
+  return geo;
+}
+
+function createOrganicMossMoundGeometry(radius: number, height: number): THREE.BufferGeometry {
+  const pts = [
+    new THREE.Vector2(radius, 0.0),
+    new THREE.Vector2(radius * 0.96, height * 0.36),
+    new THREE.Vector2(radius * 0.78, height * 0.76),
+    new THREE.Vector2(radius * 0.48, height * 0.95),
+    new THREE.Vector2(0.001, height),
+  ];
+  const segments = 18;
+  const geo = new THREE.LatheGeometry(pts, segments);
+  const pos = geo.getAttribute('position');
+  const pCount = pts.length;
+
+  for (let seg = 0; seg <= segments; seg++) {
+    const phi = (seg / segments) * Math.PI * 2;
+    const rNoise = 1 + 0.08 * Math.sin(phi * 5 + 0.3) + 0.045 * Math.cos(phi * 7 - 0.6);
+    const hNoise = 1 + 0.14 * Math.sin(phi * 4 - 0.2) + 0.08 * Math.cos(phi * 6 + 0.8);
+    for (let pt = 0; pt < pCount; pt++) {
+      const idx = seg * pCount + pt;
+      const baseR = pts[pt].x;
+      const w = Math.min(1, baseR / Math.max(0.001, radius));
+      pos.setXYZ(
+        idx,
+        pos.getX(idx) * (1 + (rNoise - 1) * w),
+        pos.getY(idx) * (pt === 0 ? 1 : 1 + (hNoise - 1) * (0.4 + 0.6 * w)),
+        pos.getZ(idx) * (1 + (rNoise - 1) * w)
+      );
+    }
+  }
+  pos.needsUpdate = true;
+  geo.computeVertexNormals();
+  weldLatheSeamNormals(geo, pCount, segments);
+  geo.computeBoundingSphere();
+  return geo;
+}
+
+function createOrganicRootTendrilGeometry(
+  length: number,
+  baseR: number,
+  tipR: number
+): THREE.BufferGeometry {
+  // Organic arching mossy root buttress oriented along +Z from z = 0..length
+  const pts = [
+    new THREE.Vector2(baseR, 0.0),
+    new THREE.Vector2(baseR * 0.84, length * 0.28),
+    new THREE.Vector2(baseR * 0.62, length * 0.58),
+    new THREE.Vector2(tipR * 1.4, length * 0.84),
+    new THREE.Vector2(tipR, length),
+  ];
+  const segments = 8;
+  const geo = new THREE.LatheGeometry(pts, segments);
+  geo.rotateX(Math.PI * 0.5);
+  const pos = geo.getAttribute('position');
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const y = pos.getY(i);
+    const z = pos.getZ(i);
+    const t = Math.max(0, Math.min(1, z / Math.max(0.001, length)));
+    const archY = Math.sin(t * Math.PI) * baseR * 0.72 * (1 - t * 0.35) + (1 - t) * baseR * 0.55;
+    const wiggleX = Math.sin(t * Math.PI * 1.5) * baseR * 0.42;
+    pos.setXYZ(i, x + wiggleX, y + archY, z);
+  }
+  pos.needsUpdate = true;
+  geo.computeVertexNormals();
+  geo.computeBoundingSphere();
+  return geo;
+}
+
+function addMainMushroomCapWithVelum(
+  parent: THREE.Object3D,
+  style: Exclude<BioMushroomCapStyle, 'shelf'>,
+  capMat: THREE.Material,
+  gillMat: THREE.Material,
+  spotMat: THREE.Material,
+  cx: number,
+  cy: number,
+  cz: number,
+  rx: number,
+  ry: number,
+  rz: number,
+  capR: number,
+  capHScale: number,
+  velumCount: number,
+  velumSeed: number
+): void {
+  const capGroup = new THREE.Group();
+  capGroup.position.set(cx, cy, cz);
+  if (rx !== 0 || ry !== 0 || rz !== 0) capGroup.rotation.set(rx, ry, rz);
+  parent.add(capGroup);
+
+  const capMesh = addPart(
+    capGroup,
+    getCachedMushroomCapGeometry(style),
+    capMat,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    capR,
+    capHScale,
+    capR
+  );
+  capMesh.userData.bioPartRole = 'mushroom_cap';
+
+  const gillMesh = addPart(
+    capGroup,
+    getCachedMushroomGillGeometry(style),
+    gillMat,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    capR,
+    capHScale,
+    capR
+  );
+  gillMesh.castShadow = false;
+  gillMesh.userData.bioPartRole = 'mushroom_gill';
+
+  const spotGeo = cachedGeo('bio_cap_velum_patch', () => new THREE.SphereGeometry(0.095, 7, 5));
+  for (let i = 0; i < velumCount; i++) {
+    const baseR = 0.28 + ((i * 37 + velumSeed * 13) % 44) / 100; // 0.28..0.71 radial band on upper dome
+    const phi = (i / velumCount) * Math.PI * 2 + velumSeed * 0.71 + (i % 2) * 0.22;
+    const surf = sampleOrganicMushroomCapSurface(style, baseR, phi);
+    const sx = (0.72 + ((i + velumSeed) % 3) * 0.26) * (capR / 0.75);
+    const sz = (0.64 + ((i * 2 + velumSeed) % 3) * 0.22) * (capR / 0.75);
+    const sy = 0.24 * Math.min(1.3, capR / 0.65);
+    const slopeTilt = Math.atan2(surf.slopeTan * capHScale, Math.max(0.15, capR));
+    const patch = new THREE.Mesh(spotGeo, spotMat);
+    // Seated directly on the exact displaced cap surface so lower half beds in skin and upper half domes cleanly out
+    patch.position.set(surf.lx * capR, surf.ly * capHScale, surf.lz * capR);
+    patch.rotation.order = 'YXZ';
+    patch.rotation.y = phi;
+    patch.rotation.x = slopeTilt;
+    patch.scale.set(sx, sy, sz);
+    patch.castShadow = false;
+    patch.receiveShadow = true;
+    patch.userData.bioPartRole = 'mushroom_velum';
+    capGroup.add(patch);
+  }
+}
+
+function addOrganicCompanionSprout(
+  parent: THREE.Object3D,
+  stemMat: THREE.Material,
+  capMat: THREE.Material,
+  gillMat: THREE.Material,
+  x: number,
+  z: number,
+  h: number,
+  capR: number,
+  leanMag: number,
+  outwardYaw: number,
+  capStyle: 'bonnet' | 'parasol' = 'bonnet'
+): void {
+  const sproutGroup = new THREE.Group();
+  sproutGroup.position.set(x, 0.02, z);
+  sproutGroup.rotation.y = outwardYaw;
+  parent.add(sproutGroup);
+
+  const clampedLean = Math.round(leanMag * 20) / 20;
+  const stalkGeo = cachedGeo(`bio_stalk_cmp_${clampedLean.toFixed(2)}`, () =>
+    createOrganicMushroomStalkGeometry(0.10, 0.075, 0.068, clampedLean, 0, 0.04)
+  );
+  const stalkScaleR = Math.max(0.55, Math.min(1.45, capR / 0.28));
+  const stalk = addPart(sproutGroup, stalkGeo, stemMat, 0, 0, 0, 0, 0, 0, stalkScaleR, h, stalkScaleR);
+  stalk.userData.bioPartRole = 'mushroom_stem';
+
+  const topOff = stalkOffsetAt(1.0, clampedLean, 0);
+  const localX = topOff.dx * stalkScaleR;
+  const capY = h * 0.96;
+  const capHScale = capR * (capStyle === 'bonnet' ? 0.88 : 0.78);
+  const tiltZ = -clampedLean * 0.85;
+  const capMesh = addPart(
+    sproutGroup,
+    getCachedMushroomCapGeometry(capStyle),
+    capMat,
+    localX,
+    capY,
+    0,
+    0,
+    0,
+    tiltZ,
+    capR,
+    capHScale,
+    capR
+  );
+  capMesh.userData.bioPartRole = 'mushroom_cap';
+  const gillMesh = addPart(
+    sproutGroup,
+    getCachedMushroomGillGeometry(capStyle),
+    gillMat,
+    localX,
+    capY,
+    0,
+    0,
+    0,
+    tiltZ,
+    capR,
+    capHScale,
+    capR
+  );
+  gillMesh.castShadow = false;
+  gillMesh.userData.bioPartRole = 'mushroom_gill';
+}
+
 export function createBioMachineModel(
   variantItemId: string,
   quality?: CapytorioQualityId | null
@@ -325,210 +906,868 @@ export function createBioMachineModel(
   // 1. MYCELIUM POWER MUSHROOMS & SPORE-BROADCAST MUSHROOM BEACON
   // =========================================================================
   if (variantItemId === 'small_electric_pole') {
-    const stemMat = cachedMat('bio_mush_stem_light', { color: 0xfef3c7, roughness: 0.72 });
+    const capTex = getBioMushroomCapTexture();
+    const capBump = getBioMushroomCapBumpTexture();
+    const gillTex = getBioMushroomGillTexture();
+    const gillBump = getBioMushroomGillBumpTexture();
+    const stemTex = getBioMushroomStemTexture();
+    const stemBump = getBioMushroomStemBumpTexture();
+
+    const stemMat = cachedMat('bio_mush_stem_light', {
+      color: 0xebe2cb,
+      map: stemTex,
+      bumpMap: stemBump,
+      bumpScale: 0.042,
+      roughness: 0.88,
+      metalness: 0.0,
+      envMapIntensity: 0.18,
+    });
     const capMat = cachedMat('bio_mush_cap_cyan', {
-      color: 0x2dd4bf,
-      emissive: 0x0d9488,
-      emissiveIntensity: 0.55,
-      roughness: 0.38,
+      color: 0x3b8f7e,
+      emissive: 0x0f5c4e,
+      emissiveIntensity: 0.09,
+      map: capTex,
+      bumpMap: capBump,
+      bumpScale: 0.058,
+      roughness: 0.88,
+      metalness: 0.0,
+      envMapIntensity: 0.16,
     });
     const gillMat = cachedMat('bio_mush_gill_cyan', {
-      color: 0xccfbf1,
-      emissive: 0x2dd4bf,
-      emissiveIntensity: 0.78,
-      roughness: 0.3,
+      color: 0xc2f2e8,
+      emissive: 0x1ea896,
+      emissiveIntensity: 0.44,
+      map: gillTex,
+      bumpMap: gillBump,
+      bumpScale: 0.048,
+      roughness: 0.78,
+      metalness: 0.0,
+      envMapIntensity: 0.22,
     });
-    const spotMat = cachedMat('bio_mush_spot_cream', { color: 0xfefce8, roughness: 0.5 });
-    const mossMat = cachedMat('bio_moss_ring', { color: 0x365314, roughness: 0.9 });
-    addPart(root, cachedGeo('bio_moss_1x1', () => new THREE.CylinderGeometry(0.58, 0.72, 0.16, 10)), mossMat, 0, 0.08, 0);
-    // 3 glowing sprout stalks scaling taller with quality while keeping footprint strictly inside 1x1
-    const h = 1.68 * qScale;
-    const r = 0.54 * Math.min(1.12, 0.94 + qScale * 0.08);
-    addPart(root, cachedGeo('bio_stalk_s', () => new THREE.CylinderGeometry(0.11, 0.18, 1.0, 8)), stemMat, 0, h * 0.5, 0, 0, 0, 0, 1, h, 1);
-    // Stem veil collar + glowing gill underside + pale cap speckles
-    addPart(root, cachedGeo('bio_mush_veil', () => new THREE.TorusGeometry(0.16, 0.045, 6, 10)), stemMat, 0, h * 0.66, 0, Math.PI * 0.5, 0, 0);
-    addPart(root, cachedGeo('bio_cap_dome', () => new THREE.SphereGeometry(1.0, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.56)), capMat, 0, h * 0.92, 0, 0, 0, 0, r, r * 0.72, r);
-    addPart(root, cachedGeo('bio_gill_disc', () => new THREE.CylinderGeometry(0.88, 0.2, 0.12, 12)), gillMat, 0, h * 0.9, 0, 0, 0, 0, r * 0.96, 1, r * 0.96);
-    for (let si = 0; si < 4; si++) {
-      const sa = (si / 4) * Math.PI * 2 + 0.35;
-      addPart(root, cachedGeo('bio_cap_spot', () => new THREE.SphereGeometry(0.08, 6, 5)), spotMat, Math.cos(sa) * r * 0.58, h * 0.92 + r * 0.48, Math.sin(sa) * r * 0.58, 0, 0, 0, 1, 0.5, 1);
-    }
-    addPart(root, cachedGeo('bio_stalk_s', () => new THREE.CylinderGeometry(0.11, 0.18, 1.0, 8)), stemMat, -0.28, h * 0.32, 0.22, 0.12, 0, 0.22, 0.7, h * 0.62, 0.7);
-    addPart(root, cachedGeo('bio_cap_dome', () => new THREE.SphereGeometry(1.0, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.56)), capMat, -0.36, h * 0.62, 0.26, 0.1, 0, 0.2, r * 0.58, r * 0.45, r * 0.58);
-    addPart(root, cachedGeo('bio_stalk_s', () => new THREE.CylinderGeometry(0.11, 0.18, 1.0, 8)), stemMat, 0.26, h * 0.26, -0.22, -0.1, 0, -0.2, 0.6, h * 0.5, 0.6);
-    addPart(root, cachedGeo('bio_cap_dome', () => new THREE.SphereGeometry(1.0, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.56)), capMat, 0.32, h * 0.5, -0.26, -0.1, 0, -0.2, r * 0.5, r * 0.38, r * 0.5);
+    const spotMat = cachedMat('bio_mush_spot_cream', {
+      color: 0xede5ce,
+      bumpMap: getBioMossBumpTexture(),
+      bumpScale: 0.032,
+      roughness: 0.92,
+      metalness: 0.0,
+      envMapIntensity: 0.14,
+    });
+    const mossMat = cachedMat('bio_mush_moss_mound', {
+      color: 0x3a5a1c,
+      roughness: 0.94,
+      metalness: 0.0,
+      envMapIntensity: 0.14,
+    });
+
+    addPart(
+      root,
+      cachedGeo('bio_moss_mound_1x1', () => createOrganicMossMoundGeometry(0.58, 0.15)),
+      mossMat,
+      0,
+      0.0,
+      0
+    );
+
+    // Organic woodland Mycena cluster (1 tall curved bonnet + 2 tilted sprouts + 1 baby button)
+    const h = 1.66 * qScale;
+    const r = 0.50 * Math.min(1.10, 0.94 + qScale * 0.08);
+    const bendX = 0.07;
+    const bendZ = -0.05;
+    const mainStalk = addPart(
+      root,
+      cachedGeo('bio_stalk_s_org', () =>
+        createOrganicMushroomStalkGeometry(0.145, 0.105, 0.095, bendX, bendZ, 0.055)
+      ),
+      stemMat,
+      0,
+      0.03,
+      0,
+      0,
+      0,
+      0,
+      1,
+      h,
+      1
+    );
+    mainStalk.userData.bioPartRole = 'mushroom_stem';
+
+    const veilOff = stalkOffsetAt(0.70, bendX, bendZ);
+    const veil = addPart(
+      root,
+      cachedGeo('bio_mush_veil_s_org', () => createMushroomVeilSkirtGeometry(0.10, 0.20, 0.16)),
+      stemMat,
+      veilOff.dx,
+      0.03 + h * 0.63,
+      veilOff.dz
+    );
+    veil.userData.bioPartRole = 'mushroom_stem';
+
+    const topOff = stalkOffsetAt(1.0, bendX, bendZ);
+    const capY = 0.03 + h * 0.95;
+    const capHScale = r * 0.86;
+    addMainMushroomCapWithVelum(
+      root,
+      'bonnet',
+      capMat,
+      gillMat,
+      spotMat,
+      topOff.dx,
+      capY,
+      topOff.dz,
+      -0.05,
+      0.3,
+      -0.06,
+      r,
+      capHScale,
+      5,
+      1
+    );
+
+    // Three varied-height companion sprouts growing out of the mossy hummock
+    addOrganicCompanionSprout(root, stemMat, capMat, gillMat, -0.19, 0.16, h * 0.58, r * 0.50, 0.10, Math.atan2(-0.16, -0.19), 'bonnet');
+    addOrganicCompanionSprout(root, stemMat, capMat, gillMat, 0.19, -0.16, h * 0.46, r * 0.42, 0.10, Math.atan2(0.16, 0.19), 'bonnet');
+    addOrganicCompanionSprout(root, stemMat, capMat, gillMat, 0.13, 0.22, h * 0.28, r * 0.28, 0.10, Math.atan2(-0.22, 0.13), 'bonnet');
+
     if (qScale > 1.05) {
-      addPart(root, cachedGeo('bio_spore_halo', () => new THREE.TorusGeometry(1.0, 0.08, 8, 24)), gillMat, 0, h * 0.78, 0, Math.PI * 0.5, 0, 0, r * 0.78, r * 0.78, 1);
+      const halo = addPart(
+        root,
+        cachedGeo('bio_mush_spore_halo', () => new THREE.TorusGeometry(1.0, 0.065, 8, 24)),
+        gillMat,
+        topOff.dx,
+        capY - 0.14,
+        topOff.dz,
+        Math.PI * 0.5,
+        0,
+        0,
+        r * 0.80,
+        r * 0.80,
+        1
+      );
+      halo.castShadow = false;
     }
     return root;
   }
 
   if (variantItemId === 'medium_electric_pole') {
-    const stemMat = cachedMat('bio_mush_stem_cream', { color: 0xfde68a, roughness: 0.68 });
+    const capTex = getBioMushroomCapTexture();
+    const capBump = getBioMushroomCapBumpTexture();
+    const gillTex = getBioMushroomGillTexture();
+    const gillBump = getBioMushroomGillBumpTexture();
+    const stemTex = getBioMushroomStemTexture();
+    const stemBump = getBioMushroomStemBumpTexture();
+
+    const stemMat = cachedMat('bio_mush_stem_cream', {
+      color: 0xe8dcc0,
+      map: stemTex,
+      bumpMap: stemBump,
+      bumpScale: 0.044,
+      roughness: 0.87,
+      metalness: 0.0,
+      envMapIntensity: 0.18,
+    });
     const capMat = cachedMat('bio_mush_cap_amber', {
-      color: 0x38bdf8,
-      emissive: 0x0284c7,
-      emissiveIntensity: 0.62,
-      roughness: 0.34,
+      color: 0x4580a8,
+      emissive: 0x16496b,
+      emissiveIntensity: 0.10,
+      map: capTex,
+      bumpMap: capBump,
+      bumpScale: 0.058,
+      roughness: 0.87,
+      metalness: 0.0,
+      envMapIntensity: 0.16,
     });
     const gillMat = cachedMat('bio_mush_gill_glow', {
-      color: 0xe0f2fe,
-      emissive: 0x7dd3fc,
-      emissiveIntensity: 0.85,
-      roughness: 0.3,
+      color: 0xcbe8fa,
+      emissive: 0x3b9bd9,
+      emissiveIntensity: 0.46,
+      map: gillTex,
+      bumpMap: gillBump,
+      bumpScale: 0.048,
+      roughness: 0.78,
+      metalness: 0.0,
+      envMapIntensity: 0.22,
     });
-    const mossMat = cachedMat('bio_moss_ring', { color: 0x365314, roughness: 0.9 });
-    const spotMat = cachedMat('bio_mush_spot_cream', { color: 0xfefce8, roughness: 0.5 });
-    const h = 2.48 * qScale;
-    const r = 0.8 * Math.min(1.12, 0.94 + qScale * 0.08);
-    // Mossy root base + flared root buttresses
-    addPart(root, cachedGeo('bio_moss_1x1', () => new THREE.CylinderGeometry(0.58, 0.72, 0.16, 10)), mossMat, 0, 0.08, 0);
-    addPart(root, cachedGeo('bio_stalk_m', () => new THREE.CylinderGeometry(0.16, 0.28, 1.0, 10)), stemMat, 0, h * 0.5, 0, 0, 0, 0, 1, h, 1);
-    addPart(root, cachedGeo('bio_mush_veil_m', () => new THREE.TorusGeometry(0.24, 0.06, 6, 12)), stemMat, 0, h * 0.68, 0, Math.PI * 0.5, 0, 0);
-    addPart(root, cachedGeo('bio_cap_dome', () => new THREE.SphereGeometry(1.0, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.56)), capMat, 0, h * 0.9, 0, 0, 0, 0, r, r * 0.68, r);
-    addPart(root, cachedGeo('bio_gill_disc', () => new THREE.CylinderGeometry(0.88, 0.2, 0.14, 12)), gillMat, 0, h * 0.88, 0, 0, 0, 0, r, 1, r);
-    for (let si = 0; si < 5; si++) {
-      const sa = (si / 5) * Math.PI * 2;
-      addPart(root, cachedGeo('bio_cap_spot', () => new THREE.SphereGeometry(0.08, 6, 5)), spotMat, Math.cos(sa) * r * 0.58, h * 0.9 + r * 0.46, Math.sin(sa) * r * 0.58, 0, 0, 0, 1.2, 0.55, 1.2);
-    }
+    const mossMat = cachedMat('bio_mush_moss_mound', {
+      color: 0x3a5a1c,
+      roughness: 0.94,
+      metalness: 0.0,
+      envMapIntensity: 0.14,
+    });
+    const spotMat = cachedMat('bio_mush_spot_cream', {
+      color: 0xede5ce,
+      bumpMap: getBioMossBumpTexture(),
+      bumpScale: 0.032,
+      roughness: 0.92,
+      metalness: 0.0,
+      envMapIntensity: 0.14,
+    });
+
+    const h = 2.46 * qScale;
+    const r = 0.78 * Math.min(1.10, 0.94 + qScale * 0.08);
+    const bendX = -0.09;
+    const bendZ = 0.06;
+
+    addPart(
+      root,
+      cachedGeo('bio_moss_mound_1x1', () => createOrganicMossMoundGeometry(0.58, 0.15)),
+      mossMat,
+      0,
+      0.0,
+      0,
+      0,
+      0.8,
+      0,
+      1.04,
+      1.06,
+      1.04
+    );
+
+    const stalk = addPart(
+      root,
+      cachedGeo('bio_stalk_m_org', () =>
+        createOrganicMushroomStalkGeometry(0.24, 0.16, 0.14, bendX, bendZ, 0.06)
+      ),
+      stemMat,
+      0,
+      0.03,
+      0,
+      0,
+      0,
+      0,
+      1,
+      h,
+      1
+    );
+    stalk.userData.bioPartRole = 'mushroom_stem';
+
+    const veilOff = stalkOffsetAt(0.72, bendX, bendZ);
+    const veil = addPart(
+      root,
+      cachedGeo('bio_mush_veil_m_org', () => createMushroomVeilSkirtGeometry(0.15, 0.30, 0.24)),
+      stemMat,
+      veilOff.dx,
+      0.03 + h * 0.64,
+      veilOff.dz
+    );
+    veil.userData.bioPartRole = 'mushroom_stem';
+
+    const topOff = stalkOffsetAt(1.0, bendX, bendZ);
+    const capY = 0.03 + h * 0.95;
+    const capHScale = r * 0.78;
+    addMainMushroomCapWithVelum(
+      root,
+      'parasol',
+      capMat,
+      gillMat,
+      spotMat,
+      topOff.dx,
+      capY,
+      topOff.dz,
+      0.04,
+      0.6,
+      0.05,
+      r,
+      capHScale,
+      6,
+      3
+    );
+
+    // Small woodland button sprout tucked against the mossy volva base
+    addOrganicCompanionSprout(root, stemMat, capMat, gillMat, 0.25, 0.22, h * 0.26, r * 0.30, 0.15, Math.atan2(-0.22, 0.25), 'bonnet');
+
     if (qScale > 1.05) {
-      addPart(root, cachedGeo('bio_spore_halo', () => new THREE.TorusGeometry(1.0, 0.08, 8, 24)), gillMat, 0, h * 1.12, 0, Math.PI * 0.5, 0, 0, r * 0.72, r * 0.72, 1);
+      const halo = addPart(
+        root,
+        cachedGeo('bio_mush_spore_halo', () => new THREE.TorusGeometry(1.0, 0.065, 8, 24)),
+        gillMat,
+        topOff.dx,
+        capY + capHScale * 0.88,
+        topOff.dz,
+        Math.PI * 0.5,
+        0,
+        0,
+        r * 0.72,
+        r * 0.72,
+        1
+      );
+      halo.castShadow = false;
     }
     return root;
   }
 
   if (variantItemId === 'big_electric_pole') {
-    const stemMat = cachedMat('bio_mush_stem_violet', { color: 0xe9d5ff, roughness: 0.65 });
+    const capTex = getBioMushroomCapTexture();
+    const capBump = getBioMushroomCapBumpTexture();
+    const gillTex = getBioMushroomGillTexture();
+    const gillBump = getBioMushroomGillBumpTexture();
+    const stemTex = getBioMushroomStemTexture();
+    const stemBump = getBioMushroomStemBumpTexture();
+
+    const stemMat = cachedMat('bio_mush_stem_violet', {
+      color: 0xddd2e4,
+      map: stemTex,
+      bumpMap: stemBump,
+      bumpScale: 0.046,
+      roughness: 0.86,
+      metalness: 0.0,
+      envMapIntensity: 0.18,
+    });
     const capMat = cachedMat('bio_mush_cap_indigo', {
-      color: 0x818cf8,
-      emissive: 0x4f46e5,
-      emissiveIntensity: 0.65,
-      roughness: 0.32,
+      color: 0x705d9e,
+      emissive: 0x372863,
+      emissiveIntensity: 0.10,
+      map: capTex,
+      bumpMap: capBump,
+      bumpScale: 0.058,
+      roughness: 0.88,
+      metalness: 0.0,
+      envMapIntensity: 0.16,
     });
     const gillMat = cachedMat('bio_mush_gill_indigo', {
-      color: 0xe0e7ff,
-      emissive: 0x818cf8,
-      emissiveIntensity: 0.88,
-      roughness: 0.26,
+      color: 0xd8dcf8,
+      emissive: 0x6b74d6,
+      emissiveIntensity: 0.48,
+      map: gillTex,
+      bumpMap: gillBump,
+      bumpScale: 0.048,
+      roughness: 0.78,
+      metalness: 0.0,
+      envMapIntensity: 0.22,
     });
-    const mossMat = cachedMat('bio_moss_ring', { color: 0x365314, roughness: 0.9 });
-    const spotMat = cachedMat('bio_mush_spot_cream', { color: 0xfefce8, roughness: 0.5 });
-    const h = 3.9 * qScale;
-    const r = 1.18 * Math.min(1.15, 0.94 + qScale * 0.09);
-    // Mossy root mound + radiating root knuckles inside 2x2 footprint
-    addPart(root, cachedGeo('bio_moss_2x2', () => new THREE.CylinderGeometry(0.95, 1.28, 0.22, 10)), mossMat, 0, 0.11, 0);
-    addPart(root, cachedGeo('bio_stalk_b', () => new THREE.CylinderGeometry(0.24, 0.48, 1.0, 10)), stemMat, 0, h * 0.5, 0, 0, 0, 0, 1, h, 1);
-    addPart(root, cachedGeo('bio_mush_veil_b', () => new THREE.TorusGeometry(0.38, 0.08, 6, 12)), stemMat, 0, h * 0.72, 0, Math.PI * 0.5, 0, 0);
-    // Tiered spore-relay shelf brackets + glowing gills along the spire
+    const mossMat = cachedMat('bio_mush_moss_mound', {
+      color: 0x3a5a1c,
+      roughness: 0.94,
+      metalness: 0.0,
+      envMapIntensity: 0.14,
+    });
+    const spotMat = cachedMat('bio_mush_spot_cream', {
+      color: 0xede5ce,
+      bumpMap: getBioMossBumpTexture(),
+      bumpScale: 0.032,
+      roughness: 0.92,
+      metalness: 0.0,
+      envMapIntensity: 0.14,
+    });
+
+    const h = 3.85 * qScale;
+    const r = 1.16 * Math.min(1.14, 0.94 + qScale * 0.09);
+    const bendX = 0.11;
+    const bendZ = 0.07;
+
+    // Contoured mossy hummock inside 2x2 footprint
+    addPart(
+      root,
+      cachedGeo('bio_moss_mound_2x2', () => createOrganicMossMoundGeometry(1.22, 0.24)),
+      mossMat,
+      0,
+      0.0,
+      0
+    );
+
+    const stalk = addPart(
+      root,
+      cachedGeo('bio_stalk_b_org', () =>
+        createOrganicMushroomStalkGeometry(0.42, 0.28, 0.22, bendX, bendZ, 0.068)
+      ),
+      stemMat,
+      0,
+      0.04,
+      0,
+      0,
+      0,
+      0,
+      1,
+      h,
+      1
+    );
+    stalk.userData.bioPartRole = 'mushroom_stem';
+
+    const veilOff = stalkOffsetAt(0.75, bendX, bendZ);
+    const veil = addPart(
+      root,
+      cachedGeo('bio_mush_veil_b_org', () => createMushroomVeilSkirtGeometry(0.24, 0.44, 0.34)),
+      stemMat,
+      veilOff.dx,
+      0.04 + h * 0.66,
+      veilOff.dz
+    );
+    veil.userData.bioPartRole = 'mushroom_stem';
+
+    // Three staggered fan-shaped bracket polypore shelves growing directly out of the trunk
+    const shelfGeo = getCachedMushroomCapGeometry('shelf');
+    const shelfGillGeo = getCachedMushroomGillGeometry('shelf');
     for (let bi = 0; bi < 3; bi++) {
-      const ba = (bi / 3) * Math.PI * 2 + 0.3;
-      const by = h * (0.34 + bi * 0.15);
-      addPart(root, cachedGeo('bio_cap_dome', () => new THREE.SphereGeometry(1.0, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.56)), capMat, Math.cos(ba) * 0.42, by, Math.sin(ba) * 0.42, 0, 0, 0, 0.56, 0.22, 0.56);
+      const fracH = 0.30 + bi * 0.16;
+      const ba = (bi / 3) * Math.PI * 2 + 0.45;
+      const sOff = stalkOffsetAt(fracH, bendX, bendZ);
+      const trunkR = 0.30 - bi * 0.03;
+      const sx = sOff.dx + Math.sin(ba) * trunkR * 0.68;
+      const sz = sOff.dz + Math.cos(ba) * trunkR * 0.68;
+      const sy = 0.04 + h * fracH;
+      const shelfR = 0.64 - bi * 0.07;
+      const shelfH = 0.34 - bi * 0.03;
+      const shelfCap = addPart(root, shelfGeo, capMat, sx, sy, sz, 0, 0, 0, shelfR, shelfH, shelfR);
+      shelfCap.rotation.order = 'YXZ';
+      shelfCap.rotation.set(0.06, ba, 0);
+      shelfCap.userData.bioPartRole = 'mushroom_cap';
+      const shelfGill = addPart(root, shelfGillGeo, gillMat, sx, sy, sz, 0, 0, 0, shelfR, shelfH, shelfR);
+      shelfGill.rotation.order = 'YXZ';
+      shelfGill.rotation.set(0.06, ba, 0);
+      shelfGill.castShadow = false;
+      shelfGill.userData.bioPartRole = 'mushroom_gill';
     }
-    addPart(root, cachedGeo('bio_cap_dome', () => new THREE.SphereGeometry(1.0, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.56)), capMat, 0, h * 0.92, 0, 0, 0, 0, r, r * 0.6, r);
-    addPart(root, cachedGeo('bio_gill_disc', () => new THREE.CylinderGeometry(0.88, 0.2, 0.14, 12)), gillMat, 0, h * 0.9, 0, 0, 0, 0, r, 1, r);
-    for (let si = 0; si < 6; si++) {
-      const sa = (si / 6) * Math.PI * 2;
-      addPart(root, cachedGeo('bio_cap_spot', () => new THREE.SphereGeometry(0.08, 6, 5)), spotMat, Math.cos(sa) * r * 0.58, h * 0.92 + r * 0.4, Math.sin(sa) * r * 0.58, 0, 0, 0, 1.5, 0.65, 1.5);
-    }
+
+    const topOff = stalkOffsetAt(1.0, bendX, bendZ);
+    const capY = 0.04 + h * 0.95;
+    const capHScale = r * 0.72;
+    addMainMushroomCapWithVelum(
+      root,
+      'bolete',
+      capMat,
+      gillMat,
+      spotMat,
+      topOff.dx,
+      capY,
+      topOff.dz,
+      0.03,
+      1.1,
+      -0.04,
+      r,
+      capHScale,
+      7,
+      5
+    );
+
+    // Pair of grounded woodland companion sprouts around the root mound
+    addOrganicCompanionSprout(root, stemMat, capMat, gillMat, -0.62, 0.48, 0.78, 0.34, 0.15, Math.atan2(-0.48, -0.62), 'bonnet');
+    addOrganicCompanionSprout(root, stemMat, capMat, gillMat, 0.56, -0.52, 0.54, 0.24, 0.10, Math.atan2(0.52, 0.56), 'bonnet');
+
     if (qScale > 1.05) {
-      addPart(root, cachedGeo('bio_spore_halo', () => new THREE.TorusGeometry(1.0, 0.08, 8, 24)), gillMat, 0, h * 1.14, 0, Math.PI * 0.5, 0, 0, r * 0.78, r * 0.78, 1);
+      const halo = addPart(
+        root,
+        cachedGeo('bio_mush_spore_halo', () => new THREE.TorusGeometry(1.0, 0.065, 8, 24)),
+        gillMat,
+        topOff.dx,
+        capY + capHScale * 0.84,
+        topOff.dz,
+        Math.PI * 0.5,
+        0,
+        0,
+        r * 0.78,
+        r * 0.78,
+        1
+      );
+      halo.castShadow = false;
     }
     return normalizeBioModel(root, 1.92, 1.44, 1.92);
   }
 
   if (variantItemId === 'substation') {
-    const stemMat = cachedMat('bio_mush_stem_elder', { color: 0xfef9c3, roughness: 0.64 });
+    const capTex = getBioMushroomCapTexture();
+    const capBump = getBioMushroomCapBumpTexture();
+    const gillTex = getBioMushroomGillTexture();
+    const gillBump = getBioMushroomGillBumpTexture();
+    const stemTex = getBioMushroomStemTexture();
+    const stemBump = getBioMushroomStemBumpTexture();
+
+    const stemMat = cachedMat('bio_mush_stem_elder', {
+      color: 0xebe3c9,
+      map: stemTex,
+      bumpMap: stemBump,
+      bumpScale: 0.048,
+      roughness: 0.87,
+      metalness: 0.0,
+      envMapIntensity: 0.18,
+    });
     const capMat = cachedMat('bio_mush_cap_emerald', {
-      color: 0x34d399,
-      emissive: 0x059669,
-      emissiveIntensity: 0.7,
-      roughness: 0.3,
+      color: 0x2f8760,
+      emissive: 0x0f4d32,
+      emissiveIntensity: 0.11,
+      map: capTex,
+      bumpMap: capBump,
+      bumpScale: 0.06,
+      roughness: 0.87,
+      metalness: 0.0,
+      envMapIntensity: 0.16,
     });
     const gillMat = cachedMat('bio_mush_gill_emerald', {
-      color: 0xa7f3d0,
-      emissive: 0x34d399,
-      emissiveIntensity: 0.9,
-      roughness: 0.25,
+      color: 0xb7efd4,
+      emissive: 0x22a86b,
+      emissiveIntensity: 0.48,
+      map: gillTex,
+      bumpMap: gillBump,
+      bumpScale: 0.048,
+      roughness: 0.78,
+      metalness: 0.0,
+      envMapIntensity: 0.22,
     });
-    const mossMat = cachedMat('bio_moss_ring', { color: 0x365314, roughness: 0.9 });
-    const spotMat = cachedMat('bio_mush_spot_cream', { color: 0xfefce8, roughness: 0.5 });
-    const h = 3.15 * qScale;
-    const r = 1.68 * Math.min(1.12, 0.94 + qScale * 0.08);
-    // Mossy bed + 6 radiating bioluminescent root veins strictly within 2x2 tile bounds
-    addPart(root, cachedGeo('bio_moss_2x2', () => new THREE.CylinderGeometry(0.95, 1.28, 0.22, 10)), mossMat, 0, 0.11, 0, 0, 0, 0, 1.32, 1, 1.32);
+    const rootBarkMat = cachedMat('bio_mush_root_bark', {
+      color: 0x6b5a42,
+      roughness: 0.91,
+      metalness: 0.0,
+      envMapIntensity: 0.15,
+    });
+    const mossMat = cachedMat('bio_mush_moss_mound', {
+      color: 0x3a5a1c,
+      roughness: 0.94,
+      metalness: 0.0,
+      envMapIntensity: 0.14,
+    });
+    const spotMat = cachedMat('bio_mush_spot_cream', {
+      color: 0xede5ce,
+      bumpMap: getBioMossBumpTexture(),
+      bumpScale: 0.032,
+      roughness: 0.92,
+      metalness: 0.0,
+      envMapIntensity: 0.14,
+    });
+
+    const h = 3.12 * qScale;
+    const r = 1.66 * Math.min(1.10, 0.94 + qScale * 0.08);
+    const bendX = -0.08;
+    const bendZ = 0.05;
+
+    // Lush mossy forest hummock + 6 gnarled arching root buttresses strictly within 2x2 bounds
+    addPart(
+      root,
+      cachedGeo('bio_moss_mound_sub', () => createOrganicMossMoundGeometry(1.62, 0.28)),
+      mossMat,
+      0,
+      0.0,
+      0
+    );
+    const rootTendrilGeo = cachedGeo('bio_sub_root_tendril_org', () =>
+      createOrganicRootTendrilGeometry(1.22, 0.14, 0.045)
+    );
+    const sporeNodeGeo = cachedGeo('bio_sub_root_node', () => new THREE.SphereGeometry(0.065, 6, 5));
     for (let ri = 0; ri < 6; ri++) {
-      const ra = (ri / 6) * Math.PI * 2;
-      addPart(root, cachedGeo('bio_sub_root_vein', () => new THREE.CylinderGeometry(0.08, 0.14, 1.55, 6)), gillMat, Math.cos(ra) * 0.92, 0.14, Math.sin(ra) * 0.92, 0, -ra, -Math.PI * 0.5);
+      const ra = (ri / 6) * Math.PI * 2 + 0.18;
+      addPart(
+        root,
+        rootTendrilGeo,
+        rootBarkMat,
+        Math.sin(ra) * 0.42,
+        0.06,
+        Math.cos(ra) * 0.42,
+        0,
+        ra,
+        0
+      );
+      // Soft glowing mycelium node tucked along each mossy root
+      const node = addPart(
+        root,
+        sporeNodeGeo,
+        gillMat,
+        Math.sin(ra) * 1.02,
+        0.16,
+        Math.cos(ra) * 1.02,
+        0,
+        0,
+        0,
+        1.0,
+        0.62,
+        1.0
+      );
+      node.castShadow = false;
     }
-    addPart(root, cachedGeo('bio_stalk_sub', () => new THREE.CylinderGeometry(0.45, 0.72, 1.0, 12)), stemMat, 0, h * 0.48, 0, 0, 0, 0, 1, h, 1);
-    addPart(root, cachedGeo('bio_mush_veil_sub', () => new THREE.TorusGeometry(0.58, 0.11, 6, 14)), stemMat, 0, h * 0.66, 0, Math.PI * 0.5, 0, 0);
-    addPart(root, cachedGeo('bio_cap_dome', () => new THREE.SphereGeometry(1.0, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.56)), capMat, 0, h * 0.88, 0, 0, 0, 0, r, r * 0.58, r);
-    addPart(root, cachedGeo('bio_gill_disc', () => new THREE.CylinderGeometry(0.88, 0.2, 0.14, 12)), gillMat, 0, h * 0.86, 0, 0, 0, 0, r, 1, r);
-    for (let si = 0; si < 6; si++) {
-      const sa = (si / 6) * Math.PI * 2 + 0.25;
-      addPart(root, cachedGeo('bio_cap_spot', () => new THREE.SphereGeometry(0.08, 6, 5)), spotMat, Math.cos(sa) * r * 0.6, h * 0.88 + r * 0.4, Math.sin(sa) * r * 0.6, 0, 0, 0, 1.8, 0.7, 1.8);
+
+    const stalk = addPart(
+      root,
+      cachedGeo('bio_stalk_sub_org', () =>
+        createOrganicMushroomStalkGeometry(0.64, 0.48, 0.40, bendX, bendZ, 0.075)
+      ),
+      stemMat,
+      0,
+      0.05,
+      0,
+      0,
+      0,
+      0,
+      1,
+      h,
+      1
+    );
+    stalk.userData.bioPartRole = 'mushroom_stem';
+
+    const veilOff = stalkOffsetAt(0.70, bendX, bendZ);
+    const veil = addPart(
+      root,
+      cachedGeo('bio_mush_veil_sub_org', () => createMushroomVeilSkirtGeometry(0.42, 0.72, 0.42)),
+      stemMat,
+      veilOff.dx,
+      0.05 + h * 0.59,
+      veilOff.dz
+    );
+    veil.userData.bioPartRole = 'mushroom_stem';
+
+    const topOff = stalkOffsetAt(1.0, bendX, bendZ);
+    const capY = 0.05 + h * 0.94;
+    const capHScale = r * 0.66;
+    addMainMushroomCapWithVelum(
+      root,
+      'mother',
+      capMat,
+      gillMat,
+      spotMat,
+      topOff.dx,
+      capY,
+      topOff.dz,
+      0.02,
+      0.4,
+      0.03,
+      r,
+      capHScale,
+      8,
+      7
+    );
+
+    // Asymmetric woodland fairy ring of 5 varied-height baby mushrooms around the trunk
+    const fairyRing: ReadonlyArray<readonly [number, number, number, number, 'bonnet' | 'parasol']> = [
+      [0.35, 1.12, 0.92, 0.40, 'parasol'],
+      [1.52, 1.18, 0.70, 0.32, 'bonnet'],
+      [2.68, 1.08, 0.84, 0.36, 'bonnet'],
+      [3.95, 1.16, 0.60, 0.28, 'bonnet'],
+      [5.22, 1.10, 0.76, 0.34, 'parasol'],
+    ];
+    for (let i = 0; i < fairyRing.length; i++) {
+      const [ang, dist, sh, sr, style] = fairyRing[i];
+      addOrganicCompanionSprout(
+        root,
+        stemMat,
+        capMat,
+        gillMat,
+        Math.cos(ang) * dist,
+        Math.sin(ang) * dist,
+        sh,
+        sr,
+        0.10,
+        -ang,
+        style
+      );
     }
+
     if (qScale > 1.05) {
-      addPart(root, cachedGeo('bio_spore_halo', () => new THREE.TorusGeometry(1.0, 0.08, 8, 24)), gillMat, 0, h * 1.14, 0, Math.PI * 0.5, 0, 0, r * 0.76, r * 0.76, 1);
-    }
-    // Baby glowcap fairy ring at base
-    for (let i = 0; i < 4; i++) {
-      const a = (i / 4) * Math.PI * 2 + 0.4;
-      addPart(root, cachedGeo('bio_stalk_s', () => new THREE.CylinderGeometry(0.11, 0.18, 1.0, 8)), stemMat, Math.cos(a) * 1.15, 0.45, Math.sin(a) * 1.15, 0, 0, 0, 0.75, 0.9, 0.75);
-      addPart(root, cachedGeo('bio_cap_dome', () => new THREE.SphereGeometry(1.0, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.56)), capMat, Math.cos(a) * 1.15, 0.88, Math.sin(a) * 1.15, 0, 0, 0, 0.38, 0.26, 0.38);
+      const halo = addPart(
+        root,
+        cachedGeo('bio_mush_spore_halo', () => new THREE.TorusGeometry(1.0, 0.065, 8, 24)),
+        gillMat,
+        topOff.dx,
+        capY + capHScale * 0.82,
+        topOff.dz,
+        Math.PI * 0.5,
+        0,
+        0,
+        r * 0.76,
+        r * 0.76,
+        1
+      );
+      halo.castShadow = false;
     }
     return normalizeBioModel(root, 1.92, 1.44, 1.92);
   }
 
   if (variantItemId === 'beacon') {
-    const stemMat = cachedMat('bio_beacon_stem', { color: 0xf5d0fe, roughness: 0.62 });
+    const capTex = getBioMushroomCapTexture();
+    const capBump = getBioMushroomCapBumpTexture();
+    const gillTex = getBioMushroomGillTexture();
+    const gillBump = getBioMushroomGillBumpTexture();
+    const stemTex = getBioMushroomStemTexture();
+    const stemBump = getBioMushroomStemBumpTexture();
+
+    const stemMat = cachedMat('bio_beacon_stem', {
+      color: 0xe6d4ea,
+      map: stemTex,
+      bumpMap: stemBump,
+      bumpScale: 0.048,
+      roughness: 0.86,
+      metalness: 0.0,
+      envMapIntensity: 0.18,
+    });
     const capMat = cachedMat('bio_beacon_cap', {
-      color: 0xc084fc,
-      emissive: 0x9333ea,
-      emissiveIntensity: 0.78,
-      roughness: 0.26,
+      color: 0x825ca8,
+      emissive: 0x44236b,
+      emissiveIntensity: 0.12,
+      map: capTex,
+      bumpMap: capBump,
+      bumpScale: 0.06,
+      roughness: 0.86,
+      metalness: 0.0,
+      envMapIntensity: 0.18,
     });
     const gillMat = cachedMat('bio_beacon_gill', {
-      color: 0xf3e8ff,
-      emissive: 0xd8b4fe,
-      emissiveIntensity: 0.9,
-      roughness: 0.24,
+      color: 0xebd7fa,
+      emissive: 0xa66ee0,
+      emissiveIntensity: 0.52,
+      map: gillTex,
+      bumpMap: gillBump,
+      bumpScale: 0.048,
+      roughness: 0.78,
+      metalness: 0.0,
+      envMapIntensity: 0.22,
     });
     const ringMat = cachedMat('bio_beacon_spore_ring', {
       color: 0xfde047,
       emissive: 0xfacc15,
-      emissiveIntensity: 0.95,
-      roughness: 0.2,
+      emissiveIntensity: 0.88,
+      roughness: 0.32,
+      metalness: 0.0,
+      envMapIntensity: 0.35,
     });
-    const mossMat = cachedMat('bio_moss_ring', { color: 0x365314, roughness: 0.9 });
-    const spotMat = cachedMat('bio_mush_spot_cream', { color: 0xfefce8, roughness: 0.5 });
-    const h = 3.25 * qScale;
-    const r = 1.92 * Math.min(1.12, 0.94 + qScale * 0.08);
-    // Mossy root base + fairy ring of 6 mini bioluminescent sprouts inside 3x3 footprint
-    addPart(root, cachedGeo('bio_moss_3x3', () => new THREE.CylinderGeometry(1.68, 2.15, 0.26, 12)), mossMat, 0, 0.13, 0);
+    const mossMat = cachedMat('bio_mush_moss_mound', {
+      color: 0x3a5a1c,
+      roughness: 0.94,
+      metalness: 0.0,
+      envMapIntensity: 0.14,
+    });
+    const spotMat = cachedMat('bio_mush_spot_cream', {
+      color: 0xede5ce,
+      bumpMap: getBioMossBumpTexture(),
+      bumpScale: 0.032,
+      roughness: 0.92,
+      metalness: 0.0,
+      envMapIntensity: 0.14,
+    });
+
+    const h = 3.22 * qScale;
+    const r = 1.90 * Math.min(1.10, 0.94 + qScale * 0.08);
+    const bendX = 0.06;
+    const bendZ = -0.05;
+
+    // Mossy woodland bed + asymmetric fairy ring of 6 organic mini sprouts inside 3x3 footprint
+    addPart(
+      root,
+      cachedGeo('bio_moss_mound_3x3', () => createOrganicMossMoundGeometry(2.12, 0.30)),
+      mossMat,
+      0,
+      0.0,
+      0
+    );
     for (let i = 0; i < 6; i++) {
-      const a = (i / 6) * Math.PI * 2 + 0.2;
-      addPart(root, cachedGeo('bio_stalk_s', () => new THREE.CylinderGeometry(0.11, 0.18, 1.0, 8)), stemMat, Math.cos(a) * 1.98, 0.42, Math.sin(a) * 1.98, 0, 0, 0, 0.85, 0.84, 0.85);
-      addPart(root, cachedGeo('bio_cap_dome', () => new THREE.SphereGeometry(1.0, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.56)), capMat, Math.cos(a) * 1.98, 0.82, Math.sin(a) * 1.98, 0, 0, 0, 0.42, 0.28, 0.42);
+      const a = (i / 6) * Math.PI * 2 + 0.22;
+      const dist = 1.88 + (i % 2) * 0.12;
+      const sh = 0.72 + (i % 3) * 0.16;
+      const sr = 0.34 + (i % 2) * 0.08;
+      addOrganicCompanionSprout(
+        root,
+        stemMat,
+        capMat,
+        gillMat,
+        Math.cos(a) * dist,
+        Math.sin(a) * dist,
+        sh,
+        sr,
+        0.10,
+        -a,
+        i % 2 === 0 ? 'bonnet' : 'parasol'
+      );
     }
-    addPart(root, cachedGeo('bio_stalk_bcn', () => new THREE.CylinderGeometry(0.5, 0.88, 1.0, 12)), stemMat, 0, h * 0.48, 0, 0, 0, 0, 1, h, 1);
-    addPart(root, cachedGeo('bio_mush_veil_bcn', () => new THREE.TorusGeometry(0.68, 0.12, 6, 14)), stemMat, 0, h * 0.65, 0, Math.PI * 0.5, 0, 0);
-    addPart(root, cachedGeo('bio_cap_dome', () => new THREE.SphereGeometry(1.0, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.56)), capMat, 0, h * 0.88, 0, 0, 0, 0, r, r * 0.54, r);
-    addPart(root, cachedGeo('bio_gill_disc', () => new THREE.CylinderGeometry(0.88, 0.2, 0.14, 12)), gillMat, 0, h * 0.86, 0, 0, 0, 0, r * 0.98, 1, r * 0.98);
-    for (let si = 0; si < 7; si++) {
-      const sa = (si / 7) * Math.PI * 2;
-      addPart(root, cachedGeo('bio_cap_spot', () => new THREE.SphereGeometry(0.08, 6, 5)), spotMat, Math.cos(sa) * r * 0.62, h * 0.88 + r * 0.36, Math.sin(sa) * r * 0.62, 0, 0, 0, 2.0, 0.72, 2.0);
-    }
+
+    const stalk = addPart(
+      root,
+      cachedGeo('bio_stalk_bcn_org', () =>
+        createOrganicMushroomStalkGeometry(0.76, 0.56, 0.46, bendX, bendZ, 0.075)
+      ),
+      stemMat,
+      0,
+      0.06,
+      0,
+      0,
+      0,
+      0,
+      1,
+      h,
+      1
+    );
+    stalk.userData.bioPartRole = 'mushroom_stem';
+
+    const veilOff = stalkOffsetAt(0.68, bendX, bendZ);
+    const veil = addPart(
+      root,
+      cachedGeo('bio_mush_veil_bcn_org', () => createMushroomVeilSkirtGeometry(0.48, 0.84, 0.46)),
+      stemMat,
+      veilOff.dx,
+      0.06 + h * 0.58,
+      veilOff.dz
+    );
+    veil.userData.bioPartRole = 'mushroom_stem';
+
+    const topOff = stalkOffsetAt(1.0, bendX, bendZ);
+    const capY = 0.06 + h * 0.94;
+    const capHScale = r * 0.62;
+    addMainMushroomCapWithVelum(
+      root,
+      'mother',
+      capMat,
+      gillMat,
+      spotMat,
+      topOff.dx,
+      capY,
+      topOff.dz,
+      0,
+      0.8,
+      0,
+      r,
+      capHScale,
+      9,
+      11
+    );
+
     // Live counter-rotating golden & violet spore-broadcast halo rings + spinning crown gem (un-sheared inside normalizeBioModel!)
-    const labRingA = addPart(root, cachedGeo('bio_spore_halo', () => new THREE.TorusGeometry(1.0, 0.08, 8, 24)), ringMat, 0, h * 1.16, 0, Math.PI * 0.5, 0, 0, r * 0.88, r * 0.88, 1);
+    const labRingA = addPart(
+      root,
+      cachedGeo('bio_mush_spore_halo', () => new THREE.TorusGeometry(1.0, 0.065, 8, 24)),
+      ringMat,
+      topOff.dx,
+      h * 1.18,
+      topOff.dz,
+      Math.PI * 0.5,
+      0,
+      0,
+      r * 0.88,
+      r * 0.88,
+      1
+    );
     labRingA.castShadow = false;
-    const labRingB = addPart(root, cachedGeo('bio_spore_halo', () => new THREE.TorusGeometry(1.0, 0.08, 8, 24)), gillMat, 0, h * 1.28, 0, Math.PI * 0.5 + 0.25, 0, 0.2, r * 0.66, r * 0.66, 1);
+    const labRingB = addPart(
+      root,
+      cachedGeo('bio_mush_spore_halo', () => new THREE.TorusGeometry(1.0, 0.065, 8, 24)),
+      gillMat,
+      topOff.dx,
+      h * 1.30,
+      topOff.dz,
+      Math.PI * 0.5 + 0.25,
+      0,
+      0.2,
+      r * 0.66,
+      r * 0.66,
+      1
+    );
     labRingB.castShadow = false;
-    const crownGem = addPart(root, cachedGeo('bio_beacon_crown_gem', () => new THREE.OctahedronGeometry(0.42, 0)), ringMat, 0, h * 1.38, 0);
+    const crownGem = addPart(
+      root,
+      cachedGeo('bio_beacon_crown_gem', () => new THREE.OctahedronGeometry(0.42, 0)),
+      ringMat,
+      topOff.dx,
+      h * 1.40,
+      topOff.dz
+    );
     crownGem.castShadow = false;
     if (qScale > 1.25) {
-      addPart(root, cachedGeo('bio_spore_halo', () => new THREE.TorusGeometry(1.0, 0.08, 8, 24)), ringMat, 0, h * 1.48, 0, Math.PI * 0.5 - 0.18, 0, -0.18, r * 0.5, r * 0.5, 1);
+      const qHalo = addPart(
+        root,
+        cachedGeo('bio_mush_spore_halo', () => new THREE.TorusGeometry(1.0, 0.065, 8, 24)),
+        ringMat,
+        topOff.dx,
+        h * 1.50,
+        topOff.dz,
+        Math.PI * 0.5 - 0.18,
+        0,
+        -0.18,
+        r * 0.5,
+        r * 0.5,
+        1
+      );
+      qHalo.castShadow = false;
     }
     normalizeBioModel(root, 2.86, 1.72, 2.86);
     root.userData.spinPart = crownGem;
