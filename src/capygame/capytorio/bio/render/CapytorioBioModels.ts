@@ -362,70 +362,136 @@ function evalMushroomRimWave(
   return { rMul, yOff };
 }
 
-function createOrganicMushroomCapGeometry(style: BioMushroomCapStyle): THREE.BufferGeometry {
-  const profiles: Record<BioMushroomCapStyle, ReadonlyArray<readonly [number, number]>> = {
-    bonnet: [
-      [0.90, -0.05],
-      [0.99, -0.01],
-      [1.02, 0.07],
-      [0.96, 0.22],
-      [0.86, 0.40],
-      [0.72, 0.56],
-      [0.54, 0.70],
-      [0.34, 0.80],
-      [0.16, 0.86],
-      [0.001, 0.88],
-    ],
-    parasol: [
-      [0.91, -0.04],
-      [1.01, 0.00],
-      [1.03, 0.07],
-      [0.95, 0.17],
-      [0.82, 0.29],
-      [0.64, 0.40],
-      [0.44, 0.50],
-      [0.24, 0.59],
-      [0.11, 0.68],
-      [0.001, 0.71],
-    ],
-    bolete: [
-      [0.86, -0.05],
-      [0.97, -0.01],
-      [1.02, 0.08],
-      [0.99, 0.21],
-      [0.90, 0.35],
-      [0.74, 0.48],
-      [0.52, 0.58],
-      [0.28, 0.64],
-      [0.10, 0.66],
-      [0.001, 0.67],
-    ],
-    mother: [
-      [0.93, -0.03],
-      [1.03, 0.02],
-      [1.02, 0.09],
-      [0.92, 0.16],
-      [0.78, 0.26],
-      [0.60, 0.36],
-      [0.40, 0.46],
-      [0.21, 0.54],
-      [0.09, 0.59],
-      [0.001, 0.61],
-    ],
-    shelf: [
-      [0.96, -0.02],
-      [1.02, 0.02],
-      [0.95, 0.08],
-      [0.82, 0.12],
-      [0.66, 0.18],
-      [0.48, 0.21],
-      [0.28, 0.26],
-      [0.10, 0.29],
-      [0.001, 0.30],
-    ],
-  };
+const BIO_MUSHROOM_CAP_PROFILES: Record<
+  BioMushroomCapStyle,
+  ReadonlyArray<readonly [number, number]>
+> = {
+  bonnet: [
+    [0.90, -0.05],
+    [0.99, -0.01],
+    [1.02, 0.07],
+    [0.96, 0.22],
+    [0.86, 0.40],
+    [0.72, 0.56],
+    [0.54, 0.70],
+    [0.34, 0.80],
+    [0.16, 0.86],
+    [0.001, 0.88],
+  ],
+  parasol: [
+    [0.91, -0.04],
+    [1.01, 0.00],
+    [1.03, 0.07],
+    [0.95, 0.17],
+    [0.82, 0.29],
+    [0.64, 0.40],
+    [0.44, 0.50],
+    [0.24, 0.59],
+    [0.11, 0.68],
+    [0.001, 0.71],
+  ],
+  bolete: [
+    [0.86, -0.05],
+    [0.97, -0.01],
+    [1.02, 0.08],
+    [0.99, 0.21],
+    [0.90, 0.35],
+    [0.74, 0.48],
+    [0.52, 0.58],
+    [0.28, 0.64],
+    [0.10, 0.66],
+    [0.001, 0.67],
+  ],
+  mother: [
+    [0.93, -0.03],
+    [1.03, 0.02],
+    [1.02, 0.09],
+    [0.92, 0.16],
+    [0.78, 0.26],
+    [0.60, 0.36],
+    [0.40, 0.46],
+    [0.21, 0.54],
+    [0.09, 0.59],
+    [0.001, 0.61],
+  ],
+  shelf: [
+    [0.96, -0.02],
+    [1.02, 0.02],
+    [0.95, 0.08],
+    [0.82, 0.12],
+    [0.66, 0.18],
+    [0.48, 0.21],
+    [0.28, 0.26],
+    [0.10, 0.29],
+    [0.001, 0.30],
+  ],
+};
 
-  const raw = profiles[style];
+const BIO_MUSHROOM_GILL_PARAMS: Record<
+  BioMushroomCapStyle,
+  readonly [innerR: number, outerR: number, innerY: number, outerY: number]
+> = {
+  bonnet: [0.15, 0.90, -0.02, -0.045],
+  parasol: [0.15, 0.91, -0.02, -0.04],
+  bolete: [0.18, 0.87, -0.02, -0.05],
+  mother: [0.20, 0.93, -0.01, -0.03],
+  shelf: [0.06, 0.95, 0.0, -0.02],
+};
+
+function evalOrganicCapDisplacement(
+  style: BioMushroomCapStyle,
+  baseR: number,
+  phi: number
+): { radialScale: number; dy: number } {
+  const isShelf = style === 'shelf';
+  const { rMul, yOff } = evalMushroomRimWave(style, phi);
+  const bodyBump = 0.018 * Math.sin(phi * 3 + 0.7) + 0.012 * Math.cos(phi * 5 - 0.4);
+  const rimWeight = Math.min(1, Math.max(0, (baseR - 0.18) / 0.82));
+  const smoothRim = rimWeight * rimWeight * (3 - 2 * rimWeight);
+  const crownWeight = Math.min(1, baseR / 0.35);
+  const radialScale = 1 + (rMul - 1) * smoothRim + (isShelf ? 0 : bodyBump * 0.45 * crownWeight);
+  const ridgeY = isShelf
+    ? 0.018 * Math.sin(baseR * Math.PI * 5) * crownWeight
+    : 0.012 * Math.sin(phi * 14) * smoothRim;
+  const dy = yOff * smoothRim + bodyBump * crownWeight * (1 - smoothRim * 0.4) + ridgeY;
+  return { radialScale, dy };
+}
+
+function sampleOrganicMushroomCapSurface(
+  style: BioMushroomCapStyle,
+  baseR: number,
+  phi: number
+): { lx: number; ly: number; lz: number; slopeTan: number } {
+  // Upper cap surface spans monotonically decreasing radii from index 2 (outermost lip) to apex
+  const profile = BIO_MUSHROOM_CAP_PROFILES[style];
+  const startIdx = style === 'shelf' ? 1 : 2;
+  let segIdx = startIdx;
+  for (let i = startIdx; i < profile.length - 1; i++) {
+    if (baseR <= profile[i][0] && baseR >= profile[i + 1][0]) {
+      segIdx = i;
+      break;
+    }
+    segIdx = i;
+  }
+  const [r0, y0] = profile[segIdx];
+  const [r1, y1] = profile[segIdx + 1];
+  const span = Math.max(0.0001, r0 - r1);
+  const t = Math.min(1, Math.max(0, (r0 - baseR) / span));
+  const baseY = y0 + (y1 - y0) * t;
+  const baseSlopeTan = Math.max(0, (y1 - y0) / span);
+
+  const { radialScale, dy } = evalOrganicCapDisplacement(style, baseR, phi);
+  const rFinal = baseR * radialScale;
+  return {
+    lx: Math.sin(phi) * rFinal,
+    ly: baseY + dy,
+    lz: Math.cos(phi) * rFinal,
+    slopeTan: baseSlopeTan / Math.max(0.5, radialScale),
+  };
+}
+
+function createOrganicMushroomCapGeometry(style: BioMushroomCapStyle): THREE.BufferGeometry {
+  const raw = BIO_MUSHROOM_CAP_PROFILES[style];
   const pts = raw.map(([r, y]) => new THREE.Vector2(r, y));
   const isShelf = style === 'shelf';
   const segments = isShelf ? 16 : 26;
@@ -437,30 +503,14 @@ function createOrganicMushroomCapGeometry(style: BioMushroomCapStyle): THREE.Buf
 
   for (let seg = 0; seg <= segments; seg++) {
     const phi = phiStart + (seg / segments) * phiLength;
-    const { rMul, yOff } = evalMushroomRimWave(style, phi);
-    // Subtle natural organic tilt/asymmetry across the cap body
-    const bodyBump = 0.018 * Math.sin(phi * 3 + 0.7) + 0.012 * Math.cos(phi * 5 - 0.4);
     for (let pt = 0; pt < pCount; pt++) {
       const idx = seg * pCount + pt;
       const x = pos.getX(idx);
       const y = pos.getY(idx);
       const z = pos.getZ(idx);
       const baseR = pts[pt].x;
-      // Smooth weight: strongest at outer scalloped brim, zero at apex (prevents pinch)
-      const rimWeight = Math.min(1, Math.max(0, (baseR - 0.18) / 0.82));
-      const smoothRim = rimWeight * rimWeight * (3 - 2 * rimWeight);
-      const crownWeight = Math.min(1, baseR / 0.35);
-      const radialScale = 1 + (rMul - 1) * smoothRim + (isShelf ? 0 : bodyBump * 0.45 * crownWeight);
-      // Concentric growth ridges on shelf polypores, soft radial striations on forest caps
-      const ridgeY = isShelf
-        ? 0.018 * Math.sin(baseR * Math.PI * 5) * crownWeight
-        : 0.012 * Math.sin(phi * 14) * smoothRim;
-      pos.setXYZ(
-        idx,
-        x * radialScale,
-        y + yOff * smoothRim + bodyBump * crownWeight * (1 - smoothRim * 0.4) + ridgeY,
-        z * radialScale
-      );
+      const { radialScale, dy } = evalOrganicCapDisplacement(style, baseR, phi);
+      pos.setXYZ(idx, x * radialScale, y + dy, z * radialScale);
     }
   }
   pos.needsUpdate = true;
@@ -517,6 +567,17 @@ function createOrganicMushroomGillGeometry(
   }
   geo.computeBoundingSphere();
   return geo;
+}
+
+function getCachedMushroomCapGeometry(style: BioMushroomCapStyle): THREE.BufferGeometry {
+  return cachedGeo(`bio_mush_cap_${style}`, () => createOrganicMushroomCapGeometry(style));
+}
+
+function getCachedMushroomGillGeometry(style: BioMushroomCapStyle): THREE.BufferGeometry {
+  const [innerR, outerR, innerY, outerY] = BIO_MUSHROOM_GILL_PARAMS[style];
+  return cachedGeo(`bio_mush_gill_${style}`, () =>
+    createOrganicMushroomGillGeometry(style, innerR, outerR, innerY, outerY)
+  );
 }
 
 function stalkOffsetAt(t: number, bendX: number, bendZ: number): { dx: number; dz: number } {
@@ -680,47 +741,81 @@ function createOrganicRootTendrilGeometry(
   return geo;
 }
 
-function addCapVelumPatches(
+function addMainMushroomCapWithVelum(
   parent: THREE.Object3D,
+  style: Exclude<BioMushroomCapStyle, 'shelf'>,
+  capMat: THREE.Material,
+  gillMat: THREE.Material,
   spotMat: THREE.Material,
   cx: number,
   cy: number,
   cz: number,
+  rx: number,
+  ry: number,
+  rz: number,
   capR: number,
-  capYScale: number,
-  capStyle: BioMushroomCapStyle,
-  count: number,
-  seed: number
+  capHScale: number,
+  velumCount: number,
+  velumSeed: number
 ): void {
+  const capGroup = new THREE.Group();
+  capGroup.position.set(cx, cy, cz);
+  if (rx !== 0 || ry !== 0 || rz !== 0) capGroup.rotation.set(rx, ry, rz);
+  parent.add(capGroup);
+
+  const capMesh = addPart(
+    capGroup,
+    getCachedMushroomCapGeometry(style),
+    capMat,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    capR,
+    capHScale,
+    capR
+  );
+  capMesh.userData.bioPartRole = 'mushroom_cap';
+
+  const gillMesh = addPart(
+    capGroup,
+    getCachedMushroomGillGeometry(style),
+    gillMat,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    capR,
+    capHScale,
+    capR
+  );
+  gillMesh.castShadow = false;
+  gillMesh.userData.bioPartRole = 'mushroom_gill';
+
   const spotGeo = cachedGeo('bio_cap_velum_patch', () => new THREE.SphereGeometry(0.095, 7, 5));
-  const domeTop =
-    capStyle === 'bonnet'
-      ? 0.86
-      : capStyle === 'parasol'
-        ? 0.64
-        : capStyle === 'bolete'
-          ? 0.65
-          : 0.57;
-  for (let i = 0; i < count; i++) {
-    const frac = 0.28 + ((i * 37 + seed * 13) % 46) / 100; // 0.28..0.73 radial band
-    const angle = (i / count) * Math.PI * 2 + seed * 0.71 + (i % 2) * 0.22;
-    // Approximate cap surface elevation + outward slope angle so flakes hug the skin flatly
-    const domeY = domeTop * Math.pow(Math.max(0.05, 1 - frac * frac * 0.92), 0.72);
-    const sx = (0.72 + ((i + seed) % 3) * 0.26) * (capR / 0.75);
-    const sz = (0.64 + ((i * 2 + seed) % 3) * 0.22) * (capR / 0.75);
-    const px = cx + Math.cos(angle) * capR * frac;
-    const pz = cz + Math.sin(angle) * capR * frac;
-    const py = cy + domeY * capYScale + 0.008;
-    const slopeTilt = Math.atan2(frac * 1.05 * capYScale, Math.max(0.15, capR));
+  for (let i = 0; i < velumCount; i++) {
+    const baseR = 0.28 + ((i * 37 + velumSeed * 13) % 44) / 100; // 0.28..0.71 radial band on upper dome
+    const phi = (i / velumCount) * Math.PI * 2 + velumSeed * 0.71 + (i % 2) * 0.22;
+    const surf = sampleOrganicMushroomCapSurface(style, baseR, phi);
+    const sx = (0.72 + ((i + velumSeed) % 3) * 0.26) * (capR / 0.75);
+    const sz = (0.64 + ((i * 2 + velumSeed) % 3) * 0.22) * (capR / 0.75);
+    const sy = 0.24 * Math.min(1.3, capR / 0.65);
+    const slopeTilt = Math.atan2(surf.slopeTan * capHScale, Math.max(0.15, capR));
     const patch = new THREE.Mesh(spotGeo, spotMat);
-    patch.position.set(px, py, pz);
+    // Seated directly on the exact displaced cap surface so lower half beds in skin and upper half domes cleanly out
+    patch.position.set(surf.lx * capR, surf.ly * capHScale, surf.lz * capR);
     patch.rotation.order = 'YXZ';
-    patch.rotation.y = -angle + Math.PI * 0.5;
+    patch.rotation.y = phi;
     patch.rotation.x = slopeTilt;
-    patch.scale.set(sx, 0.24 * Math.min(1.3, capR / 0.65), sz);
+    patch.scale.set(sx, sy, sz);
     patch.castShadow = false;
     patch.receiveShadow = true;
-    parent.add(patch);
+    patch.userData.bioPartRole = 'mushroom_velum';
+    capGroup.add(patch);
   }
 }
 
@@ -755,13 +850,35 @@ function addOrganicCompanionSprout(
   const capY = h * 0.96;
   const capHScale = capR * (capStyle === 'bonnet' ? 0.88 : 0.78);
   const tiltZ = -clampedLean * 0.85;
-  const capGeo = cachedGeo(`bio_mush_cap_${capStyle}`, () => createOrganicMushroomCapGeometry(capStyle));
-  const gillGeo = cachedGeo(`bio_mush_gill_${capStyle}`, () =>
-    createOrganicMushroomGillGeometry(capStyle, 0.14, 0.91, -0.02, -0.04)
+  const capMesh = addPart(
+    sproutGroup,
+    getCachedMushroomCapGeometry(capStyle),
+    capMat,
+    localX,
+    capY,
+    0,
+    0,
+    0,
+    tiltZ,
+    capR,
+    capHScale,
+    capR
   );
-  const capMesh = addPart(sproutGroup, capGeo, capMat, localX, capY, 0, 0, 0, tiltZ, capR, capHScale, capR);
   capMesh.userData.bioPartRole = 'mushroom_cap';
-  const gillMesh = addPart(sproutGroup, gillGeo, gillMat, localX, capY, 0, 0, 0, tiltZ, capR, capHScale, capR);
+  const gillMesh = addPart(
+    sproutGroup,
+    getCachedMushroomGillGeometry(capStyle),
+    gillMat,
+    localX,
+    capY,
+    0,
+    0,
+    0,
+    tiltZ,
+    capR,
+    capHScale,
+    capR
+  );
   gillMesh.castShadow = false;
   gillMesh.userData.bioPartRole = 'mushroom_gill';
 }
@@ -888,28 +1005,12 @@ export function createBioMachineModel(
     const topOff = stalkOffsetAt(1.0, bendX, bendZ);
     const capY = 0.03 + h * 0.95;
     const capHScale = r * 0.86;
-    const capMesh = addPart(
+    addMainMushroomCapWithVelum(
       root,
-      cachedGeo('bio_mush_cap_bonnet', () => createOrganicMushroomCapGeometry('bonnet')),
+      'bonnet',
       capMat,
-      topOff.dx,
-      capY,
-      topOff.dz,
-      -0.05,
-      0.3,
-      -0.06,
-      r,
-      capHScale,
-      r
-    );
-    capMesh.userData.bioPartRole = 'mushroom_cap';
-
-    const gillMesh = addPart(
-      root,
-      cachedGeo('bio_mush_gill_bonnet', () =>
-        createOrganicMushroomGillGeometry('bonnet', 0.16, 0.90, -0.02, -0.05)
-      ),
       gillMat,
+      spotMat,
       topOff.dx,
       capY,
       topOff.dz,
@@ -918,12 +1019,9 @@ export function createBioMachineModel(
       -0.06,
       r,
       capHScale,
-      r
+      5,
+      1
     );
-    gillMesh.castShadow = false;
-    gillMesh.userData.bioPartRole = 'mushroom_gill';
-
-    addCapVelumPatches(root, spotMat, topOff.dx, capY, topOff.dz, r, capHScale, 'bonnet', 5, 1);
 
     // Three varied-height companion sprouts growing out of the mossy hummock
     addOrganicCompanionSprout(root, stemMat, capMat, gillMat, -0.19, 0.16, h * 0.58, r * 0.50, 0.10, Math.atan2(-0.16, -0.19), 'bonnet');
@@ -933,7 +1031,7 @@ export function createBioMachineModel(
     if (qScale > 1.05) {
       const halo = addPart(
         root,
-        cachedGeo('bio_spore_halo', () => new THREE.TorusGeometry(1.0, 0.065, 8, 24)),
+        cachedGeo('bio_mush_spore_halo', () => new THREE.TorusGeometry(1.0, 0.065, 8, 24)),
         gillMat,
         topOff.dx,
         capY - 0.14,
@@ -1056,28 +1154,12 @@ export function createBioMachineModel(
     const topOff = stalkOffsetAt(1.0, bendX, bendZ);
     const capY = 0.03 + h * 0.95;
     const capHScale = r * 0.78;
-    const capMesh = addPart(
+    addMainMushroomCapWithVelum(
       root,
-      cachedGeo('bio_mush_cap_parasol', () => createOrganicMushroomCapGeometry('parasol')),
+      'parasol',
       capMat,
-      topOff.dx,
-      capY,
-      topOff.dz,
-      0.04,
-      0.6,
-      0.05,
-      r,
-      capHScale,
-      r
-    );
-    capMesh.userData.bioPartRole = 'mushroom_cap';
-
-    const gillMesh = addPart(
-      root,
-      cachedGeo('bio_mush_gill_parasol', () =>
-        createOrganicMushroomGillGeometry('parasol', 0.16, 0.91, -0.02, -0.04)
-      ),
       gillMat,
+      spotMat,
       topOff.dx,
       capY,
       topOff.dz,
@@ -1086,12 +1168,9 @@ export function createBioMachineModel(
       0.05,
       r,
       capHScale,
-      r
+      6,
+      3
     );
-    gillMesh.castShadow = false;
-    gillMesh.userData.bioPartRole = 'mushroom_gill';
-
-    addCapVelumPatches(root, spotMat, topOff.dx, capY, topOff.dz, r, capHScale, 'parasol', 6, 3);
 
     // Small woodland button sprout tucked against the mossy volva base
     addOrganicCompanionSprout(root, stemMat, capMat, gillMat, 0.25, 0.22, h * 0.26, r * 0.30, 0.15, Math.atan2(-0.22, 0.25), 'bonnet');
@@ -1099,7 +1178,7 @@ export function createBioMachineModel(
     if (qScale > 1.05) {
       const halo = addPart(
         root,
-        cachedGeo('bio_spore_halo', () => new THREE.TorusGeometry(1.0, 0.065, 8, 24)),
+        cachedGeo('bio_mush_spore_halo', () => new THREE.TorusGeometry(1.0, 0.065, 8, 24)),
         gillMat,
         topOff.dx,
         capY + capHScale * 0.88,
@@ -1215,10 +1294,8 @@ export function createBioMachineModel(
     veil.userData.bioPartRole = 'mushroom_stem';
 
     // Three staggered fan-shaped bracket polypore shelves growing directly out of the trunk
-    const shelfGeo = cachedGeo('bio_mush_cap_shelf', () => createOrganicMushroomCapGeometry('shelf'));
-    const shelfGillGeo = cachedGeo('bio_mush_gill_shelf', () =>
-      createOrganicMushroomGillGeometry('shelf', 0.06, 0.95, 0.0, -0.02)
-    );
+    const shelfGeo = getCachedMushroomCapGeometry('shelf');
+    const shelfGillGeo = getCachedMushroomGillGeometry('shelf');
     for (let bi = 0; bi < 3; bi++) {
       const fracH = 0.30 + bi * 0.16;
       const ba = (bi / 3) * Math.PI * 2 + 0.45;
@@ -1229,9 +1306,13 @@ export function createBioMachineModel(
       const sy = 0.04 + h * fracH;
       const shelfR = 0.64 - bi * 0.07;
       const shelfH = 0.34 - bi * 0.03;
-      const shelfCap = addPart(root, shelfGeo, capMat, sx, sy, sz, 0.06, ba, 0, shelfR, shelfH, shelfR);
+      const shelfCap = addPart(root, shelfGeo, capMat, sx, sy, sz, 0, 0, 0, shelfR, shelfH, shelfR);
+      shelfCap.rotation.order = 'YXZ';
+      shelfCap.rotation.set(0.06, ba, 0);
       shelfCap.userData.bioPartRole = 'mushroom_cap';
-      const shelfGill = addPart(root, shelfGillGeo, gillMat, sx, sy, sz, 0.06, ba, 0, shelfR, shelfH, shelfR);
+      const shelfGill = addPart(root, shelfGillGeo, gillMat, sx, sy, sz, 0, 0, 0, shelfR, shelfH, shelfR);
+      shelfGill.rotation.order = 'YXZ';
+      shelfGill.rotation.set(0.06, ba, 0);
       shelfGill.castShadow = false;
       shelfGill.userData.bioPartRole = 'mushroom_gill';
     }
@@ -1239,28 +1320,12 @@ export function createBioMachineModel(
     const topOff = stalkOffsetAt(1.0, bendX, bendZ);
     const capY = 0.04 + h * 0.95;
     const capHScale = r * 0.72;
-    const capMesh = addPart(
+    addMainMushroomCapWithVelum(
       root,
-      cachedGeo('bio_mush_cap_bolete', () => createOrganicMushroomCapGeometry('bolete')),
+      'bolete',
       capMat,
-      topOff.dx,
-      capY,
-      topOff.dz,
-      0.03,
-      1.1,
-      -0.04,
-      r,
-      capHScale,
-      r
-    );
-    capMesh.userData.bioPartRole = 'mushroom_cap';
-
-    const gillMesh = addPart(
-      root,
-      cachedGeo('bio_mush_gill_bolete', () =>
-        createOrganicMushroomGillGeometry('bolete', 0.18, 0.87, -0.02, -0.05)
-      ),
       gillMat,
+      spotMat,
       topOff.dx,
       capY,
       topOff.dz,
@@ -1269,12 +1334,9 @@ export function createBioMachineModel(
       -0.04,
       r,
       capHScale,
-      r
+      7,
+      5
     );
-    gillMesh.castShadow = false;
-    gillMesh.userData.bioPartRole = 'mushroom_gill';
-
-    addCapVelumPatches(root, spotMat, topOff.dx, capY, topOff.dz, r, capHScale, 'bolete', 7, 5);
 
     // Pair of grounded woodland companion sprouts around the root mound
     addOrganicCompanionSprout(root, stemMat, capMat, gillMat, -0.62, 0.48, 0.78, 0.34, 0.15, Math.atan2(-0.48, -0.62), 'bonnet');
@@ -1283,7 +1345,7 @@ export function createBioMachineModel(
     if (qScale > 1.05) {
       const halo = addPart(
         root,
-        cachedGeo('bio_spore_halo', () => new THREE.TorusGeometry(1.0, 0.065, 8, 24)),
+        cachedGeo('bio_mush_spore_halo', () => new THREE.TorusGeometry(1.0, 0.065, 8, 24)),
         gillMat,
         topOff.dx,
         capY + capHScale * 0.84,
@@ -1441,28 +1503,12 @@ export function createBioMachineModel(
     const topOff = stalkOffsetAt(1.0, bendX, bendZ);
     const capY = 0.05 + h * 0.94;
     const capHScale = r * 0.66;
-    const capMesh = addPart(
+    addMainMushroomCapWithVelum(
       root,
-      cachedGeo('bio_mush_cap_mother', () => createOrganicMushroomCapGeometry('mother')),
+      'mother',
       capMat,
-      topOff.dx,
-      capY,
-      topOff.dz,
-      0.02,
-      0.4,
-      0.03,
-      r,
-      capHScale,
-      r
-    );
-    capMesh.userData.bioPartRole = 'mushroom_cap';
-
-    const gillMesh = addPart(
-      root,
-      cachedGeo('bio_mush_gill_mother', () =>
-        createOrganicMushroomGillGeometry('mother', 0.20, 0.93, -0.01, -0.03)
-      ),
       gillMat,
+      spotMat,
       topOff.dx,
       capY,
       topOff.dz,
@@ -1471,12 +1517,9 @@ export function createBioMachineModel(
       0.03,
       r,
       capHScale,
-      r
+      8,
+      7
     );
-    gillMesh.castShadow = false;
-    gillMesh.userData.bioPartRole = 'mushroom_gill';
-
-    addCapVelumPatches(root, spotMat, topOff.dx, capY, topOff.dz, r, capHScale, 'mother', 8, 7);
 
     // Asymmetric woodland fairy ring of 5 varied-height baby mushrooms around the trunk
     const fairyRing: ReadonlyArray<readonly [number, number, number, number, 'bonnet' | 'parasol']> = [
@@ -1506,7 +1549,7 @@ export function createBioMachineModel(
     if (qScale > 1.05) {
       const halo = addPart(
         root,
-        cachedGeo('bio_spore_halo', () => new THREE.TorusGeometry(1.0, 0.065, 8, 24)),
+        cachedGeo('bio_mush_spore_halo', () => new THREE.TorusGeometry(1.0, 0.065, 8, 24)),
         gillMat,
         topOff.dx,
         capY + capHScale * 0.82,
@@ -1651,28 +1694,12 @@ export function createBioMachineModel(
     const topOff = stalkOffsetAt(1.0, bendX, bendZ);
     const capY = 0.06 + h * 0.94;
     const capHScale = r * 0.62;
-    const capMesh = addPart(
+    addMainMushroomCapWithVelum(
       root,
-      cachedGeo('bio_mush_cap_mother', () => createOrganicMushroomCapGeometry('mother')),
+      'mother',
       capMat,
-      topOff.dx,
-      capY,
-      topOff.dz,
-      0,
-      0.8,
-      0,
-      r,
-      capHScale,
-      r
-    );
-    capMesh.userData.bioPartRole = 'mushroom_cap';
-
-    const gillMesh = addPart(
-      root,
-      cachedGeo('bio_mush_gill_mother', () =>
-        createOrganicMushroomGillGeometry('mother', 0.20, 0.93, -0.01, -0.03)
-      ),
       gillMat,
+      spotMat,
       topOff.dx,
       capY,
       topOff.dz,
@@ -1681,17 +1708,14 @@ export function createBioMachineModel(
       0,
       r,
       capHScale,
-      r
+      9,
+      11
     );
-    gillMesh.castShadow = false;
-    gillMesh.userData.bioPartRole = 'mushroom_gill';
-
-    addCapVelumPatches(root, spotMat, topOff.dx, capY, topOff.dz, r, capHScale, 'mother', 9, 11);
 
     // Live counter-rotating golden & violet spore-broadcast halo rings + spinning crown gem (un-sheared inside normalizeBioModel!)
     const labRingA = addPart(
       root,
-      cachedGeo('bio_spore_halo', () => new THREE.TorusGeometry(1.0, 0.065, 8, 24)),
+      cachedGeo('bio_mush_spore_halo', () => new THREE.TorusGeometry(1.0, 0.065, 8, 24)),
       ringMat,
       topOff.dx,
       h * 1.18,
@@ -1706,7 +1730,7 @@ export function createBioMachineModel(
     labRingA.castShadow = false;
     const labRingB = addPart(
       root,
-      cachedGeo('bio_spore_halo', () => new THREE.TorusGeometry(1.0, 0.065, 8, 24)),
+      cachedGeo('bio_mush_spore_halo', () => new THREE.TorusGeometry(1.0, 0.065, 8, 24)),
       gillMat,
       topOff.dx,
       h * 1.30,
@@ -1731,7 +1755,7 @@ export function createBioMachineModel(
     if (qScale > 1.25) {
       const qHalo = addPart(
         root,
-        cachedGeo('bio_spore_halo', () => new THREE.TorusGeometry(1.0, 0.065, 8, 24)),
+        cachedGeo('bio_mush_spore_halo', () => new THREE.TorusGeometry(1.0, 0.065, 8, 24)),
         ringMat,
         topOff.dx,
         h * 1.50,

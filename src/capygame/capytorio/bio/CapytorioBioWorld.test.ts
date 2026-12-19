@@ -4666,6 +4666,33 @@ test('42. Realistic Bio-World Mushrooms: matte non-shiny caps, upward cap & down
       boxNormal.getSize(sizeNormal);
       boxLegend.getSize(sizeLegend);
 
+      // Every velum patch must sit flush on its parent cap surface (zero floating or buried flakes)
+      const capMeshes: THREE.Mesh[] = [];
+      const velumMeshes: THREE.Mesh[] = [];
+      normalModel!.traverse((obj) => {
+        if (!(obj instanceof THREE.Mesh)) return;
+        if (obj.userData.bioPartRole === 'mushroom_cap') capMeshes.push(obj);
+        else if (obj.userData.bioPartRole === 'mushroom_velum') velumMeshes.push(obj);
+      });
+      assert.ok(velumMeshes.length >= 5, `${spec.id} must have at least 5 cap velum patches`);
+      const raycaster = new THREE.Raycaster();
+      const downDir = new THREE.Vector3(0, -1, 0);
+      const patchCenter = new THREE.Vector3();
+      const rayOrigin = new THREE.Vector3();
+      for (let vi = 0; vi < velumMeshes.length; vi++) {
+        const vm = velumMeshes[vi];
+        vm.getWorldPosition(patchCenter);
+        rayOrigin.set(patchCenter.x, patchCenter.y + 0.5, patchCenter.z);
+        raycaster.set(rayOrigin, downDir);
+        const hits = raycaster.intersectObjects(capMeshes, false);
+        assert.ok(hits.length > 0, `${spec.id} velum patch #${vi} must sit above a cap surface`);
+        const dy = Math.abs(patchCenter.y - hits[0].point.y);
+        assert.ok(
+          dy <= 0.015,
+          `${spec.id} velum patch #${vi} must touch cap skin flush (|dy|=${dy.toFixed(4)}m > 0.015m)`
+        );
+      }
+
       assert.ok(
         legendModel!.userData && sizeLegend.y > sizeNormal.y * 1.4,
         `${spec.id} legendary quality must scale noticeably taller (normal=${sizeNormal.y.toFixed(2)}, legendary=${sizeLegend.y.toFixed(2)})`
