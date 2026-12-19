@@ -2684,5 +2684,128 @@ test('Wave A: evaluateSciencePowerHeadroom excludes docked 40 MW UFO bonus when 
   }
 });
 
+test('Purple Science from an empty map: side-aware 1-tile-upstream Main Bus splitters, zero same-side cross-bus Gear/Circuit detours, and live Purple Science production', () => {
+  try {
+    const engine = createEngineForSeed(424242);
+    const hero = {
+      x: capytorioGridToWorldX(0) - CAPYTORIO_WORLD_ORIGIN_X,
+      z: capytorioGridToWorldZ(4) - CAPYTORIO_WORLD_ORIGIN_Z,
+    };
+    const runner = new CapytorioTutorialScienceRunner(
+      engine,
+      {
+        getHeroLocalPos(out) {
+          out.x = hero.x;
+          out.z = hero.z;
+        },
+      },
+      {
+        focusScience: 'purple',
+        createStarterRunner: (eng, h) => new CapytorioStarterTutorialRunner(eng, h),
+        createCoalPowerRunner: (eng, h) => new CapytorioCoalPowerTutorialRunner(eng, h),
+      }
+    );
+    runner.setSpeed(4);
+    runner.start();
+    for (let tick = 0; tick < 28000; tick++) {
+      stepAutopilot(engine, runner, hero, 0.05);
+      if (runner.getStatus() === 'completed' || runner.getStatus() === 'blocked') break;
+    }
+    assert.equal(
+      runner.getStatus(),
+      'completed',
+      `Purple Science from empty map must complete cleanly, got ${runner.getStatus()} (phase=${runner.getSnapshot().phaseTitle}, detail=${runner.getSnapshot().actionDetail})`
+    );
+
+    const inferred = inferLiveSpineFromEngine(engine);
+    const seg = inferred.rootSegment;
+    assert.ok(seg, 'Purple Science from empty map must establish a live Main Spine');
+    assert.equal(seg!.corridorWidth, 30, 'Main Spine must use 30-tile corridor width');
+
+    const hasPurpleAssemblers = Array.from(engine.machines.values()).some(
+      (m) => m.type === 'assembler' && m.recipeId === 'production_science_pack'
+    );
+    assert.equal(
+      hasPurpleAssemblers,
+      true,
+      'Purple Science from an empty map must build Production (Purple) Science assemblers'
+    );
+
+    simulateEngineUntil(
+      engine,
+      () => {
+        const cur = countLabScienceInventory(engine);
+        return cur.red > 0 && cur.green > 0;
+      },
+      400
+    );
+    const labs = countLabScienceInventory(engine);
+    assert.ok(labs.poweredLabs >= SCIENCE_LAB_TARGET_COUNT, `Must power >= 4 Labs, got ${labs.poweredLabs}`);
+    assert.ok(
+      labs.red > 0 && labs.green > 0,
+      `Must deliver live Red and Green Science to Labs during Purple empty-map bootstrap, got red=${labs.red}, green=${labs.green}`
+    );
+
+    // Verify zero Iron Plate Main Bus splitters on t=7 spill into t=8 when the tapped branch actually feeds Side B (t<=3),
+    // and zero Copper Plate Main Bus splitters on t=10 spill West (t=11) only to U-turn back East toward Side B!
+    const ironT0 = getMainBusLaneTForItem(seg!, 'iron_plate', 0)!;
+    const copperT0 = getMainBusLaneTForItem(seg!, 'copper_plate', 0)!;
+    const maxS = Math.max(seg!.nextSA, seg!.nextSB) + 8;
+    const revSideADir = seg!.sideBDir;
+    const revSpineDir = ((seg!.spineDir + 2) & 3) as CapytorioDirection;
+    let ironWrongSideTurns = 0;
+    let copperWestUTurns = 0;
+    for (let s = 0; s <= maxS; s++) {
+      const ironSpillWest = spineLocalToWorld(seg!, s, ironT0 + 1);
+      const mIron = engine.getMachineAt(ironSpillWest.gx, ironSpillWest.gz);
+      if (mIron && mIron.type === 'splitter' && mIron.dir === seg!.spineDir) {
+        const branchExit = spineLocalToWorld(seg!, s + 1, ironT0 + 1);
+        const bm = engine.getMachineAt(branchExit.gx, branchExit.gz);
+        if (bm && (bm.type === 'belt' || bm.type === 'tunnel') && bm.dir === revSideADir) {
+          ironWrongSideTurns++;
+        }
+      }
+      const copperSpillWest = spineLocalToWorld(seg!, s, copperT0 + 1);
+      const mCop = engine.getMachineAt(copperSpillWest.gx, copperSpillWest.gz);
+      if (mCop && mCop.type === 'splitter' && mCop.dir === seg!.spineDir) {
+        const branchExit = spineLocalToWorld(seg!, s + 1, copperT0 + 1);
+        const bm = engine.getMachineAt(branchExit.gx, branchExit.gz);
+        if (bm && (bm.type === 'belt' || bm.type === 'tunnel') && bm.dir === revSideADir) {
+          copperWestUTurns++;
+        }
+      }
+    }
+    assert.equal(
+      ironWrongSideTurns,
+      0,
+      `Iron Main Bus splitters must never spill West (t=8) only to turn back East toward Side B, found ${ironWrongSideTurns}`
+    );
+    assert.equal(
+      copperWestUTurns,
+      0,
+      `Copper Main Bus splitters must never spill West (t=11) only to U-turn back East toward Side B, found ${copperWestUTurns}`
+    );
+
+    // Verify Electronic Circuits between Side B bays stay inside Side B setback (zero longitudinal runs in t=8..15)
+    let circuitLongitudinalDetourBelts = 0;
+    for (const m of engine.machines.values()) {
+      if (m.type !== 'belt') continue;
+      if (m.dir !== seg!.spineDir && m.dir !== revSpineDir) continue;
+      if (!m.beltItems.some((bi) => bi.item === 'electronic_circuit')) continue;
+      const loc = worldToSpineLocal(seg!, m.gx, m.gz);
+      if (loc.s >= 0 && loc.s <= maxS && loc.t >= 8 && loc.t <= 15) {
+        circuitLongitudinalDetourBelts++;
+      }
+    }
+    assert.equal(
+      circuitLongitudinalDetourBelts,
+      0,
+      `Electronic Circuits between Side B bays must stay inside Side B setback without longitudinal detours in t=8..15, found ${circuitLongitudinalDetourBelts}`
+    );
+  } finally {
+    resetActiveCapytorioMapGenToDefault();
+  }
+});
+
 
 

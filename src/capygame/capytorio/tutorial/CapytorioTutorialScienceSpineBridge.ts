@@ -954,6 +954,48 @@ export function planSpineStage1ScienceForEngine(
   const redOutEscapeGuard = guardBayOutEscape(redPlaced);
   const greenOutEscapeGuard = guardBayOutEscape(greenPlaced);
 
+  // Compute active corridor extent; keep empty Fluid Chase lanes (`t = 20..23`) in soft-avoid ONLY so
+  // longitudinal belts stay out while perpendicular crossings stay on surface with zero empty-grass undergrounds.
+  let maxBayS = Math.max(rootSegment.nextSA, rootSegment.nextSB, 16);
+  for (let i = 0; i < spinePlan.bays.length; i++) {
+    const pb = spinePlan.bays[i];
+    if (pb.segmentId === rootSegment.id) {
+      const endS = pb.startS + pb.spanS;
+      if (endS > maxBayS) maxBayS = endS;
+    }
+  }
+  const busMinS = 0;
+  const busMaxS = Math.max(20, maxBayS + 2);
+
+  const corridorAvoidTiles = new Set<string>(zoneMap.runwayLogisticsAvoid);
+  const fluidChaseBlocked = new Set<string>();
+  const spineLayout = getSpineCorridorLayout(rootSegment.corridorWidth);
+  reserveCorridorFluidChase(rootSegment, -16, busMaxS + 48, corridorAvoidTiles);
+  reserveCorridorFluidChase(rootSegment, -16, busMaxS + 48, fluidChaseBlocked);
+  reserveCorridorExpansionAndSetbackLanes(rootSegment, -4, busMaxS + 6, corridorAvoidTiles);
+
+  // Soft-avoid the entire corridor width for electric pole placement so poles hug bay aprons cleanly
+  // instead of landing in bus gaps, setback tracks, or Fluid Chase lanes unless bridging across.
+  const poleSoftAvoid = new Set<string>(corridorAvoidTiles);
+  for (let s = -4; s <= busMaxS + 6; s++) {
+    for (let t = 0; t < rootSegment.corridorWidth; t++) {
+      const w = spineLocalToWorld(rootSegment, s, t);
+      poleSoftAvoid.add(tileKey(w.gx, w.gz));
+    }
+  }
+
+  attachSpineBehindModuleRunways(
+    engine,
+    zoneMap,
+    spinePlan.bays.map((pb) => {
+      const seg = segById.get(pb.segmentId) ?? rootSegment;
+      return {
+        bounds: pb.instance.bounds,
+        outwardDir: pb.side === 'A' ? seg.sideADir : seg.sideBDir,
+      };
+    })
+  );
+
   // Now that all Lab intake corridors and half-belt T-mergers are reserved, plan Lab power links
   // so no electric pole can ever land on a Lab T-merger entry or future Military/Blue corridor!
   if (labPlaced && labPowerPortToBridge) {
@@ -964,7 +1006,8 @@ export function planSpineStage1ScienceForEngine(
       { gx: labPowerPortToBridge.gx, gz: labPowerPortToBridge.gz },
       reserved,
       'Lab Array Grid Pole',
-      poleBudget
+      poleBudget,
+      poleSoftAvoid
     );
     appendStampPowerNodes(powerNodes, labInst);
     phases.push({
@@ -992,35 +1035,6 @@ export function planSpineStage1ScienceForEngine(
       actions: labExpActions,
     });
   }
-
-  // Compute active corridor extent; keep empty Fluid Chase lanes (`t = 9..12`) in soft-avoid ONLY so
-  // longitudinal belts stay out while perpendicular crossings stay on surface with zero empty-grass undergrounds.
-  let maxBayS = Math.max(rootSegment.nextSA, rootSegment.nextSB, 16);
-  for (let i = 0; i < spinePlan.bays.length; i++) {
-    const pb = spinePlan.bays[i];
-    if (pb.segmentId === rootSegment.id) {
-      const endS = pb.startS + pb.spanS;
-      if (endS > maxBayS) maxBayS = endS;
-    }
-  }
-  const busMinS = 0;
-  const busMaxS = Math.max(20, maxBayS + 2);
-
-  const corridorAvoidTiles = new Set<string>(zoneMap.runwayLogisticsAvoid);
-  const spineLayout = getSpineCorridorLayout(rootSegment.corridorWidth);
-  reserveCorridorFluidChase(rootSegment, -16, busMaxS + 48, corridorAvoidTiles);
-  reserveCorridorExpansionAndSetbackLanes(rootSegment, -4, busMaxS + 6, corridorAvoidTiles);
-  attachSpineBehindModuleRunways(
-    engine,
-    zoneMap,
-    spinePlan.bays.map((pb) => {
-      const seg = segById.get(pb.segmentId) ?? rootSegment;
-      return {
-        bounds: pb.instance.bounds,
-        outwardDir: pb.side === 'A' ? seg.sideADir : seg.sideBDir,
-      };
-    })
-  );
 
   // Feed-Once Main Bus Trunks (`iron_plate`, `copper_plate`) on >=12-tile corridors.
   // Reuses and extends existing live bus trunks across sequential Red -> Green -> Military -> Blue runs!
@@ -1244,7 +1258,7 @@ export function planSpineStage1ScienceForEngine(
         destPort,
         reserved,
         corridorAvoidTiles,
-        undefined,
+        fluidChaseBlocked,
         usedBusSplitterKeys,
         bayLabel,
         virtualDryTiles
@@ -1320,22 +1334,13 @@ export function planSpineStage1ScienceForEngine(
   }
 
   // Place & power all bays + verify every live Main Bus tap and intra-spine belt connection!
-  // 1. Shared Iron Gear Bay (Side B across the corridor!)
+  // 1. Shared Iron Gear Bay (Side B across the corridor!) — route Main Bus tap BEFORE power bridge
   const gearBayActions: ScienceTutorialAction[] = [];
   const gearTapActions: ScienceTutorialAction[] = [];
   if (gearPlaced) {
     const gInst = gearPlaced.instance;
     const gIronPort = getPort(gInst, 'in_0');
     const gPowPort = getPort(gInst, 'power_in');
-    const gPowBridge = planPowerLink(
-      engine,
-      powerNodes,
-      { gx: gPowPort.gx, gz: gPowPort.gz },
-      reserved,
-      'Shared Gear Bay Pole',
-      poleBudget
-    );
-    appendStampPowerNodes(powerNodes, gInst);
     const gIronTap = tapPlateFromMainBusOrFallback(
       'iron_plate',
       'Iron plate',
@@ -1347,6 +1352,16 @@ export function planSpineStage1ScienceForEngine(
       releasePortCorridor(reserved, gearSplitterGuard);
       return { ok: false, plan: null, blockedReason: 'Could not route Starter Iron plates to Shared Gear bay.' };
     }
+    const gPowBridge = planPowerLink(
+      engine,
+      powerNodes,
+      { gx: gPowPort.gx, gz: gPowPort.gz },
+      reserved,
+      'Shared Gear Bay Pole',
+      poleBudget,
+      poleSoftAvoid
+    );
+    appendStampPowerNodes(powerNodes, gInst);
     gearBayActions.push(...stampBeltMachinesFirstThenBuildings(gInst), ...gPowBridge);
     gearTapActions.push(...gIronTap.actions);
   } else if (gearRes?.strategy === 'expand_in_place' && gearRes.expansionStamps.length > 0) {
@@ -1397,18 +1412,7 @@ export function planSpineStage1ScienceForEngine(
   if (redPlaced && redInputMerge) {
     const rInst = redPlaced.instance;
     const redOutPort = getPort(rInst, 'out_0');
-    const redOutGuardNeck = reservePortCorridor(reserved, redOutPort, 2);
     const rPowPort = getPort(rInst, 'power_in');
-    const rPowBridge = planPowerLink(
-      engine,
-      powerNodes,
-      { gx: rPowPort.gx, gz: rPowPort.gz },
-      reserved,
-      'Red Science Bay Pole',
-      poleBudget
-    );
-    appendStampPowerNodes(powerNodes, rInst);
-    releasePortCorridor(reserved, redOutGuardNeck);
 
     // 2a. Route Red Science -> Labs FIRST (matching Green Science!) while guarding `redInputMerge`
     // entry tiles — excluding `redPlaced.out_0`'s own exit & 1-step escape tile so `out_0` is never trapped!
@@ -1583,13 +1587,28 @@ export function planSpineStage1ScienceForEngine(
             tryRes.add(tileKey(anchorTile.gx, anchorTile.gz));
             tryRes.add(tileKey(sideTile.gx, sideTile.gz));
 
+            const redGearStartLoc = worldToSpineLocal(rootSegment, outRedStart.gx, outRedStart.gz);
+            const redGearGoalLoc = worldToSpineLocal(rootSegment, redGearGoal.gx, redGearGoal.gz);
+            const redGearSameSide =
+              gearPlaced.side === redPlaced.side &&
+              ((gearPlaced.side === 'B' && redGearStartLoc.t <= spineLayout.sideBSetbackEndT + 1) ||
+                (gearPlaced.side === 'A' && redGearStartLoc.t >= spineLayout.sideASetbackStartT - 1));
+            const redGearAvoid = redGearSameSide
+              ? buildSameSideCorridorAvoidTiles(
+                  rootSegment,
+                  corridorAvoidTiles,
+                  redGearStartLoc.s,
+                  redGearGoalLoc.s,
+                  gearPlaced.side
+                )
+              : corridorAvoidTiles;
             const redGearLeg = routeVerifiedBelt(
               engine,
               outRedStart,
               redGearGoal,
               redInputMerge.entryB.dir,
               tryRes,
-              corridorAvoidTiles,
+              redGearAvoid,
               'Shared Gears -> Red Science',
               'Deliver Iron Gears directly into the Red Science assemblers.',
               undefined,
@@ -1602,8 +1621,8 @@ export function planSpineStage1ScienceForEngine(
             const feederGearGoalLoc = worldToSpineLocal(rootSegment, feederGearPort.gx, feederGearPort.gz);
             const feederGearSameSide =
               (gearPlaced.side === feederPlaced.side) &&
-              ((gearPlaced.side === 'B' && feederGearStartLoc.t <= spineLayout.sideBSetbackEndT) ||
-                (gearPlaced.side === 'A' && feederGearStartLoc.t >= spineLayout.sideASetbackStartT));
+              ((gearPlaced.side === 'B' && feederGearStartLoc.t <= spineLayout.sideBSetbackEndT + 1) ||
+                (gearPlaced.side === 'A' && feederGearStartLoc.t >= spineLayout.sideASetbackStartT - 1));
             const feederGearAvoid = feederGearSameSide
               ? buildSameSideCorridorAvoidTiles(
                   rootSegment,
@@ -1651,21 +1670,27 @@ export function planSpineStage1ScienceForEngine(
         if (!placedSplitter) {
           // Place the 50/50 splitter closest to the Gear bay's own side first before trying interior lanes
           const gExitLocal = worldToSpineLocal(rootSegment, gExit.gx, gExit.gz);
+          const allConsumersSameSide =
+            gearPlaced.side === redPlaced.side && gearPlaced.side === feederPlaced.side;
           const candidateTs =
             gearPlaced.side === 'B'
-              ? [
-                  ...spineLayout.sideBLocalTracks,
-                  ...[...spineLayout.intermediateTracks].sort((a, b) => a - b),
-                ]
-              : [
-                  ...spineLayout.sideALocalTracks,
-                  ...spineLayout.scienceReturnTracks,
-                  ...[...spineLayout.intermediateTracks].sort((a, b) => b - a),
-                ];
+              ? allConsumersSameSide
+                ? [...spineLayout.sideBLocalTracks]
+                : [
+                    ...spineLayout.sideBLocalTracks,
+                    ...[...spineLayout.intermediateTracks].sort((a, b) => a - b),
+                  ]
+              : allConsumersSameSide
+                ? [...spineLayout.sideALocalTracks]
+                : [
+                    ...spineLayout.sideALocalTracks,
+                    ...spineLayout.scienceReturnTracks,
+                    ...[...spineLayout.intermediateTracks].sort((a, b) => b - a),
+                  ];
           const candidateSOffsets = [0, 1, -1, 2, -2];
           for (let ci = 0; ci < candidateTs.length && !placedSplitter; ci++) {
             const targetT = candidateTs[ci];
-            if (targetT <= 0 || targetT >= rootSegment.corridorWidth - 1) continue;
+            if (targetT < 0 || targetT >= rootSegment.corridorWidth) continue;
             for (let si = 0; si < candidateSOffsets.length && !placedSplitter; si++) {
               const splitAnchor = spineLocalToWorld(
                 rootSegment,
@@ -1685,6 +1710,13 @@ export function planSpineStage1ScienceForEngine(
               }
               const preRes = new Set(reserved);
               preRes.add(tileKey(splitAnchor.gx, splitAnchor.gz));
+              const leadAvoid = buildSameSideCorridorAvoidTiles(
+                rootSegment,
+                corridorAvoidTiles,
+                gExitLocal.s,
+                gExitLocal.s + candidateSOffsets[si],
+                gearPlaced.side
+              );
               const leadDrag = buildBeltDragAction(
                 engine,
                 gExit,
@@ -1692,9 +1724,9 @@ export function planSpineStage1ScienceForEngine(
                 splitDir,
                 preRes,
                 'Shared Gears -> Corridor Splitter',
-                'Route Iron Gears cleanly under the Main Bus before splitting 50/50.',
+                'Route Iron Gears cleanly to the 50/50 splitter.',
                 false,
-                corridorAvoidTiles,
+                leadAvoid,
                 true,
                 rootSegment.spineDir
               );
@@ -1786,6 +1818,17 @@ export function planSpineStage1ScienceForEngine(
       }
       gearToRedActions.push(...redGearTap.actions);
     }
+
+    const rPowBridge = planPowerLink(
+      engine,
+      powerNodes,
+      { gx: rPowPort.gx, gz: rPowPort.gz },
+      reserved,
+      'Red Science Bay Pole',
+      poleBudget,
+      poleSoftAvoid
+    );
+    appendStampPowerNodes(powerNodes, rInst);
 
     const redPhaseMergerActions: ScienceTutorialAction[] = [
       ...missingLabMergeMachines,
@@ -2129,23 +2172,14 @@ export function planSpineStage1ScienceForEngine(
           rootSegment.corridorWidth >= 14
             ? [...spineLayout.scienceReturnTracks, ...spineLayout.intermediateTracks]
             : undefined;
-        if (beltStream) {
-          const guardedBCoords: GridCoord[] = [];
-          for (let step = 1; step <= 2; step++) {
-            const c: GridCoord = {
-              gx: greenInputMerge.entryB.coord.gx - CAPYTORIO_DIR_DX[greenInputMerge.entryB.dir] * step,
-              gz: greenInputMerge.entryB.coord.gz - CAPYTORIO_DIR_DZ[greenInputMerge.entryB.dir] * step,
-            };
-            const ck = tileKey(c.gx, c.gz);
-            if (!reserved.has(ck)) {
-              reserved.add(ck);
-              guardedBCoords.push(c);
-            }
-          }
-          const bRes = routeSlimCorridorStreams(
+        const batchStreams: CorridorStreamRequest[] = [];
+        if (beltStream) batchStreams.push(beltStream);
+        if (insStream) batchStreams.push(insStream);
+        if (batchStreams.length > 0) {
+          const batchRes = routeSlimCorridorStreams(
             engine,
             rootSegment,
-            [beltStream],
+            batchStreams,
             [],
             reserved,
             {
@@ -2153,32 +2187,14 @@ export function planSpineStage1ScienceForEngine(
               virtualDryTiles,
             }
           );
-          releasePortCorridor(reserved, guardedBCoords);
-          const bDrags = bRes.dragsByStreamId.get('stream_belt_to_green');
+          const bDrags = batchRes.dragsByStreamId.get('stream_belt_to_green');
           if (bDrags && bDrags.length > 0) beltToGreenActions = bDrags;
-          for (let t = 0; t < bRes.tracks.length; t++) {
-            usedCorridorTrackCols.add(bRes.tracks[t].trackT);
-          }
-          corridorReusedTracks += bRes.reusedTrackCount;
-        }
-        if (insStream) {
-          const iRes = routeSlimCorridorStreams(
-            engine,
-            rootSegment,
-            [insStream],
-            [],
-            reserved,
-            {
-              allowedTracks: feederAllowedTracks,
-              virtualDryTiles,
-            }
-          );
-          const iDrags = iRes.dragsByStreamId.get('stream_ins_to_green');
+          const iDrags = batchRes.dragsByStreamId.get('stream_ins_to_green');
           if (iDrags && iDrags.length > 0) insToGreenActions = iDrags;
-          for (let t = 0; t < iRes.tracks.length; t++) {
-            usedCorridorTrackCols.add(iRes.tracks[t].trackT);
+          for (let t = 0; t < batchRes.tracks.length; t++) {
+            usedCorridorTrackCols.add(batchRes.tracks[t].trackT);
           }
-          corridorReusedTracks += iRes.reusedTrackCount;
+          corridorReusedTracks += batchRes.reusedTrackCount;
         }
         releasePortCorridor(reserved, fCircGuard);
         releasePortCorridor(reserved, fIronGuard2);
@@ -2401,22 +2417,12 @@ export function planSpineStage1ScienceForEngine(
       if (chosenFb.labsAct) greenToLabsActions = [chosenFb.labsAct];
     }
 
-    // Now tap Main Bus Copper/Iron into 3:2 Circuits and Paired Belt/Inserter!
+    // Now tap Main Bus Copper/Iron into 3:2 Circuits and Paired Belt/Inserter BEFORE bridging poles!
     const circuitBayActions: ScienceTutorialAction[] = [];
     const circuitTapActions: ScienceTutorialAction[] = [];
     if (circuitPlaced) {
       const cInst = circuitPlaced.instance;
       const cPow = getPort(cInst, 'power_in');
-      const cPowBridge = planPowerLink(
-        engine,
-        powerNodes,
-        { gx: cPow.gx, gz: cPow.gz },
-        reserved,
-        '3:2 Circuit Bay Pole',
-        poleBudget
-      );
-      appendStampPowerNodes(powerNodes, cInst);
-
       const cCopperPort = getPort(cInst, 'prod_in_0');
       const cIronPort = getPort(cInst, 'cons_in_0');
       const cCopperTap = tapPlateFromMainBusOrFallback(
@@ -2436,6 +2442,16 @@ export function planSpineStage1ScienceForEngine(
       if (!cCopperTap.ok || !cIronTap.ok) {
         return { ok: false, plan: null, blockedReason: 'Could not route Copper/Iron to 3:2 Circuit bay.' };
       }
+      const cPowBridge = planPowerLink(
+        engine,
+        powerNodes,
+        { gx: cPow.gx, gz: cPow.gz },
+        reserved,
+        '3:2 Circuit Bay Pole',
+        poleBudget,
+        poleSoftAvoid
+      );
+      appendStampPowerNodes(powerNodes, cInst);
       circuitBayActions.push(...stampBeltMachinesFirstThenBuildings(cInst), ...cPowBridge);
       circuitTapActions.push(...cCopperTap.actions, ...cIronTap.actions);
     }
@@ -2445,15 +2461,6 @@ export function planSpineStage1ScienceForEngine(
     if (feederPlaced) {
       const fInst = feederPlaced.instance;
       const fPow = getPort(fInst, 'power_in');
-      const fPowBridge = planPowerLink(
-        engine,
-        powerNodes,
-        { gx: fPow.gx, gz: fPow.gz },
-        reserved,
-        'Belt & Inserter Bay Pole',
-        poleBudget
-      );
-      appendStampPowerNodes(powerNodes, fInst);
 
       releasePortCorridor(reserved, feederIronLateGuard);
       const fIronPort = getPort(fInst, 'shared_in_0');
@@ -2544,6 +2551,17 @@ export function planSpineStage1ScienceForEngine(
         adoptedCircuitTapActions.push(...fCircTap.actions);
       }
 
+      const fPowBridge = planPowerLink(
+        engine,
+        powerNodes,
+        { gx: fPow.gx, gz: fPow.gz },
+        reserved,
+        'Belt & Inserter Bay Pole',
+        poleBudget,
+        poleSoftAvoid
+      );
+      appendStampPowerNodes(powerNodes, fInst);
+
       feederBayActions.push(...stampBeltMachinesFirstThenBuildings(fInst), ...fPowBridge);
       feederTapActions.push(
         ...fIronActions,
@@ -2623,7 +2641,8 @@ export function planSpineStage1ScienceForEngine(
       { gx: gPow.gx, gz: gPow.gz },
       reserved,
       'Green Science Bay Pole',
-      poleBudget
+      poleBudget,
+      poleSoftAvoid
     );
     appendStampPowerNodes(powerNodes, gInst);
 
