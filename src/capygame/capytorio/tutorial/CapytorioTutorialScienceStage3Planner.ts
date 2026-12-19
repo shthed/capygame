@@ -1560,6 +1560,9 @@ function tryPlanSpineChemicalScienceWingForEngine(
     }
   }
 
+  const fluidChaseBlocked = new Set<string>();
+  reserveCorridorFluidChase(rootSegment, -16, busMaxS + 48, fluidChaseBlocked);
+
   const tapMainBusOrLive = (
     itemId: 'iron_plate' | 'copper_plate' | 'steel_plate' | 'electronic_circuit',
     displayName: string,
@@ -1577,7 +1580,7 @@ function tryPlanSpineChemicalScienceWingForEngine(
         destPort,
         reserved,
         corridorAvoidTiles,
-        undefined,
+        fluidChaseBlocked,
         usedBusSplitterKeys,
         label,
         virtualDryTiles.size > 0 ? virtualDryTiles : undefined
@@ -1662,11 +1665,7 @@ function tryPlanSpineChemicalScienceWingForEngine(
         destSide === 'B' ? a - b : b - a
       );
       const allowedTracks = sameSide
-        ? [
-            ...(destSide === 'B' ? spineLayout.sideBLocalTracks : spineLayout.sideALocalTracks),
-            ...sideSortedIntermediates,
-            ...spineLayout.scienceReturnTracks,
-          ]
+        ? [...(destSide === 'B' ? spineLayout.sideBLocalTracks : spineLayout.sideALocalTracks)]
         : [...sideSortedIntermediates, ...spineLayout.scienceReturnTracks];
       const res = routeSlimCorridorStreams(engine, rootSegment, [stream], [], reserved, {
         allowedTracks,
@@ -2247,7 +2246,8 @@ function tryPlanSpineChemicalScienceWingForEngine(
     getPort(engPlaced.instance, 'power_in'),
     reserved,
     'Spine Engine Unit Pole',
-    poleBudget
+    poleBudget,
+    corridorAvoidTiles
   );
   appendStampPowerNodes(powerNodes, engPlaced.instance);
   const redPower = planPowerLink(
@@ -2256,7 +2256,8 @@ function tryPlanSpineChemicalScienceWingForEngine(
     getPort(redPlaced.instance, 'power_in'),
     reserved,
     'Spine Red Circuit Pole',
-    poleBudget
+    poleBudget,
+    corridorAvoidTiles
   );
   appendStampPowerNodes(powerNodes, redPlaced.instance);
   const bluePower = planPowerLink(
@@ -2265,7 +2266,8 @@ function tryPlanSpineChemicalScienceWingForEngine(
     getPort(bluePlaced.instance, 'power_in'),
     reserved,
     'Spine Blue Science Pole',
-    poleBudget
+    poleBudget,
+    corridorAvoidTiles
   );
   appendStampPowerNodes(powerNodes, bluePlaced.instance);
 

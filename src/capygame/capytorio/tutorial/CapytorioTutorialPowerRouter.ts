@@ -235,7 +235,8 @@ function findDryTileNear(
   destCx: number,
   destCz: number,
   toolId: TutorialElectricPoleId,
-  maxSearchRad: number
+  maxSearchRad: number,
+  softAvoidKeys?: ReadonlySet<string>
 ): { gx: number; gz: number; cx: number; cz: number } | null {
   const fp = getTutorialPoleFootprint(toolId);
   const halfX = (fp.width - 1) * 0.5;
@@ -244,12 +245,14 @@ function findDryTileNear(
   const baseGz = Math.round(centerZ - halfZ);
   const safeWire = maxWireDist - 0.14;
   const safeWireSq = safeWire * safeWire;
+  const hasSoftAvoid = Boolean(softAvoidKeys && softAvoidKeys.size > 0);
 
   let bestGx = 0;
   let bestGz = 0;
   let bestCx = 0;
   let bestCz = 0;
   let bestScore = Infinity;
+  let bestAvoided = true;
   let found = false;
 
   for (let rad = 0; rad <= maxSearchRad; rad++) {
@@ -263,22 +266,34 @@ function findDryTileNear(
         const dFromSq = (cx - fromCx) * (cx - fromCx) + (cz - fromCz) * (cz - fromCz);
         if (dFromSq > safeWireSq || dFromSq < 1.0) continue;
         if (!isPoleFootprintPlaceable(engine, occupiedKeys, gx, gz, toolId, false)) continue;
-        const dDest = Math.hypot(destCx - cx, destCz - cz);
-        if (dDest < bestScore) {
-          bestScore = dDest;
+        let avoided = false;
+        if (hasSoftAvoid && softAvoidKeys) {
+          for (let fx = 0; fx < fp.width && !avoided; fx++) {
+            for (let fz = 0; fz < fp.height; fz++) {
+              if (softAvoidKeys.has(poleTileKey(gx + fx, gz + fz))) {
+                avoided = true;
+                break;
+              }
+            }
+          }
+        }
+        const score = Math.hypot(destCx - cx, destCz - cz) + (avoided ? 3.5 : 0);
+        if (score < bestScore) {
+          bestScore = score;
           bestGx = gx;
           bestGz = gz;
           bestCx = cx;
           bestCz = cz;
+          bestAvoided = avoided;
           found = true;
         }
       }
     }
-    if (found) {
+    if (found && !bestAvoided) {
       return { gx: bestGx, gz: bestGz, cx: bestCx, cz: bestCz };
     }
   }
-  return null;
+  return found ? { gx: bestGx, gz: bestGz, cx: bestCx, cz: bestCz } : null;
 }
 
 /**
@@ -303,7 +318,8 @@ export function planMultiTierPoleBridge(
   destWireReach: number,
   occupiedKeys: ReadonlySet<string>,
   budget: TutorialPoleBudget,
-  destIsHub: boolean = false
+  destIsHub: boolean = false,
+  softAvoidKeys?: ReadonlySet<string>
 ): PlannedPolePlacement[] | null {
   if (poweredNodes.length === 0) return null;
 
@@ -569,7 +585,8 @@ export function planMultiTierPoleBridge(
           destCx,
           destCz,
           nextTier,
-          tp.searchRad
+          tp.searchRad,
+          softAvoidKeys
         );
         if (!placed) continue;
         const cKey = `${placed.gx},${placed.gz}`;
@@ -604,7 +621,18 @@ export function planMultiTierPoleBridge(
               : nextTier === 'medium_electric_pole'
                 ? 1.15
                 : 1.0;
-        const ng = cur.g + tierStepCost;
+        let softAvoidPenalty = 0;
+        if (softAvoidKeys && softAvoidKeys.size > 0) {
+          for (let fx = 0; fx < nfp.width && softAvoidPenalty === 0; fx++) {
+            for (let fz = 0; fz < nfp.height; fz++) {
+              if (softAvoidKeys.has(poleTileKey(placed.gx + fx, placed.gz + fz))) {
+                softAvoidPenalty = 3.5;
+                break;
+              }
+            }
+          }
+        }
+        const ng = cur.g + tierStepCost + softAvoidPenalty;
 
         const nextUsedSmall = cur.usedSmall + (nextTier === 'small_electric_pole' ? 1 : 0);
         const nextUsedMedium = cur.usedMedium + (nextTier === 'medium_electric_pole' ? 1 : 0);

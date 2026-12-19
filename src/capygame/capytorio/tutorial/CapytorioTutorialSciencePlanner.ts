@@ -1174,7 +1174,8 @@ export function planPowerLink(
   target: GridCoord,
   reserved: Set<string>,
   labelPrefix: string,
-  poleBudget?: TutorialPoleBudget
+  poleBudget?: TutorialPoleBudget,
+  softAvoidKeys?: ReadonlySet<string>
 ): PlannedMachineBuild[] {
   const budget = poleBudget ?? createTutorialPoleBudget(engine);
   const smallWireReach = CAPYTORIO_ELECTRIC_POLE_SPECS.small_electric_pole.maxWireDistance;
@@ -1186,7 +1187,8 @@ export function planPowerLink(
     smallWireReach,
     reserved,
     budget,
-    false
+    false,
+    softAvoidKeys
   );
   if (bridge && bridge.length > 0) {
     const actions: PlannedMachineBuild[] = [];
@@ -1757,6 +1759,12 @@ export function buildPlateSplitterTapAndBeltActions(
           { sGx: m.gx, sGz: m.gz, adjGx: m.gx, adjGz: m.gz + 1 },
           { sGx: m.gx, sGz: m.gz - 1, adjGx: m.gx, adjGz: m.gz - 1 },
         ];
+    // Evaluate the spill side facing `destPort` first so splitters branch toward the module, not away!
+    offsets.sort(
+      (a, b) =>
+        manhattan({ gx: a.adjGx, gz: a.adjGz }, destPort) -
+        manhattan({ gx: b.adjGx, gz: b.adjGz }, destPort)
+    );
 
     for (let oi = 0; oi < offsets.length; oi++) {
       const o = offsets[oi];
@@ -1788,9 +1796,22 @@ export function buildPlateSplitterTapAndBeltActions(
         }
       }
       if (sideFedIntoExit) continue;
-      // Strongly prefer full/saturated main bus belts over starved downstream sub-branches (prevents cascaded 1/16 splitter starvation)
-      const saturationBonus = Math.min(8, m.beltItems.length) * 4;
-      const dist = manhattan({ gx: exitGx, gz: exitGz }, destPort) - (isPreferred ? 12 : 0) - saturationBonus;
+      // Strongly prefer live stocked belts over empty starved tails (+28), while capping transient
+      // item-count differences (+0..4) so exact 1-tile-upstream straight alignment (+18) and
+      // spilling toward `destPort` (+8) always win along the active trunk!
+      const isAlignedStraight =
+        (isVert && exitGz === destPort.gz) || (!isVert && exitGx === destPort.gx);
+      const spillTowardDest =
+        manhattan({ gx: o.adjGx, gz: o.adjGz }, destPort) <
+        manhattan({ gx: m.gx, gz: m.gz }, destPort);
+      const alignmentBonus = (isAlignedStraight ? 18 : 0) + (spillTowardDest ? 8 : 0);
+      const liveStockedBonus = m.beltItems.length > 0 ? 28 : 0;
+      const saturationBonus = liveStockedBonus + Math.min(4, m.beltItems.length);
+      const dist =
+        manhattan({ gx: exitGx, gz: exitGz }, destPort) -
+        (isPreferred ? 12 : 0) -
+        alignmentBonus -
+        saturationBonus;
       cands.push({
         splitterGx: o.sGx,
         splitterGz: o.sGz,
@@ -3129,6 +3150,9 @@ function tryPlanSpineMilitaryScienceWingForEngine(
     activeBusRanges.set(itemId, { minS: ext.minS, maxS: ext.maxS });
   }
 
+  const fluidChaseBlocked = new Set<string>();
+  reserveCorridorFluidChase(rootSegment, -16, busMaxS + 48, fluidChaseBlocked);
+
   const tapMainBusOrLive = (
     itemId: 'iron_plate' | 'copper_plate' | 'coal' | 'stone_brick',
     displayName: string,
@@ -3146,7 +3170,7 @@ function tryPlanSpineMilitaryScienceWingForEngine(
         destPort,
         reserved,
         corridorAvoidTiles,
-        undefined,
+        fluidChaseBlocked,
         usedBusSplitterKeys,
         label,
         virtualDryTiles.size > 0 ? virtualDryTiles : undefined
@@ -3250,11 +3274,7 @@ function tryPlanSpineMilitaryScienceWingForEngine(
         destSide === 'B' ? a - b : b - a
       );
       const allowedTracks = sameSide
-        ? [
-            ...(destSide === 'B' ? spineLayout.sideBLocalTracks : spineLayout.sideALocalTracks),
-            ...sideSortedIntermediates,
-            ...spineLayout.scienceReturnTracks,
-          ]
+        ? [...(destSide === 'B' ? spineLayout.sideBLocalTracks : spineLayout.sideALocalTracks)]
         : [...sideSortedIntermediates, ...spineLayout.scienceReturnTracks];
       const res = routeSlimCorridorStreams(engine, rootSegment, [stream], [], reserved, {
         allowedTracks,
@@ -3569,7 +3589,8 @@ function tryPlanSpineMilitaryScienceWingForEngine(
     getPort(ammoPlaced.instance, 'power_in'),
     reserved,
     'Spine Steel & Ammo Pole',
-    poleBudget
+    poleBudget,
+    corridorAvoidTiles
   );
   appendStampPowerNodes(powerNodes, ammoPlaced.instance);
   const gwPower = planPowerLink(
@@ -3578,7 +3599,8 @@ function tryPlanSpineMilitaryScienceWingForEngine(
     getPort(gwPlaced.instance, 'power_in'),
     reserved,
     'Spine Grenade & Wall Pole',
-    poleBudget
+    poleBudget,
+    corridorAvoidTiles
   );
   appendStampPowerNodes(powerNodes, gwPlaced.instance);
   const milPower = planPowerLink(
@@ -3587,7 +3609,8 @@ function tryPlanSpineMilitaryScienceWingForEngine(
     getPort(milPlaced.instance, 'power_in'),
     reserved,
     'Spine Military Wing Pole',
-    poleBudget
+    poleBudget,
+    corridorAvoidTiles
   );
   appendStampPowerNodes(powerNodes, milPlaced.instance);
 
@@ -4385,17 +4408,17 @@ export function planMilitaryScienceWingForEngine(
   });
 
   phases.push({
-    id: 'science_military_ammo',
-    title: 'Build Steel & Piercing Rounds Cell',
-    summary: 'Smelt Steel Plates and assemble Firearm -> Piercing Rounds Magazines with direct insertion.',
-    actions: chosenAmmo.actions,
-  });
-
-  phases.push({
     id: 'science_military_grenade_wall',
     title: 'Build Grenade & Stone Wall Cell',
     summary: 'Combine Coal + Iron Plates into Grenades and Starter Stone Bricks into Stone Walls.',
     actions: chosenGw.actions,
+  });
+
+  phases.push({
+    id: 'science_military_ammo',
+    title: 'Build Steel & Piercing Rounds Cell',
+    summary: 'Smelt Steel Plates and assemble Firearm -> Piercing Rounds Magazines with direct insertion.',
+    actions: chosenAmmo.actions,
   });
 
   phases.push({

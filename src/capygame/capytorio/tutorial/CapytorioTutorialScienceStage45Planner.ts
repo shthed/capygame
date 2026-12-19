@@ -227,7 +227,8 @@ function connectBayPowerToGrid(
   stamp: InstantiatedTutorialStamp,
   powerNodes: PlannedPowerNode[],
   reserved: Set<string>,
-  poleBudget: ReturnType<typeof createTutorialPoleBudget>
+  poleBudget: ReturnType<typeof createTutorialPoleBudget>,
+  softAvoidKeys?: ReadonlySet<string>
 ): PlannedMachineBuild[] {
   const powerPort = findPort(stamp, 'power_in');
   if (!powerPort || powerNodes.length === 0) return [];
@@ -248,7 +249,9 @@ function connectBayPowerToGrid(
     destCenter.cz,
     wireReach,
     reserved,
-    poleBudget
+    poleBudget,
+    false,
+    softAvoidKeys
   );
   if (bridge === null) return [];
   const builds: PlannedMachineBuild[] = [];
@@ -308,6 +311,7 @@ function routeBeltBetweenPorts(
       );
     }
   }
+  const softAvoidPenalty = segment ? 36 : 10;
   let routed = routeBeltWithTunnels(
     engine,
     from,
@@ -317,11 +321,11 @@ function routeBeltBetweenPorts(
     16000,
     4,
     effectiveSoftAvoid,
-    10,
+    softAvoidPenalty,
     undefined,
     undefined,
     undefined,
-    undefined,
+    segment?.spineDir,
     hasBehind ? behindModuleStrips : undefined,
     'hard'
   );
@@ -335,11 +339,11 @@ function routeBeltBetweenPorts(
       20000,
       4,
       effectiveSoftAvoid,
-      10,
+      softAvoidPenalty,
       undefined,
       undefined,
       undefined,
-      undefined,
+      segment?.spineDir,
       behindModuleStrips,
       'graded_soft'
     );
@@ -612,6 +616,7 @@ interface StageMainBusContext {
   segment: SpineSegment;
   activeBusRanges: Map<CapytorioItemId, { minS: number; maxS: number }>;
   activeBusLanesByItem: Map<CapytorioItemId, Array<{ laneIndex: number; minS: number; maxS: number }>>;
+  fluidChaseBlocked: ReadonlySet<string>;
   fluidChaseSoftAvoid: ReadonlySet<string>;
   usedBusSplitterKeys: Set<string>;
   behindModuleStrips?: readonly BehindModuleExclusionStrip[];
@@ -627,7 +632,9 @@ function extendLiveMainBusForStage(
 ): { context: StageMainBusContext; busActions: ScienceTutorialAction[] } | null {
   if (!rootSegment || rootSegment.corridorWidth < 12) return null;
   const inferred = inferLiveSpineFromEngine(engine);
+  const fluidChaseBlocked = new Set<string>();
   const fluidChaseSoftAvoid = new Set<string>();
+  reserveCorridorFluidChase(rootSegment, -16, maxS + 48, fluidChaseBlocked);
   reserveCorridorFluidChase(rootSegment, -16, maxS + 48, fluidChaseSoftAvoid);
   reserveCorridorExpansionAndSetbackLanes(rootSegment, -16, maxS + 48, fluidChaseSoftAvoid);
   const activeBusRanges = new Map<CapytorioItemId, { minS: number; maxS: number }>();
@@ -698,6 +705,7 @@ function extendLiveMainBusForStage(
       segment: rootSegment,
       activeBusRanges,
       activeBusLanesByItem,
+      fluidChaseBlocked,
       fluidChaseSoftAvoid,
       usedBusSplitterKeys,
       behindModuleStrips,
@@ -803,7 +811,7 @@ function planExternalTapIfLive(
         destPort,
         reserved,
         softAvoid,
-        undefined,
+        busContext.fluidChaseBlocked,
         busContext.usedBusSplitterKeys,
         `Tap ${displayName} off Main Bus`,
         undefined,
@@ -1386,7 +1394,7 @@ export function planAdvancedOilAndSolidFuelWingIfNeeded(
 
   const actions: ScienceTutorialAction[] = [
     ...convertStampToBuildActions(inst, reserved),
-    ...connectBayPowerToGrid(engine, inst, powerNodes, reserved, poleBudget),
+    ...connectBayPowerToGrid(engine, inst, powerNodes, reserved, poleBudget, zoneMap.runwayLogisticsAvoid),
   ];
 
   const waterIn = findPort(inst, 'water_in');
@@ -1862,9 +1870,6 @@ export function planProductionScienceStageForEngine(
     for (const pb of [railPlaced, furnacePlaced, prodModPlaced]) {
       if (!pb) continue;
       intermActions.push(...convertStampToBuildActions(pb.instance, reserved));
-      intermActions.push(
-        ...connectBayPowerToGrid(engine, pb.instance, powerNodes, reserved, poleBudget)
-      );
     }
     if (stage4Bus && stage4Bus.busActions.length > 0) {
       intermActions.push(...stage4Bus.busActions);
@@ -1943,6 +1948,14 @@ export function planProductionScienceStageForEngine(
       );
     }
 
+    // Bridge Stage 4 intermediate bay poles AFTER bus taps and belts so poles never block belt paths
+    for (const pb of [railPlaced, furnacePlaced, prodModPlaced]) {
+      if (!pb) continue;
+      intermActions.push(
+        ...connectBayPowerToGrid(engine, pb.instance, powerNodes, reserved, poleBudget, stage4SoftAvoid)
+      );
+    }
+
     if (intermActions.length > 0) {
       phases.push({
         id: 'purple_intermediates',
@@ -1957,9 +1970,6 @@ export function planProductionScienceStageForEngine(
     const purpleActions: ScienceTutorialAction[] = [];
     if (purplePlaced) {
       purpleActions.push(...convertStampToBuildActions(purplePlaced.instance, reserved));
-      purpleActions.push(
-        ...connectBayPowerToGrid(engine, purplePlaced.instance, powerNodes, reserved, poleBudget)
-      );
 
       const purpleIn0 = findPort(purplePlaced.instance, 'in_0');
       const purpleIn1 = findPort(purplePlaced.instance, 'in_1');
@@ -2126,6 +2136,11 @@ export function planProductionScienceStageForEngine(
           purpleActions.push(...labRouted.actions);
         }
       }
+
+      // Bridge Purple Science bay poles AFTER ingredient belts and Lab return belt
+      purpleActions.push(
+        ...connectBayPowerToGrid(engine, purplePlaced.instance, powerNodes, reserved, poleBudget, stage4SoftAvoid)
+      );
 
       phases.push({
         id: 'purple_science_line',
@@ -2534,9 +2549,6 @@ export function planUtilityScienceStageForEngine(
       const pb = byRecipe.get(rid);
       if (!pb) continue;
       chemActions.push(...convertStampToBuildActions(pb.instance, reserved));
-      chemActions.push(
-        ...connectBayPowerToGrid(engine, pb.instance, powerNodes, reserved, poleBudget)
-      );
     }
     if (stage5Bus && stage5Bus.busActions.length > 0) {
       chemActions.push(...stage5Bus.busActions);
@@ -2977,6 +2989,14 @@ export function planUtilityScienceStageForEngine(
         )
       );
     }
+    // Bridge Stage 5 Phase 1 bay poles AFTER chemical pipes and bus taps
+    for (const rid of ['lubricant', 'sulfuric_acid', 'battery', 'electric_engine_unit'] as CapytorioRecipeId[]) {
+      const pb = byRecipe.get(rid);
+      if (!pb) continue;
+      chemActions.push(
+        ...connectBayPowerToGrid(engine, pb.instance, powerNodes, reserved, poleBudget, stage5SoftAvoid)
+      );
+    }
     if (chemActions.length > 0) {
       phases.push({
         id: 'yellow_chemistry_complex',
@@ -2993,9 +3013,6 @@ export function planUtilityScienceStageForEngine(
       const pb = byRecipe.get(rid);
       if (!pb) continue;
       yellowActions.push(...convertStampToBuildActions(pb.instance, reserved));
-      yellowActions.push(
-        ...connectBayPowerToGrid(engine, pb.instance, powerNodes, reserved, poleBudget)
-      );
     }
 
     if (acidToPuPipe) {
@@ -3161,6 +3178,15 @@ export function planUtilityScienceStageForEngine(
           yellowActions.push(...labRouted.actions);
         }
       }
+    }
+
+    // Bridge Stage 5 Phase 2 bay poles AFTER ingredient links, taps, and Utility Science Lab belt
+    for (const rid of ['processing_unit', 'low_density_structure', 'bee_frame', 'utility_science_pack'] as CapytorioRecipeId[]) {
+      const pb = byRecipe.get(rid);
+      if (!pb) continue;
+      yellowActions.push(
+        ...connectBayPowerToGrid(engine, pb.instance, powerNodes, reserved, poleBudget, stage5SoftAvoid)
+      );
     }
 
     if (yellowActions.length > 0) {

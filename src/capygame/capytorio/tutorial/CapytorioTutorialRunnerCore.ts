@@ -1646,6 +1646,7 @@ export interface BeltDragStepCallbacks {
   onBeacon(gx: number, gz: number, kind: StarterTutorialBeaconKind): void;
   onActionDetail(detail: string): void;
   softAvoidRunways?: ReadonlySet<string>;
+  longitudinalAvoidDir?: CapytorioDirection;
 }
 
 /**
@@ -1956,8 +1957,11 @@ export class TutorialSmartBeltExecutor {
           30000,
           4,
           callbacks.softAvoidRunways,
-          14,
-          rerouteOreAllow
+          callbacks.longitudinalAvoidDir !== undefined ? 36 : 14,
+          rerouteOreAllow,
+          undefined,
+          undefined,
+          callbacks.longitudinalAvoidDir
         );
         if (rerouted && rerouted.path.length > 1) {
           if (prevM && prevM.type === 'belt' && fromTile === prevTile) {

@@ -1218,14 +1218,18 @@ function tryPlaceBayOnSegmentSide(
   bay: SynthesizedBayPlan,
   segment: SpineSegment,
   side: SpineSide,
-  minStartS: number,
+  floorS: number,
+  maxExistingEndS: number,
+  occupiedIntervals: readonly { startS: number; endS: number }[],
   targetIdealS: number,
+  preferUpstreamOfTarget: boolean,
   reserved: ReadonlySet<string>,
   oreZones: readonly ReservedFactoryZone[],
   foreignZones: readonly ReservedFactoryZone[],
   options: Required<DualSidedSpinePlacementOptions>
 ): { instance: InstantiatedTutorialStamp; startS: number; skewOutwardTiles: number; cost: number } | null {
-  const maxS = minStartS + options.maxSkipAlongSTiles;
+  const maxS = Math.max(floorS, maxExistingEndS) + options.maxSkipAlongSTiles;
+  const baySpanWithGap = bay.baseStamp.height + options.intraSpineBayGap;
   let bestCandidate: {
     instance: InstantiatedTutorialStamp;
     startS: number;
@@ -1233,10 +1237,36 @@ function tryPlaceBayOnSegmentSide(
     cost: number;
   } | null = null;
 
+  const overlapsOccupied = (candS: number): boolean => {
+    const candEnd = candS + baySpanWithGap;
+    for (let i = 0; i < occupiedIntervals.length; i++) {
+      const iv = occupiedIntervals[i];
+      if (candEnd > iv.startS && candS < iv.endS) return true;
+    }
+    return false;
+  };
+
   // Prefer flush (`skew = 0`) first, only skewing outward (`1..maxSkewOutwardTiles`) if needed to dodge an obstacle
   for (let skew = 0; skew <= options.maxSkewOutwardTiles; skew += skew === 0 ? 1 : 2) {
-    for (let s = minStartS; s <= maxS; s += s < minStartS + 16 ? 1 : 2) {
+    let s = floorS;
+    while (s <= maxS) {
+      if (overlapsOccupied(s)) {
+        // Fast-forward cleanly past the overlapping occupied interval
+        let jumped = false;
+        for (let i = 0; i < occupiedIntervals.length; i++) {
+          const iv = occupiedIntervals[i];
+          if (s + baySpanWithGap > iv.startS && s < iv.endS && iv.endS > s) {
+            s = iv.endS;
+            jumped = true;
+            break;
+          }
+        }
+        if (!jumped) s++;
+        continue;
+      }
+
       const inst = instantiateStampOnSpine(bay.baseStamp, segment, side, s, skew);
+      const stepDelta = Math.abs(s - targetIdealS) <= 18 || s < floorS + 16 ? 1 : 2;
       if (
         !isRectCompletelyDryAndFree(
           engine,
@@ -1248,6 +1278,7 @@ function tryPlaceBayOnSegmentSide(
           options.foreignZoneBufferTiles
         )
       ) {
+        s += stepDelta;
         continue;
       }
 
@@ -1270,6 +1301,7 @@ function tryPlaceBayOnSegmentSide(
           Math.min(4, options.foreignZoneBufferTiles)
         )
       ) {
+        s += stepDelta;
         continue;
       }
 
@@ -1293,18 +1325,23 @@ function tryPlaceBayOnSegmentSide(
 
       const bayCenterS = s + bay.baseStamp.height * 0.5;
       const proximityDelta = Math.abs(bayCenterS - targetIdealS);
-      const skipPenalty = (s - minStartS) * 1.4;
+      const downstreamPenalty =
+        preferUpstreamOfTarget && bayCenterS > targetIdealS
+          ? (bayCenterS - targetIdealS) * 1.25
+          : 0;
+      const skipPenalty = Math.max(0, s - maxExistingEndS) * 1.2;
       const skewPenalty = skew * 18;
       const runwayPenalty = runwayBlocked * 3.5;
-      const cost = proximityDelta * 2.5 + skipPenalty + skewPenalty + runwayPenalty;
+      const cost = proximityDelta * 2.5 + downstreamPenalty + skipPenalty + skewPenalty + runwayPenalty;
 
       if (!bestCandidate || cost < bestCandidate.cost) {
         bestCandidate = { instance: inst, startS: s, skewOutwardTiles: skew, cost };
       }
-      // Early exit only when flush, clean-runway, and already aligned near targetIdealS
-      if (skew === 0 && proximityDelta <= 1 && runwayBlocked === 0) {
+      // Early exit only when flush, clean-runway, upstream-aligned, and right next to targetIdealS
+      if (skew === 0 && proximityDelta <= 1 && downstreamPenalty === 0 && runwayBlocked === 0) {
         return bestCandidate;
       }
+      s += stepDelta;
     }
     if (bestCandidate && bestCandidate.skewOutwardTiles === 0) {
       return bestCandidate;
@@ -1428,6 +1465,17 @@ export function planDualSidedSpineLayout(
   const placedById = new Map<string, PlacedSpineBay>();
   const adj = buildBayDependencyMatrix(bays, dagEdges);
   const ordered = orderBaysByConsumerProximity(bays, dagEdges);
+  const floorBySegSide = new Map<string, number>();
+  const occupiedBySegSide = new Map<string, Array<{ startS: number; endS: number }>>();
+  const ensureSegSideTracking = (seg: SpineSegment): void => {
+    const keyA = `${seg.id}:A`;
+    const keyB = `${seg.id}:B`;
+    if (!floorBySegSide.has(keyA)) floorBySegSide.set(keyA, seg.nextSA);
+    if (!floorBySegSide.has(keyB)) floorBySegSide.set(keyB, seg.nextSB);
+    if (!occupiedBySegSide.has(keyA)) occupiedBySegSide.set(keyA, []);
+    if (!occupiedBySegSide.has(keyB)) occupiedBySegSide.set(keyB, []);
+  };
+  ensureSegSideTracking(segments[0]);
 
   let skewedBays = 0;
   let bentSegments = 0;
@@ -1451,6 +1499,15 @@ export function planDualSidedSpineLayout(
       totalW += neighbors[j].weight;
     }
     const targetIdealS = totalW > 0 ? weightedS / totalW : 0;
+    const preferUpstreamOfTarget =
+      !isSciencePackBay &&
+      bay.archetype !== 'lab_array' &&
+      dagEdges.some((e) => {
+        if (!bay.recipes.includes(e.producerRecipeId) && !bay.outputItems.includes(e.itemId)) {
+          return false;
+        }
+        return placedBays.some((pb) => pb.bay.recipes.includes(e.consumerRecipeId));
+      });
 
     let activeSeg = segments[segments.length - 1];
     let chosenSide: SpineSide | null = null;
@@ -1467,9 +1524,10 @@ export function planDualSidedSpineLayout(
       side: SpineSide;
       hit: { instance: InstantiatedTutorialStamp; startS: number; skewOutwardTiles: number; cost: number };
     } | null => {
+      ensureSegSideTracking(seg);
       // On >=12-tile Main Bus corridors, Labs & Science pack bays belong on Side A (right beside the
-      // Science Return tracks t=13..14) while intermediate bays (Gears, Circuits, Belts/Inserters, Steel)
-      // belong on Side B (right beside the Main Bus t=1..6)!
+      // Science Return tracks t=24..25) while intermediate bays (Gears, Circuits, Belts/Inserters, Steel)
+      // belong on Side B (right beside the Main Bus t=4..13)!
       const effectivePreferredSide: SpineSide | null =
         preferredSide ?? (seg.corridorWidth >= 12 ? 'B' : null);
       const sidesToTry: SpineSide[] =
@@ -1488,14 +1546,20 @@ export function planDualSidedSpineLayout(
 
       for (let si = 0; si < sidesToTry.length; si++) {
         const side = sidesToTry[si];
-        const minS = side === 'A' ? seg.nextSA : seg.nextSB;
+        const segSideKey = `${seg.id}:${side}`;
+        const floorS = floorBySegSide.get(segSideKey) ?? (side === 'A' ? seg.nextSA : seg.nextSB);
+        const maxExistingEndS = side === 'A' ? seg.nextSA : seg.nextSB;
+        const occupiedIntervals = occupiedBySegSide.get(segSideKey) ?? [];
         const hit = tryPlaceBayOnSegmentSide(
           engine,
           bay,
           seg,
           side,
-          minS,
+          floorS,
+          maxExistingEndS,
+          occupiedIntervals,
           targetIdealS,
+          preferUpstreamOfTarget,
           reserved,
           oreZones,
           foreignZones,
@@ -1535,6 +1599,7 @@ export function planDualSidedSpineLayout(
       );
       if (bent) {
         segments.push(bent);
+        ensureSegSideTracking(bent);
         bentSegments++;
         activeSeg = bent;
         placement = tryOnSegment(bent);
@@ -1566,6 +1631,7 @@ export function planDualSidedSpineLayout(
           parentSegmentId: activeSeg.id,
         };
         segments.push(branchSeg);
+        ensureSegSideTracking(branchSeg);
         relocatedSegments++;
         activeSeg = branchSeg;
         placement = tryOnSegment(branchSeg);
@@ -1593,6 +1659,11 @@ export function planDualSidedSpineLayout(
     } else {
       chosenSeg.nextSB = Math.max(chosenSeg.nextSB, endS);
     }
+    const chosenSegSideKey = `${chosenSeg.id}:${chosenSide}`;
+    const chosenIntervals = occupiedBySegSide.get(chosenSegSideKey) ?? [];
+    chosenIntervals.push({ startS: chosenHit.startS, endS });
+    chosenIntervals.sort((a, b) => a.startS - b.startS);
+    occupiedBySegSide.set(chosenSegSideKey, chosenIntervals);
 
     const record: PlacedSpineBay = {
       bay,

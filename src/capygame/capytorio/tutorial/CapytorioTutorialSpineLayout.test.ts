@@ -34,6 +34,7 @@ import {
 import {
   assignCorridorBeltTracks,
   ensureAndExtendMainBus,
+  getMainBusSpillCandidates,
   getMainBusSpillT,
   planCorridorBusTapOff,
   planCorridorFluidChasePipe,
@@ -43,6 +44,11 @@ import {
   routeSlimCorridorStreams,
   type CorridorStreamRequest,
 } from './CapytorioTutorialCorridorRouter';
+import {
+  createPlannedPowerNode,
+  createTutorialPoleBudget,
+  planMultiTierPoleBridge,
+} from './CapytorioTutorialPowerRouter';
 import {
   collectContiguousResourcePatchTiles,
   pickDirectionallyDiverseCandidates,
@@ -1756,6 +1762,383 @@ test('Belt & spine hygiene: zero unintentional underground sideloading, direct s
         );
       }
     }
+  } finally {
+    resetActiveCapytorioMapGenToDefault();
+  }
+});
+
+test('Main Bus tap alignment, 4-lane expansion compatibility, adjacent-port same-side setback pre-step & pole corridor soft-avoid', () => {
+  try {
+    const engine = createEngineForSeed(424242);
+    const seg = createSpineSegment('seg_tap_align', 20, 20, 2, DEFAULT_SPINE_CORRIDOR_WIDTH);
+    const layout = getSpineCorridorLayout(seg.corridorWidth);
+
+    // 1. Verify side-aware spill candidate ordering on 30-tile corridor
+    assert.deepEqual(
+      getMainBusSpillCandidates(seg, 'iron_plate', 0, 'B'),
+      [6, 8],
+      'Iron Lane 0 targeting Side B must prefer East spill t=6 before West t=8'
+    );
+    assert.deepEqual(
+      getMainBusSpillCandidates(seg, 'iron_plate', 0, 'A'),
+      [8, 6],
+      'Iron Lane 0 targeting Side A must prefer West spill t=8 before East t=6'
+    );
+    assert.deepEqual(
+      getMainBusSpillCandidates(seg, 'copper_plate', 0, 'B'),
+      [9, 11],
+      'Copper Lane 0 targeting Side B must prefer East spill t=9 before West t=11'
+    );
+    assert.deepEqual(
+      getMainBusSpillCandidates(seg, 'copper_plate', 0, 'A'),
+      [11, 9],
+      'Copper Lane 0 targeting Side A must prefer West spill t=11 before East t=9'
+    );
+
+    // Build live Iron (t=7) and Copper (t=10) Lane 0 Main Bus belts across s=0..28
+    const reserved = new Set<string>();
+    const usedSplitters = new Set<string>();
+    const ironT0 = getMainBusLaneTForItem(seg, 'iron_plate', 0)!;
+    const copperT0 = getMainBusLaneTForItem(seg, 'copper_plate', 0)!;
+    for (let s = 0; s <= 28; s++) {
+      for (const [tCol, item] of [
+        [ironT0, 'iron_plate'],
+        [copperT0, 'copper_plate'],
+      ] as const) {
+        const w = spineLocalToWorld(seg, s, tCol);
+        const res = engine.placeMachine('transport_belt', w.gx, w.gz, seg.spineDir);
+        if (res.ok && res.machine) {
+          res.machine.beltItems = [{ item, lane: 0, progress: 0.5 }];
+        }
+        reserved.add(tileKey(w.gx, w.gz));
+      }
+    }
+    const fluidChaseBlocked = new Set<string>();
+    reserveCorridorFluidChase(seg, -4, 36, fluidChaseBlocked);
+
+    // 2. Iron Lane 0 -> Side B at s=12: splitter at s=11 (1 tile upstream), spills East (t=6), zero bends/undergrounds/U-turns!
+    const ironSideBDestWorld = spineLocalToWorld(seg, 12, -1);
+    const ironTapB = planCorridorBusTapOff(
+      engine,
+      seg,
+      'iron_plate',
+      0,
+      28,
+      {
+        gx: ironSideBDestWorld.gx,
+        gz: ironSideBDestWorld.gz,
+        dir: seg.sideBDir,
+      },
+      reserved,
+      new Set<string>(),
+      fluidChaseBlocked,
+      usedSplitters,
+      'Iron -> Side B Aligned Tap'
+    );
+    assert.equal(ironTapB.ok, true, 'Iron -> Side B tap must succeed');
+    const ironSplitter = ironTapB.actions.find(
+      (a) => a.kind === 'place_machine' && a.machineType === 'splitter'
+    );
+    assert.ok(ironSplitter && ironSplitter.kind === 'place_machine', 'Iron tap must place splitter');
+    const ironSplitLoc = worldToSpineLocal(seg, ironSplitter.gx, ironSplitter.gz);
+    assert.equal(ironSplitLoc.s, 11, 'Iron -> Side B splitter must sit 1 tile upstream (s = destS - 1 = 11)');
+    const ironDrag = ironTapB.actions.find((a) => a.kind === 'drag_belt_line');
+    assert.ok(ironDrag && ironDrag.kind === 'drag_belt_line', 'Iron tap must emit belt drag');
+    assert.equal(ironDrag.tunnels?.length ?? 0, 0, 'Iron -> Side B tap must need zero underground belts');
+    for (const pt of ironDrag.path) {
+      const loc = worldToSpineLocal(seg, pt.gx, pt.gz);
+      assert.equal(loc.s, 12, `Iron -> Side B branch must stay dead-straight on s=12, got s=${loc.s}`);
+      assert.ok(loc.t <= ironT0, `Iron -> Side B branch must stay East of Iron (t<=${ironT0}), got t=${loc.t}`);
+    }
+
+    // Place the Iron splitter + branch tiles live on the engine so we can verify Iron Lane 1 (t=6) expansion hops cleanly under it!
+    for (const a of ironTapB.actions) {
+      if (a.kind === 'place_machine') {
+        engine.placeMachine(a.toolId ?? 'splitter', a.gx, a.gz, a.dir);
+      } else if (a.kind === 'drag_belt_line') {
+        for (const pt of a.path) {
+          engine.placeMachine('transport_belt', pt.gx, pt.gz, seg.sideBDir);
+        }
+      }
+    }
+
+    // 3. Copper Lane 0 -> Side B at s=18: splitter at s=17, spills East (t=9), straight hop under Iron (t=7), zero West-of-Copper U-turns!
+    const copperSideBDestWorld = spineLocalToWorld(seg, 18, -1);
+    const copperTapB = planCorridorBusTapOff(
+      engine,
+      seg,
+      'copper_plate',
+      0,
+      28,
+      {
+        gx: copperSideBDestWorld.gx,
+        gz: copperSideBDestWorld.gz,
+        dir: seg.sideBDir,
+      },
+      reserved,
+      new Set<string>(),
+      fluidChaseBlocked,
+      usedSplitters,
+      'Copper -> Side B Aligned Tap'
+    );
+    assert.equal(copperTapB.ok, true, 'Copper -> Side B tap must succeed');
+    const copperSplitter = copperTapB.actions.find(
+      (a) => a.kind === 'place_machine' && a.machineType === 'splitter'
+    );
+    assert.ok(copperSplitter && copperSplitter.kind === 'place_machine', 'Copper tap must place splitter');
+    const copperSplitLoc = worldToSpineLocal(seg, copperSplitter.gx, copperSplitter.gz);
+    assert.equal(copperSplitLoc.s, 17, 'Copper -> Side B splitter must sit 1 tile upstream (s = destS - 1 = 17)');
+    const copperDrag = copperTapB.actions.find((a) => a.kind === 'drag_belt_line');
+    assert.ok(copperDrag && copperDrag.kind === 'drag_belt_line', 'Copper tap must emit belt drag');
+    for (const pt of copperDrag.path) {
+      const loc = worldToSpineLocal(seg, pt.gx, pt.gz);
+      assert.equal(loc.s, 18, `Copper -> Side B branch must stay straight on s=18 without pretzels, got s=${loc.s}`);
+      assert.ok(
+        loc.t < copperT0,
+        `Copper -> Side B branch must NEVER U-turn West of Copper (t>=${copperT0}), got t=${loc.t}`
+      );
+    }
+
+    // 4. Copper Lane 0 -> Side A at s=22: splitter at s=21, spills West (t=11), straight toward Side A
+    const copperSideADestWorld = spineLocalToWorld(seg, 22, 30);
+    const copperTapA = planCorridorBusTapOff(
+      engine,
+      seg,
+      'copper_plate',
+      0,
+      28,
+      {
+        gx: copperSideADestWorld.gx,
+        gz: copperSideADestWorld.gz,
+        dir: seg.sideADir,
+      },
+      reserved,
+      new Set<string>(),
+      fluidChaseBlocked,
+      usedSplitters,
+      'Copper -> Side A Aligned Tap'
+    );
+    assert.equal(copperTapA.ok, true, 'Copper -> Side A tap must succeed');
+    const copperASplitter = copperTapA.actions.find(
+      (a) => a.kind === 'place_machine' && a.machineType === 'splitter'
+    );
+    assert.ok(copperASplitter && copperASplitter.kind === 'place_machine');
+    assert.equal(
+      worldToSpineLocal(seg, copperASplitter.gx, copperASplitter.gz).s,
+      21,
+      'Copper -> Side A splitter must sit 1 tile upstream (s = 21)'
+    );
+    for (const a of copperTapA.actions) {
+      if (a.kind === 'place_machine') {
+        engine.placeMachine(a.toolId ?? 'splitter', a.gx, a.gz, a.dir);
+      } else if (a.kind === 'drag_belt_line') {
+        for (const pt of a.path) {
+          engine.placeMachine('transport_belt', pt.gx, pt.gz, seg.sideADir);
+        }
+      }
+    }
+
+    // 5. 4-lane Main Bus expansion compatibility: opening Iron Lane 1 (t=6) and Copper Lane 1 (t=11)
+    // must cleanly tunnel underneath the earlier 2-tile Side B / Side A splitter+turns!
+    const ironExpTrunk = planCorridorMainBusTrunk(
+      engine,
+      seg,
+      'iron_plate',
+      0,
+      28,
+      new Set(reserved),
+      undefined,
+      1
+    );
+    assert.equal(
+      ironExpTrunk.ok,
+      true,
+      'Iron Lane 1 (t=6) expansion trunk must tunnel cleanly under earlier Side B splitter+turn at s=11..12'
+    );
+    const copperExpTrunk = planCorridorMainBusTrunk(
+      engine,
+      seg,
+      'copper_plate',
+      0,
+      28,
+      new Set(reserved),
+      undefined,
+      1
+    );
+    assert.equal(
+      copperExpTrunk.ok,
+      true,
+      'Copper Lane 1 (t=11) expansion trunk must tunnel cleanly under earlier Side A splitter+turn at s=21..22'
+    );
+
+    // 6. Adjacent-port (Δs = 1) same-side setback routing via 1-tile inline pre-step:
+    // Block s=11 across t=0..3 (simulating a bay's own in_0 belt 1 tile next to out_0 at s=10)
+    // and verify a Side B -> Side B stream stays 100% inside t <= 3 with zero cross-bus detours and zero sideloading!
+    const engineAdj = createEngineForSeed(424242);
+    const resAdj = new Set<string>();
+    for (let t = 0; t <= 4; t++) {
+      const bw = spineLocalToWorld(seg, 11, t);
+      engineAdj.placeMachine('transport_belt', bw.gx, bw.gz, seg.sideBDir);
+      resAdj.add(tileKey(bw.gx, bw.gz));
+    }
+    const adjSrc = spineLocalToWorld(seg, 10, 0);
+    const adjDst = spineLocalToWorld(seg, 22, 0);
+    const adjStream: CorridorStreamRequest = {
+      id: 'adj_port_same_side_b',
+      itemId: 'iron_gear_wheel',
+      source: { coord: adjSrc, side: 'B', s: 10, t: 0, dir: seg.sideADir },
+      targets: [
+        {
+          coord: adjDst,
+          side: 'B',
+          s: 22,
+          t: 0,
+          dir: seg.sideBDir,
+          targetTileOccupied: false,
+        },
+      ],
+    };
+    const adjRouted = routeSlimCorridorStreams(engineAdj, seg, [adjStream], [], resAdj, {
+      allowedTracks: [...layout.sideBLocalTracks, ...layout.intermediateTracks],
+    });
+    assert.equal(
+      adjRouted.overflowStreams.length,
+      0,
+      'Adjacent-port same-side Side B stream must route cleanly via 1-tile inline pre-step without overflowing'
+    );
+    const adjDrags = adjRouted.dragsByStreamId.get('adj_port_same_side_b') ?? [];
+    assert.ok(adjDrags.length > 0, 'Adjacent-port same-side stream must emit belt drags');
+    for (const drag of adjDrags) {
+      for (const pt of drag.path) {
+        const loc = worldToSpineLocal(seg, pt.gx, pt.gz);
+        assert.ok(
+          loc.t <= layout.sideBSetbackEndT,
+          `Adjacent-port Side B stream must stay strictly in t<=${layout.sideBSetbackEndT}, got t=${loc.t} (s=${loc.s})`
+        );
+      }
+      for (const pair of drag.tunnels ?? []) {
+        const idx = drag.path.findIndex((p) => p.gx === pair.entry.gx && p.gz === pair.entry.gz);
+        if (idx > 0) {
+          const prev = drag.path[idx - 1];
+          assert.equal(
+            pair.entry.gx - prev.gx === CAPYTORIO_DIR_DX[pair.dir] &&
+              pair.entry.gz - prev.gz === CAPYTORIO_DIR_DZ[pair.dir],
+            true,
+            `Pre-step tunnel entrance (${pair.entry.gx},${pair.entry.gz}) must be strictly collinear with preceding step (zero sideloading)`
+          );
+        }
+      }
+    }
+
+    // 7. Pole corridor soft-avoid: planMultiTierPoleBridge avoids soft-avoided corridor tiles when adjacent clean ground exists
+    const enginePole = createEngineForSeed(424242);
+    const startPole = spineLocalToWorld(seg, 6, -2);
+    const destPole = spineLocalToWorld(seg, 18, -2);
+    const poleAvoid = new Set<string>();
+    for (let s = 0; s <= 24; s++) {
+      for (let t = 0; t < seg.corridorWidth; t++) {
+        const w = spineLocalToWorld(seg, s, t);
+        poleAvoid.add(tileKey(w.gx, w.gz));
+      }
+    }
+    const bridge = planMultiTierPoleBridge(
+      enginePole,
+      [createPlannedPowerNode(startPole.gx, startPole.gz, 'small_electric_pole')],
+      destPole.gx,
+      destPole.gz,
+      CAPYTORIO_ELECTRIC_POLE_SPECS.small_electric_pole.maxWireDistance,
+      new Set<string>(),
+      createTutorialPoleBudget(enginePole),
+      false,
+      poleAvoid
+    );
+    assert.ok(bridge && bridge.length > 0, 'Pole bridge must connect along Side B bay apron');
+    for (const p of bridge) {
+      assert.equal(
+        poleAvoid.has(tileKey(p.gx, p.gz)),
+        false,
+        `Relay pole (${p.gx},${p.gz}) must avoid soft-avoided corridor tiles when bay apron is free`
+      );
+    }
+
+    // 8. Perpendicular finalDirOverride on orthogonal tap leg: tunnel dir must follow travel axis `rowDir` (NOT finalDirOverride),
+    // and tunnel exit must never land on `toT` when `finalDirOverride !== rowDir`!
+    const enginePerp = createEngineForSeed(424242);
+    const resPerp = new Set<string>();
+    // Place an obstacle at (s=18, t=6) along a dry non-ore orthogonal tap leg from trackT=14 -> Side B target at (s=18, t=0)
+    // whose unoccupied port faces `seg.spineDir` (perpendicular to `sideBDir`)!
+    const obsW = spineLocalToWorld(seg, 18, 6);
+    enginePerp.placeMachine('transport_belt', obsW.gx, obsW.gz, seg.spineDir);
+    resPerp.add(tileKey(obsW.gx, obsW.gz));
+    const perpSrc = spineLocalToWorld(seg, 10, 14);
+    const perpDst = spineLocalToWorld(seg, 18, 0);
+    const perpStream: CorridorStreamRequest = {
+      id: 'perp_final_dir_tap_test',
+      itemId: 'iron_gear_wheel',
+      source: { coord: perpSrc, side: 'A', s: 10, t: 14, dir: seg.sideBDir },
+      targets: [
+        {
+          coord: perpDst,
+          side: 'B',
+          s: 18,
+          t: 0,
+          dir: seg.spineDir, // Perpendicular to `sideBDir`!
+          targetTileOccupied: false,
+        },
+      ],
+    };
+    const perpRes = routeSlimCorridorStreams(enginePerp, seg, [perpStream], [], resPerp, {
+      allowedTracks: [14],
+    });
+    assert.equal(perpRes.overflowStreams.length, 0, 'Cross-corridor stream with perpendicular target dir must route cleanly');
+    const perpDrags = perpRes.dragsByStreamId.get('perp_final_dir_tap_test') ?? [];
+    assert.ok(perpDrags.length > 0, 'Cross-corridor stream must emit belt drags');
+    let sawHopTunnel = false;
+    for (const drag of perpDrags) {
+      for (const pair of drag.tunnels ?? []) {
+        sawHopTunnel = true;
+        const ddx = Math.sign(pair.exit.gx - pair.entry.gx);
+        const ddz = Math.sign(pair.exit.gz - pair.entry.gz);
+        assert.equal(
+          ddx === CAPYTORIO_DIR_DX[pair.dir] && ddz === CAPYTORIO_DIR_DZ[pair.dir],
+          true,
+          `Tunnel pair (${pair.entry.gx},${pair.entry.gz})->(${pair.exit.gx},${pair.exit.gz}) must have dir=${pair.dir} collinear with travel axis`
+        );
+        if (drag.finalDirOverride !== undefined && drag.finalDirOverride !== pair.dir) {
+          assert.equal(
+            pair.exit.gx === perpDst.gx && pair.exit.gz === perpDst.gz,
+            false,
+            'Underground exit hood must never land directly on target tile when finalDirOverride turns 90 degrees'
+          );
+        }
+      }
+    }
+    assert.equal(sawHopTunnel, true, 'Orthogonal tap leg must emit a rowDir underground hop over the obstacle at t=6');
+
+    // 9. Stage 4/5 softAvoid (containing setback + expansion lanes) paired with fluidChaseBlocked (t=20..23 ONLY)
+    // must still allow Side B Iron Lane 0 tap spilling East onto t=6 cleanly!
+    const stage45SoftAvoid = new Set<string>(fluidChaseBlocked);
+    reserveCorridorExpansionAndSetbackLanes(seg, -4, 36, stage45SoftAvoid);
+    const sideBStage45Dest = spineLocalToWorld(seg, 25, -1);
+    const stage45Tap = planCorridorBusTapOff(
+      engine,
+      seg,
+      'iron_plate',
+      0,
+      28,
+      { gx: sideBStage45Dest.gx, gz: sideBStage45Dest.gz, dir: seg.sideBDir },
+      new Set(reserved),
+      stage45SoftAvoid,
+      fluidChaseBlocked,
+      new Set(usedSplitters),
+      'Stage 4/5 Iron -> Side B Tap'
+    );
+    assert.equal(
+      stage45Tap.ok,
+      true,
+      'Stage 4/5 Side B Iron tap must succeed when fluidChaseBlocked only guards t=20..23 and expansion/setbacks are in softAvoid'
+    );
+    assert.equal(stage45Tap.spillT, 6, 'Stage 4/5 Side B Iron tap must still spill East onto t=6');
   } finally {
     resetActiveCapytorioMapGenToDefault();
   }

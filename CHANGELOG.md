@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.155.2] - 2026-12-19 ([#260](https://github.com/shthed/capygame/pull/260))
+
+- **Straight, Side-Aware Main Bus Splitter Taps Across All Science Tutorials:** Main Bus Iron, Copper, Steel, and Electronic Circuit splitters now branch cleanly off the side facing their destination bay and align one tile upstream of the module input lane so belts feed straight in with zero wrong-side U-turns or pretzel bends, while staying fully compatible with automatic 4-lane Iron and Copper bus expansion (see the [Capytorio Reference](./CAPYTORIO.md)). *(Est. ~2d by hand / ~35m AI)*
+- **Direct Same-Side Module Routing & Forward-Flowing Spine Placement:** Adjacent factory modules on the same side of the Main Spine now route strictly inside their own 4-tile setback (stepping back one tile before diving cleanly under tight neighboring input lanes with zero underground sideloading) instead of crossing both Main Buses and returning. Interval-based Spine slot allocation also lets upstream intermediate bays like Shared Gears and Electronic Circuits fill open upstream slots so ingredients flow forward with the Main Bus. *(Est. ~2d by hand / ~35m AI)*
+- **Cleaner Electric Pole Placement & Unified Late-Game Routing Hygiene:** Science and Space Science autopilots now defer external electric pole bridges until after Main Bus taps and bay belts are locked and gently steer poles clear of corridor lanes and bus gaps. Also unified Fluid Chase guards, longitudinal Spine avoidance, live mid-drag belt reroute alignment, and legacy Military Coal trunk build order across all Science stages. *(Est. ~1.5d by hand / ~25m AI)*
+
 ## [1.155.1] - 2026-12-19 ([#259](https://github.com/shthed/capygame/pull/259))
 
 - **Realistic Matte Woodland Mushrooms for Bio Power Poles, Substations & Beacons:** Replaced the glossy geometric dome caps and straight stems on Living Bio-World Small, Medium, and Big Power Poles, Substations, and Spore Beacons with organically sculpted forest mushrooms featuring raised central umbos, wavy scalloped brims, fibrous subtly curved stalks with bulbous mossy root bases, ruffled hanging veil skirts, and natural fan-shaped bracket polypore shelves along Big Power Pole trunks (see the [Capytorio Reference](./CAPYTORIO.md)). *(Est. ~1.5d by hand / ~30m AI)*

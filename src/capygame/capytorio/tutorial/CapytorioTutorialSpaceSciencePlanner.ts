@@ -77,7 +77,7 @@ import {
   createFactoryLibraryContext,
   resolveOrExpandSupply,
 } from './CapytorioFactoryLibrary';
-import { routeBeltToLabHead } from './CapytorioTutorialCorridorRouter';
+import { planCorridorBusTapOff, routeBeltToLabHead } from './CapytorioTutorialCorridorRouter';
 import { reserveInstantiatedStamp } from './CapytorioTutorialStampEngine';
 
 function isTutorialElectricPoleTool(toolId: string | undefined): toolId is TutorialElectricPoleId {
@@ -96,7 +96,8 @@ function bridgePoleToMainGrid(
   destPoleTool: TutorialElectricPoleId,
   reserved: Set<string>,
   poleBudget: ReturnType<typeof createTutorialPoleBudget>,
-  label: string
+  label: string,
+  softAvoidKeys?: ReadonlySet<string>
 ): ScienceTutorialAction[] {
   if (powerNodes.length === 0) return [];
   const destCenter = getTutorialPoleCenter(destCoord.gx, destCoord.gz, destPoleTool);
@@ -108,7 +109,9 @@ function bridgePoleToMainGrid(
     destCenter.cz,
     wireReach,
     reserved,
-    poleBudget
+    poleBudget,
+    false,
+    softAvoidKeys
   );
   if (bridge === null) return [];
   const actions: ScienceTutorialAction[] = [];
@@ -247,6 +250,15 @@ export function planSpaceScienceSurfaceStageForEngine(
   const powerNodes: PlannedPowerNode[] = getMainGridNodes(engine);
   const poleBudget = createTutorialPoleBudget(engine);
   const policy = libCtx.policy;
+  const spaceSoftAvoid = new Set<string>(zoneMap.runwayLogisticsAvoid);
+  const spaceFluidChaseBlocked = new Set<string>();
+  const spaceUsedBusSplitterKeys = new Set<string>();
+  if (rootSegment && rootSegment.corridorWidth >= 12) {
+    const chaseMaxS = Math.max(rootSegment.nextSA, rootSegment.nextSB) + 64;
+    reserveCorridorFluidChase(rootSegment, -16, chaseMaxS, spaceSoftAvoid);
+    reserveCorridorFluidChase(rootSegment, -16, chaseMaxS, spaceFluidChaseBlocked);
+    reserveCorridorExpansionAndSetbackLanes(rootSegment, -16, chaseMaxS, spaceSoftAvoid);
+  }
 
   const phases: ScienceTutorialPhase[] = [];
 
@@ -437,26 +449,6 @@ export function planSpaceScienceSurfaceStageForEngine(
         },
       ]);
       const powerPort = pb.instance.ports.find((p) => p.id === 'power_in');
-      if (powerPort) {
-        const powerMachine = pb.instance.machines.find(
-          (m) => m.gx === powerPort.gx && m.gz === powerPort.gz && isTutorialElectricPoleTool(m.toolId)
-        );
-        const destPoleTool: TutorialElectricPoleId =
-          powerMachine && isTutorialElectricPoleTool(powerMachine.toolId)
-            ? powerMachine.toolId
-            : 'small_electric_pole';
-        rfActions.push(
-          ...bridgePoleToMainGrid(
-            engine,
-            powerNodes,
-            { gx: powerPort.gx, gz: powerPort.gz },
-            destPoleTool,
-            reserved,
-            poleBudget,
-            'Rocket Fuel Power Bridge'
-          )
-        );
-      }
       // Ensure live Light Oil + Solid Fuel exist via Advanced Oil Processing if not already built
       const spacePipeFluids = new Map<string, PlannedFluidTile>();
       const advOil = planAdvancedOilAndSolidFuelWingIfNeeded(
@@ -511,7 +503,7 @@ export function planSpaceScienceSurfaceStageForEngine(
               poleBudget,
               'Pipe Light Oil to Rocket Fuel Bay',
               'Piping Light Oil from the Advanced Oil Refinery into the Rocket Fuel bay so orbital launches stay fueled automatically.',
-              zoneMap.runwayLogisticsAvoid,
+              spaceSoftAvoid,
               'light_oil'
             );
             if (directLight && directLight.length > 0) lightTap = directLight;
@@ -533,7 +525,7 @@ export function planSpaceScienceSurfaceStageForEngine(
           reserved,
           powerNodes,
           tappedSources,
-          zoneMap.runwayLogisticsAvoid,
+          spaceSoftAvoid,
           poleBudget,
           undefined,
           true,
@@ -555,12 +547,12 @@ export function planSpaceScienceSurfaceStageForEngine(
             true,
             40000,
             4,
-            zoneMap.runwayLogisticsAvoid,
-            10,
+            spaceSoftAvoid,
+            36,
             undefined,
             undefined,
             undefined,
-            undefined,
+            rootSegment.spineDir,
             zoneMap.behindModuleStrips.length > 0 ? zoneMap.behindModuleStrips : undefined,
             'graded_soft'
           );
@@ -581,6 +573,27 @@ export function planSpaceScienceSurfaceStageForEngine(
             });
           }
         }
+      }
+      if (powerPort) {
+        const powerMachine = pb.instance.machines.find(
+          (m) => m.gx === powerPort.gx && m.gz === powerPort.gz && isTutorialElectricPoleTool(m.toolId)
+        );
+        const destPoleTool: TutorialElectricPoleId =
+          powerMachine && isTutorialElectricPoleTool(powerMachine.toolId)
+            ? powerMachine.toolId
+            : 'small_electric_pole';
+        rfActions.push(
+          ...bridgePoleToMainGrid(
+            engine,
+            powerNodes,
+            { gx: powerPort.gx, gz: powerPort.gz },
+            destPoleTool,
+            reserved,
+            poleBudget,
+            'Rocket Fuel Power Bridge',
+            spaceSoftAvoid
+          )
+        );
       }
       const rfOut = pb.instance.ports.find((p) => p.flow === 'output' && p.kind === 'belt');
       if (rfOut) {
@@ -650,17 +663,6 @@ export function planSpaceScienceSurfaceStageForEngine(
       label: 'Rocket Silo Power Pole',
     });
     reservePoleFootprint(reserved, siloPole.gx, siloPole.gz, stripPoleTool);
-    launchActions.push(
-      ...bridgePoleToMainGrid(
-        engine,
-        powerNodes,
-        siloPole,
-        stripPoleTool,
-        reserved,
-        poleBudget,
-        'Rocket Silo Power Bridge'
-      )
-    );
 
     // Wire Rocket Silo ingredient feeds (Rocket Fuel, Low Density Structure, Processing Units)
     // onto the powered West flank (`siloCoord.gx - 1`, within `siloPole`'s supply coverage).
@@ -690,7 +692,7 @@ export function planSpaceScienceSurfaceStageForEngine(
           gz: plannedSourcePort.gz + CAPYTORIO_DIR_DZ[plannedSourcePort.dir],
         };
         const hasBehind = zoneMap.behindModuleStrips.length > 0;
-        let effectiveAvoid: ReadonlySet<string> = zoneMap.runwayLogisticsAvoid;
+        let effectiveAvoid: ReadonlySet<string> = spaceSoftAvoid;
         if (rootSegment) {
           const layout = getSpineCorridorLayout(rootSegment.corridorWidth);
           const locFrom = worldToSpineLocal(rootSegment, srcStart.gx, srcStart.gz);
@@ -700,13 +702,14 @@ export function planSpaceScienceSurfaceStageForEngine(
           if (onSideB || onSideA) {
             effectiveAvoid = buildSameSideCorridorAvoidTiles(
               rootSegment,
-              zoneMap.runwayLogisticsAvoid,
+              spaceSoftAvoid,
               locFrom.s,
               locTo.s,
               onSideB ? 'B' : 'A'
             );
           }
         }
+        const softAvoidPenalty = rootSegment ? 36 : 10;
         let routed = routeBeltWithTunnels(
           engine,
           srcStart,
@@ -716,11 +719,11 @@ export function planSpaceScienceSurfaceStageForEngine(
           24000,
           4,
           effectiveAvoid,
-          10,
+          softAvoidPenalty,
           undefined,
           undefined,
           undefined,
-          undefined,
+          rootSegment?.spineDir,
           hasBehind ? zoneMap.behindModuleStrips : undefined,
           'hard'
         );
@@ -734,11 +737,11 @@ export function planSpaceScienceSurfaceStageForEngine(
             24000,
             4,
             effectiveAvoid,
-            10,
+            softAvoidPenalty,
             undefined,
             undefined,
             undefined,
-            undefined,
+            rootSegment?.spineDir,
             zoneMap.behindModuleStrips,
             'graded_soft'
           );
@@ -774,23 +777,61 @@ export function planSpaceScienceSurfaceStageForEngine(
         return;
       }
 
+      const destPort = {
+        id: `silo_in_${itemId}`,
+        kind: 'belt' as const,
+        flow: 'input' as const,
+        gx: feedGx,
+        gz: feedGz,
+        dir: 1 as CapytorioDirection,
+        resourceTag: itemId,
+      };
+      const liveBusLane =
+        rootSegment &&
+        (itemId === 'iron_plate' ||
+          itemId === 'copper_plate' ||
+          itemId === 'steel_plate' ||
+          itemId === 'electronic_circuit')
+          ? libCtx.inferredSpine.activeBusLanes.get(itemId)
+          : undefined;
+      if (rootSegment && liveBusLane) {
+        const busTap = planCorridorBusTapOff(
+          engine,
+          rootSegment,
+          itemId as 'iron_plate' | 'copper_plate' | 'steel_plate' | 'electronic_circuit',
+          liveBusLane.minS,
+          liveBusLane.maxS,
+          destPort,
+          reserved,
+          spaceSoftAvoid,
+          spaceFluidChaseBlocked,
+          spaceUsedBusSplitterKeys,
+          `Tap ${displayName} off Main Bus to Rocket Silo`
+        );
+        if (busTap.ok && busTap.actions.length > 0) {
+          reserved.add(insKey);
+          launchActions.push(...busTap.actions, {
+            kind: 'place_machine',
+            machineType: 'inserter',
+            toolId: 'fast_inserter',
+            gx: insGx,
+            gz: insGz,
+            dir: 1,
+            label: `Load ${displayName} into Rocket Silo`,
+          });
+          return;
+        }
+      }
+
       const tap = buildPlateSplitterTapAndBeltActions(
         engine,
         itemId,
         displayName,
-        {
-          id: `silo_in_${itemId}`,
-          kind: 'belt',
-          flow: 'input',
-          gx: feedGx,
-          gz: feedGz,
-          dir: 1,
-          resourceTag: itemId,
-        },
+        destPort,
         reserved,
         powerNodes,
         tappedSources,
-        zoneMap.runwayLogisticsAvoid,
+        spaceSoftAvoid,
         poleBudget,
         undefined,
         true,
@@ -814,6 +855,20 @@ export function planSpaceScienceSurfaceStageForEngine(
     wireSiloIngredient('rocket_fuel', 'Rocket Fuel', 2, rocketFuelOutPort);
     wireSiloIngredient('low_density_structure', 'Low Density Structure', 5);
     wireSiloIngredient('processing_unit', 'Processing Units', 6);
+
+    // Bridge Rocket Silo power AFTER ingredient belts are routed
+    launchActions.push(
+      ...bridgePoleToMainGrid(
+        engine,
+        powerNodes,
+        siloPole,
+        stripPoleTool,
+        reserved,
+        poleBudget,
+        'Rocket Silo Power Bridge',
+        spaceSoftAvoid
+      )
+    );
   } else {
     launchActions.push({
       kind: 'adopt_existing',
@@ -1025,17 +1080,6 @@ export function planSpaceScienceSurfaceStageForEngine(
     reserveRect(reserved, unloadBayCoord.gx, unloadBayCoord.gz, 4, 5);
     reserved.add(tileKey(extractInserterCoord.gx, extractInserterCoord.gz));
     reservePoleFootprint(reserved, padPoleCoord.gx, padPoleCoord.gz, stripPoleTool);
-    launchActions.push(
-      ...bridgePoleToMainGrid(
-        engine,
-        powerNodes,
-        padPoleCoord,
-        stripPoleTool,
-        reserved,
-        poleBudget,
-        'Landing Pad Power Bridge'
-      )
-    );
   } else if (hasAdjacentUnloadBay) {
     if (
       !engine.getMachineAt(extractInserterCoord.gx, extractInserterCoord.gz) &&
@@ -1068,28 +1112,11 @@ export function planSpaceScienceSurfaceStageForEngine(
         label: 'Landing Pad Unload Power Pole',
       });
       reservePoleFootprint(reserved, padPoleCoord.gx, padPoleCoord.gz, stripPoleTool);
-      launchActions.push(
-        ...bridgePoleToMainGrid(
-          engine,
-          powerNodes,
-          padPoleCoord,
-          stripPoleTool,
-          reserved,
-          poleBudget,
-          'Landing Pad Power Bridge'
-        )
-      );
     }
   }
 
   // Route Space Science output belt from Landing Pad Unloading Bay -> Labs South Outer Belt
   if (hasAdjacentUnloadBay || unloadCandidateFits) {
-    const spaceSoftAvoid = new Set<string>(zoneMap.runwayLogisticsAvoid);
-    if (rootSegment && rootSegment.corridorWidth >= 12) {
-      const chaseMaxS = Math.max(rootSegment.nextSA, rootSegment.nextSB) + 48;
-      reserveCorridorFluidChase(rootSegment, -16, chaseMaxS, spaceSoftAvoid);
-      reserveCorridorExpansionAndSetbackLanes(rootSegment, -16, chaseMaxS, spaceSoftAvoid);
-    }
     const labRouted = routeBeltToLabHead(
       engine,
       extractBeltStart,
@@ -1104,6 +1131,19 @@ export function planSpaceScienceSurfaceStageForEngine(
     if (labRouted.ok) {
       launchActions.push(...labRouted.actions);
     }
+    // Bridge Landing Pad power AFTER the Lab return belt is routed
+    launchActions.push(
+      ...bridgePoleToMainGrid(
+        engine,
+        powerNodes,
+        padPoleCoord,
+        stripPoleTool,
+        reserved,
+        poleBudget,
+        'Landing Pad Power Bridge',
+        spaceSoftAvoid
+      )
+    );
   }
 
   phases.push({

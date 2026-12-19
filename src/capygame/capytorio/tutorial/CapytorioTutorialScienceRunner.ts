@@ -56,7 +56,12 @@ import {
   type TutorialBuildFootprint,
   type TutorialZoneOverlayRect,
 } from './CapytorioTutorialRunnerCore';
-import { buildTutorialArchitecturalZoneOverlay } from './CapytorioTutorialSpinePlanner';
+import {
+  buildTutorialArchitecturalZoneOverlay,
+  inferLiveSpineFromEngine,
+  reserveCorridorExpansionAndSetbackLanes,
+  reserveCorridorFluidChase,
+} from './CapytorioTutorialSpinePlanner';
 import {
   BLUE_OIL_GATHERING_PREREQ_TECHS,
   BLUE_SCIENCE_PREREQ_TECHS,
@@ -2022,8 +2027,36 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
     }
   }
 
+  private beltRerouteSpinePlanRef: ScienceTutorialPlan | null = null;
+  private beltRerouteSpinePhaseIdx: number = -1;
+
+  private syncBeltRerouteSpineAvoid(): void {
+    if (
+      this.beltRerouteSpinePlanRef === this.plan &&
+      this.beltRerouteSpinePhaseIdx === this.phaseIndex
+    ) {
+      return;
+    }
+    this.beltRerouteSpinePlanRef = this.plan;
+    this.beltRerouteSpinePhaseIdx = this.phaseIndex;
+    const inferred = inferLiveSpineFromEngine(this.engine);
+    if (inferred.rootSegment) {
+      const seg = inferred.rootSegment;
+      const avoid = new Set<string>();
+      const maxS = Math.max(seg.nextSA, seg.nextSB, 48) + 48;
+      reserveCorridorFluidChase(seg, -16, maxS, avoid);
+      reserveCorridorExpansionAndSetbackLanes(seg, -16, maxS, avoid);
+      this.beltExecutorCallbacks.softAvoidRunways = avoid;
+      this.beltExecutorCallbacks.longitudinalAvoidDir = seg.spineDir;
+    } else {
+      this.beltExecutorCallbacks.softAvoidRunways = undefined;
+      this.beltExecutorCallbacks.longitudinalAvoidDir = undefined;
+    }
+  }
+
   private tickDragBeltLine(act: PlannedBeltDrag): void {
     if (this.actionCooldown > 0) return;
+    this.syncBeltRerouteSpineAvoid();
     const res = this.beltExecutor.step(
       act,
       this.speed,

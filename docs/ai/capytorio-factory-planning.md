@@ -58,26 +58,30 @@ Across Starter, Coal Power, and Science tutorials, always construct each factory
 
 ## 4. Intelligent Belt, Pipe & 30-Tile Main Spine Routing Rules
 
-1. **30-tile Main Spine with 4-tile Beeport setbacks and 4+4 Iron/Copper capacity**:
+1. **30-tile Main Spine with 4-tile Beeport setbacks, 4+4 Iron/Copper capacity & side-aware 1-tile-upstream splitter taps**:
    - Default Main Spine corridor width is `DEFAULT_SPINE_CORRIDOR_WIDTH = 30` (`getSpineCorridorLayout`, with seamless backward compatibility for legacy `16`-tile and `12`-tile saves via `inferLiveSpineFromEngine`):
      - `t = 0..3`: Side B 4-tile Beeport setback (fits `4x4` Beeports between the bus and module fronts).
-     - `t = 4..7`: 4 reserved Iron Plate lanes (primary live lane `t = 7`, spill `t = 8`; auto-expands outward through `t = 6, 5, 4`).
+     - `t = 4..7`: 4 reserved Iron Plate lanes (primary live lane `t = 7`; side-aware spill `t = 6` for Side B, `t = 8` for Side A; auto-expands outward through `t = 6, 5, 4`, with expansion trunks tunneling cleanly underneath earlier 2-tile splitter+turns via `planStraightTrackWithTunnels`).
      - `t = 8..9`: 2-tile hop and tap-spill gap.
-     - `t = 10..13`: 4 reserved Copper Plate lanes (primary live lane `t = 10`, spill `t = 9`; auto-expands outward through `t = 11, 12, 13`).
+     - `t = 10..13`: 4 reserved Copper Plate lanes (primary live lane `t = 10`; side-aware spill `t = 9` for Side B, `t = 11` for Side A; auto-expands outward through `t = 11, 12, 13`).
      - `t = 14..15`: 2-tile hop and tap-spill gap.
-     - `t = 16..17`: Steel (`t = 16`, spill `t = 15`) and Electronic Circuits (`t = 17`, spill `t = 18`).
+     - `t = 16..17`: Steel (`t = 16`, side-aware spill `t = 15`/`17`) and Electronic Circuits (`t = 17`, side-aware spill `t = 18`/`16`).
      - `t = 18..19`: 2-tile hop and tap-spill gap.
-     - `t = 20..23`: 4-lane Fluid & Molten Metal Chase.
+     - `t = 20..23`: 4-lane Fluid & Molten Metal Chase (explicitly passed as `fluidChaseBlocked` to all `planCorridorBusTapOff` callers across Stages 1--6).
      - `t = 24..25`: Science Return lanes.
      - `t = 26..29`: Side A 4-tile Beeport setback.
+   - **1-tile-upstream splitter alignment rule**: `planCorridorBusTapOff` (`getMainBusSpillCandidates`) and `buildPlateSplitterTapAndBeltActions` place every Main Bus splitter 1 tile upstream (`tapS = destLocal.s - 1`), spilling toward the destination bay so the branch exits dead-straight onto the module input row with zero bends or U-turns; candidates are scored to penalize bends, reversals, and overshoots (while preserving live-stocked belt priority over empty tails).
    - `CapytorioLogisticsTutorialPlanner.ts` detects live `>= 28`-tile Main Spines and snaps the entire 17x4 Beeport + Substation + 3 Solar Panels + Accumulator + 5 Logistic Chests district flush inside either 4-tile Beeport setback (`tryFindSpineSetbackLogisticsLayout`), while hard-excluding the Main Spine forward corridor and penalizing behind-module expansion runways on standalone fallback.
    - Keep Coal and Plastic strictly off the Main Bus (supply Coal via a single unified off-bus trunk and run Sulfur/Plastic from the dedicated Petrochemical District).
-2. **Direct same-side adjacent-module routing (zero unnecessary Main Bus crossings)**:
-   - When two modules sit on the same side of the Main Spine (e.g., Electronic Circuits -> Belt/Inserter Feeder or Shared Gears -> Belt/Inserter Feeder on Side B), prioritize `sideBLocalTracks` (`t = 0..3`) / `sideALocalTracks` (`t = 26..29`) in `assignCorridorBeltTracks` and `routeSlimCorridorStreams`, and relax only that side's local setback tiles within `[sMin - 2 .. sMax + 2]` via `buildSameSideCorridorAvoidTiles` across `CapytorioTutorialScienceSpineBridge.ts`, Stage 2--5, and Space Science so adjacent same-side belts take the shortest path directly on their own side instead of crossing the Main Bus.
-3. **Global Main Spine forward-path protection, obstacle skipping & wider inter-bay spacing**:
+2. **Strict same-side setback routing (1-tile inline pre-step) & row-constrained taps**:
+   - When two modules sit on the same side of the Main Spine (e.g., Electronic Circuits -> Belt/Inserter Feeder or Shared Gears -> Belt/Inserter Feeder on Side B), `assignCorridorBeltTracks` and `routeSlimCorridorStreams` strictly restrict same-side streams to `sideBLocalTracks` (`t = 0..3`) or `sideALocalTracks` (`t = 26..29`) with zero cross-bus fallback.
+   - For adjacent-port (`Δs = 1`) crossings where a bay's own `in_0` blocks the tile immediately next to `out_0`, `routeSlimCorridorStreams` steps 1 tile behind `sStart` (`effectiveStartS = sStart - stepS`) so the track enters `(sStart, trackT)` straight inline and legally hops underground under `in_0` with zero underground sideloading inside the 4-tile setback.
+   - `buildOrthogonalTapLeg` tries a strict single-row orthogonal belt+tunnel leg before bounded 2D A* fallback, and Stage 1--6 + live `TutorialSmartBeltExecutor` mid-drag reroutes pass `longitudinalAvoidDir = rootSegment.spineDir` and `buildSameSideCorridorAvoidTiles`.
+3. **Global Main Spine forward-path protection, interval slot allocation, deferred pole bridging & obstacle skipping**:
    - `attachLiveSpineExclusionsToZoneMap` (`CapytorioTutorialSpinePlanner.ts`, called by `resolveOrSelectRootSpineSegment`, `inspectLiveFactorySupply`, `buildTutorialArchitecturalZoneOverlay`, Oil Pumpjack, in-place Science expansion, Bio-World, Rail, Nuclear, and Logistics planners) registers the full Main Spine corridor + 240-tile forward projection (`t = 0..corridorWidth - 1`, `s = -16..maxS + 240`) on `zoneMap.spineCorridorExcludeRects` AND populates live `behindModuleStrips`.
    - `searchSpacedStampPlacements` (`CapytorioTutorialZonePlanner.ts`) enforces `spineCorridorExcludeRects` as a hard invariant across EVERY pass (never relaxed even at `clearance === 0`) so no fallback or standalone planner can ever place a module in the path of the Main Spine.
-   - `planDualSidedSpineLayout` uses `DEFAULT_INTRA_SPINE_BAY_GAP = 8` tiles for generous breathing room between branching modules and `maxSkipAlongSTiles = 64` (adaptive stride) so ore patches or ponds along one side are skipped cleanly along `s` instead of bending off-axis into scattered legacy fallbacks.
+   - `planDualSidedSpineLayout` uses per-segment, per-side occupied intervals (rather than monotonic scalar `nextSA`/`nextSB` watermarks) with upstream-producer preference, `DEFAULT_INTRA_SPINE_BAY_GAP = 8` tiles, and `maxSkipAlongSTiles = 64` so upstream intermediates (Shared Gears, Circuits) fill open upstream slots and flow forward with the Main Bus.
+   - External electric pole bridges (`planMultiTierPoleBridge` / `planPowerLink` / `connectBayPowerToGrid` / `bridgePoleToMainGrid`) run **after** Main Bus taps and bay belts across Stages 1--6 with corridor `softAvoidKeys` (`+3.5` penalty) so poles hug bay aprons instead of cluttering bus gaps or setback belt lanes.
 4. **Zero unintentional underground belt sideloading**:
    - Underground belt sideloading (turning 90 degrees straight into the side of an underground hood or placing a hood beside a live perpendicular surface feeder) is strictly forbidden by default across `routeBeltWithTunnels` (`allowIntentionalTunnelSideload = false`), `compactStraightBeltRunWithUndergrounds`, `planStraightTrackWithTunnels` (`forbidTunnelAtS`), `TutorialSmartBeltExecutor` (`CapytorioTutorialRunnerCore.ts`), and interactive `stepSmartBeltDragInHost` (`CapytorioSmartDragController.ts`).
    - `hasPerpBeltFeederInto` detects live surface-outputting perpendicular `belt`, `splitter`, and `output`-role `tunnel` neighbors (while permitting legal orthogonal `input`-role diving tunnel crossings).
