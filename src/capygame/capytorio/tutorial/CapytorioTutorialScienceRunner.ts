@@ -2028,10 +2028,17 @@ export class CapytorioTutorialScienceRunner implements CapytorioAutopilotRunner 
   }
 
   private beltRerouteSpinePlanRef: ScienceTutorialPlan | null = null;
+  private beltRerouteSpinePhaseIdx: number = -1;
 
   private syncBeltRerouteSpineAvoid(): void {
-    if (this.beltRerouteSpinePlanRef === this.plan) return;
+    if (
+      this.beltRerouteSpinePlanRef === this.plan &&
+      this.beltRerouteSpinePhaseIdx === this.phaseIndex
+    ) {
+      return;
+    }
     this.beltRerouteSpinePlanRef = this.plan;
+    this.beltRerouteSpinePhaseIdx = this.phaseIndex;
     const inferred = inferLiveSpineFromEngine(this.engine);
     if (inferred.rootSegment) {
       const seg = inferred.rootSegment;

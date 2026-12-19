@@ -616,6 +616,7 @@ interface StageMainBusContext {
   segment: SpineSegment;
   activeBusRanges: Map<CapytorioItemId, { minS: number; maxS: number }>;
   activeBusLanesByItem: Map<CapytorioItemId, Array<{ laneIndex: number; minS: number; maxS: number }>>;
+  fluidChaseBlocked: ReadonlySet<string>;
   fluidChaseSoftAvoid: ReadonlySet<string>;
   usedBusSplitterKeys: Set<string>;
   behindModuleStrips?: readonly BehindModuleExclusionStrip[];
@@ -631,7 +632,9 @@ function extendLiveMainBusForStage(
 ): { context: StageMainBusContext; busActions: ScienceTutorialAction[] } | null {
   if (!rootSegment || rootSegment.corridorWidth < 12) return null;
   const inferred = inferLiveSpineFromEngine(engine);
+  const fluidChaseBlocked = new Set<string>();
   const fluidChaseSoftAvoid = new Set<string>();
+  reserveCorridorFluidChase(rootSegment, -16, maxS + 48, fluidChaseBlocked);
   reserveCorridorFluidChase(rootSegment, -16, maxS + 48, fluidChaseSoftAvoid);
   reserveCorridorExpansionAndSetbackLanes(rootSegment, -16, maxS + 48, fluidChaseSoftAvoid);
   const activeBusRanges = new Map<CapytorioItemId, { minS: number; maxS: number }>();
@@ -702,6 +705,7 @@ function extendLiveMainBusForStage(
       segment: rootSegment,
       activeBusRanges,
       activeBusLanesByItem,
+      fluidChaseBlocked,
       fluidChaseSoftAvoid,
       usedBusSplitterKeys,
       behindModuleStrips,
@@ -807,7 +811,7 @@ function planExternalTapIfLive(
         destPort,
         reserved,
         softAvoid,
-        busContext.fluidChaseSoftAvoid,
+        busContext.fluidChaseBlocked,
         busContext.usedBusSplitterKeys,
         `Tap ${displayName} off Main Bus`,
         undefined,

@@ -439,10 +439,18 @@ function planStraightTrackWithTunnels(
     if (!m || m.dir !== dir) return false;
     if (m.type === 'belt' || m.type === 'tunnel') return true;
     if (m.type === 'splitter') {
-      // Only adopt a live splitter on this track if the downstream tile continues straight along
-      // `dir` (main bus lane). If the downstream tile is a perpendicular tap-off turn (or reserved
-      // for one), treat the splitter's spill side + turn as a 2-tile obstacle so parallel expansion
-      // lanes (Iron t=6, Copper t=11) cleanly tunnel underneath (`s - 1 -> s + 2`)!
+      // Only adopt a live splitter on this track if both its upstream feeder (when extending a new
+      // parallel trunk) and downstream exit continue straight along `dir` (main bus lane). If the
+      // spill side has no matching upstream live belt or turns perpendicular downstream, treat it as
+      // an obstacle so parallel expansion lanes (Iron t=6, Copper t=11) cleanly tunnel underneath!
+      const prevS = curS - step;
+      if (curPath.length > 0 && inBounds(prevS)) {
+        const pw = spineLocalToWorld(segment, prevS, trackT);
+        const pm = engine.getMachineAt(pw.gx, pw.gz);
+        if (!pm || (pm.type !== 'belt' && pm.type !== 'tunnel' && pm.type !== 'splitter') || pm.dir !== dir) {
+          return false;
+        }
+      }
       const nextS = curS + step;
       if (inBounds(nextS)) {
         const nw = spineLocalToWorld(segment, nextS, trackT);
@@ -651,18 +659,19 @@ function buildOrthogonalTapLeg(
   // so perpendicular taps NEVER wander into `s +- 1` and collide with adjacent bay ports!
   const tryStrictRowTap = (): BeltRouteWithTunnelsResult | null => {
     const stepT = flowTowardPositiveT ? 1 : -1;
+    const rowDir: CapytorioDirection = flowTowardPositiveT ? segment.sideADir : segment.sideBDir;
     const isRowFree = (tx: number, tz: number, tk: string): boolean =>
       !routeReserved.has(tk) &&
       !isSolidOreTile(tx, tz) &&
       engine.canFootprintFit(tx, tz, 1, 1, undefined, false, false);
     const hasInterleave = (tx: number, tz: number): boolean => {
-      if (routeReserved.has(`${tx},${tz}|td${dir}`)) return true;
-      const ddx = CAPYTORIO_DIR_DX[dir];
-      const ddz = CAPYTORIO_DIR_DZ[dir];
+      if (routeReserved.has(`${tx},${tz}|td${rowDir}`)) return true;
+      const ddx = CAPYTORIO_DIR_DX[rowDir];
+      const ddz = CAPYTORIO_DIR_DZ[rowDir];
       for (let d = -5; d <= 5; d++) {
         if (d === 0) continue;
         const m = engine.getMachineAt(tx + ddx * d, tz + ddz * d);
-        if (m && m.type === 'tunnel' && m.dir === dir) return true;
+        if (m && m.type === 'tunnel' && m.dir === rowDir) return true;
       }
       return false;
     };
@@ -688,7 +697,7 @@ function buildOrthogonalTapLeg(
         return null;
       }
       if (
-        hasPerpBeltFeederInto(engine, enterCoord.gx, enterCoord.gz, dir) ||
+        hasPerpBeltFeederInto(engine, enterCoord.gx, enterCoord.gz, rowDir) ||
         hasInterleave(enterCoord.gx, enterCoord.gz)
       ) {
         return null;
@@ -698,10 +707,12 @@ function buildOrthogonalTapLeg(
       for (let gap = 1; gap <= 4; gap++) {
         const exitT = enterT + (gap + 1) * stepT;
         if (!inRange(exitT)) break;
+        // An underground belt exit hood at `toT` cannot turn 90 degrees into a perpendicular `finalDirOverride`
+        if (exitT === toT && dir !== rowDir) break;
         let spanBad = false;
         for (let g = 1; g <= gap; g++) {
           const mid = spineLocalToWorld(segment, s, enterT + g * stepT);
-          if (isSolidOreTile(mid.gx, mid.gz) || routeReserved.has(`${mid.gx},${mid.gz}|td${dir}`)) {
+          if (isSolidOreTile(mid.gx, mid.gz) || routeReserved.has(`${mid.gx},${mid.gz}|td${rowDir}`)) {
             spanBad = true;
             break;
           }
@@ -711,10 +722,10 @@ function buildOrthogonalTapLeg(
         const exitK = tileKey(exitW.gx, exitW.gz);
         if (
           isRowFree(exitW.gx, exitW.gz, exitK) &&
-          !hasPerpBeltFeederInto(engine, exitW.gx, exitW.gz, dir) &&
+          !hasPerpBeltFeederInto(engine, exitW.gx, exitW.gz, rowDir) &&
           !hasInterleave(exitW.gx, exitW.gz)
         ) {
-          tunnels.push({ entry: enterCoord, exit: exitW, dir });
+          tunnels.push({ entry: enterCoord, exit: exitW, dir: rowDir });
           path.push(exitW);
           curT = exitT + stepT;
           hopped = true;

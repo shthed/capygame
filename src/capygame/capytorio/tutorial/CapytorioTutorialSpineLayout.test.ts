@@ -2060,6 +2060,85 @@ test('Main Bus tap alignment, 4-lane expansion compatibility, adjacent-port same
         `Relay pole (${p.gx},${p.gz}) must avoid soft-avoided corridor tiles when bay apron is free`
       );
     }
+
+    // 8. Perpendicular finalDirOverride on orthogonal tap leg: tunnel dir must follow travel axis `rowDir` (NOT finalDirOverride),
+    // and tunnel exit must never land on `toT` when `finalDirOverride !== rowDir`!
+    const enginePerp = createEngineForSeed(424242);
+    const resPerp = new Set<string>();
+    // Place an obstacle at (s=18, t=6) along a dry non-ore orthogonal tap leg from trackT=14 -> Side B target at (s=18, t=0)
+    // whose unoccupied port faces `seg.spineDir` (perpendicular to `sideBDir`)!
+    const obsW = spineLocalToWorld(seg, 18, 6);
+    enginePerp.placeMachine('transport_belt', obsW.gx, obsW.gz, seg.spineDir);
+    resPerp.add(tileKey(obsW.gx, obsW.gz));
+    const perpSrc = spineLocalToWorld(seg, 10, 14);
+    const perpDst = spineLocalToWorld(seg, 18, 0);
+    const perpStream: CorridorStreamRequest = {
+      id: 'perp_final_dir_tap_test',
+      itemId: 'iron_gear_wheel',
+      source: { coord: perpSrc, side: 'A', s: 10, t: 14, dir: seg.sideBDir },
+      targets: [
+        {
+          coord: perpDst,
+          side: 'B',
+          s: 18,
+          t: 0,
+          dir: seg.spineDir, // Perpendicular to `sideBDir`!
+          targetTileOccupied: false,
+        },
+      ],
+    };
+    const perpRes = routeSlimCorridorStreams(enginePerp, seg, [perpStream], [], resPerp, {
+      allowedTracks: [14],
+    });
+    assert.equal(perpRes.overflowStreams.length, 0, 'Cross-corridor stream with perpendicular target dir must route cleanly');
+    const perpDrags = perpRes.dragsByStreamId.get('perp_final_dir_tap_test') ?? [];
+    assert.ok(perpDrags.length > 0, 'Cross-corridor stream must emit belt drags');
+    let sawHopTunnel = false;
+    for (const drag of perpDrags) {
+      for (const pair of drag.tunnels ?? []) {
+        sawHopTunnel = true;
+        const ddx = Math.sign(pair.exit.gx - pair.entry.gx);
+        const ddz = Math.sign(pair.exit.gz - pair.entry.gz);
+        assert.equal(
+          ddx === CAPYTORIO_DIR_DX[pair.dir] && ddz === CAPYTORIO_DIR_DZ[pair.dir],
+          true,
+          `Tunnel pair (${pair.entry.gx},${pair.entry.gz})->(${pair.exit.gx},${pair.exit.gz}) must have dir=${pair.dir} collinear with travel axis`
+        );
+        if (drag.finalDirOverride !== undefined && drag.finalDirOverride !== pair.dir) {
+          assert.equal(
+            pair.exit.gx === perpDst.gx && pair.exit.gz === perpDst.gz,
+            false,
+            'Underground exit hood must never land directly on target tile when finalDirOverride turns 90 degrees'
+          );
+        }
+      }
+    }
+    assert.equal(sawHopTunnel, true, 'Orthogonal tap leg must emit a rowDir underground hop over the obstacle at t=6');
+
+    // 9. Stage 4/5 softAvoid (containing setback + expansion lanes) paired with fluidChaseBlocked (t=20..23 ONLY)
+    // must still allow Side B Iron Lane 0 tap spilling East onto t=6 cleanly!
+    const stage45SoftAvoid = new Set<string>(fluidChaseBlocked);
+    reserveCorridorExpansionAndSetbackLanes(seg, -4, 36, stage45SoftAvoid);
+    const sideBStage45Dest = spineLocalToWorld(seg, 25, -1);
+    const stage45Tap = planCorridorBusTapOff(
+      engine,
+      seg,
+      'iron_plate',
+      0,
+      28,
+      { gx: sideBStage45Dest.gx, gz: sideBStage45Dest.gz, dir: seg.sideBDir },
+      new Set(reserved),
+      stage45SoftAvoid,
+      fluidChaseBlocked,
+      new Set(usedSplitters),
+      'Stage 4/5 Iron -> Side B Tap'
+    );
+    assert.equal(
+      stage45Tap.ok,
+      true,
+      'Stage 4/5 Side B Iron tap must succeed when fluidChaseBlocked only guards t=20..23 and expansion/setbacks are in softAvoid'
+    );
+    assert.equal(stage45Tap.spillT, 6, 'Stage 4/5 Side B Iron tap must still spill East onto t=6');
   } finally {
     resetActiveCapytorioMapGenToDefault();
   }
